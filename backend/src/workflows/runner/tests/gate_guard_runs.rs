@@ -532,6 +532,108 @@ async fn request_changes_loops_trip_loop_detection_even_though_history_is_trunca
     }
 }
 
+// KT-2474: the skipped step represents an external effect. Check the files
+// as well as the persisted history, which a later decision could truncate.
+#[tokio::test]
+async fn request_changes_after_goto_replays_only_the_target_then_approval_continues() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let repo = git_project(&state, "proj-rc-goto").await;
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-rc-goto".into();
+    workflow.project_id = Some("proj-rc-goto".into());
+    workflow.exec_allowlist = vec!["echo".into(), "touch".into()];
+    let mut mode = exec_step("mode", "echo", &["go"]);
+    mode.on_result = vec![StepConditionRule {
+        contains: "OK".into(),
+        action: ConditionAction::Goto {
+            step_name: "code".into(),
+            max_iterations: None,
+        },
+    }];
+    let mut gate = fake_step("review");
+    gate.step_type = StepType::Gate;
+    gate.gate_request_changes_targets = vec!["code".into()];
+    workflow.steps = vec![
+        mode,
+        exec_step("comment_plan", "touch", &["commented"]),
+        exec_step("code", "touch", &["coded"]),
+        gate,
+        exec_step("finish", "touch", &["done"]),
+    ];
+    let mut run = pending_run("run-rc-goto", &workflow.id);
+    insert_wf_and_run(&state, &workflow, &run).await;
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let check = |saved: &WorkflowRun, status, steps: &[&str]| {
+        assert_eq!(saved.status, status);
+        assert!(
+            !repo.path().join("commented").exists(),
+            "ran the skipped step"
+        );
+        assert_eq!(
+            saved
+                .step_results
+                .iter()
+                .map(|r| r.step_name.as_str())
+                .collect::<Vec<_>>(),
+            steps
+        );
+    };
+    let paused = &["mode", "code", "review"];
+    check(
+        &stored(&state, &run.id).await,
+        RunStatus::WaitingApproval,
+        paused,
+    );
+    let coded = repo.path().join("coded");
+    std::fs::remove_file(&coded).unwrap();
+
+    decide(
+        &state,
+        &workflow,
+        &run.id,
+        GateDecision::RequestChanges {
+            comment: "revise the implementation".into(),
+            target: Some("code".into()),
+        },
+    )
+    .await;
+    check(
+        &stored(&state, &run.id).await,
+        RunStatus::WaitingApproval,
+        paused,
+    );
+    assert!(coded.exists(), "the chosen step must run again");
+    assert!(!repo.path().join("done").exists());
+    std::fs::remove_file(&coded).unwrap();
+
+    decide(
+        &state,
+        &workflow,
+        &run.id,
+        GateDecision::Approve { comment: None },
+    )
+    .await;
+    check(
+        &stored(&state, &run.id).await,
+        RunStatus::Success,
+        &["mode", "code", "review", "finish"],
+    );
+    assert!(!coded.exists(), "approval must not replay the target again");
+    assert!(repo.path().join("done").exists());
+}
+
 /// A gate offering two request-changes targets, `prepare` then `analyse`.
 fn two_target_steps(legacy_only: bool) -> Vec<WorkflowStep> {
     let mut prepare = fake_step("prepare");
