@@ -563,6 +563,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Gate decisions and run resumes now explain refusals in your language.
   The Gate keeps your feedback and selection after a refusal and warns
   when it cannot load the return steps for this run (KT-2377).
+- After a Goto skips steps, choosing **Request changes** at a Gate now
+  reruns the chosen step without executing the skipped steps. Approving
+  the next review continues past the Gate. Contributed by Barbé Rémi
+  (KT-2474).
 
 ### Internal
 

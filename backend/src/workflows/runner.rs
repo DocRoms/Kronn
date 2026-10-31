@@ -981,12 +981,31 @@ pub fn next_step_index_for_resume(
     }
 }
 
+/// Run-state key holding the step a Gate « Request changes » sends the run
+/// back to. The resume cursor reads it first and the runner consumes it once
+/// (#448): truncating `step_results` alone cannot say where to resume when a
+/// `Goto` jumped over steps before the target.
+const REQUEST_CHANGES_TARGET_STATE_KEY: &str = "__kronn.request_changes_target";
+
+/// Where a run resumes: the step a Gate « Request changes » named, when it
+/// still exists, else the step after the last kept result
+/// ([`next_step_index_for_resume`]). The kept rows are not always the linear
+/// prefix of the target: a `Goto` may have skipped steps on the way (#448).
+pub(crate) fn resume_cursor(
+    steps: &[crate::models::WorkflowStep],
+    step_results: &[crate::models::StepResult],
+    request_changes_target: Option<&str>,
+) -> usize {
+    request_changes_target
+        .and_then(|target| steps.iter().position(|s| s.name == target))
+        .unwrap_or_else(|| next_step_index_for_resume(steps, step_results))
+}
+
 /// How many `step_results` to KEEP when a Gate RequestChanges sends the
 /// run back to a target step. Cut at the FIRST result that IS the target
-/// step (by name): everything before the target's first execution is, by
-/// construction, the clean linear prefix `steps[0..target]`, so the
-/// resume cursor (`next_step_index_for_resume`, keyed on the LAST KEPT
-/// row's name) lands exactly on the target.
+/// step (by name) to discard all rounds of work from that point on.
+/// A Goto may have skipped earlier steps, so the retained history alone
+/// cannot identify the target. [`resume_cursor`] uses its recorded name.
 ///
 /// 2026-06-13 (run-10 live bug) — this used to cut at the MOST RECENT
 /// occurrence (2026-06-10 audit P1). After a Goto debate loop
@@ -1877,7 +1896,13 @@ async fn execute_run_body(
                 &db,
                 run.project_id.as_deref().or(workflow.project_id.as_deref()),
                 workflow,
-                next_step_index_for_resume(&workflow.steps, &run.step_results),
+                resume_cursor(
+                    &workflow.steps,
+                    &run.step_results,
+                    run.state
+                        .get(REQUEST_CHANGES_TARGET_STATE_KEY)
+                        .map(String::as_str),
+                ),
                 &launch_ctx,
             )
             .await;
@@ -2718,6 +2743,7 @@ async fn execute_run_body(
     // Fresh runs have no prior step_results, so this is a no-op for them.
     replay_prior_results(&mut ctx, &run.step_results);
     super::shadow_summary::restore(&state, &mut ctx, workflow, run).await;
+    let request_changes_target = run.state.remove(REQUEST_CHANGES_TARGET_STATE_KEY);
     // 0.7.0 Phase 6 — seed durable state from the run row. On a fresh
     // run this is empty (no-op); on resume / restart-recovery it carries
     // counters and verdicts the agent wrote in prior iterations so the
@@ -2738,7 +2764,11 @@ async fn execute_run_body(
     // KT-2088 — a SubWorkflow step whose workflows may have an effect leaves
     // the same intent as an effect step of its own.
     let sub_workflow_effects = sub_workflow_effect_steps(&state, workflow, &run.id).await?;
-    let mut step_idx = next_step_index_for_resume(&workflow.steps, &run.step_results);
+    let mut step_idx = resume_cursor(
+        &workflow.steps,
+        &run.step_results,
+        request_changes_target.as_deref(),
+    );
     let mut retried_step = None;
     if run.step_results.last().is_some_and(|result| {
         matches!(
@@ -5442,15 +5472,15 @@ pub async fn resume_run(
             gate_pos.map(|p| p.saturating_sub(1)).unwrap_or(0)
         };
 
-        // Truncate step_results so the run REPLAYS from the target step.
-        // Cut at the FIRST step_result that is the target (by name): the
-        // rows before it are the clean linear prefix, so the resume cursor
-        // lands ON the target (see request_changes_cut for the run-10
-        // post-Goto bug the most-recent variant caused). If the target
-        // never ran, fall back to the bounded positional index.
+        // Discard the previous attempts and record the replay target separately.
+        // A Goto may have skipped the step after the last retained result (#448).
         let target_step_name = workflow.steps.get(target_idx).map(|s| s.name.clone());
         let cut = request_changes_cut(&run.step_results, target_step_name.as_deref(), target_idx);
         run.step_results.truncate(cut);
+        if let Some(name) = target_step_name {
+            run.state
+                .insert(REQUEST_CHANGES_TARGET_STATE_KEY.to_string(), name);
+        }
 
         // The target re-runs on top of the checkpoint; verify the run's own
         // worktree is still exactly that commit (KT-1042).
@@ -7152,7 +7182,7 @@ mod tests {
             fake_result("ready_gate"), // 6,7
         ];
         assert_eq!(request_changes_cut(&results, Some("implement"), 3), 3);
-        // resume-cursor contract: last kept row (`plan_gate`) + 1 = target
+        // In this linear prefix the step after `plan_gate` also happens to be the target.
         let steps = vec![
             fake_step("fetch"),
             fake_step("analyze"),
@@ -7167,6 +7197,43 @@ mod tests {
             3,
             "cursor lands ON implement"
         );
+    }
+
+    #[test]
+    fn request_changes_resumes_on_its_target_after_a_goto_skipped_a_step() {
+        // #448: `mode` jumps (Goto) to `code` over `comment_plan`, an external
+        // effect that must only run in another mode. Request changes at
+        // `gate` (target `code`) cuts before the first `code`: the last kept
+        // row is `mode`, whose next step in the definition is the skipped one.
+        let steps = vec![
+            fake_step("gate_plan"),
+            fake_step("mode"),
+            fake_step("comment_plan"),
+            fake_step("code"),
+            fake_step("gate"),
+        ];
+        let results = vec![
+            fake_result("gate_plan"),
+            fake_result("mode"),
+            fake_result("code"),
+            fake_result("gate"),
+        ];
+        let kept = &results[..request_changes_cut(&results, Some("code"), 3)];
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            next_step_index_for_resume(&steps, kept),
+            2,
+            "the skipped step: the bug"
+        );
+        assert_eq!(
+            resume_cursor(&steps, kept, Some("code")),
+            3,
+            "the target, explicitly named"
+        );
+        // Without a recorded target (any other resume), the usual cursor.
+        assert_eq!(resume_cursor(&steps, kept, None), 2);
+        // A target removed from the workflow since: the usual cursor too.
+        assert_eq!(resume_cursor(&steps, kept, Some("gone")), 2);
     }
 
     #[test]
