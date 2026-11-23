@@ -466,6 +466,9 @@ impl AcpTransport for CodexAcpAdapter {
             .worker_args
             .clone()
             .unwrap_or_else(|| vec!["exec".into()]);
+        if self.launch.ignore_user_config {
+            crate::core::agent_user_config::apply_to_args(&crate::models::AgentType::Codex, &mut args);
+        }
         if let Some(thread) = &known_thread {
             args.push("resume".into());
             args.push(thread.clone());

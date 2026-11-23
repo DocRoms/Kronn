@@ -355,6 +355,9 @@ impl AcpTransport for ClaudeAcpAdapter {
             ]
         });
         crate::agents::runner::hold_claude_setting_sources(&mut args, self.broker.full_access());
+        if self.launch.ignore_user_config {
+            crate::core::agent_user_config::apply_to_args(&crate::models::AgentType::ClaudeCode, &mut args);
+        }
         args.push(if resuming {
             "--resume".into()
         } else {
@@ -1242,6 +1245,11 @@ exec sleep 30"#,
         );
         let adapter = ClaudeAcpAdapter {
             program: fixture.to_string_lossy().into_owned(),
+            // The owner turned the personal configuration off.
+            launch: AdapterLaunchOptions {
+                ignore_user_config: true,
+                ..AdapterLaunchOptions::default()
+            },
             ..ClaudeAcpAdapter::new(
                 None,
                 None,
@@ -1278,6 +1286,12 @@ exec sleep 30"#,
             "{argv}"
         );
         assert!(argv.contains("--strict-mcp-config"));
+        // Below full access the user source is the only one held, and the
+        // owner turned it off: no source is left.
+        assert!(
+            argv.contains("--setting-sources") && !argv.contains("--setting-sources user"),
+            "the user settings stay out of a turn when the owner turned them off: {argv}"
+        );
         assert!(argv.contains("--allowedTools=mcp__kronn-internal"));
         // Below full access a project server is mounted, its tools never approved up front.
         assert!(!argv.contains("mcp__project-safe__"), "{argv}");

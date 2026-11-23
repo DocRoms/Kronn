@@ -71,6 +71,7 @@ export function WorkersSection({ t }: Props) {
   const [rounds, setRounds] = useState('5');
   const [unlimited, setUnlimited] = useState(false);
   const [background, setBackground] = useState(true);
+  const [readsUserConfig, setReadsUserConfig] = useState(true);
   const [taskWorkers, setTaskWorkers] = useState(String(DEFAULT_TASK_WORKERS));
   const [ceiling, setCeiling] = useState(String(DEFAULT_VALIDATION_CEILING_SECS));
   const [heavyKb, setHeavyKb] = useState(String(DEFAULT_HEAVY_OUTPUT_KB));
@@ -113,6 +114,7 @@ export function WorkersSection({ t }: Props) {
         setUnlimited(value.review_rounds_unlimited);
         // A server that predates the switch leaves it on, as the server's own default does.
         setBackground(value.background_priority !== false);
+        setReadsUserConfig(value.agents_read_user_config !== false);
         setTaskWorkers(String(value.max_concurrent_task_workers));
         setCeiling(String(value.validation_max_timeout_secs ?? DEFAULT_VALIDATION_CEILING_SECS));
         setHeavyKb(String(value.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
@@ -166,6 +168,7 @@ export function WorkersSection({ t }: Props) {
   const roundsUnchanged = saved !== null
     && unlimited === saved.review_rounds_unlimited
     && background === (saved.background_priority !== false)
+    && readsUserConfig === (saved.agents_read_user_config !== false)
     && (unlimited || count === saved.default_max_review_rounds);
   const unchanged = roundsUnchanged
     && rootsUnchanged
@@ -188,6 +191,7 @@ export function WorkersSection({ t }: Props) {
         default_max_review_rounds: validCount ? count : saved.default_max_review_rounds,
         review_rounds_unlimited: unlimited,
         background_priority: background,
+        agents_read_user_config: readsUserConfig,
         max_concurrent_task_workers: workerCap,
         validation_max_timeout_secs: Number(ceiling),
         heavy_output_kb: heavy,
@@ -206,6 +210,7 @@ export function WorkersSection({ t }: Props) {
       setRounds(String(next.default_max_review_rounds));
       setUnlimited(next.review_rounds_unlimited);
       setBackground(next.background_priority !== false);
+      setReadsUserConfig(next.agents_read_user_config !== false);
       setTaskWorkers(String(next.max_concurrent_task_workers));
       setCeiling(String(next.validation_max_timeout_secs ?? DEFAULT_VALIDATION_CEILING_SECS));
       setHeavyKb(String(next.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
@@ -305,6 +310,22 @@ export function WorkersSection({ t }: Props) {
         </div>
         <p className="text-sm text-faint mb-4" data-testid="workers-background-hint">
           {t('config.workers.backgroundPriorityHint')}
+        </p>
+
+        <div className="flex-row gap-4 mt-4">
+          <label className="flex-row gap-3">
+            <input
+              type="checkbox"
+              checked={readsUserConfig}
+              disabled={saved === null}
+              onChange={event => setReadsUserConfig(event.target.checked)}
+              data-testid="workers-user-config"
+            />
+            <span className="text-sm">{t('config.workers.userConfig')}</span>
+          </label>
+        </div>
+        <p className="text-sm text-faint mb-4" data-testid="workers-user-config-hint">
+          {t('config.workers.userConfigHint')}
         </p>
 
         <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>

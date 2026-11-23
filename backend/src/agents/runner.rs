@@ -5185,6 +5185,11 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 api_key: get_api_key(env_key, config.tokens),
                 step_tools: config.step_tools.cloned(),
                 github_env: crate::core::github_connection::env_for_launch(config.project_id).await,
+                ignore_user_config: !task_worker
+                    && crate::core::agent_user_config::ignored_for(
+                        config.agent_type,
+                        config.project_id,
+                    ),
                 bridge_token: bridge_value.clone(),
                 priority: config.priority,
                 run_artifacts: read_only_repos
@@ -5241,6 +5246,15 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             reach_is_full_access(launch_full_access, read_only_repos.is_some()),
         );
     }
+    // Settings > Workers (or the project's own): the machine's personal
+    // configuration stays out of the launch when the owner asked so. A task
+    // worker already reads no source of its own.
+    crate::core::agent_user_config::apply_to_launch(
+        config.agent_type,
+        config.project_id,
+        task_worker,
+        &mut args,
+    );
 
     // Claude Code in --print mode does NOT auto-load .mcp.json from CWD.
     // Explicitly pass it via --mcp-config so MCP tools are available.
@@ -5644,6 +5658,9 @@ pub struct AdapterLaunchOptions {
     pub step_tools: Option<crate::models::StepTools>,
     /// `core::github_connection::env_for_launch` for this launch's project.
     pub github_env: Vec<(String, String)>,
+    /// The machine's personal configuration stays out of every turn
+    /// (`core::agent_user_config`): the adapter adds the agent's own switch.
+    pub ignore_user_config: bool,
     /// The launch's scoped bridge token (layer B); revoked with the launch.
     pub bridge_token: Option<String>,
     /// KT-1633 — see [`AgentStartConfig::priority`].

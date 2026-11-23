@@ -50,6 +50,10 @@ import { isNativeAgent, isNativeEnabled, supportsAccessLevel } from '../../lib/a
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { AgentAccessLine } from './AgentAccessLine';
 import { NativeEnableSwitch } from './NativeEnableSwitch';
+
+/** The agents with a switch that keeps the machine's personal configuration out of a
+ *  launch (`agent_user_config::honours` in the backend). */
+const USER_CONFIG_SWITCH_AGENTS: ReadonlySet<string> = new Set(['ClaudeCode', 'Codex']);
 import { isUpdateAvailable } from '../../lib/version';
 import {
   AGENT_LABELS,
@@ -195,6 +199,18 @@ export function AgentsSection({
     if (modelTierTarget) onModelTierTargetConsumed?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelTierTarget]);
+  // Settings > Workers: whether agents read the machine's personal configuration.
+  // Off, an agent that has a switch for it (`USER_CONFIG_SWITCH_AGENTS`, mirrors
+  // `agent_user_config::honours`) does not run its RTK hook either.
+  const [readsUserConfig, setReadsUserConfig] = useState(true);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => configApi.getWorkers())
+      .then(value => { if (live) setReadsUserConfig(value?.agents_read_user_config !== false); })
+      .catch(() => { /* the badge then shows the hook as configured */ });
+    return () => { live = false; };
+  }, []);
   const [checkingVersions, setCheckingVersions] = useState(false);
   const recheckVersions = useAsyncGuard(async () => {
     setCheckingVersions(true);
@@ -1226,10 +1242,15 @@ export function AgentsSection({
                         </span>
                       );
                     }
+                    // The hook lives in the agent's personal configuration: when the
+                    // owner keeps it out of the agents' launches, it does not run.
+                    const ignored = !readsUserConfig
+                      && USER_CONFIG_SWITCH_AGENTS.has(agent.agent_type);
                     const state = !agent.rtk_available ? 'not-installed'
-                      : agent.rtk_hook_configured ? 'active'
+                      : agent.rtk_hook_configured ? (ignored ? 'ignored' : 'active')
                       : 'missing';
                     const label = state === 'active' ? t('config.rtk.badgeActive')
+                      : state === 'ignored' ? t('config.rtk.badgeIgnored')
                       : state === 'missing' ? t('config.rtk.badgeMissing')
                       : t('config.rtk.badgeNotInstalled');
                     return (
@@ -1239,7 +1260,7 @@ export function AgentsSection({
                         rel="noreferrer"
                         className="set-agent-rtk-badge"
                         data-state={state}
-                        title={t('config.rtk.aboutLink')}
+                        title={state === 'ignored' ? t('config.rtk.badgeIgnoredHint') : t('config.rtk.aboutLink')}
                       >
                         {label}
                       </a>
