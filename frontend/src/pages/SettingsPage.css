@@ -4183,7 +4183,8 @@
   color: var(--kr-success);
 }
 
-.set-agent-rtk-badge[data-state="missing"] {
+.set-agent-rtk-badge[data-state="missing"],
+.set-agent-rtk-badge[data-state="ignored"] {
   background: rgba(var(--kr-warning-rgb), 0.1);
   color: var(--kr-warning);
 }

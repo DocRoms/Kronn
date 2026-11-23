@@ -24,7 +24,7 @@ itself is stopped.
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker
   socket, nothing else), or full access (no sandbox, behind a warning).
-  [src: file: backend/src/models/projects.rs:166-174#ValidationsAccess]
+  [src: file: backend/src/models/projects.rs:173-181#ValidationsAccess]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the

@@ -8806,7 +8806,13 @@ commit?: ProjectCommitSettings,
  * Which git hooks Kronn's own commits and merges for a worker run
  * (KT-1745). Only a human sets it; absent means [`WorkerCommitHooks::Off`].
  */
-worker_commit_hooks?: WorkerCommitHooks, };
+worker_commit_hooks?: WorkerCommitHooks,
+/**
+ * Whether the agents launched for this project read the machine's personal
+ * configuration (`~/.claude`, `~/.codex`). Unset: follows Settings >
+ * Workers.
+ */
+agents_read_user_config?: boolean, };
 
 export type ProjectWriteAccess = { status: ProjectWriteAccessStatus, reason?: string | null, writable_roots?: Array<string>, };
 
@@ -13711,6 +13717,16 @@ review_rounds_unlimited: boolean,
  * it off too, whatever this says.
  */
 background_priority: boolean,
+/**
+ * Whether the agents Kronn launches read the machine's personal
+ * configuration (`~/.claude`, `~/.codex`: hooks, skills, agents, `env`,
+ * `CLAUDE.md` / `AGENTS.md`). On by default: an agent reads what it always
+ * read. Off, Claude Code keeps that configuration out of every launch, and
+ * Codex drops `~/.codex/config.toml` only: it still reads
+ * `~/.codex/AGENTS.md`, its RTK hook included (`core::agent_user_config`).
+ * A project may set its own (`ProjectWorkspace`).
+ */
+agents_read_user_config: boolean,
 /**
  * KT-1632 — local task workers (a CLI agent in its own worktree) running at
  * once. A launch or re-dispatch beyond it waits `Queued`, in launch order,

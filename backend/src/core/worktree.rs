@@ -5730,6 +5730,8 @@ fn apply_config(config: &crate::models::AppConfig) {
     crate::core::task_worker_lane_settings::set_global(&config.workers.lane_warm);
     // KT-2129 — Settings > Workers: the longest a validation or Exec command may run.
     crate::core::task_worker_lane_settings::set_global_validation_ceiling(&config.workers);
+    // Settings > Workers: whether agents read the machine's personal configuration.
+    crate::core::agent_user_config::set_global(config.workers.agents_read_user_config);
 }
 inventory::submit! { crate::core::uplink::ConfigApplied(apply_config) }
 
