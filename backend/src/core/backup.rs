@@ -10,78 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 
 use crate::db::Database;
 
-/// Prefix + extension for scheduled backup files (distinct enough to prune
-/// safely without touching unrelated files in a shared dir).
-const BACKUP_PREFIX: &str = "kronn-auto-";
-const BACKUP_EXT: &str = "db";
-
-/// Where scheduled backups go: `KRONN_BACKUP_DIR` if set (operator points this
-/// at a bind-mounted host dir OUTSIDE the data volume), else `<data_dir>/backups`
-/// (same place as the manual backup — in-volume, logged as a warning). Returns
-/// `(dir, is_external)`.
-pub fn resolve_backup_dir(data_dir: &Path) -> (PathBuf, bool) {
-    match crate::core::child_env::var("KRONN_BACKUP_DIR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-    {
-        Some(dir) => (PathBuf::from(dir.trim()), true),
-        None => (data_dir.join("backups"), false),
-    }
-}
-
-/// Timestamped backup filename for a given instant.
-pub fn backup_filename(now: DateTime<Utc>) -> String {
-    format!(
-        "{BACKUP_PREFIX}{}.{BACKUP_EXT}",
-        now.format("%Y%m%d-%H%M%S")
-    )
-}
-
-/// True when `name` is one of our scheduled backup files.
-fn is_backup_name(name: &str) -> bool {
-    name.starts_with(BACKUP_PREFIX) && name.ends_with(&format!(".{BACKUP_EXT}"))
-}
-
-/// Delete the oldest scheduled backups in `dir`, keeping the `keep_n` most
-/// recent (by filename, which sorts chronologically thanks to the timestamp
-/// format). Only touches files matching our prefix/ext. Returns how many were
-/// removed. Never errors on individual unlink failures (best-effort), but
-/// warns — a permissions problem on an external KRONN_BACKUP_DIR would
-/// otherwise accumulate backups unbounded while logging success.
-pub fn prune_old_backups(dir: &Path, keep_n: usize) -> usize {
-    let mut ours: Vec<PathBuf> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(is_backup_name)
-                    .unwrap_or(false)
-            })
-            .collect(),
-        Err(e) => {
-            tracing::warn!(target: "backup", "cannot list backup dir {}: {e} — pruning skipped", dir.display());
-            return 0;
-        }
-    };
-    if ours.len() <= keep_n {
-        return 0;
-    }
-    ours.sort(); // chronological (timestamped names)
-    let to_remove = ours.len() - keep_n;
-    let mut removed = 0;
-    for p in ours.into_iter().take(to_remove) {
-        match std::fs::remove_file(&p) {
-            Ok(()) => removed += 1,
-            Err(e) => tracing::warn!(target: "backup", "failed to prune {}: {e}", p.display()),
-        }
-    }
-    removed
-}
+pub use crate::core::backup_files::{
+    backup_filename, prune_backups, prune_old_backups, resolve_backup_dir, BackupRetention,
+};
+use crate::core::backup_files::{env_or_default, is_backup_name, record_refusal};
 
 pub use crate::core::db_reclaim::{
     ensure_free_space, live_bytes, required_free_bytes, MAINTENANCE_LOCK,
@@ -102,6 +38,27 @@ pub fn snapshot_database(
     dest: &Path,
     available_space: impl Fn(&Path) -> std::io::Result<u64>,
 ) -> anyhow::Result<u64> {
+    snapshot_database_checked(source, dest, available_space, |_| {})
+}
+
+/// Removes the staging directory however the copy ends, a panic included
+/// (KT-2141: a copy cut short left its `.partial` for weeks).
+struct Staging(PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// [`snapshot_database`], with `copied` run once the staged copy is written:
+/// tests use it to interrupt the copy there.
+fn snapshot_database_checked(
+    source: &Path,
+    dest: &Path,
+    available_space: impl Fn(&Path) -> std::io::Result<u64>,
+    copied: impl FnOnce(&Path),
+) -> anyhow::Result<u64> {
     let dir = dest
         .parent()
         .ok_or_else(|| anyhow::anyhow!("backup path {} has no parent", dest.display()))?;
@@ -117,57 +74,77 @@ pub fn snapshot_database(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.execute_batch("PRAGMA busy_timeout=5000;")?;
-    let required = required_free_bytes(live_bytes(&conn)?);
-    ensure_free_space(dir, required, available_space(dir)?)?;
-
-    let staging = dir.join(format!(".{name}.partial"));
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)?;
+    let live = live_bytes(&conn)?;
+    let available = available_space(dir)?;
+    ensure_free_space(dir, required_free_bytes(live), available)?;
+    // KT-2141 — the copy must not take the volume under the floor at which
+    // Kronn already refuses to provision a worktree.
+    let floor = crate::core::backup_files::backup_floor_bytes();
+    let after = available.saturating_sub(live.saturating_add(live / 10));
+    if after < floor {
+        anyhow::bail!(
+            "a backup of about {} MB would leave {} MB free in {}, under the {} MB floor \
+             (server.disk_critical_gib); free some space or delete old backups in Settings > Disk",
+            live / (1024 * 1024),
+            after / (1024 * 1024),
+            dir.display(),
+            floor / (1024 * 1024)
+        );
     }
-    std::fs::create_dir(&staging)?;
+
+    let staging = Staging(dir.join(format!(
+        ".{name}{}",
+        crate::core::backup_files::PARTIAL_SUFFIX
+    )));
+    if staging.0.exists() {
+        std::fs::remove_dir_all(&staging.0)?;
+    }
+    std::fs::create_dir(&staging.0)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&staging.0, std::fs::Permissions::from_mode(0o700))?;
     }
-    let staged = staging.join(name);
-    let copied = (|| -> anyhow::Result<u64> {
-        let staged_str = staged
-            .to_str()
-            .ok_or_else(|| anyhow::anyhow!("backup path {} is not UTF-8", staged.display()))?;
-        conn.execute("VACUUM INTO ?1", [staged_str])?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
-        }
-        // SQLite does not sync a VACUUM INTO target.
-        crate::core::durable_file::sync_file(&staged)?;
-        std::fs::rename(&staged, dest)?;
-        Ok(std::fs::metadata(dest)?.len())
-    })();
-    let _ = std::fs::remove_dir_all(&staging);
-    copied
+    let staged = staging.0.join(name);
+    let staged_str = staged
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("backup path {} is not UTF-8", staged.display()))?;
+    conn.execute("VACUUM INTO ?1", [staged_str])?;
+    copied(&staged);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+    }
+    // SQLite does not sync a VACUUM INTO target.
+    crate::core::durable_file::sync_file(&staged)?;
+    std::fs::rename(&staged, dest)?;
+    Ok(std::fs::metadata(dest)?.len())
 }
 
 pub use crate::core::db_reclaim::compact_database;
 #[cfg(all(test, feature = "full-tests"))]
 use crate::core::db_reclaim::compact_database_with;
 
-/// Run one backup now: copy the live DB into `dir`, then prune to `keep_n`.
-/// Returns the written path. Skips (Ok(None)) for an in-memory DB.
+/// Run one backup now: copy the live DB into `dir`, then prune to `keep_n`
+/// backups and the byte budget. Returns the written path. Skips (Ok(None))
+/// for an in-memory DB. A refusal is kept for the disk report.
 pub async fn perform_backup(
     db: &Database,
     dir: &Path,
     keep_n: usize,
 ) -> anyhow::Result<Option<PathBuf>> {
-    perform_backup_with(db, dir, keep_n, |path| fs2::available_space(path)).await
+    let retention = BackupRetention {
+        keep: keep_n,
+        ..BackupRetention::from_env()
+    };
+    perform_backup_with(db, dir, retention, |path| fs2::available_space(path)).await
 }
 
 async fn perform_backup_with(
     db: &Database,
     dir: &Path,
-    keep_n: usize,
+    retention: BackupRetention,
     available_space: fn(&Path) -> std::io::Result<u64>,
 ) -> anyhow::Result<Option<PathBuf>> {
     if db.path().to_string_lossy() == ":memory:" {
@@ -178,27 +155,22 @@ async fn perform_backup_with(
     let dest = dir.join(backup_filename(Utc::now()));
     let source = db.path().clone();
     let dest_owned = dest.clone();
-    tokio::task::spawn_blocking(move || snapshot_database(&source, &dest_owned, available_space))
-        .await
-        .map_err(|e| anyhow::anyhow!("scheduled backup task failed: {e}"))?
-        .map_err(|e| anyhow::anyhow!("scheduled backup skipped: {e}"))?;
-    let pruned = prune_old_backups(dir, keep_n);
+    let copied = tokio::task::spawn_blocking(move || {
+        snapshot_database(&source, &dest_owned, available_space)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("scheduled backup task failed: {e}"))
+    .and_then(|copied| copied.map_err(|e| anyhow::anyhow!("scheduled backup skipped: {e}")));
+    if let Err(e) = copied {
+        record_refusal(Some(e.to_string()));
+        return Err(e);
+    }
+    record_refusal(None);
+    let pruned = prune_backups(dir, retention);
     if pruned > 0 {
         tracing::info!(target: "backup", "pruned {pruned} old scheduled backup(s)");
     }
     Ok(Some(dest))
-}
-
-/// Parse an env var, falling back to `default` when unset. A SET but
-/// unparseable value warns instead of silently defaulting.
-fn env_or_default<T: std::str::FromStr + std::fmt::Display>(var: &str, default: T) -> T {
-    match crate::core::child_env::var(var) {
-        Ok(s) => s.trim().parse().unwrap_or_else(|_| {
-            tracing::warn!(target: "backup", "{var}={s:?} is not a valid number — using default {default}");
-            default
-        }),
-        Err(_) => default,
-    }
 }
 
 /// True when the newest existing backup is younger than half the schedule
@@ -238,7 +210,7 @@ impl BackupScheduler {
             tracing::info!(target: "backup", "scheduled backups disabled (KRONN_BACKUP_INTERVAL_HOURS=0)");
             return None;
         }
-        let keep_n: usize = env_or_default("KRONN_BACKUP_KEEP", 7);
+        let keep_n = BackupRetention::from_env().keep;
         Some(Arc::new(Self {
             db,
             interval: Duration::from_secs(hours * 3600),
@@ -313,15 +285,107 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let db = crate::db::Database::open_path(&tmp.path().join("kronn.db")).expect("open db");
         let dir = tmp.path().join("backups");
-        let error = perform_backup_with(&db, &dir, 3, |_| Ok(1024))
-            .await
-            .expect_err("a full disk must refuse the backup");
+        let error = perform_backup_with(
+            &db,
+            &dir,
+            BackupRetention {
+                keep: 3,
+                max_bytes: 0,
+            },
+            |_| Ok(1024),
+        )
+        .await
+        .expect_err("a full disk must refuse the backup");
         assert!(
             error.to_string().contains("not enough free space"),
             "{error}"
         );
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert!(left.is_empty(), "nothing is written: {left:?}");
+    }
+
+    /// KT-2141 — a copy cut short (here a panic once the staged file is
+    /// written; a crash is the boot sweep's) leaves no `.partial` behind.
+    #[test]
+    fn an_interrupted_backup_leaves_no_partial() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let source = tmp.path().join("kronn.db");
+        rusqlite::Connection::open(&source)
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);")
+            .unwrap();
+        let dest = tmp.path().join("kronn-auto-20261128-131649.db");
+        let interrupted = std::panic::catch_unwind(|| {
+            snapshot_database_checked(
+                &source,
+                &dest,
+                |_| Ok(u64::MAX),
+                |staged| {
+                    assert!(staged.exists());
+                    panic!("the copy is cut short");
+                },
+            )
+        });
+        assert!(interrupted.is_err());
+        let left: Vec<String> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            !left.iter().any(|name| name.ends_with(".partial")),
+            "{left:?}"
+        );
+        assert!(!dest.exists());
+    }
+
+    /// KT-2141 — the disk reached 2.6 GB free: a backup that would leave less
+    /// than the floor is refused, and the refusal is kept for the disk report.
+    #[tokio::test]
+    #[serial(db_maintenance)]
+    async fn the_free_space_floor_refuses_a_backup() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = crate::db::Database::open_path(&tmp.path().join("kronn.db")).expect("open db");
+        let dir = tmp.path().join("backups");
+        // Enough for the copy and its 512 MB margin, not for the 5 GiB floor.
+        let error = perform_backup_with(
+            &db,
+            &dir,
+            BackupRetention {
+                keep: 3,
+                max_bytes: 0,
+            },
+            |_| Ok(2 * 1024 * 1024 * 1024),
+        )
+        .await
+        .expect_err("the floor refuses it");
+        assert!(error.to_string().contains("floor"), "{error}");
+        let notice = crate::core::backup_files::last_refusal().expect("a notice is kept");
+        assert!(
+            notice.reason.contains("server.disk_critical_gib"),
+            "{notice:?}"
+        );
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "nothing written"
+        );
+
+        perform_backup_with(
+            &db,
+            &dir,
+            BackupRetention {
+                keep: 3,
+                max_bytes: 0,
+            },
+            |_| Ok(u64::MAX / 2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            crate::core::backup_files::last_refusal(),
+            None,
+            "a success clears it"
+        );
     }
 
     #[test]
@@ -557,7 +621,7 @@ mod tests {
 
     #[test]
     fn backup_filename_is_prefixed_and_timestamped() {
-        let ts = DateTime::parse_from_rfc3339("2026-07-07T06:05:04Z")
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-07-07T06:05:04Z")
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(backup_filename(ts), "kronn-auto-20260707-060504.db");

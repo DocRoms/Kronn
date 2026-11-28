@@ -11,7 +11,8 @@ import { config as configApi, diskApi } from '../../lib/api';
 import type { DiskEntry, DiskReport, DiskState } from '../../lib/api';
 import { formatBytes } from '../../lib/weightFormat';
 import type { ToastFn } from '../../hooks/useToast';
-import { DiskDatabase } from './DiskDatabase';
+import { DiskBackups, DiskDatabase } from './DiskDatabase';
+import { usePlural } from './usePlural';
 import '../../pages/SettingsPage.css';
 
 interface DiskSectionProps {
@@ -44,6 +45,7 @@ function confirmKey(entry: DiskEntry): string {
 }
 
 export function DiskSection({ toast, t }: DiskSectionProps) {
+  const tp = usePlural(t);
   const [report, setReport] = useState<DiskReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,7 +80,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
     setBusy(true);
     try {
       const result = await diskApi.purgeOrphans();
-      toast(t('settings.disk.purged', result.items.filter(i => i.purged).length, formatBytes(result.freed_unique_bytes)), 'success');
+      toast(tp('settings.disk.purged', result.items.filter(i => i.purged).length, formatBytes(result.freed_unique_bytes)), 'success');
       await load();
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : String(cause), 'error');
@@ -95,7 +97,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       const result = await diskApi.purgeEntries([entry.path], entry.project_id);
       const item = result.items[0];
       if (item?.purged) {
-        toast(t('settings.disk.purged', 1, formatBytes(item.unique_bytes ?? item.bytes)), 'success');
+        toast(tp('settings.disk.purged', 1, formatBytes(item.unique_bytes ?? item.bytes)), 'success');
       } else {
         toast(t('settings.disk.refused', item?.reason ?? ''), 'error');
       }
@@ -180,7 +182,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
               {t('settings.disk.sizeRule')}
             </p>
 
-            <div className="flex-row gap-4 mb-8">
+            <div className="flex-row flex-wrap gap-4 mb-8">
               <button
                 className="set-action-btn"
                 onClick={purgeOrphans}
@@ -243,10 +245,11 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
               </table>
             </div>
 
-            <div className="flex-row gap-4 mt-8" data-testid="disk-policy">
+            <div className="set-disk-policy mt-8" data-testid="disk-policy">
               <label className="text-sm">
                 {t('settings.disk.launchMin')}{' '}
                 <input
+                  className="set-input set-input-sm"
                   type="number"
                   min={0}
                   value={launchMin}
@@ -257,6 +260,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
               <label className="text-sm">
                 {t('settings.disk.idleHours')}{' '}
                 <input
+                  className="set-input set-input-sm"
                   type="number"
                   min={1}
                   value={idleHours}
@@ -267,6 +271,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
               <label className="text-sm">
                 {t('settings.disk.stalledDays')}{' '}
                 <input
+                  className="set-input set-input-sm"
                   type="number"
                   min={1}
                   value={stalledDays}
@@ -282,6 +287,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
         )}
       </div>
       {report?.database && <DiskDatabase database={report.database} busy={busy} reload={load} toast={toast} t={t} />}
+      {report?.backups && <DiskBackups backups={report.backups} busy={busy} setBusy={setBusy} reload={load} toast={toast} t={t} />}
     </div>
   );
 }

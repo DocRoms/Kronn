@@ -309,9 +309,10 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
   an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1394-1406#run_purge]
-- KT-2142 — the operator's report also carries `database` (the base's size, the workflows storing the
-  most, what run retention cannot reach and why, the retention policy and the progress of a pass). A
-  bridge token's view does not. *Compact now* is human only; see
+- KT-2142 / KT-2141 — the operator's report also carries `database` (the base's size, the workflows
+  storing the most, what run retention cannot reach and why, the retention policy and the progress of a
+  pass) and `backups` (every database copy and the leftovers of interrupted ones). A bridge token's view
+  has neither. *Compact now* and the copy purge are human only; see
   [db-backup.md](db-backup.md#run-retention-and-compaction).
   [src: file: backend/src/api/disk.rs:198-199#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest

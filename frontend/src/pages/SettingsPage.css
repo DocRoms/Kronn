@@ -6989,8 +6989,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.set-db-usage-nowrap {
-  white-space: nowrap;
+/* Long file names break anywhere so a phone keeps every column in view. */
+.set-db-usage-file {
+  overflow-wrap: anywhere;
+  min-width: 7em;
 }
 
 /* The row action stays in view while the rest of a wide row scrolls. */
@@ -6998,6 +7000,24 @@
   position: sticky;
   right: 0;
   background: var(--kr-bg-surface);
+}
+
+/* The disk policy fields wrap onto as many rows as the card needs. */
+.set-disk-policy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
+  align-items: end;
+  gap: var(--kr-sp-3) var(--kr-sp-6);
+}
+
+.set-disk-policy label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+}
+
+.set-disk-policy .set-action-btn {
+  justify-self: start;
 }
 
 .set-db-list {

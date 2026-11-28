@@ -24,7 +24,7 @@ the pre-migration one is described below.
 
 | Copy | When | Where |
 |------|------|-------|
-| Scheduled | every `KRONN_BACKUP_INTERVAL_HOURS` (default 24, `0` disables), keeps `KRONN_BACKUP_KEEP` (default 7) | `KRONN_BACKUP_DIR`, else `<data_dir>/backups/kronn-auto-*.db` |
+| Scheduled | every `KRONN_BACKUP_INTERVAL_HOURS` (default 24, `0` disables), keeps `KRONN_BACKUP_KEEP` (default 7) within `KRONN_BACKUP_MAX_GIB` (default 20) | `KRONN_BACKUP_DIR`, else `<data_dir>/backups/kronn-auto-*.db` |
 | Manual | Settings → Database → Backup (`POST /api/db/backup`) | `<data_dir>/backups/kronn-*.db` |
 | Pre-migration | at boot, only when a migration is pending | `<data_dir>/kronn.db.backup` |
 
@@ -39,6 +39,28 @@ busy instance may never finish, and from the write connection it freezes every
 writer. The copy is staged in an owner-only `.<name>.partial` directory,
 synced, then renamed, and it is refused with a log line naming the free and
 needed space when the target disk lacks room (live data + 10 % + 512 MB).
+
+KT-2141 — copies filled a disk on their own. Now:
+
+- **Nothing is left behind.** The staging directory is removed when the copy
+  fails, returns early or panics. At boot, under the maintenance lock, Kronn
+  sweeps what an interrupted process left: `.kronn*.db.partial` directories,
+  orphan `-journal` files of a copy, and `kronn.db.backup.tmp`.
+  `[src: file: backend/src/core/backup_files.rs:280-283#sweep_partials]`
+- **A free-space floor.** A copy is refused when the disk would keep less than
+  `server.disk_critical_gib` (5 GiB) once it is written. The refusal is logged
+  and shown in Settings → Disk until the next successful copy.
+  `[src: file: backend/src/core/backup.rs:54-56#snapshot_database_checked]`
+- **A byte budget.** After each copy, the oldest copies go past
+  `KRONN_BACKUP_KEEP` or once all of them exceed `KRONN_BACKUP_MAX_GIB`, with
+  their `-wal`/`-shm` files. The newest copy always stays, even alone over the
+  budget. `[src: file: backend/src/core/backup_files.rs:104-108#prune_backups]`
+- **Visible and purgeable.** `GET /api/maintenance/disk` lists every copy (scheduled,
+  manual, pre-migration) and every leftover, with the policy and the last refusal.
+  `POST /api/maintenance/disk/backups/purge` (`paths`, `confirm: true`) deletes named
+  ones, each looked up again first; a leftover is refused while a copy is running.
+  Both purge routes are human only (not on `BRIDGE_ROUTES`).
+  `[src: file: backend/src/core/backup_files.rs:393-396#purge]`
 
 The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the

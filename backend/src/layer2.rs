@@ -65,6 +65,7 @@ pub mod core {
     pub mod approved_scripts;
     pub mod argv_roles;
     pub mod audit_validation;
+    pub mod backup_files;
     pub mod binding_bundle;
     pub mod briefing_docs;
     pub mod cli_access_probe;

@@ -194,6 +194,7 @@ services:
       - KRONN_BACKUP_DIR=${KRONN_BACKUP_DIR:-}
       - KRONN_BACKUP_INTERVAL_HOURS=${KRONN_BACKUP_INTERVAL_HOURS:-24}
       - KRONN_BACKUP_KEEP=${KRONN_BACKUP_KEEP:-7}
+      - KRONN_BACKUP_MAX_GIB=${KRONN_BACKUP_MAX_GIB:-20}
       # RUST_LOG: if unset, the backend reads `config.server.debug_mode` to
       # pick a sensible default (info vs debug). Set `KRONN_RUST_LOG` in the
       # env (or via `./kronn start --debug` / `make start DEBUG=1`) to

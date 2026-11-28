@@ -149,6 +149,9 @@ pub struct DiskReport {
     /// KT-2142 — the base itself: its size, who fills it, what retention
     /// cannot reach. `None` in a bridge token's view.
     pub database: Option<DatabaseDiskReport>,
+    /// KT-2141 — every database copy and the leftovers of interrupted ones.
+    /// `None` in a bridge token's view.
+    pub backups: Option<crate::core::backup_files::BackupInventory>,
 }
 
 /// KT-2142 — the retention settings the disk report explains.
@@ -825,6 +828,7 @@ pub async fn build_disk_report(
         entries,
         scoped: false,
         database: None,
+        backups: None,
     })
 }
 
@@ -842,6 +846,7 @@ pub fn scoped_for_bridge(mut report: DiskReport, own_project: Option<&str>) -> D
         .retain(|entry| Some(entry.project_id.as_str()) == own_project);
     report.scoped = true;
     report.database = None;
+    report.backups = None;
     report
 }
 
@@ -1466,12 +1471,19 @@ pub async fn get_disk_report(
     }
 }
 
-/// The operator's report adds the base.
+/// The operator's report adds the base and its copies.
 async fn with_operator_sections(state: &AppState, mut report: DiskReport) -> DiskReport {
     let server = state.config.read().await.server.clone();
     match database_report(&state.db, &server).await {
         Ok(database) => report.database = Some(database),
         Err(error) => tracing::warn!("disk report: {error}"),
+    }
+    let path = state.db.path().clone();
+    if path.to_string_lossy() != ":memory:" {
+        report.backups =
+            tokio::task::spawn_blocking(move || crate::core::backup_files::inventory(&path))
+                .await
+                .ok();
     }
     report
 }
@@ -1503,6 +1515,32 @@ pub async fn post_compact_now(
 pub async fn get_compact_progress(
 ) -> Json<ApiResponse<crate::core::run_retention::RetentionProgress>> {
     Json(ApiResponse::ok(crate::core::run_retention::progress()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BackupPurgeRequest {
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// `POST /api/maintenance/disk/backups/purge` — KT-2141: delete named database
+/// copies, each looked up again; needs `confirm`. Human / UI only.
+pub async fn post_backup_purge(
+    State(state): State<AppState>,
+    Json(request): Json<BackupPurgeRequest>,
+) -> Json<ApiResponse<Vec<crate::core::backup_files::BackupPurgeItem>>> {
+    if !request.confirm {
+        return Json(ApiResponse::err(
+            "deleting database copies needs `confirm: true`".to_string(),
+        ));
+    }
+    if state.db.path().to_string_lossy() == ":memory:" {
+        return Json(ApiResponse::err("the database is in memory".to_string()));
+    }
+    Json(ApiResponse::ok(
+        crate::core::backup_files::purge(state.db.path(), request.paths).await,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

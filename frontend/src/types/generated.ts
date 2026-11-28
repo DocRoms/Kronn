@@ -1678,6 +1678,55 @@ export type AutoTriggers = { common?: Array<string>,
  */
 locales?: Record<string, string[]>, };
 
+/**
+ * One database copy, as the disk report lists it.
+ */
+export type BackupFile = { name: string, path: string, kind: BackupKind,
+/**
+ * With its `-wal`/`-shm` companions, or the whole `.partial` tree.
+ */
+bytes: number, modified_at: string | null, };
+
+/**
+ * The backups section of the disk report.
+ */
+export type BackupInventory = { dir: string,
+/**
+ * `KRONN_BACKUP_DIR` points outside the data volume.
+ */
+external: boolean,
+/**
+ * Newest first.
+ */
+files: Array<BackupFile>, total_bytes: number,
+/**
+ * Of those, what interrupted copies left.
+ */
+partial_bytes: number, keep: number,
+/**
+ * `0` = no byte bound.
+ */
+max_bytes: number,
+/**
+ * Free space a backup must leave on its volume.
+ */
+min_free_bytes: number, last_refusal: BackupRefusal | null, };
+
+/**
+ * What a database copy on disk is.
+ */
+export type BackupKind = "auto" | "manual" | "pre_migration" | "partial";
+
+/**
+ * One named copy the purge removed, or why it did not.
+ */
+export type BackupPurgeItem = { path: string, purged: boolean, bytes: number, reason: string | null, };
+
+/**
+ * Why the last backup was refused, until one succeeds.
+ */
+export type BackupRefusal = { at: string, reason: string, };
+
 export type BatchCompareAiEvaluation = { score: number, confidence: number, positives: Array<string>, negatives: Array<string>, contract_violations: Array<string>, judge_run_id: string, judge_agent: AgentType, judge_tier: ModelTier, judge_model: string | null, judge_duration_ms: number | null, judge_tokens_used: number | null, rubric_version: string, judged_at: string, };
 
 export type BatchCompareDetails = { run_id: string, prompt_compatibility: ComparePromptCompatibility, improvement_availability: CompareImprovementAvailability, evaluations: Array<BatchCompareEvaluation>, latest_judge_run: BatchCompareJudgeRun | null, };

@@ -149,6 +149,7 @@ fn report_of_two_projects() -> DiskReport {
         entries,
         scoped: false,
         database: None,
+        backups: None,
     }
 }
 
