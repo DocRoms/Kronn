@@ -45,7 +45,7 @@ that remain are anti-hang bounds, never waits — every one of them resolves on 
 socket event.
 [src: file: backend/src/acp.rs:4542-4559#FixtureLink]
 [src: file: backend/src/acp.rs:4471-4506#command]
-[src: file: backend/src/acp.rs:4455-4458#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4458-4461#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than
@@ -65,9 +65,9 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:6315-6324#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6315-6326#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6315-6323#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6325-6334#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6325-6336#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6325-6333#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:287-298#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:382-422#discovery_shuts_the_transport_down_when_initialize_fails]
