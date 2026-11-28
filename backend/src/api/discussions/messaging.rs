@@ -1147,6 +1147,8 @@ pub async fn revise_message(
         .data(serde_json::to_string(&receipt).unwrap_or_else(|_| "{}".into()));
     if !outcome.receipt.duplicate {
         crate::api::federation::federate_message_revision(&state, &outcome.event).await;
+        // The edit deleted every later reply: a decision card among them held a review.
+        crate::api::discussion_questions::release_held_reviews_in_room(&state, &id).await;
     }
 
     if !has_local_dispatch || outcome.receipt.duplicate {

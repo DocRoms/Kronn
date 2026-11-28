@@ -6912,6 +6912,37 @@ pub fn remove_integrated_task_worktree(
     remove_discussion_worktree(repo_path, worktree_path, Some(expected_branch))
 }
 
+/// Delete the task branch of an integrated execution, only while it still sits
+/// on the integrated commit: a branch that moved since is someone's work.
+pub fn delete_integrated_branch(
+    repo_path: &Path,
+    branch: &str,
+    integrated_sha: &str,
+) -> Result<(), String> {
+    reject_option_like_rev(branch)?;
+    reject_option_like_rev(integrated_sha)?;
+    match branch_commit(repo_path, branch) {
+        None => Ok(()),
+        Some(sha) if sha == integrated_sha => {
+            // lane-git-allow: the task branch is deleted in the registered checkout, never a lane.
+            let mut command = crate::core::cmd::git_cmd();
+            command
+                .args(["branch", "-D", "--end-of-options", branch])
+                .current_dir(repo_path);
+            let output =
+                bounded(command, "branch -D").map_err(|e| format!("failed to run git: {e}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+            }
+        }
+        Some(sha) => Err(format!(
+            "task branch {branch} moved to {sha} (integrated {integrated_sha}) — keeping it"
+        )),
+    }
+}
+
 /// Validate that a worktree path still exists on disk.
 pub fn validate_worktree(worktree_path: &str) -> bool {
     Path::new(worktree_path).exists()

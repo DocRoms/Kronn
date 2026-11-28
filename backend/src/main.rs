@@ -482,13 +482,15 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         Ok(recovery)
             if recovery.requeued > 0
                 || recovery.cancelled_workflow_children > 0
-                || recovery.superseded > 0 =>
+                || recovery.superseded > 0
+                || recovery.finished_executions > 0 =>
         {
             tracing::warn!(
-                "Agent dispatch recovery: requeued {} ordinary job(s), cancelled {} child job(s) whose workflow owner was interrupted, retired {} job(s) the room had already moved past",
+                "Agent dispatch recovery: requeued {} ordinary job(s), cancelled {} child job(s) whose workflow owner was interrupted, retired {} job(s) the room had already moved past, cancelled {} job(s) of finished executions",
                 recovery.requeued,
                 recovery.cancelled_workflow_children,
-                recovery.superseded
+                recovery.superseded,
+                recovery.finished_executions
             )
         }
         Ok(_) => {}

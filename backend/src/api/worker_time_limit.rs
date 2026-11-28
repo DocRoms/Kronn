@@ -447,8 +447,10 @@ pub fn record_stop(
         conn,
         execution_id,
         TIME_LIMIT_EVENT,
-        Some(TaskExecutionStatus::Working),
-        Some(TaskExecutionStatus::Working),
+        // Not a transition: one into `Working` would end a delivery refusal's
+        // validity (`latest_delivery_refusal`) that the stop does not.
+        None,
+        None,
         &crate::models::PlanningActor {
             kind: crate::models::PlanningActorKind::Backend,
             id: Some("orchestrator".to_string()),
@@ -528,18 +530,18 @@ pub async fn checkpoint_stopped_worker(
                 Ok(Ok(checkpoint)) => checkpoint,
                 Ok(Err(error)) => {
                     tracing::warn!(dispatch_job_id, "time-limit checkpoint failed: {error}");
-                    None
+                    Some(unread_checkpoint())
                 }
                 Err(error) => {
                     tracing::warn!(
                         dispatch_job_id,
                         "time-limit checkpoint task failed: {error}"
                     );
-                    None
+                    Some(unread_checkpoint())
                 }
             }
         }
-        None => None,
+        None => Some(no_worktree_checkpoint()),
     };
     let id = dispatch_job_id.to_string();
     if let Err(error) = state
@@ -553,6 +555,41 @@ pub async fn checkpoint_stopped_worker(
     }
 }
 
+/// What a stop journals when the worktree could not be looked at: without it the
+/// record reads back as "the worktree was clean".
+fn unread_checkpoint() -> Checkpoint {
+    Checkpoint {
+        files: Vec::new(),
+        commit: None,
+        patch: None,
+        patch_truncated: false,
+        commit_error: Some(UNREAD_WORKTREE.to_string()),
+    }
+}
+
+/// The stop of a worker that has no managed worktree to look at.
+fn no_worktree_checkpoint() -> Checkpoint {
+    Checkpoint {
+        commit_error: Some(NO_WORKTREE.to_string()),
+        ..unread_checkpoint()
+    }
+}
+
+const UNREAD_WORKTREE: &str = "worktree not inspected";
+const NO_WORKTREE: &str = "no managed worktree";
+
+/// Whether a journaled stop records an uninspected worktree.
+fn unread_stop(stop: &Value) -> bool {
+    matches!(
+        stop["commit_error"].as_str(),
+        Some(UNREAD_WORKTREE | NO_WORKTREE)
+    )
+}
+
+fn no_worktree_stop(stop: &Value) -> bool {
+    stop["commit_error"].as_str() == Some(NO_WORKTREE)
+}
+
 /// KT-2037 — a limit stop read back from the journal for one run of a dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LimitStop {
@@ -563,12 +600,30 @@ pub struct LimitStop {
     pub files: usize,
     /// The WIP commit that holds them, when one could be made.
     pub checkpoint_commit: Option<String>,
+    /// The worktree could not be inspected: `files` says nothing about it.
+    pub unread: bool,
+    /// There was no managed worktree at all (a subset of `unread`).
+    pub no_worktree: bool,
 }
 
 impl LimitStop {
     /// What the stop left of the worker's work, as one sentence.
     pub fn kept(&self, fr: bool) -> String {
         let files = self.files;
+        if self.no_worktree {
+            return if fr {
+                "Ses commits sont conservés ; ce worker n'avait pas de worktree géré.".to_string()
+            } else {
+                "Its commits are kept; this worker had no managed worktree.".to_string()
+            };
+        }
+        if self.unread {
+            return if fr {
+                "Ses commits sont conservés ; le worktree n'a pas pu être inspecté, des fichiers non commités peuvent y rester.".to_string()
+            } else {
+                "Its commits are kept; the worktree could not be inspected, so uncommitted files may remain in it.".to_string()
+            };
+        }
         match (self.checkpoint_commit.as_deref(), files, fr) {
             (Some(commit), _, false) => format!(
                 "Its commits are kept and its {files} uncommitted file(s) are saved in WIP \
@@ -621,6 +676,8 @@ pub fn limit_stop_of_dispatch(
         limit: Duration::from_secs(stop["limit_secs"].as_u64().unwrap_or(0)),
         files: stop["files"].as_array().map_or(0, Vec::len),
         checkpoint_commit: stop["checkpoint_commit"].as_str().map(str::to_string),
+        unread: unread_stop(&stop),
+        no_worktree: no_worktree_stop(&stop),
     }))
 }
 
@@ -743,6 +800,20 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
                      worktree and a patch is kept in the execution evidence (`{TIME_LIMIT_EVENT}` \
                      event)"
                     )
+                }
+            }
+            (None, false, 0) if no_worktree_stop(stop) => {
+                if fr {
+                    "ce worker n'avait pas de worktree géré".to_string()
+                } else {
+                    "this worker had no managed worktree".to_string()
+                }
+            }
+            (None, false, 0) if unread_stop(stop) => {
+                if fr {
+                    "le worktree n'a pas pu être inspecté".to_string()
+                } else {
+                    "the worktree could not be inspected".to_string()
                 }
             }
             (None, false, 0) => {

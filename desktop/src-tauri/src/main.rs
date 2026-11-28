@@ -804,7 +804,23 @@ async fn start_backend(
         }
     }
 
+    // KT-2118 — the boot recovery of task workers (the sessions a previous run
+    // left, the interrupted executions), as the server's boot does, before the
+    // dispatcher can claim a recovered job.
+    let orchestration_recovery = kronn::api::orchestration::reconcile_at_boot(&state).await;
+    if !orchestration_recovery.errors.is_empty() {
+        tracing::warn!(
+            errors = ?orchestration_recovery.errors,
+            "Task orchestration boot reconciliation reported errors"
+        );
+    }
+
     kronn::api::discussions::start_agent_dispatcher(state.clone());
+    kronn::api::orchestration::start_resilience_watchdog(state.clone());
+    kronn::api::orchestration::spawn_deferred_boot_resumes(
+        state.clone(),
+        orchestration_recovery.deferred_resumes,
+    );
 
     // Auto-discover API keys (skipped while the credential store is locked:
     // they would go to config.toml in clear).

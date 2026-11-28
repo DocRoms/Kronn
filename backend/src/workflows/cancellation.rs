@@ -39,8 +39,11 @@ pub async fn cancel_run_tree(
     scope: CancellationScope,
     reason: &str,
 ) -> Result<CancellationOutcome> {
+    // Tokens are taken now but signalled once the rows are settled: a crash
+    // between the two must not leave rows saying a stopped run still runs.
+    let mut tokens = SignalOnDrop::default();
     let run_cancelled_in_memory = if scope == CancellationScope::RunTree {
-        cancel_registered_token(state, run_id)?
+        take_registered_token(state, run_id, &mut tokens.0)?
     } else {
         false
     };
@@ -76,25 +79,27 @@ pub async fn cancel_run_tree(
         .await
         .context("find child discussions for workflow cancellation")?;
 
-    // Descendant runners stop at once; their rows are settled below.
+    // Descendant runners are stopped with the rest once their rows are settled below.
     for descendant in &descendant_run_ids {
-        cancel_registered_token(state, descendant)?;
+        take_registered_token(state, descendant, &mut tokens.0)?;
     }
     // The step shadows of the run and of its descendants run detached from the
     // runners: they stop here, or they would go on spending and writing.
-    cancel_step_shadows(state, run_id, &descendant_run_ids)?;
+    take_step_shadows(state, run_id, &descendant_run_ids, &mut tokens.0)?;
     let mut child_discs_cancelled = 0u32;
     for discussion_id in &child_disc_ids {
-        child_discs_cancelled += u32::from(cancel_registered_token(state, discussion_id)?);
+        child_discs_cancelled +=
+            u32::from(take_registered_token(state, discussion_id, &mut tokens.0)?);
     }
     for dispatch_id in &child_dispatch_ids {
-        child_discs_cancelled += u32::from(cancel_registered_token(state, dispatch_id)?);
+        child_discs_cancelled +=
+            u32::from(take_registered_token(state, dispatch_id, &mut tokens.0)?);
     }
 
     let settle_ids = child_disc_ids.clone();
     let settle_run_id = run_id.to_string();
     let settle_reason = reason.to_string();
-    let (forced_parent, child_dispatches_settled) = state
+    let settled = state
         .db
         .with_conn(move |conn| {
             let transaction = conn.unchecked_transaction()?;
@@ -149,8 +154,10 @@ pub async fn cancel_run_tree(
             Ok((forced_parent, settled))
         })
         .await
-        .context("settle workflow cancellation")?;
-
+        .context("settle workflow cancellation");
+    // A failed settlement still stops the run: the tokens left the registry.
+    drop(tokens);
+    let (forced_parent, child_dispatches_settled) = settled?;
     state.agent_dispatch_notify.notify_waiters();
     Ok(CancellationOutcome {
         run_cancelled: run_cancelled_in_memory || forced_parent > 0,
@@ -159,13 +166,31 @@ pub async fn cancel_run_tree(
     })
 }
 
-/// Cancels every registered step shadow of `run_id` and of `descendants`.
-fn cancel_step_shadows(state: &AppState, run_id: &str, descendants: &[String]) -> Result<()> {
+/// Tokens taken out of the registry. They are signalled when this goes out of
+/// scope, on every exit: a lookup that fails early must not drop them unsignalled.
+#[derive(Default)]
+struct SignalOnDrop(Vec<tokio_util::sync::CancellationToken>);
+
+impl Drop for SignalOnDrop {
+    fn drop(&mut self) {
+        for token in &self.0 {
+            token.cancel();
+        }
+    }
+}
+
+/// Takes every registered step shadow token of `run_id` and of `descendants`.
+fn take_step_shadows(
+    state: &AppState,
+    run_id: &str,
+    descendants: &[String],
+    out: &mut Vec<tokio_util::sync::CancellationToken>,
+) -> Result<()> {
     let prefixes: Vec<String> = std::iter::once(run_id)
         .chain(descendants.iter().map(String::as_str))
         .map(super::shadow::registry_prefix)
         .collect();
-    let tokens: Vec<_> = {
+    let taken: Vec<_> = {
         let mut registry = state
             .cancel_registry
             .lock()
@@ -177,30 +202,65 @@ fn cancel_step_shadows(state: &AppState, run_id: &str, descendants: &[String]) -
             .collect();
         keys.iter().filter_map(|key| registry.remove(key)).collect()
     };
-    for token in tokens {
-        token.cancel();
-    }
+    out.extend(taken);
     Ok(())
 }
 
-fn cancel_registered_token(state: &AppState, key: &str) -> Result<bool> {
+fn take_registered_token(
+    state: &AppState,
+    key: &str,
+    out: &mut Vec<tokio_util::sync::CancellationToken>,
+) -> Result<bool> {
     let token = state
         .cancel_registry
         .lock()
         .map_err(|_| anyhow::anyhow!("cancel registry poisoned"))?
         .remove(key);
-    if let Some(token) = token {
-        token.cancel();
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+    Ok(match token {
+        Some(token) => {
+            out.push(token);
+            true
+        }
+        None => false,
+    })
 }
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// KT-2115 review — a lookup that fails after the run's token left the
+    /// registry still signals it: a retried cancel finds nothing to signal.
+    #[tokio::test]
+    async fn a_failed_lookup_still_signals_the_tokens_it_took() {
+        let db = Arc::new(crate::db::Database::open_in_memory().expect("in-memory DB"));
+        let state = AppState::new_defaults(
+            Arc::new(tokio::sync::RwLock::new(
+                crate::core::config::default_config(),
+            )),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let token = tokio_util::sync::CancellationToken::new();
+        state
+            .cancel_registry
+            .lock()
+            .unwrap()
+            .insert("run-lookup".into(), token.clone());
+        db.with_conn(|conn| {
+            conn.execute_batch("ALTER TABLE discussions RENAME COLUMN workflow_run_id TO moved;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let outcome =
+            cancel_run_tree(&state, "run-lookup", CancellationScope::RunTree, "stop").await;
+
+        assert!(outcome.is_err(), "the lookup fails");
+        assert!(token.is_cancelled());
+    }
 
     #[tokio::test]
     async fn cancelling_batch_settles_all_eight_children_and_stops_live_tokens() {

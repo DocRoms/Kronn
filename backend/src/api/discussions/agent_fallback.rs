@@ -111,7 +111,11 @@ async fn plan(
     let (execution, discussion, pin, targets, chars, chain_override, worker_origin) = read;
     let (failing, surface, tier) = match &execution {
         Some(execution) => {
-            if execution.status.is_terminal() {
+            // A delivery awaiting review is the principal's: moving the worker
+            // would reject it.
+            if execution.status.is_terminal()
+                || execution.status == crate::models::TaskExecutionStatus::AwaitingReview
+            {
                 return None;
             }
             let failing = execution
@@ -581,7 +585,8 @@ async fn wait_for_announced_reset(
         format!(
             "**Rate limited — waiting for the announced reset.** {agent} refused this turn and \
              announced its reset at {reset_at}, {minutes} min from now, within the \
-             {limit_min}-min wait limit (`workers.rate_limit_wait_max_min`). Kronn redispatches \
+             {limit_min}-min wait limit (Settings > Workers > \"Wait for a rate-limit reset (min)\", \
+             `workers.rate_limit_wait_max_min`). Kronn redispatches \
              this turn on the same agent at {restart} instead of moving the worker to another \
              agent. If it is refused again, the fallback chain applies."
         ),

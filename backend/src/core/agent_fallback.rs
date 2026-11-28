@@ -129,6 +129,9 @@ impl Trigger {
     }
 }
 
+/// A hard-quota wording whose announced reset is this close is read as a rate limit.
+const SHORT_RESET_MIN: i64 = 60;
+
 /// Which provider-side failure `error` is, if it is one. `None` for everything
 /// else — in particular the stall or timeout of the work itself, which says
 /// nothing about the provider: a fallback would only repeat the same wait.
@@ -143,7 +146,15 @@ pub fn classify_trigger(error: &str) -> Option<Trigger> {
         return None;
     }
     if is_hard_quota_exhausted(error) {
-        return Some(Trigger::QuotaExhausted);
+        // Claude words a session limit as "hit your limit · resets 3:40pm": a reset
+        // minutes away is a rate limit worth waiting for, not a moved worker.
+        let soon = crate::workflows::quota_wait::announced_reset(error, Utc::now())
+            .is_some_and(|at| at - Utc::now() <= Duration::minutes(SHORT_RESET_MIN));
+        return Some(if soon {
+            Trigger::RateLimit
+        } else {
+            Trigger::QuotaExhausted
+        });
     }
     if crate::workflows::quota_wait::is_quota_refusal(error) {
         return Some(Trigger::RateLimit);

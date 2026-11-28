@@ -18334,7 +18334,7 @@ async fn a_fallback_worker_waiting_for_a_reset_is_not_announced_as_not_started()
         let stale = (chrono::Utc::now() - chrono::Duration::minutes(40)).to_rfc3339();
         db.with_conn(move |conn| {
             conn.execute(
-                "UPDATE agent_dispatch_jobs SET created_at = ?2, last_error = ?3 WHERE id = ?1",
+                "UPDATE agent_dispatch_jobs SET created_at = ?2, available_at = ?2, last_error = ?3 WHERE id = ?1",
                 rusqlite::params![dispatch, stale, last_error],
             )?;
             Ok(())
@@ -18353,6 +18353,86 @@ async fn a_fallback_worker_waiting_for_a_reset_is_not_announced_as_not_started()
     assert_eq!(
         notify_waiting_fallback_dispatches(&state).await,
         vec![dispatch.clone()]
+    );
+}
+
+/// KT-2117 items 8 and 9 — a fallback dispatch retried for a transient upstream
+/// error is not "not started", and a retry counts its wait from when it became
+/// due, not from the dispatch's creation.
+#[tokio::test]
+async fn a_retried_fallback_dispatch_is_not_announced_as_not_started() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let was = economy_claude_executions(&db, repo.path(), 1)
+        .await
+        .remove(0);
+    let state = quota_test_state(&db);
+    let limits = default_dispatch_limits(&state).await;
+    let old = was.dispatch_job_id.clone().unwrap();
+    run_then_refuse(&db, &limits, &old, true).await;
+    let moved = fall_back_to_codex(
+        &state,
+        &db,
+        &was,
+        chrono::Utc::now() + chrono::Duration::hours(2),
+    )
+    .await;
+    let dispatch = moved.dispatch_job_id.unwrap();
+    let set = |available: chrono::DateTime<chrono::Utc>, last_error: Option<&'static str>| {
+        let dispatch = dispatch.clone();
+        let created = (chrono::Utc::now() - chrono::Duration::hours(7)).to_rfc3339();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE agent_dispatch_jobs SET created_at = ?2, available_at = ?3, \
+                 last_error = ?4 WHERE id = ?1",
+                rusqlite::params![dispatch, created, available.to_rfc3339(), last_error],
+            )?;
+            Ok(())
+        })
+    };
+
+    // Created hours ago, but only due in a few minutes: nothing has waited yet.
+    set(
+        chrono::Utc::now() + chrono::Duration::minutes(4),
+        Some("transient_upstream_error"),
+    )
+    .await
+    .unwrap();
+    assert!(notify_waiting_fallback_dispatches(&state).await.is_empty());
+    // Due for a while, and waiting on the provider's retry: the room is not told.
+    set(
+        chrono::Utc::now() - chrono::Duration::minutes(20),
+        Some("transient_upstream_error"),
+    )
+    .await
+    .unwrap();
+    assert!(notify_waiting_fallback_dispatches(&state).await.is_empty());
+    // A launch deferred every 30 s is due soon but has waited since its creation:
+    // its "runtime could not start" notice still fires.
+    set(
+        chrono::Utc::now() + chrono::Duration::seconds(30),
+        Some("runtime_unavailable: no runtime"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        notify_waiting_fallback_dispatches(&state).await,
+        vec![dispatch.clone()]
+    );
+    let notice_id = fallback_dispatch_waiting_message_id(&dispatch);
+    db.with_conn(move |conn| {
+        conn.execute("DELETE FROM messages WHERE id = ?1", [&notice_id])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    // The same dispatch without the retry marker is one that has not started.
+    set(chrono::Utc::now() - chrono::Duration::minutes(20), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        notify_waiting_fallback_dispatches(&state).await,
+        vec![dispatch]
     );
 }
 
@@ -18390,7 +18470,7 @@ async fn a_fallback_dispatch_that_waits_is_announced_in_the_room_with_its_reason
     let waiting = dispatches[1].clone();
     db.with_conn(move |conn| {
         conn.execute(
-            "UPDATE agent_dispatch_jobs SET created_at = ?2 WHERE id = ?1",
+            "UPDATE agent_dispatch_jobs SET created_at = ?2, available_at = ?2 WHERE id = ?1",
             rusqlite::params![waiting, stale],
         )?;
         Ok(())
@@ -25583,6 +25663,73 @@ async fn a_cancelled_executions_lane_target_is_removed_with_its_clean_worktree()
     assert!(!lane_target.exists(), "the lane target is removed with it");
 }
 
+/// KT-2118 — a checkout kept because a worker session may still run keeps its
+/// `target/` as well: that session is building in it.
+#[tokio::test]
+async fn a_checkout_kept_for_a_live_session_keeps_its_build_directory() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let worktree = std::path::Path::new(&path);
+    std::fs::create_dir_all(worktree.join("target/debug")).unwrap();
+    std::fs::write(worktree.join("target/debug/kronn"), b"artefact").unwrap();
+    let eid = exec_id.clone();
+    db.with_conn(move |conn| {
+        crate::db::orchestration::cancel_execution_tree(conn, &eid, "test", &backend_actor())
+    })
+    .await
+    .unwrap();
+    let live = ghost_dispatch("live");
+    {
+        let live = live.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+                rusqlite::params![format!("m-{live}"), child],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                     available_at, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', '2026-11-26T00:00:00Z', \
+                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                rusqlite::params![live, child, format!("m-{live}")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    ghost_launch(
+        &db,
+        &live,
+        &exec_id,
+        crate::core::dispatch_reaper::instance_id(),
+        None,
+    )
+    .await;
+    let workspace = {
+        let eid = exec_id.clone();
+        db.with_conn(move |conn| {
+            crate::db::discussion_workspaces::get_managed_for_execution(conn, &eid)
+        })
+        .await
+        .unwrap()
+    };
+    let outcome = settle_cancelled_workspace(
+        &db,
+        &exec_id,
+        crate::models::CancellationCleanupPolicy::RemoveIfClean,
+        workspace,
+        Some(repo.path().to_string_lossy().to_string()),
+    )
+    .await;
+    assert!(outcome.contains("workspace preserved"), "{outcome}");
+    assert!(worktree.join("target/debug/kronn").exists(), "{outcome}");
+}
+
 /// A worker that left: its session no longer holds the checkout.
 async fn worker_session_left(db: &Database) {
     db.with_conn(|conn| {
@@ -25851,6 +25998,60 @@ async fn the_periodic_release_takes_a_failed_executions_checkout() {
     assert_eq!((released, kept), (1, 0));
     assert!(!std::path::Path::new(&path).exists());
     assert!(!lane_target.exists());
+}
+
+/// KT-2118 — an integrated checkout the sweep releases later goes the way an
+/// integrated one goes at once: the room's workspace pointer is cleared too.
+#[tokio::test]
+async fn the_sweep_releases_an_integrated_checkout_like_the_integration_does() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let head = git_rev(Path::new(&path), "HEAD");
+    force_status(&db, &exec_id, "Done").await;
+    {
+        let (exec_id, head, child) = (exec_id.clone(), head.clone(), child.clone());
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE task_executions SET integrated_sha = ?2 WHERE id = ?1",
+                rusqlite::params![exec_id, head],
+            )?;
+            crate::db::orchestration::set_execution_sub_discussion(conn, &exec_id, &child)?;
+            conn.execute(
+                "UPDATE discussions SET workspace_path = ?2 WHERE id = ?1",
+                rusqlite::params![child, "/kept/pointer"],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    worker_session_left(&db).await;
+    age_checkout(Path::new(&path));
+
+    let (released, kept) = release_finished_worktrees(&db).await;
+
+    assert_eq!((released, kept), (1, 0));
+    assert!(!Path::new(&path).exists());
+    let pointer: Option<String> = db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT workspace_path FROM discussions WHERE id = ?1",
+                [child],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(pointer, None, "the room no longer points at the checkout");
+    let branch = exec_of(&db, &exec_id).await.child_branch.expect("branch");
+    assert!(
+        git(repo.path(), &["rev-parse", "--verify", "--quiet", &branch])
+            .stdout
+            .is_empty(),
+        "the integrated task branch goes with its checkout"
+    );
 }
 
 /// A finished execution's project, as the launch boundary reads it.
@@ -31066,6 +31267,50 @@ async fn an_undelivered_worker_resumes_once_and_only_the_replay_is_consumed() {
     );
 }
 
+/// KT-2118 review — a restart retires the dispatch a finished execution owns, not
+/// a human follow-up that runs in its child room.
+#[tokio::test]
+async fn a_restart_retires_the_dispatch_of_a_finished_execution_not_a_follow_up() {
+    for own in [true, false] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let (task_ref, parent_id, _) = seed(&db, repo.path()).await;
+        let execution = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference: task_ref,
+                parent_discussion_id: parent_id,
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(format!("finished-follow-up-{own}")),
+            },
+        )
+        .await
+        .unwrap();
+        let dispatch_id = execution.dispatch_job_id.clone().unwrap();
+        let (id, running) = (execution.id.clone(), dispatch_id.clone());
+        db.with_conn(move |conn| {
+            crate::db::agent_dispatch::claim(conn, &running)?.context("the dispatch runs")?;
+            // A follow-up is a dispatch the execution does not own.
+            let owned: Option<&str> = if own { Some(running.as_str()) } else { None };
+            conn.execute(
+                "UPDATE task_executions SET status = 'Done', dispatch_job_id = ?2 WHERE id = ?1",
+                rusqlite::params![id, owned],
+            )?;
+            let recovery = crate::db::agent_dispatch::recover_after_restart(conn)?;
+            assert_eq!(recovery.finished_executions, u64::from(own), "own={own}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            dispatch_of(&db, dispatch_id).await.status
+                == crate::db::agent_dispatch::DispatchStatus::Cancelled,
+            own
+        );
+    }
+}
+
 /// KT-1782 — a worker the owner stopped stays stopped across a restart: the
 /// boot keeps the decision with a human and queues no dispatch for it.
 #[tokio::test]
@@ -31109,13 +31354,10 @@ async fn a_restart_keeps_a_stopped_worker_parked() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
 
     let after = exec_of(&db, &execution.id).await;
-    assert!(
-        matches!(
-            after.status,
-            TaskExecutionStatus::Interrupted | TaskExecutionStatus::Escalated
-        ),
-        "the restart must not put a stopped worker back to work: {:?}",
-        after.status
+    assert_eq!(
+        after.status,
+        TaskExecutionStatus::Escalated,
+        "the restart must not put a stopped worker back to work"
     );
     assert_eq!(
         after.dispatch_job_id.as_deref(),
@@ -35043,6 +35285,13 @@ fn manifest_claims_require_exact_dod_coverage_and_evidence() {
         .unwrap_err()
         .contains("unknown DoD id `foreign`"));
 
+    // KT-2115 item 25 — a worker's id is quoted on one bounded line.
+    let mut sprawling = complete.clone();
+    sprawling.dod_status[0].dod_id = format!("a\nb\n{}", "x".repeat(500));
+    let refusal = validate_manifest_claims(&dod, None, &sprawling).unwrap_err();
+    assert!(!refusal.contains('\n'), "{refusal:?}");
+    assert!(refusal.chars().count() < 200, "{}", refusal.chars().count());
+
     // KT-1291 — an id the launch-time snapshot pinned and the task has
     // since lost (removed, or carried to another ticket) is known; the
     // snapshot never excuses an item the task holds now.
@@ -35653,6 +35902,217 @@ async fn a_busy_room_agent_does_not_swallow_the_pinned_cli_principals_review_not
         vec![MessageTarget::cli(AgentType::ClaudeCode, 102)]
     );
     assert!(recovery_review_dispatch(&db, &exec_id).await.is_none());
+}
+
+/// Queues an unrelated turn of the room's agent in `room`, so the room is busy.
+async fn make_room_busy(db: &Database, room: &str) {
+    let room = room.to_string();
+    db.with_conn(move |conn| {
+        let turn = crate::api::orchestration::orchestrator_message(
+            "kt2115-other-turn".into(),
+            "Un autre sujet pour l'agent de la room.".into(),
+        );
+        crate::db::discussions::insert_message(conn, &room, &turn)?;
+        crate::db::agent_dispatch::enqueue_for_latest_user(
+            conn,
+            crate::db::agent_dispatch::NewLatestUserDispatch {
+                id: "kt2115-other-dispatch",
+                discussion_id: &room,
+                dedupe_key: "kt2115-other-dispatch",
+                agent_override: None,
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// KT-2115 item 7 — a native room busy with another turn (the first execution's
+/// own review turn, at boot) still gets the review notice and a queued turn.
+#[tokio::test]
+async fn a_busy_native_room_still_gets_the_review_notice_and_a_queued_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    make_room_busy(&db, &parent).await;
+    assert!(room_has_active_dispatch(&db, &parent).await);
+
+    let outcome = wake_recovered_principal(&db, &exec_id).await.unwrap();
+
+    assert_eq!(outcome, "principal review obligation re-dispatched");
+    let notice = recovery_review_notice(&db, &exec_id).await;
+    assert!(
+        message_row(&db, &notice).await.is_some(),
+        "the notice is posted"
+    );
+    assert!(
+        recovery_review_dispatch(&db, &exec_id).await.is_some(),
+        "its turn is queued behind the busy one"
+    );
+}
+
+/// KT-2115 review — several executions awaiting review in a native room each
+/// get their notice, but share the one review turn already queued for the room.
+#[tokio::test]
+async fn a_room_with_a_queued_review_turn_gets_another_notice_and_no_second_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let room = parent.clone();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::enqueue_for_latest_user(
+            conn,
+            crate::db::agent_dispatch::NewLatestUserDispatch {
+                id: "kt2115-other-review",
+                discussion_id: &room,
+                dedupe_key: "orch-recovery-review:another-execution:0",
+                agent_override: None,
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let outcome = wake_recovered_principal(&db, &exec_id).await.unwrap();
+
+    assert_eq!(outcome, "review turn already queued for this room");
+    let notice = recovery_review_notice(&db, &exec_id).await;
+    assert!(
+        message_row(&db, &notice).await.is_some(),
+        "its notice is posted"
+    );
+    assert!(recovery_review_dispatch(&db, &exec_id).await.is_none());
+    assert_eq!(room_active_dispatch_count(&db, &parent).await, 1);
+}
+
+/// KT-2115 item 5 — a later restart finds the attempt's review turn already run:
+/// the answer says so instead of claiming a re-dispatch.
+#[tokio::test]
+async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_parent, _child, exec_id, _head, _path) =
+        delivered_awaiting_review(&db, repo.path()).await;
+    assert_eq!(
+        wake_recovered_principal(&db, &exec_id).await.unwrap(),
+        "principal review obligation re-dispatched"
+    );
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE agent_dispatch_jobs SET status = 'Completed' \
+             WHERE dedupe_key LIKE 'orch-recovery-review:%'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let again = wake_recovered_principal(&db, &exec_id).await.unwrap();
+
+    assert_eq!(again, "review turn of this attempt already ran");
+}
+
+/// KT-2115 item 8 — the card was answered while the room's agent was busy with
+/// another turn: the held review is still proposed, not left for a restart.
+#[tokio::test]
+async fn answering_a_card_while_the_native_room_is_busy_still_proposes_the_review() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = recovery_test_state(&db);
+    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let task_ref = task_reference_of(&db, &exec_id).await;
+    pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
+    wake_recovered_principal(&db, &exec_id).await.unwrap();
+    make_room_busy(&db, &parent).await;
+
+    answer_card(&state, &parent, "kt2115-gate").await;
+
+    let notice = recovery_review_notice(&db, &exec_id).await;
+    assert!(message_row(&db, &notice).await.is_some());
+    assert!(recovery_review_dispatch(&db, &exec_id).await.is_some());
+}
+
+/// KT-2115 item 8 — the card's message is deleted (an edit drops the replies
+/// after it): the review it held is proposed, not left for a restart.
+#[tokio::test]
+async fn a_held_review_is_released_when_its_card_disappears_with_its_message() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = recovery_test_state(&db);
+    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let task_ref = task_reference_of(&db, &exec_id).await;
+    pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
+    wake_recovered_principal(&db, &exec_id).await.unwrap();
+    let notice = recovery_review_notice(&db, &exec_id).await;
+    assert!(message_row(&db, &notice).await.is_none());
+
+    // Still pending: nothing is released.
+    crate::api::discussion_questions::release_held_reviews_in_room(&state, &parent).await;
+    assert!(message_row(&db, &notice).await.is_none());
+
+    db.with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM messages WHERE id = 'kt2022-card-kt2115-gate'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    crate::api::discussion_questions::release_held_reviews_in_room(&state, &parent).await;
+
+    assert!(message_row(&db, &notice).await.is_some());
+    assert!(recovery_review_dispatch(&db, &exec_id).await.is_some());
+}
+
+/// KT-2115 item 1 — a cancel whose rows cannot be written leaves the process
+/// alone: the token is signalled only once the Cancelled row is durable.
+#[tokio::test]
+async fn a_cancel_that_cannot_be_recorded_does_not_signal_the_worker_process() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = recovery_test_state(&db);
+    let (_task_ref, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let token = tokio_util::sync::CancellationToken::new();
+    state
+        .cancel_registry
+        .lock()
+        .unwrap()
+        .insert(child.clone(), token.clone());
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER kt2115_refuse_cancel BEFORE UPDATE OF status ON task_executions \
+             WHEN NEW.status = 'Cancelled' BEGIN SELECT RAISE(ABORT, 'cannot record'); END;",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let response = cancel_execution(
+        State(state),
+        Path(exec_id.clone()),
+        Json(CancelExecutionRequest {
+            reason: "stop".into(),
+            cleanup_policy: Some(crate::models::CancellationCleanupPolicy::Preserve),
+        }),
+    )
+    .await
+    .0;
+
+    assert!(!response.success, "the refusal is reported");
+    assert!(!token.is_cancelled(), "the process was not signalled");
 }
 
 /// KT-2022 (DoD 2) — the review waits on the owner's card: a restart posts no
@@ -36679,6 +37139,36 @@ async fn a_reassigned_workers_old_dispatch_is_still_reaped() {
             .len(),
         1
     );
+}
+
+/// KT-2118 — two stops that overlap (an approval and the stream's own end)
+/// journal one `worker_processes_stopped`, not two.
+#[tokio::test]
+async fn two_overlapping_stops_of_one_dispatch_journal_once() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("overlap");
+    ghost_launch(
+        &db,
+        &dispatch,
+        &exec_id,
+        crate::core::dispatch_reaper::instance_id(),
+        None,
+    )
+    .await;
+    // A reap slow enough that both stops have read the unsettled row first.
+    let slow = |tag: &str| {
+        std::thread::sleep(Duration::from_millis(300));
+        ghost_reap_one_stopped(tag)
+    };
+    let (a, b) = tokio::join!(
+        stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, slow),
+        stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, slow),
+    );
+    assert!(!a.may_still_run() && !b.may_still_run());
+    let events = ghost_events(&db, &exec_id, WORKER_PROCESSES_STOPPED_ACTION).await;
+    assert_eq!(events.len(), 1, "{events:?}");
 }
 
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the

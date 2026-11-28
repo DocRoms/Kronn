@@ -76,6 +76,35 @@ pub(super) async fn prelocalise(db: &Database, exec_id: &str) -> TaskExecution {
     exec_of(db, exec_id).await
 }
 
+/// KT-2117 — a worker whose delivery awaits review is not moved by the chain:
+/// the reassignment would reject that delivery.
+#[tokio::test]
+async fn a_rate_limited_worker_awaiting_review_is_not_moved() {
+    let (_repo, db, was, job) = the_prelocalised_economy_worker().await;
+    let id = was.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'AwaitingReview' WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    assert!(
+        !intercept_failed_turn_among(
+            &state,
+            &job,
+            "HTTP 429 Too Many Requests: rate_limit_exceeded",
+            Some(usable())
+        )
+        .await
+    );
+    let after = exec_of(&db, &was.id).await;
+    assert_eq!(after.worker_agent_type.as_deref(), Some("ClaudeCode"));
+}
+
 /// KT-1991 — the economy worker with a prelocalised scope: the only kind of
 /// execution an HTTP link may take, so the tests of the move itself use it.
 async fn the_prelocalised_economy_worker() -> (
@@ -617,7 +646,7 @@ async fn a_worker_rate_limited_with_a_short_announced_reset_waits_on_the_same_ag
     assert!(
         notice.content.contains("Claude Code refused this turn")
             && notice.content.contains(
-                "13 min from now, within the 15-min wait limit (`workers.rate_limit_wait_max_min`)"
+                "13 min from now, within the 15-min wait limit (Settings > Workers > \"Wait for a rate-limit reset (min)\", `workers.rate_limit_wait_max_min`)"
             )
             && notice.content.contains("on the same agent")
             && notice.content.contains("the fallback chain applies"),
@@ -705,6 +734,31 @@ async fn a_second_refusal_after_the_wait_follows_the_chain() {
         moved.contains(": rate limited until ")
             && moved.ends_with(" → continued with Ollama · eco mode [Local]"),
         "{moved}"
+    );
+}
+
+/// KT-2117 item 12 — the `turn_attempts` guard alone ends the waiting: with the
+/// first wait's notice gone, the notice id no longer stops a second one.
+#[tokio::test]
+async fn the_turn_attempt_guard_alone_stops_a_second_wait() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    assert!(intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await);
+    let notice_id = format!("agent-fallback-wait:{}", job.id);
+    db.with_conn(move |conn| {
+        conn.execute("DELETE FROM messages WHERE id = ?1", [&notice_id])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let again = claim_when_due(&db, &job.id).await;
+    assert!(intercept_failed_turn_among(&state, &again, SHORT_RATE_LIMIT, Some(usable())).await);
+
+    assert_eq!(
+        exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
+        Some("Ollama"),
+        "the second refusal moves the worker"
     );
 }
 

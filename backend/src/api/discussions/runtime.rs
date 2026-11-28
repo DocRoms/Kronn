@@ -921,7 +921,7 @@ pub async fn stream_claimed_dispatch_job(
         let reported_success = match outcome {
             AgentExecutionOutcome::Finished { success } => success,
             AgentExecutionOutcome::RuntimeUnavailable { reason } => {
-                defer_or_stop_runtime_unavailable(&state, &job, &reason).await;
+                defer_or_stop_runtime_unavailable_retrying(&state, &job, &reason).await;
                 return;
             }
             AgentExecutionOutcome::PreflightFailed { diagnostic } => {
@@ -2198,6 +2198,10 @@ pub(super) fn previous_session_alive_reason(dispatch: &str) -> String {
     format!("{PREVIOUS_WORKER_SESSION_ALIVE}: dispatch {dispatch}")
 }
 
+/// How long a cancelled previous stream is given to close before the launch is
+/// deferred beside it.
+const STREAM_CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// KT-2021 — the dispatch of a previous session that may still run beside the
 /// worker `dispatch_job_id` is about to launch in `room`. Each one is ended
 /// first: a live stream is cancelled, anything else is stopped.
@@ -2276,10 +2280,25 @@ where
                 .and_then(|registry| registry.get(&dispatch).cloned())
         };
         let may_still_run = match streaming {
-            // Its own stream ends on the cancel, then stops what it started.
+            // Its own stream ends on the cancel, then stops what it started: a
+            // few seconds for it to close save the launch a 30 s deferral.
             Some(token) => {
                 token.cancel();
-                true
+                let closed = crate::api::orchestration::wait_for_cancelled_dispatches_to_settle(
+                    &state.cancel_registry,
+                    std::slice::from_ref(&dispatch),
+                    STREAM_CLOSE_WAIT,
+                )
+                .await;
+                !closed
+                    || crate::api::orchestration::stop_worker_dispatch_processes_with(
+                        &state.db,
+                        &dispatch,
+                        kill.clone(),
+                        reap.clone(),
+                    )
+                    .await
+                    .may_still_run()
             }
             None => crate::api::orchestration::stop_worker_dispatch_processes_with(
                 &state.db,
@@ -2891,6 +2910,46 @@ pub async fn defer_or_stop_runtime_unavailable_among(
     defer_runtime_unavailable(state, job, reason, deferrals).await
 }
 
+/// Tries of a deferral the completion observer could not write: it has no
+/// stream left, so a dispatch left `Running` waits for a restart.
+const DEFERRAL_WRITE_TRIES: u32 = 3;
+
+fn deferral_write_pause() -> std::time::Duration {
+    std::time::Duration::from_millis(if cfg!(test) { 50 } else { 2_000 })
+}
+
+/// [`defer_or_stop_runtime_unavailable`], tried again while its write fails.
+pub(super) async fn defer_or_stop_runtime_unavailable_retrying(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+    reason: &str,
+) -> bool {
+    let written =
+        retry_deferral_write(|| defer_or_stop_runtime_unavailable(state, job, reason)).await;
+    if !written {
+        tracing::error!(dispatch_job_id = %job.id, "the deferral of a dispatch could not be written");
+    }
+    written
+}
+
+/// Runs `attempt` up to [`DEFERRAL_WRITE_TRIES`] times, pausing between tries,
+/// until it reports the write done.
+async fn retry_deferral_write<F, Fut>(mut attempt: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for tried in 0..DEFERRAL_WRITE_TRIES {
+        if tried > 0 {
+            tokio::time::sleep(deferral_write_pause()).await;
+        }
+        if attempt().await {
+            return true;
+        }
+    }
+    false
+}
+
 /// `false` when the deferral could not be written.
 async fn defer_runtime_unavailable(
     state: &AppState,
@@ -2952,8 +3011,9 @@ async fn settle_cancelled_dispatch(
         });
     if cancelled {
         // The cancellation endpoint already advanced the parent batch in the
-        // same transaction that marked this job Cancelled.
-        state.agent_dispatch_notify.notify_waiters();
+        // same transaction that marked this job Cancelled. A cancel that did not
+        // come through a stop handler left its worker `Working`: park it.
+        settle_cancelled_worker(state, job).await;
     }
 }
 
@@ -2986,8 +3046,8 @@ pub fn render_chain_qp_prompt(
 mod chain_render_tests {
     use super::{
         dispatch_target_tier, ensure_failure_visible, persist_dispatch_settlement,
-        render_chain_qp_prompt, select_quota_alternative, settle_cancelled_worker,
-        unsuccessful_completion_diagnostic, DispatchHandoffGuard,
+        render_chain_qp_prompt, select_quota_alternative, settle_cancelled_dispatch,
+        settle_cancelled_worker, unsuccessful_completion_diagnostic, DispatchHandoffGuard,
     };
     use std::sync::Arc;
     use tokio::sync::RwLock;
@@ -3791,11 +3851,11 @@ mod chain_render_tests {
         .unwrap();
     }
 
-    /// KT-1782 — a cancel that went through no stop handler: the end of the
-    /// worker's stream parks its execution, and a second pass adds nothing.
-    #[tokio::test]
-    async fn a_cancelled_task_worker_dispatch_interrupts_its_execution_when_its_stream_ends() {
-        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+    /// A `Working` execution whose dispatch was cancelled without going through a
+    /// stop handler: the execution still reads `Working`.
+    async fn cancelled_worker_fixture(
+        db: &Arc<crate::db::Database>,
+    ) -> (String, crate::db::agent_dispatch::AgentDispatchJob) {
         let (execution_id, job) = db
             .with_conn(|conn| {
                 let now = chrono::Utc::now().to_rfc3339();
@@ -3873,6 +3933,15 @@ mod chain_render_tests {
             })
             .await
             .unwrap();
+        (execution_id, job)
+    }
+
+    /// KT-1782 — a cancel that went through no stop handler: the end of the
+    /// worker's stream parks its execution, and a second pass adds nothing.
+    #[tokio::test]
+    async fn a_cancelled_task_worker_dispatch_interrupts_its_execution_when_its_stream_ends() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (execution_id, job) = cancelled_worker_fixture(&db).await;
         let state = crate::AppState::new_defaults(
             Arc::new(RwLock::new(crate::core::config::default_config())),
             db.clone(),
@@ -3927,6 +3996,33 @@ mod chain_render_tests {
         })
         .await
         .unwrap();
+    }
+
+    /// KT-2115 item 2 — a completion that finds its dispatch already cancelled
+    /// (the settlement changed nothing) parks the worker it left `Working`.
+    #[tokio::test]
+    async fn a_dispatch_found_cancelled_at_settlement_parks_its_worker() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (execution_id, job) = cancelled_worker_fixture(&db).await;
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+
+        settle_cancelled_dispatch(&state, &job).await;
+
+        let execution = db
+            .with_conn(move |conn| {
+                crate::db::orchestration::get_task_execution(conn, &execution_id)
+            })
+            .await
+            .unwrap()
+            .expect("execution must remain queryable");
+        assert_eq!(
+            execution.status,
+            crate::models::TaskExecutionStatus::Interrupted
+        );
     }
 
     fn backend_actor() -> crate::models::PlanningActor {
@@ -4567,6 +4663,127 @@ mod chain_render_tests {
         })
         .await
         .unwrap();
+    }
+
+    /// Makes every move of a dispatch back to `Pending` fail, as a locked or full
+    /// database would.
+    fn refuse_deferrals(conn: &rusqlite::Connection) {
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse_deferral BEFORE UPDATE ON agent_dispatch_jobs
+             WHEN NEW.status = 'Pending'
+             BEGIN SELECT RAISE(ABORT, 'database is locked'); END;",
+        )
+        .unwrap();
+    }
+
+    /// KT-2118 — a hold whose deferral cannot be written says so (`Some(false)`)
+    /// and leaves the claim to the handoff guard.
+    #[tokio::test]
+    async fn a_hold_whose_deferral_cannot_be_written_reports_it() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (_execution_id, job) = db
+            .with_conn(|conn| resumed_beside_a_recorded_session(conn, None))
+            .await
+            .unwrap();
+        db.with_conn(|conn| {
+            refuse_deferrals(conn);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let held = super::hold_worker_launch_beside_a_previous_session_with(
+            &state,
+            &job,
+            previous_session_agent_gone,
+            previous_session_reap_a_survivor,
+        )
+        .await;
+        assert_eq!(held, Some(false));
+    }
+
+    /// KT-2118 — the completion observer has no stream left: a deferral it
+    /// cannot write at once is tried again, not left for a restart. The write is
+    /// a closure here, and time is paused, so no clock decides the outcome.
+    #[tokio::test(start_paused = true)]
+    async fn the_observer_retries_a_deferral_that_could_not_be_written() {
+        let calls = std::cell::Cell::new(0u32);
+        let wrote = super::retry_deferral_write(|| {
+            calls.set(calls.get() + 1);
+            std::future::ready(calls.get() >= 2)
+        })
+        .await;
+        assert!(wrote, "the second attempt writes it");
+        assert_eq!(calls.get(), 2, "and nothing is tried after that");
+
+        let calls = std::cell::Cell::new(0u32);
+        let wrote = super::retry_deferral_write(|| {
+            calls.set(calls.get() + 1);
+            std::future::ready(false)
+        })
+        .await;
+        assert!(!wrote, "a write that never succeeds is reported");
+        assert_eq!(calls.get(), super::DEFERRAL_WRITE_TRIES);
+    }
+
+    /// KT-2118 — a `Running` dispatch of an execution that is already finished is
+    /// not started again by a restart.
+    #[tokio::test]
+    async fn a_restart_does_not_requeue_a_dispatch_of_a_finished_execution() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (execution_id, _job) = db
+            .with_conn(|conn| resumed_beside_a_recorded_session(conn, None))
+            .await
+            .unwrap();
+        let status = db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE task_executions SET status = 'Cancelled' WHERE id = ?1",
+                    [execution_id],
+                )?;
+                crate::db::agent_dispatch::recover_after_restart(conn)?;
+                Ok(crate::db::agent_dispatch::get(conn, "j-ghost-new")?
+                    .unwrap()
+                    .status)
+            })
+            .await
+            .unwrap();
+        assert_eq!(status, crate::db::agent_dispatch::DispatchStatus::Cancelled);
+    }
+
+    /// KT-2118 — a previous stream that closes within seconds of its cancel does
+    /// not cost the launch a deferral.
+    #[tokio::test]
+    async fn a_previous_stream_that_closes_at_once_does_not_hold_the_launch() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let (_execution_id, job) = db
+            .with_conn(|conn| resumed_beside_a_recorded_session(conn, None))
+            .await
+            .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let guard = crate::CancelGuard::insert(&state.cancel_registry, "j-ghost-old".to_string());
+        let token = guard.token.clone();
+        tokio::spawn(async move {
+            token.cancelled().await;
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            drop(guard);
+        });
+        let held = super::hold_worker_launch_beside_a_previous_session_with(
+            &state,
+            &job,
+            previous_session_agent_gone,
+            previous_session_reap_nothing,
+        )
+        .await;
+        assert_eq!(held, None, "the stream closed: nothing holds the launch");
     }
 
     /// KT-2021 — a previous session that cannot be stopped holds the launch:

@@ -52,6 +52,9 @@ import {
 import {
   DEFAULT_VALIDATION_CEILING_SECS, MAX_VALIDATION_CEILING_SECS, MIN_VALIDATION_CEILING_SECS, validCeiling,
 } from '../../lib/validationCeiling';
+import {
+  DEFAULT_RATE_LIMIT_WAIT_MIN, MAX_RATE_LIMIT_WAIT_MIN, MIN_RATE_LIMIT_WAIT_MIN, validRateLimitWait,
+} from '../../lib/rateLimitWait';
 import { LaneWarmFields } from '../LaneWarmFields';
 import {
   EMPTY_LANE_WARM_DRAFT, configOf, draftOf, draftProblem, sameDraft,
@@ -73,6 +76,8 @@ export function WorkersSection({ t }: Props) {
   const [heavyKb, setHeavyKb] = useState(String(DEFAULT_HEAVY_OUTPUT_KB));
   const [bashDefault, setBashDefault] = useState(String(DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
   const [bashMax, setBashMax] = useState(String(DEFAULT_BASH_MAX_TIMEOUT_MIN));
+  // KT-2117 — minutes a worker waits on its own agent for an announced rate-limit reset.
+  const [rateWait, setRateWait] = useState(String(DEFAULT_RATE_LIMIT_WAIT_MIN));
   // KT-1750 — comma-separated, an empty field meaning none.
   const [junk, setJunk] = useState(formatOsJunkPatterns(DEFAULT_OS_JUNK_PATTERNS));
   // KT-1750 — the commit identity and sign-off every project inherits.
@@ -113,6 +118,7 @@ export function WorkersSection({ t }: Props) {
         setHeavyKb(String(value.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
         setBashDefault(String(value.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
         setBashMax(String(value.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN));
+        setRateWait(String(value.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN));
         setJunk(formatOsJunkPatterns(value.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS));
         const fields = commitFields(value.commit);
         setCommitName(fields.name);
@@ -141,6 +147,8 @@ export function WorkersSection({ t }: Props) {
   const validBashDefault = Number.isInteger(bashDefaultMin)
     && bashDefaultMin >= MIN_BASH_TIMEOUT_MIN && validBashMax && bashDefaultMin <= bashMaxMin;
   const validBash = validBashMax && validBashDefault;
+  const rateWaitMin = Number(rateWait);
+  const validRateWait = rateWait.trim() !== '' && validRateLimitWait(rateWaitMin);
   const junkList = parseOsJunkPatterns(junk);
   const junkProblem = osJunkListProblem(junkList);
   const validJunk = junkProblem === null;
@@ -153,7 +161,7 @@ export function WorkersSection({ t }: Props) {
   const rootsUnchanged = rootList.length === savedRoots.length
     && rootList.every((root, index) => root === savedRoots[index]);
   const validGlobalCeiling = validCeiling(ceiling);
-  const valid = (unlimited || validCount) && validWorkerCap && validGlobalCeiling && validHeavy && validBash && validJunk
+  const valid = (unlimited || validCount) && validWorkerCap && validGlobalCeiling && validHeavy && validBash && validRateWait && validJunk
     && !halfCommit && validRoots && validLaneWarm;
   const roundsUnchanged = saved !== null
     && unlimited === saved.review_rounds_unlimited
@@ -166,6 +174,7 @@ export function WorkersSection({ t }: Props) {
     && heavy === (saved.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB)
     && bashDefaultMin === (saved.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN)
     && bashMaxMin === (saved.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN)
+    && rateWaitMin === (saved.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN)
     && formatOsJunkPatterns(junkList)
       === formatOsJunkPatterns(saved.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS)
     && sameCommitSettings(commitFieldsNow, saved.commit)
@@ -184,8 +193,7 @@ export function WorkersSection({ t }: Props) {
         heavy_output_kb: heavy,
         bash_default_timeout_min: bashDefaultMin,
         bash_max_timeout_min: bashMaxMin,
-        // No field yet: the saved value goes back as it is, so a save does not reset it.
-        rate_limit_wait_max_min: saved.rate_limit_wait_max_min,
+        rate_limit_wait_max_min: rateWaitMin,
         os_junk_patterns: junkList,
         // Nothing set is no key at all, as the backend stores it.
         ...(commitSettingsOf(commitFieldsNow) ? { commit: commitSettingsOf(commitFieldsNow) } : {}),
@@ -203,6 +211,7 @@ export function WorkersSection({ t }: Props) {
       setHeavyKb(String(next.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
       setBashDefault(String(next.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
       setBashMax(String(next.bash_max_timeout_min ?? DEFAULT_BASH_MAX_TIMEOUT_MIN));
+      setRateWait(String(next.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN));
       setJunk(formatOsJunkPatterns(next.os_junk_patterns ?? DEFAULT_OS_JUNK_PATTERNS));
       const fields = commitFields(next.commit);
       setCommitName(fields.name);
@@ -442,6 +451,33 @@ export function WorkersSection({ t }: Props) {
             <AlertTriangle size={13} />
             <span>{t('config.workers.shellTimeoutsOutlive')}</span>
           </div>
+        )}
+
+        <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>
+          <span className="label">{t('config.workers.rateLimitWait')}</span>
+          <span className="text-base font-semibold text-accent" style={{ marginLeft: 'auto' }} data-testid="workers-rate-wait-current">
+            {saved === null ? '…' : t('config.workers.rateLimitWaitCurrent', saved.rate_limit_wait_max_min ?? DEFAULT_RATE_LIMIT_WAIT_MIN)}
+          </span>
+        </div>
+        <p className="text-sm text-faint mb-4" data-testid="workers-rate-wait-hint">{t('config.workers.rateLimitWaitHint')}</p>
+        <div className="flex-row gap-3">
+          <input
+            type="number"
+            className="set-input set-input-sm"
+            min={MIN_RATE_LIMIT_WAIT_MIN}
+            max={MAX_RATE_LIMIT_WAIT_MIN}
+            aria-label={t('config.workers.rateLimitWait')}
+            value={rateWait}
+            disabled={saved === null}
+            onChange={event => setRateWait(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
+            data-testid="workers-rate-wait-input"
+          />
+        </div>
+        {!validRateWait && (
+          <p role="alert" className="default-docs-dir-error" data-testid="workers-rate-wait-invalid">
+            {t('config.workers.rateLimitWaitInvalid', MIN_RATE_LIMIT_WAIT_MIN, MAX_RATE_LIMIT_WAIT_MIN)}
+          </p>
         )}
 
         <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>

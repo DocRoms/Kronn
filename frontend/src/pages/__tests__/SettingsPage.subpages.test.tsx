@@ -60,6 +60,9 @@ const FOLD_BUTTONS: Record<string, number> = {
   'settings-catalogue': 1, 'settings-usage': 1, 'settings-api-audit': 1, 'settings-debug': 1,
 };
 
+/** Fields added after the base page, in the section that holds them (KT-2117: the rate-limit wait). */
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 1 };
+
 /** The sections of each sub-page, as the owner validated the grouping on 2026-11-21. */
 const GROUPING: Record<SettingsSubPage, readonly string[]> = {
   you: ['settings-identity', 'settings-appearance', 'settings-voice', 'settings-user-context'],
@@ -121,6 +124,8 @@ const FORMER_LABELS: readonly (readonly [string, string])[] = [
   ['settings-workers', 'Environnement du compilateur C'],
   ['settings-workers', 'Commande du premier build'],
   ['settings-workers', 'Durée maximale du premier build (minutes)'],
+  // Added after the base page (KT-2117).
+  ['settings-workers', "Attente d'une levée de limite de débit (min)"],
   ['settings-artifacts', 'Origine du site'],
   ['settings-authenticator', 'Secret admin de Kronn'],
   ['settings-server', 'Domaine personnalisé'],
@@ -175,7 +180,7 @@ describe('Settings sub-pages — the inventory against the single page of the ba
       for (const [index, id] of expected.entries()) {
         const [buttons, fields, links] = BASE[id];
         expect({ id, ...countControls(sections[index]) }).toEqual({
-          id, buttons: buttons + (FOLD_BUTTONS[id] ?? 0), fields, links,
+          id, buttons: buttons + (FOLD_BUTTONS[id] ?? 0), fields: fields + (ADDED_FIELDS[id] ?? 0), links,
         });
       }
       // Outside the sections, the sub-page holds only the links to them.

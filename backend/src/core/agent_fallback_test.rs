@@ -1574,3 +1574,17 @@ fn a_scoped_cooldown_holds_its_model_and_nothing_else() {
     );
     assert_eq!(list_cooldowns(&connection, now).unwrap().len(), 1);
 }
+
+/// KT-2117 — "hit your limit" with a reset minutes away is a rate limit the
+/// worker can wait for; a far reset stays a quota.
+#[test]
+fn a_hard_quota_wording_with_a_near_reset_is_a_rate_limit() {
+    assert_eq!(
+        classify_trigger("You've hit your limit. Try again in 10 minutes."),
+        Some(Trigger::RateLimit)
+    );
+    assert_eq!(
+        classify_trigger("You've hit your limit. Try again in 3 hours."),
+        Some(Trigger::QuotaExhausted)
+    );
+}

@@ -622,9 +622,12 @@ without ever waiting on a background command (its shell tool cuts a command at
 `worker_completed_without_delivery`).
 `[src: file: backend/src/api/orchestration.rs:12452-12455#can_run_shell]`
 
-`task_exec_status` returns `next_action.tool = task_exec_resume` only for an
-integration hold: an Applying-origin checkpoint, a pending integration recovery
-decision, or an approved integration held on a coded cause. The principal may then call
+`task_exec_status` returns `next_action.tool = task_exec_resume` for an
+integration hold (an Applying-origin checkpoint, a pending integration recovery
+decision, or an approved integration held on a coded cause) and for an
+`Interrupted` worker whose resume is pending: stopped at the run time limit, stopped
+after a stretch without output, or ended without delivering (resume it once). The
+principal may then call
 `task_exec_resume`, which uses the backend's guarded resume path: it rechecks
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is

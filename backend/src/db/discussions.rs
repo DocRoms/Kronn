@@ -3161,13 +3161,32 @@ pub fn set_message_cli_author(
 }
 
 /// Resolve the durable exact CLI identity that should receive a reply to one
-/// local message. Session status is intentionally not filtered: reconnecting a
-/// CLI reuses the durable session row, and introspection must retain the author
-/// even while that peer is temporarily offline.
+/// local message. A session that left is not addressed (the answer would go to
+/// nobody); an offline one still is, since reconnecting reuses its durable row.
 pub fn message_cli_author_target(
     conn: &Connection,
     discussion_id: &str,
     message_id: &str,
+) -> Result<Option<MessageTarget>> {
+    message_cli_author(conn, discussion_id, message_id, false)
+}
+
+/// The exact CLI identity that wrote one local message, even after its session
+/// left: a decision card's answer stays addressed to its author and waits, and
+/// the ended-step relay decides who reads it (KT-1955, KT-2022).
+pub fn message_cli_author_session(
+    conn: &Connection,
+    discussion_id: &str,
+    message_id: &str,
+) -> Result<Option<MessageTarget>> {
+    message_cli_author(conn, discussion_id, message_id, true)
+}
+
+fn message_cli_author(
+    conn: &Connection,
+    discussion_id: &str,
+    message_id: &str,
+    include_left: bool,
 ) -> Result<Option<MessageTarget>> {
     conn.query_row(
         "SELECT ds.agent_type, mca.cli_session_id
@@ -3177,8 +3196,9 @@ pub fn message_cli_author_target(
            ON ds.id = mca.cli_session_id
           AND ds.disc_id = m.discussion_id
          WHERE mca.message_id = ?1
-           AND m.discussion_id = ?2",
-        params![message_id, discussion_id],
+           AND m.discussion_id = ?2
+           AND (?3 OR ds.status <> 'left')",
+        params![message_id, discussion_id, include_left],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
     )
     .optional()
