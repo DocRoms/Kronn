@@ -640,3 +640,47 @@ fn a_decide_step_on_a_missing_model_or_a_connection_is_flagged_never_swapped() {
     let default_step = workflow("wf", vec![decide_on(None, None)], vec![]);
     assert!(crate::workflows::decide_step::launch_refusal(&default_step, &tiers).is_some());
 }
+
+#[test]
+fn pending_lines_name_every_waiting_line_of_the_chain_with_its_owner() {
+    let workflows = chain();
+    let root = &workflows["wf1"];
+    let readiness = assess(root, &workflows);
+    let (lines, unlisted) = pending_approval_lines(root, &readiness, &workflows);
+    let named: Vec<(&str, &str, bool, &str, bool)> = lines
+        .iter()
+        .map(|l| {
+            (
+                l.workflow_id.as_str(),
+                l.step.as_str(),
+                l.on_failure,
+                l.phase.as_str(),
+                l.sub_workflow,
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            ("wf1", "inventory", false, "stdin", false),
+            ("wf2", "reserve", false, "stdin", true),
+            ("wf2", "release_after_failure", true, "stdin", true),
+            ("wf3", "review", false, "stdin", true),
+            ("wf3", "publish", false, "stdin", true),
+        ]
+    );
+    assert_eq!(lines[0].line, "{\"config\":{{review_config}}}");
+    assert_eq!(unlisted, 0);
+    let hashes: std::collections::HashSet<_> = lines.iter().map(|l| &l.approval_hash).collect();
+    assert_eq!(hashes.len(), 5, "one hash per line");
+}
+
+#[test]
+fn approving_the_lines_empties_the_pending_list() {
+    let mut workflows = chain();
+    approve_all(&mut workflows);
+    let root = &workflows["wf1"];
+    let readiness = assess(root, &workflows);
+    let (lines, unlisted) = pending_approval_lines(root, &readiness, &workflows);
+    assert!(lines.is_empty() && unlisted == 0);
+}

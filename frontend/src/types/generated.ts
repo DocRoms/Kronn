@@ -167,7 +167,7 @@ export type ActivityLink = { target: ActivityLinkTarget, id: string, run_id?: st
  * The kinds of place a row's deep link can open. Resolved to an address by the
  * UI's route table, so a path is never spelled in the backend.
  */
-export type ActivityLinkTarget = "discussion" | "workflow" | "project" | "planning_task";
+export type ActivityLinkTarget = "discussion" | "workflow" | "workflow_review" | "project" | "planning_task";
 
 /**
  * `GET /api/activity`.
@@ -1622,7 +1622,7 @@ export type AuditTokenBreakdown = { uncached_input?: number, input_as_reported?:
 /**
  * Why Kronn disabled a workflow on its own (KT-1037).
  */
-export type AutoDisableReason = "agent_edit" | "dependency_edited_by_agent" | "created_by_agent" | "imported";
+export type AutoDisableReason = "agent_edit" | "dependency_edited_by_agent" | "created_by_agent" | "imported" | "pending_approval";
 
 /**
  * A workflow Kronn disabled on its own and no human has enabled since.
@@ -1635,7 +1635,24 @@ disabled_by: string,
 /**
  * What changed, in a few words ("steps changed by Codex").
  */
-summary: string, };
+summary: string,
+/**
+ * False for a workflow listed only because it holds lines to approve.
+ */
+enabled: boolean,
+/**
+ * The Exec lines awaiting a human's approval, sub-workflows included.
+ */
+pending_lines: Array<PendingApprovalLine>,
+/**
+ * Approvals that only the editor can give (scripts, saved Quick Execs).
+ */
+unlisted_approvals: number,
+/**
+ * The workflows it runs as sub-workflows, nested ones included: the
+ * review shows them inside it rather than as items of their own.
+ */
+sub_workflow_ids: Array<string>, };
 
 /**
  * Auto-trigger regex buckets declared in a skill's frontmatter YAML.
@@ -7802,6 +7819,29 @@ resume_token: string,
  * without a fresh join. `None` for an unknown provider.
  */
 self_alias: string | null, cli_ordinal: number | null, };
+
+/**
+ * One Exec line awaiting a human's approval, read from the readiness verdict.
+ * The step's one approval covers its lines; it is given through the ordinary
+ * workflow update of `workflow_id`.
+ */
+export type PendingApprovalLine = {
+/**
+ * The workflow that owns the step (a sub-workflow, not the listed root).
+ */
+workflow_id: string, workflow_name: string, sub_workflow: boolean, step: string, on_failure: boolean,
+/**
+ * `main` (command), `setup` or `stdin`.
+ */
+phase: string,
+/**
+ * The line as the run would execute it.
+ */
+line: string,
+/**
+ * Hash of workflow, step, phase and line: what was shown is what is approved.
+ */
+approval_hash: string, };
 
 /**
  * A template doc still holding raw `{{PLACEHOLDERS}}`, with the Full-chain

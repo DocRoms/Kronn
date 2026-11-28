@@ -803,3 +803,142 @@ fn finish(
         summary,
     }
 }
+
+/// The step-level approvals a human gives with the step's one flag.
+const LISTED_PHASES: [&str; 3] = ["main", "setup", "stdin"];
+
+fn pending_line_text(step: &WorkflowStep, phase: &str) -> String {
+    let join = |command: &Option<String>, args: &[String]| {
+        std::iter::once(command.clone().unwrap_or_default())
+            .chain(args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    match phase {
+        "setup" => join(&step.exec_setup_command, &step.exec_setup_args),
+        "stdin" => step.exec_stdin.clone().unwrap_or_default(),
+        _ => join(&step.exec_command, &step.exec_args),
+    }
+}
+
+/// The lines of `readiness` that wait for a human, read from its own
+/// `human_approval` blockers so the list cannot drift from what blocks a run,
+/// and the approvals the editor alone can give.
+pub fn pending_approval_lines(
+    root: &Workflow,
+    readiness: &WorkflowReadiness,
+    workflows: &HashMap<String, Workflow>,
+) -> (Vec<crate::models::PendingApprovalLine>, u32) {
+    use sha2::{Digest, Sha256};
+    let mut lines: Vec<crate::models::PendingApprovalLine> = Vec::new();
+    let mut human = 0u32;
+    for blocker in readiness
+        .blockers
+        .iter()
+        .filter(|b| b.kind == WorkflowBlockerKind::HumanApproval)
+    {
+        human += 1;
+        let owner = if blocker.workflow_id == root.id {
+            Some(root)
+        } else {
+            workflows.get(&blocker.workflow_id)
+        };
+        let (Some(owner), Some(step_name), Some(phase)) =
+            (owner, blocker.step.as_deref(), blocker.phase.as_deref())
+        else {
+            continue;
+        };
+        if blocker.quick_exec.is_some() || !LISTED_PHASES.contains(&phase) {
+            continue;
+        }
+        let chain = if blocker.on_failure {
+            &owner.on_failure
+        } else {
+            &owner.steps
+        };
+        let Some(step) = chain.iter().find(|s| s.name == step_name) else {
+            continue;
+        };
+        let line = pending_line_text(step, phase);
+        let digest = Sha256::digest(
+            format!(
+                "{}\0{step_name}\0{}\0{phase}\0{line}",
+                owner.id, blocker.on_failure
+            )
+            .as_bytes(),
+        );
+        let approval_hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if lines.iter().any(|l| l.approval_hash == approval_hash) {
+            continue;
+        }
+        lines.push(crate::models::PendingApprovalLine {
+            workflow_id: owner.id.clone(),
+            workflow_name: owner.name.clone(),
+            sub_workflow: owner.id != root.id,
+            step: step_name.to_string(),
+            on_failure: blocker.on_failure,
+            phase: phase.to_string(),
+            line,
+            approval_hash,
+        });
+    }
+    let unlisted = human.saturating_sub(lines.len() as u32);
+    (lines, unlisted)
+}
+
+/// What one workflow's readiness says about approvals.
+pub struct PendingApprovals {
+    pub lines: Vec<crate::models::PendingApprovalLine>,
+    pub unlisted: u32,
+    pub subs: Vec<String>,
+}
+
+/// Every workflow's pending approval lines, by id, read the way the workflow
+/// list reads readiness, with the sub-workflows each one checks.
+pub fn pending_approvals_by_workflow(
+    conn: &rusqlite::Connection,
+) -> anyhow::Result<HashMap<String, PendingApprovals>> {
+    let workflows = crate::db::workflows::list_workflows(conn)?;
+    let by_id: HashMap<String, Workflow> = workflows
+        .iter()
+        .map(|w| (w.id.clone(), w.clone()))
+        .collect();
+    let quick_execs: HashMap<String, QuickExec> = crate::db::quick_execs::list_quick_execs(conn)?
+        .into_iter()
+        .map(|exec| (exec.id.clone(), exec))
+        .collect();
+    let decision_models = installed_decision_models(conn);
+    let mut approvals: HashMap<String, Result<Option<String>, String>> = HashMap::new();
+    let mut approval = |wf: &Workflow| {
+        approvals
+            .entry(wf.id.clone())
+            .or_insert_with(|| repository_approval_refusal(conn, wf))
+            .clone()
+    };
+    let mut out = HashMap::new();
+    for wf in &workflows {
+        let readiness = assess_full(
+            wf,
+            &by_id,
+            &quick_execs,
+            decision_models.as_ref(),
+            &mut approval,
+        );
+        let (lines, unlisted) = pending_approval_lines(wf, &readiness, &by_id);
+        let subs = readiness
+            .checked_workflow_ids
+            .iter()
+            .filter(|id| **id != wf.id)
+            .cloned()
+            .collect();
+        out.insert(
+            wf.id.clone(),
+            PendingApprovals {
+                lines,
+                unlisted,
+                subs,
+            },
+        );
+    }
+    Ok(out)
+}

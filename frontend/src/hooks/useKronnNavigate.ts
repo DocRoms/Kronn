@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import {
   PAGE_PATHS, automationPath, designSystemPath, discussionComparePath, discussionPath, livePagePath, planningTaskPath, pluginPath,
   projectPath, settingsSectionPath, settingsSubPagePath, workflowPath,
+  workflowReviewPath,
   type AutomationIntent, type AutomationSelection, type DashboardPage, type DesignSystemLocation, type DiscussionsIntent,
   type ProjectLocation,
   type SettingsIntent,
@@ -28,6 +29,8 @@ export interface KronnNavigate {
   toPlanningTask: (taskId: string, options?: KronnNavigateOptions) => void;
   /** The Automation page on this workflow, optionally revealing one of its runs. */
   toWorkflow: (workflowId: string, runId?: string | null, options?: KronnNavigateOptions) => void;
+  /** The Automation page with the approval review open on this workflow. */
+  toWorkflowReview: (workflowId: string) => void;
   /** The Automation page on this tab and resource. */
   toAutomation: (selection: AutomationSelection, options?: KronnNavigateOptions & { intent?: AutomationIntent }) => void;
   /** The Automation page as it was left, and what to do on arrival. */
@@ -87,6 +90,9 @@ export function useKronnNavigate(): KronnNavigate {
     },
     toWorkflow: (workflowId, runId, options) => {
       void navigateRef.current(workflowPath(workflowId, runId), { replace: options?.replace });
+    },
+    toWorkflowReview: workflowId => {
+      void navigateRef.current(workflowReviewPath(workflowId));
     },
     toAutomation: (selection, options) => {
       void navigateRef.current(automationPath(selection), { replace: options?.replace, state: options?.intent ?? null });

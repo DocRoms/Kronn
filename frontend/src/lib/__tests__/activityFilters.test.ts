@@ -11,6 +11,7 @@ describe('categories', () => {
   it('sorts the known row types, and a type it does not know by where it points', () => {
     expect(categoryOfRow(row('agent_turn'))).toBe('discussions');
     expect(categoryOfRow(row('workflow_run'))).toBe('automations');
+    expect(categoryOfRow(row('workflow_approval', { target: 'workflow_review', id: 'w' }))).toBe('automations');
     expect(categoryOfRow(row('audit'))).toBe('kronn');
     expect(categoryOfRow(row('task_worker'))).toBe('kronn');
     expect(categoryOfRow(row('media_job', { target: 'discussion', id: 'd' }))).toBe('discussions');

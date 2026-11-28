@@ -27,6 +27,9 @@ pub enum AutoDisableReason {
     CreatedByAgent,
     /// It came from an import.
     Imported,
+    /// Not disabled: enabled, but holds Exec lines still awaiting approval.
+    /// Never stored; only the review list carries it.
+    PendingApproval,
 }
 
 impl AutoDisableReason {
@@ -36,6 +39,7 @@ impl AutoDisableReason {
             Self::DependencyEditedByAgent => "dependency_edited_by_agent",
             Self::CreatedByAgent => "created_by_agent",
             Self::Imported => "imported",
+            Self::PendingApproval => "pending_approval",
         }
     }
 
@@ -64,6 +68,39 @@ pub struct AutoDisabledWorkflow {
     pub disabled_by: String,
     /// What changed, in a few words ("steps changed by Codex").
     pub summary: String,
+    /// False for a workflow listed only because it holds lines to approve.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The Exec lines awaiting a human's approval, sub-workflows included.
+    #[serde(default)]
+    pub pending_lines: Vec<PendingApprovalLine>,
+    /// Approvals that only the editor can give (scripts, saved Quick Execs).
+    #[serde(default)]
+    pub unlisted_approvals: u32,
+    /// The workflows it runs as sub-workflows, nested ones included: the
+    /// review shows them inside it rather than as items of their own.
+    #[serde(default)]
+    pub sub_workflow_ids: Vec<String>,
+}
+
+/// One Exec line awaiting a human's approval, read from the readiness verdict.
+/// The step's one approval covers its lines; it is given through the ordinary
+/// workflow update of `workflow_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PendingApprovalLine {
+    /// The workflow that owns the step (a sub-workflow, not the listed root).
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub sub_workflow: bool,
+    pub step: String,
+    pub on_failure: bool,
+    /// `main` (command), `setup` or `stdin`.
+    pub phase: String,
+    /// The line as the run would execute it.
+    pub line: String,
+    /// Hash of workflow, step, phase and line: what was shown is what is approved.
+    pub approval_hash: String,
 }
 
 /// `POST /api/workflows/reenable` body: one id or many.

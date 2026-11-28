@@ -205,6 +205,10 @@ pub fn list_auto_disabled(conn: &Connection) -> Result<Vec<AutoDisabledWorkflow>
             disabled_at: at.map(parse_dt).unwrap_or_else(Utc::now),
             disabled_by: by,
             summary,
+            enabled: false,
+            pending_lines: Vec::new(),
+            unlisted_approvals: 0,
+            sub_workflow_ids: Vec::new(),
         });
     }
     Ok(out)

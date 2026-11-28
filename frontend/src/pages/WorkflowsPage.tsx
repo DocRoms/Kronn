@@ -1,6 +1,6 @@
 import { Fragment, memo, useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { RunRetentionBanner, RETENTION_FOCUS_TARGET } from '../components/settings/RunRetentionBanner';
-import { automationPath, sameAutomationSelection, SHADOW_SECTION_HASH, type AutomationSelection, type AutomationTab, type SelectionReason } from '../lib/routes';
+import { automationPath, reviewTargetFromHash, sameAutomationSelection, SHADOW_SECTION_HASH, type AutomationSelection, type AutomationTab, type SelectionReason } from '../lib/routes';
 import { writeAutomationLastVisit, type AutomationLastVisit } from '../lib/automationNavigation';
 import { isUsableExternalConnection, unusableExternalAgentTargets } from '../lib/externalAgentIdentity';
 import { appendLiveBuffer } from '../lib/workflowUiUtils';
@@ -17,7 +17,7 @@ import type {
   Project, WorkflowSummary, Workflow, WorkflowRun,
   AgentType, AgentsConfig, ModelTier, RunStatus, StepResult, QuickPrompt, CreateQuickPromptRequest,
   QuickApi, CreateQuickApiRequest, QuickExec, CreateQuickExecRequest,
-  JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep,
+  JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep, PendingApprovalLine, UpdateWorkflowRequest,
 } from '../types/generated';
 import type { NotCarried, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
@@ -363,7 +363,7 @@ const RUN_FETCH_PAGE_SIZE = 10;
 const RUN_FETCH_MAX_PAGE_SIZE = 500;
 
 function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configLanguage, onNavigateDiscussion, onBatchLaunched, selection, onSelectionChange, addressToken, onNavigateToBatch, toast: toastProp, pendingPreset, onPendingPresetConsumed, highlightQuickPromptId = null, onHighlightConsumed, onNavigatePage, onNavigateMcp, onNavigateSettings, onNavigateSettingsAnchor }: WorkflowsPageProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const heavyOutputKb = useHeavyOutputThreshold();
   // The 380px workflow list plus the detail panel needs substantially more
   // room than a phone-only breakpoint. Switch to the existing single-pane
@@ -435,6 +435,45 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     () => new Map(autoDisabled.map(item => [item.id, item])),
     [autoDisabled],
   );
+  // KT-2127 — the attention center opens the review on one workflow: `#review=<id>`.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reviewFocus = useMemo(() => reviewTargetFromHash(window.location.hash), [addressToken]);
+  // The lines shown are approved through the editor's own save, a human's
+  // update of each owner workflow; they are re-read first so what was shown is
+  // exactly what is approved.
+  const approveShownLines = async (lines: PendingApprovalLine[], ids: string[]) => {
+    try {
+      const current = await workflowsApi.autoDisabled();
+      const live = new Set(current.flatMap(item => item.pending_lines.map(line => line.approval_hash)));
+      const shownHashes = new Set(lines.map(line => line.approval_hash));
+      const changed = lines.some(line => !live.has(line.approval_hash))
+        || current.some(item => (ids.includes(item.id) || lines.some(l => l.workflow_id === item.id))
+          && item.pending_lines.some(line => !shownHashes.has(line.approval_hash)));
+      if (changed) {
+        toastProp?.(t('wf.autoDisabled.changed'), 'error');
+        refetch();
+        return;
+      }
+      for (const owner of new Set(lines.map(line => line.workflow_id))) {
+        const mine = lines.filter(line => line.workflow_id === owner);
+        const workflow = await workflowsApi.get(owner);
+        const approve = (chain: WorkflowStep[], onFailure: boolean) => chain.map(step => (
+          mine.some(line => line.step === step.name && line.on_failure === onFailure)
+            ? { ...step, exec_unmodelled_args_approved: true }
+            : step
+        ));
+        const request: UpdateWorkflowRequest = {};
+        if (mine.some(line => !line.on_failure)) request.steps = approve(workflow.steps, false);
+        if (mine.some(line => line.on_failure)) request.on_failure = approve(workflow.on_failure ?? [], true);
+        await workflowsApi.update(owner, request);
+      }
+      if (ids.length > 0) await workflowsApi.reenable(ids);
+      toastProp?.(t('wf.autoDisabled.approvedToast', lines.length), 'success');
+    } catch (e) {
+      toastProp?.(userError(e), 'error');
+    }
+    refetch();
+  };
   const { data: quickPromptList, refetch: refetchQP } = useApi(() => quickPromptsApi.list(), []);
   const { data: quickApiList, refetch: refetchQA } = useApi(() => quickApisApi.list(), []);
   const { data: quickExecList, refetch: refetchQE } = useApi(() => quickExecsApi.list(), []);
@@ -2939,7 +2978,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       {!showCreate && !editingWorkflow && (
         <AutoDisabledReview
           items={autoDisabled}
+          focusId={reviewFocus}
           onOpen={(id) => openDetail(id)}
+          onEdit={(id) => { setPendingEditId(id); void openDetail(id); }}
           onReenable={async (ids) => {
             try {
               await workflowsApi.reenable(ids);
@@ -2949,6 +2990,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             }
             refetch();
           }}
+          onApprove={approveShownLines}
         />
       )}
 
@@ -3083,7 +3125,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                       </span>
                       <span className="wf-card-step-count">
                         <Layers size={11} />
-                        {wf.step_count} step{wf.step_count > 1 ? 's' : ''}
+                        {tp('wf.card.stepCount', wf.step_count)}
                       </span>
                       {wf.unsafe_step_count > 0 && (
                         <span
@@ -3092,6 +3134,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         >
                           <AlertTriangle size={10} />
                           {t('wf.unsafeBadge').replace('{0}', String(wf.unsafe_step_count))}
+                        </span>
+                      )}
+                      {(wf.human_approval_count ?? 0) > 0 && (
+                        <span
+                          className="wf-needs-config-badge wf-pending-approval-badge"
+                          data-testid="pending-approval-badge"
+                          title={t('wf.pendingApprovalTip')}
+                        >
+                          <Clock size={10} />
+                          {tp('wf.pendingApproval', wf.human_approval_count ?? 0)}
                         </span>
                       )}
                       {wf.misconfigured_step_count > 0 && (

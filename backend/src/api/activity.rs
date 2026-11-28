@@ -21,7 +21,8 @@ use rusqlite::Connection;
 
 use crate::models::{
     ActivityAction, ActivityActionKind, ActivityCompartment, ActivityLink, ActivityLinkTarget,
-    ActivityOverview, ActivityRow, ActivityState, ApiResponse, AuditProgress, RunStatus,
+    ActivityOverview, ActivityRow, ActivityState, ApiResponse, AuditProgress, AutoDisableReason,
+    RunStatus,
 };
 use crate::AppState;
 
@@ -50,6 +51,7 @@ pub fn default_sources() -> Vec<Box<dyn ActivitySource>> {
     vec![
         Box::new(AgentTurnSource),
         Box::new(WorkflowRunSource),
+        Box::new(WorkflowApprovalSource),
         Box::new(TaskWorkerSource),
         Box::new(AuditSource),
     ]
@@ -304,6 +306,58 @@ impl ActivitySource for WorkflowRunSource {
                     }
                 }
                 Some(row)
+            })
+            .collect())
+    }
+}
+
+// ─── Workflows awaiting an approval ─────────────────────────────────────────
+
+/// A workflow an agent's edit disabled, or that holds Exec lines awaiting a
+/// human's approval. The count is the readiness verdict's own, so the entry
+/// disappears exactly when the workflow is approved and enabled.
+pub struct WorkflowApprovalSource;
+
+impl ActivitySource for WorkflowApprovalSource {
+    fn name(&self) -> &'static str {
+        "workflow_approvals"
+    }
+
+    fn collect(&self, ctx: &ActivityContext<'_>) -> Result<Vec<ActivityRow>> {
+        let items = crate::api::workflows::approval_review(ctx.conn)?;
+        let projects = project_names(ctx.conn)?;
+        let asking: Vec<_> = items
+            .into_iter()
+            .filter(|item| {
+                (!item.enabled && item.reason == AutoDisableReason::AgentEdit)
+                    || !item.pending_lines.is_empty()
+                    || item.unlisted_approvals > 0
+            })
+            .collect();
+        // A sub-workflow of a listed workflow is reviewed inside it, not twice.
+        let covered: std::collections::HashSet<String> = asking
+            .iter()
+            .flat_map(|item| item.sub_workflow_ids.iter().cloned())
+            .collect();
+        Ok(asking
+            .into_iter()
+            .filter(|item| !covered.contains(&item.id))
+            .map(|item| {
+                let count = item.pending_lines.len() as u32 + item.unlisted_approvals;
+                let mut row = running_row(
+                    self.name(),
+                    &item.id,
+                    "workflow_approval",
+                    ActivityState::Paused,
+                    item.name,
+                    item.disabled_at,
+                    Some(link(ActivityLinkTarget::WorkflowReview, &item.id, None)),
+                    Vec::new(),
+                );
+                row.compartment = ActivityCompartment::NeedsDecision;
+                row.detail = Some(count.to_string());
+                row.project_name = item.project_id.and_then(|id| projects.get(&id).cloned());
+                row
             })
             .collect())
     }

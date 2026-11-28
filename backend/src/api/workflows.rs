@@ -2863,14 +2863,51 @@ pub async fn list_auto_disabled(
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         return Json(ApiResponse::err(AGENT_ENABLE_REFUSAL));
     }
-    match state
-        .db
-        .with_read_conn(crate::db::workflows::list_auto_disabled)
-        .await
-    {
+    match state.db.with_read_conn(approval_review).await {
         Ok(items) => Json(ApiResponse::ok(items)),
         Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
     }
+}
+
+/// The review list: workflows Kronn disabled on its own, then the enabled ones
+/// that hold lines awaiting approval, each with the lines read from readiness.
+pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDisabledWorkflow>> {
+    let mut pending = crate::workflows::readiness::pending_approvals_by_workflow(conn)?;
+    let mut items = crate::db::workflows::list_auto_disabled(conn)?;
+    for item in &mut items {
+        if let Some(found) = pending.remove(&item.id) {
+            item.pending_lines = found.lines;
+            item.unlisted_approvals = found.unlisted;
+            item.sub_workflow_ids = found.subs;
+        }
+    }
+    let known: std::collections::HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
+    for wf in crate::db::workflows::list_workflows(conn)? {
+        if known.contains(&wf.id) {
+            continue;
+        }
+        let Some(found) = pending.remove(&wf.id) else {
+            continue;
+        };
+        if found.lines.is_empty() && found.unlisted == 0 {
+            continue;
+        }
+        items.push(AutoDisabledWorkflow {
+            id: wf.id,
+            name: wf.name,
+            project_id: wf.project_id,
+            trigger: wf.trigger,
+            reason: AutoDisableReason::PendingApproval,
+            disabled_at: wf.updated_at,
+            disabled_by: String::new(),
+            summary: String::new(),
+            enabled: wf.enabled,
+            pending_lines: found.lines,
+            unlisted_approvals: found.unlisted,
+            sub_workflow_ids: found.subs,
+        });
+    }
+    Ok(items)
 }
 
 /// `POST /api/workflows/reenable` — a human enables one workflow or several
