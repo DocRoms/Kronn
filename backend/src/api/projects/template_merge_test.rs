@@ -299,7 +299,8 @@ fn merge_state_counts_accepted_commits_not_in_the_checkout_branch() {
 
     // The worktree gone, the accepted branch still waits to be integrated.
     let wt = started.worktree_path.unwrap();
-    sh_git(root, &["worktree", "remove", "--force", &wt]);
+    // Kronn locks its registrations (KT-2100): git's removal needs its double force.
+    sh_git(root, &["worktree", "remove", "-f", "-f", &wt]);
     let before = git_snapshot(root);
     let state = merge_state(root);
     assert_eq!(git_snapshot(root), before);
@@ -317,12 +318,14 @@ fn merge_state_reports_zero_ahead_once_the_branch_is_merged() {
     let started =
         run_merge_in_worktree(root, "Fixture", MergeBase::Local, &template_docs()).unwrap();
     accept_merge(root, &["docs/AGENTS.md".to_string()]).unwrap();
+    // Kronn locks its registrations (KT-2100): git's removal needs its double force.
     sh_git(
         root,
         &[
             "worktree",
             "remove",
-            "--force",
+            "-f",
+            "-f",
             &started.worktree_path.unwrap(),
         ],
     );

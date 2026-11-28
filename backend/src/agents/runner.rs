@@ -13547,8 +13547,8 @@ impl ClaudeSandboxCatalogueReceipt {
             format!(
                 " Worktrees Kronn could not reclaim: {}. Kronn only removes the clean worktrees \
                  of finished tasks it manages. To free the others, close their task or review \
-                 them and run `git worktree remove <name>` (commit or discard uncommitted \
-                 changes first).",
+                 them and run `git worktree unlock <name>`, then `git worktree remove <name>` \
+                 (commit or discard uncommitted changes first).",
                 names.join(", ")
             )
         };

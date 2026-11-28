@@ -220,6 +220,24 @@ pub fn common_dir_of(repo: &Path) -> Result<PathBuf, String> {
 /// Largest `gitdir` file of a registration read: a path, far below this.
 const GITDIR_READ_CAP: u64 = 4096;
 
+/// The reason Kronn locks each registration it makes with: git's own prune skips a locked one
+/// (KT-2100).
+pub const KRONN_LOCK_REASON: &str = "kronn";
+
+/// Whether the registration `admin` holds Kronn's own lock: a `locked` file reading
+/// [`KRONN_LOCK_REASON`], read as a regular file under a cap, never through a link.
+pub fn kronn_lock(admin: &Path) -> bool {
+    let Some(registrations) = admin.parent() else {
+        return false;
+    };
+    crate::core::fs_guard::guarded_read_head(registrations, &admin.join("locked"), 64)
+        .ok()
+        .flatten()
+        .is_some_and(|text| {
+            text.strip_suffix(b"\n").unwrap_or(&text) == KRONN_LOCK_REASON.as_bytes()
+        })
+}
+
 /// The registrations of `<common>/worktrees` naming `work_dir` (KT-2084): `exact`, in a form
 /// Kronn or git writes, and how many name it only once resolved (through a link, a `..`).
 struct Naming {
@@ -696,8 +714,10 @@ pub struct RegisteredWorktree {
     pub branch: Option<String>,
     /// A `locked` file is in the registration.
     pub locked: bool,
-    /// Git would prune it: not locked, inside the owner's checkout, and nothing is at the
-    /// `.git` its `gitdir` names.
+    /// That lock is Kronn's own ([`kronn_lock`]).
+    pub kronn_lock: bool,
+    /// Kronn may prune it: locked by nobody but Kronn, inside the owner's checkout, and
+    /// nothing is at the `.git` its `gitdir` names.
     pub prunable: bool,
     /// `path` lies, as written and plainly spelled, inside the owner's checkout: the only
     /// worktrees Kronn looks at on disk. Any other is not Kronn's, and is never touched.
@@ -731,6 +751,7 @@ pub fn registered_worktrees(repo: &Path) -> Result<Vec<RegisteredWorktree>, Stri
                 snapshot::reftable_repository_refusal(&main)
             })?,
             locked: false,
+            kronn_lock: false,
             prunable: false,
             inside_checkout: true,
             path: main,
@@ -814,7 +835,8 @@ pub fn registered_worktrees(repo: &Path) -> Result<Vec<RegisteredWorktree>, Stri
             }
         }
         let inside_checkout = readable && plainly_spelled(&path) && below(&owner, &path).is_some();
-        let prunable = !locked
+        let own_lock = locked && kronn_lock(&admin);
+        let prunable = (!locked || own_lock)
             && inside_checkout
             && resolve_inside(&owner, &dot_git).is_some_and(|(_, present)| !present);
         let mut reftable = false;
@@ -835,6 +857,7 @@ pub fn registered_worktrees(repo: &Path) -> Result<Vec<RegisteredWorktree>, Stri
             admin: Some(admin),
             branch,
             locked,
+            kronn_lock: own_lock,
             prunable,
             inside_checkout,
         });

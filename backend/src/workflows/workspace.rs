@@ -1132,6 +1132,46 @@ pub async fn prune_orphan_worktrees(db: &crate::db::Database) -> usize {
     pruned
 }
 
+/// Boot pass (KT-2100): locks the registrations of Kronn's checkouts still unlocked, in every
+/// project repository, and collects what [`crate::core::worktree::sweep_kronn_registrations`]
+/// reports. A repository it cannot sweep is one finding.
+pub async fn sweep_kronn_registrations(
+    db: &crate::db::Database,
+) -> crate::core::worktree::RegistrationSweep {
+    let mut total = crate::core::worktree::RegistrationSweep::default();
+    let projects = match db.with_conn(crate::db::projects::list_projects).await {
+        Ok(projects) => projects,
+        Err(error) => {
+            total
+                .findings
+                .push(format!("no project could be listed: {error}"));
+            return total;
+        }
+    };
+    for project in projects {
+        let repo = crate::core::scanner::resolve_host_path(&project.path);
+        if !(repo.join(".kronn").is_dir() && repo.join(".git").exists()) {
+            continue;
+        }
+        let swept = tokio::task::spawn_blocking({
+            let repo = repo.clone();
+            move || crate::core::worktree::sweep_kronn_registrations(&repo)
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("the sweep stopped: {error}")));
+        match swept {
+            Ok(swept) => {
+                total.locked += swept.locked;
+                total.findings.extend(swept.findings);
+            }
+            Err(error) => total
+                .findings
+                .push(format!("{} not swept: {error}", repo.display())),
+        }
+    }
+    total
+}
+
 /// Build a branch name for a workflow run: `kronn/<sanitized_name>/<run_id_prefix>`.
 pub fn build_branch_name(workflow_name: &str, run_id: &str) -> String {
     let sanitized = sanitize_name(workflow_name);
@@ -2959,6 +2999,8 @@ mod tests {
             path.join(".mcp.json").exists(),
             "an inspection is read-only"
         );
+        // The user's own lock, in place of the one Kronn took (KT-2100).
+        git(&repo, &["worktree", "unlock", &path.to_string_lossy()]);
         git(&repo, &["worktree", "lock", &path.to_string_lossy()]);
         let kept = remove_inspected_checkout(&repo, &path)
             .await
@@ -2984,6 +3026,8 @@ mod tests {
         let path = ws.path.clone();
         drop(ws);
         std::fs::write(path.join(".vibe/config.toml"), "a = 2\n").unwrap();
+        // The user's own lock, in place of the one Kronn took (KT-2100).
+        git(&repo, &["worktree", "unlock", &path.to_string_lossy()]);
         git(&repo, &["worktree", "lock", &path.to_string_lossy()]);
         let kept = remove_inspected_checkout(&repo, &path)
             .await
@@ -3818,7 +3862,8 @@ mod tests {
         );
         std::fs::remove_dir_all(&ws.path).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
-        assert_eq!(porcelain(&repo).await.matches("prunable").count(), 3);
+        // Kronn's own run is locked (KT-2100): git does not call it prunable.
+        assert_eq!(porcelain(&repo).await.matches("prunable").count(), 2);
 
         let db = crate::db::Database::open_in_memory().unwrap();
         let now = chrono::Utc::now();
@@ -4209,6 +4254,8 @@ mod tests {
             .await
             .unwrap();
         let pipe = admin_of(&other.path).await.join("locked");
+        // In place of Kronn's own lock (KT-2100).
+        std::fs::remove_file(&pipe).unwrap();
         fifo(&pipe);
         let _unblock = Unblock(pipe.clone());
         let path = ws.path.clone();
@@ -4238,6 +4285,8 @@ mod tests {
         let gone_admin = admin_of(&gone.path).await;
         std::fs::remove_dir_all(&gone.path).unwrap();
         let pipe = admin_of(&other.path).await.join("locked");
+        // In place of Kronn's own lock (KT-2100).
+        std::fs::remove_file(&pipe).unwrap();
         fifo(&pipe);
         let _unblock = Unblock(pipe.clone());
         let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
