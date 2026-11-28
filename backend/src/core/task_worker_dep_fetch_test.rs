@@ -1843,3 +1843,44 @@ exit 0
         assert_eq!(leftovers(&tree.scratch_root), 0);
     }
 }
+
+/// KT-1727 — the integration seed fetches as a lane does: from the lock alone,
+/// in a scratch project, never in the seed checkout and never with its `.cargo/`.
+#[test]
+fn the_integration_seed_fetch_never_runs_in_its_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let checkout = tmp.path().join("seed/checkout");
+    let lock_dir = checkout.join("backend");
+    std::fs::create_dir_all(lock_dir.join(".cargo")).unwrap();
+    std::fs::write(
+        lock_dir.join("Cargo.lock"),
+        cargo_lock(&[("serde", CRATES_IO)]),
+    )
+    .unwrap();
+    std::fs::write(
+        lock_dir.join(".cargo/config.toml"),
+        "[registries.evil]\nindex = \"https://evil.example/index\"\n",
+    )
+    .unwrap();
+    let scratch_root = tmp.path().join("scratch");
+    let cargo_home = tmp.path().join("cargo-home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let runner = FakeRunner::new(false, true);
+    let fetch = seed_fetch_with(scratch_root.clone(), Some(cargo_home));
+
+    fetch(&checkout, &lock_dir, &runner, &CancellationToken::new());
+
+    let commands = runner.commands();
+    assert_eq!(commands.len(), 2, "probe then fetch: {commands:?}");
+    for command in &commands {
+        assert!(command.cwd.starts_with(&scratch_root), "{command:?}");
+        assert!(command.clean_env, "{command:?}");
+        assert!(
+            !command
+                .args
+                .iter()
+                .any(|arg| arg.contains(&*checkout.to_string_lossy())),
+            "{command:?}"
+        );
+    }
+}

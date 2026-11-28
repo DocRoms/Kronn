@@ -40,7 +40,8 @@ use crate::core::task_worker_env::{ProbeCommand, ProbeRunner};
 /// lane clones).
 pub const SEED_STAMP: &str = ".kronn-seed-env.json";
 const DEBUG_DIR: &str = "debug";
-const STAMP_VERSION: u32 = 1;
+/// KT-1727: 2 adds the build commands; a stamp of 1 (`cargo build`) re-aligns.
+const STAMP_VERSION: u32 = 2;
 /// How often a held Cargo lock is tried again.
 const LOCK_POLL: Duration = Duration::from_millis(200);
 /// Default wait for the seed's Cargo lock before falling back to the seed as it is.
@@ -82,6 +83,9 @@ struct SeedStamp {
     lock_hash: Option<String>,
     /// The compiler environment, sorted by name.
     env: Vec<(String, String)>,
+    /// KT-1727 — the Cargo arguments of each build, the lane's first build's.
+    #[serde(default)]
+    commands: Vec<Vec<String>>,
     built_unix: u64,
     /// The newest run of a build script in the seed when the stamp was written.
     build_script_unix: u64,
@@ -113,6 +117,10 @@ pub struct AlignRequest<'a> {
     pub lock_hash: Option<String>,
     /// The lane's compiler environment.
     pub compiler_env: &'a [(String, String)],
+    /// KT-1727 — the lane's first-build commands for this root (working
+    /// directory in the main checkout, Cargo arguments), never a separate
+    /// `cargo build`: the seed must hold the units the lane's build will look for.
+    pub commands: Vec<(std::path::PathBuf, Vec<String>)>,
     /// The environment of the seed build: the compiler environment, the Cargo
     /// home and the offline switch, plus `CARGO_TARGET_DIR` set to `target`.
     pub build_env: Vec<(String, OsString)>,
@@ -134,11 +142,11 @@ fn unix_now() -> u64 {
 }
 
 fn mtime_unix(path: &Path) -> Option<u64> {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|elapsed| elapsed.as_secs())
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    // A link is not followed: only a regular file's own time counts.
+    let time = meta.modified().ok().filter(|_| meta.is_file())?;
+    let elapsed = time.duration_since(UNIX_EPOCH).ok()?;
+    Some(elapsed.as_secs())
 }
 
 /// The newest time a build script ran in the seed: the modification time of the
@@ -147,16 +155,8 @@ fn mtime_unix(path: &Path) -> Option<u64> {
 /// environment (the dev backend's, without the lane's flags) moves it.
 fn newest_build_script_run(debug: &Path) -> u64 {
     let mut newest = 0;
-    for unit in std::fs::read_dir(debug.join(".fingerprint"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        for file in std::fs::read_dir(unit.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+    for unit in crate::core::task_worker_seed_portable::unit_fingerprint_dirs(debug) {
+        for file in std::fs::read_dir(unit).into_iter().flatten().flatten() {
             if file
                 .file_name()
                 .to_string_lossy()
@@ -185,6 +185,9 @@ fn stamp_verdict(request: &AlignRequest<'_>) -> Result<(), String> {
     if stamp.lock_hash != request.lock_hash {
         return Err("the seed was built from another Cargo.lock".into());
     }
+    if stamp.commands != command_args(request) {
+        return Err("the seed was built with other commands".into());
+    }
     if newest_build_script_run(&request.target.join(DEBUG_DIR)) > stamp.build_script_unix {
         return Err(
             "a build script ran in the seed after Kronn's build (another \
@@ -195,11 +198,20 @@ fn stamp_verdict(request: &AlignRequest<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn command_args(request: &AlignRequest<'_>) -> Vec<Vec<String>> {
+    request
+        .commands
+        .iter()
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
 fn write_stamp(request: &AlignRequest<'_>) -> io::Result<()> {
     let stamp = SeedStamp {
         version: STAMP_VERSION,
         lock_hash: request.lock_hash.clone(),
         env: sorted(request.compiler_env),
+        commands: command_args(request),
         built_unix: unix_now(),
         build_script_unix: newest_build_script_run(&request.target.join(DEBUG_DIR)),
     };
@@ -320,9 +332,9 @@ pub fn assess(request: &AlignRequest<'_>) -> Assessment {
     }
 }
 
-/// The one build of [`align_seed`]: wait (bounded) for the seed's Cargo lock,
-/// run `cargo build` in the seed's own crate with the lane's environment, write
-/// the stamp.
+/// The build of [`align_seed`]: wait (bounded) for the seed's Cargo lock, run
+/// the lane's first-build commands in the main checkout with the lane's
+/// environment, write the stamp.
 pub fn build_aligned(
     request: &AlignRequest<'_>,
     stale: &str,
@@ -334,20 +346,27 @@ pub fn build_aligned(
         return SeedAlignment::not_aligned(format!("{reason}: the seed is cloned as it is"));
     }
     let started = Instant::now();
-    let outcome = runner.run_cancellable(
-        &ProbeCommand {
-            program: "cargo".into(),
-            args: ["build", "--locked", "--offline"]
-                .map(String::from)
-                .to_vec(),
-            cwd: request.main_crate_dir.to_path_buf(),
-            env: request.build_env.clone(),
-            timeout: request.timeout,
-            priority: Priority::Background,
-            clean_env: false,
-        },
-        cancel,
-    );
+    let mut outcome = crate::core::task_worker_env::ProbeOutcome {
+        success: false,
+        detail: "no build command for this seed".into(),
+    };
+    for (cwd, args) in &request.commands {
+        outcome = runner.run_cancellable(
+            &ProbeCommand {
+                program: "cargo".into(),
+                args: args.clone(),
+                cwd: cwd.clone(),
+                env: request.build_env.clone(),
+                timeout: request.timeout.saturating_sub(started.elapsed()),
+                priority: Priority::Background,
+                clean_env: false,
+            },
+            cancel,
+        );
+        if !outcome.success {
+            break;
+        }
+    }
     let build_ms = started.elapsed().as_millis() as u64;
     if !outcome.success {
         let why = if cancel.is_cancelled() {

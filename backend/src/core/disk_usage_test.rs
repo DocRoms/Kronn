@@ -110,7 +110,7 @@ fn measure_stops_at_its_budget_and_says_it_is_a_floor() {
 fn the_kinds_and_states_have_stable_wire_names() {
     assert_eq!(
         DiskKind::ALL.map(DiskKind::as_str),
-        ["worktree", "lane_build_dir", "cache"]
+        ["worktree", "lane_build_dir", "cache", "integration_seed"]
     );
     assert_eq!(
         serde_json::to_string(&DiskKind::LaneBuildDir).unwrap(),

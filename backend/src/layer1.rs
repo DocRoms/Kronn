@@ -64,6 +64,7 @@ pub mod core {
     pub mod docs_sidecar;
     pub mod git_guard;
     pub mod home_credentials;
+    pub mod integration_seed;
     pub mod legacy_docs;
     pub mod mcp_scanner;
     pub mod model_catalog;
@@ -92,6 +93,8 @@ pub mod core {
     pub mod task_worker_lane_warm;
     pub mod task_worker_sandbox;
     pub mod task_worker_seed_align;
+    pub mod task_worker_seed_portable;
+    pub mod task_worker_warm_plan;
     pub mod task_worker_warm_skip;
     pub mod td_index;
     pub mod trust;

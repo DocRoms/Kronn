@@ -1172,75 +1172,115 @@ impl ProbeRunner for ProcessProbeRunner {
     }
 
     fn run_cancellable(&self, probe: &ProbeCommand, cancel: &CancellationToken) -> ProbeOutcome {
-        let failure = |detail: String| ProbeOutcome {
-            success: false,
-            detail,
-        };
-        let mut command = crate::core::cmd::sync_cmd_with(
-            &probe.program,
-            crate::core::child_env::ChildRoute::Tool,
-            probe.priority,
-        );
-        command.args(&probe.args).current_dir(&probe.cwd);
-        if probe.clean_env {
-            command.env_clear();
-        }
-        for (name, value) in &probe.env {
-            command.env(name, value);
-        }
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        run_process(probe, cancel, false)
+    }
+}
+
+/// [`ProcessProbeRunner`] that also ends the command's session when it exits: its
+/// process group and, on macOS and Linux, every other member of its session (a
+/// child that moved to a group of its own) are killed before it is reaped
+/// (KT-1727, the integration seed's builds). A child that made a session of its
+/// own (`setsid`) escapes.
+pub struct SessionEndingProbeRunner;
+
+impl ProbeRunner for SessionEndingProbeRunner {
+    fn run(&self, probe: &ProbeCommand) -> ProbeOutcome {
+        self.run_cancellable(probe, &CancellationToken::new())
+    }
+
+    fn run_cancellable(&self, probe: &ProbeCommand, cancel: &CancellationToken) -> ProbeOutcome {
+        run_process(probe, cancel, true)
+    }
+}
+
+fn run_process(
+    probe: &ProbeCommand,
+    cancel: &CancellationToken,
+    end_session: bool,
+) -> ProbeOutcome {
+    #[cfg(not(unix))]
+    let _ = end_session;
+    let failure = |detail: String| ProbeOutcome {
+        success: false,
+        detail,
+    };
+    let mut command = crate::core::cmd::sync_cmd_with(
+        &probe.program,
+        crate::core::child_env::ChildRoute::Tool,
+        probe.priority,
+    );
+    command.args(&probe.args).current_dir(&probe.cwd);
+    if probe.clean_env {
+        command.env_clear();
+    }
+    for (name, value) in &probe.env {
+        command.env(name, value);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    detach_from_terminal(&mut command);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return failure(format!("cannot start `{}`: {error}", probe.program)),
+    };
+    let stdout = child.stdout.take().map(|pipe| drain_output(pipe, false));
+    let stderr = child.stderr.take().map(|pipe| drain_output(pipe, true));
+    let deadline = Instant::now() + probe.timeout;
+    let mut cancelled = false;
+    let status = loop {
+        // Reaped only once its session is ended: the unreaped leader keeps the ids.
         #[cfg(unix)]
-        detach_from_terminal(&mut command);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => return failure(format!("cannot start `{}`: {error}", probe.program)),
-        };
-        let stdout = child.stdout.take().map(|pipe| drain_output(pipe, false));
-        let stderr = child.stderr.take().map(|pipe| drain_output(pipe, true));
-        let deadline = Instant::now() + probe.timeout;
-        let mut cancelled = false;
-        let status = loop {
+        let exited = !end_session || exited_unreaped(&child);
+        #[cfg(not(unix))]
+        let exited = true;
+        if exited {
+            #[cfg(unix)]
+            if end_session {
+                end_session_of(&child);
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) if cancel.is_cancelled() => {
-                    kill_process_tree(&mut child);
-                    cancelled = true;
-                    break None;
-                }
-                Ok(None) if Instant::now() >= deadline => {
-                    kill_process_tree(&mut child);
-                    break None;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Ok(None) => {}
                 Err(error) => return failure(format!("cannot wait for the probe: {error}")),
             }
-        };
-        let collect = |handle: Option<std::thread::JoinHandle<Captured>>| {
-            handle
-                .and_then(|handle| handle.join().ok())
-                .unwrap_or_default()
-        };
-        let (stdout, stderr) = (collect(stdout), collect(stderr));
-        let first_errors = stderr.first_errors;
-        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).trim().to_string();
-        let (stdout, stderr) = (text(stdout.tail), text(stderr.tail));
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
-        match status {
-            Some(status) if status.success() => ProbeOutcome {
-                success: true,
-                detail,
-            },
-            Some(status) => failure(format!(
-                "exited with {status}: {}",
-                failure_detail(&first_errors, &detail)
-            )),
-            None if cancelled => failure("cancelled".to_string()),
-            None => failure(format!("timed out after {}s", probe.timeout.as_secs())),
         }
+        let stop = cancel.is_cancelled() || Instant::now() >= deadline;
+        if stop {
+            #[cfg(unix)]
+            if end_session {
+                end_session_of(&child);
+            }
+            kill_process_tree(&mut child);
+            cancelled = cancel.is_cancelled();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let collect = |handle: Option<std::thread::JoinHandle<Captured>>| {
+        handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default()
+    };
+    let (stdout, stderr) = (collect(stdout), collect(stderr));
+    let first_errors = stderr.first_errors;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).trim().to_string();
+    let (stdout, stderr) = (text(stdout.tail), text(stderr.tail));
+    let detail = if stderr.is_empty() { stdout } else { stderr };
+    let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    match status {
+        Some(status) if status.success() => ProbeOutcome {
+            success: true,
+            detail,
+        },
+        Some(status) => failure(format!(
+            "exited with {status}: {}",
+            failure_detail(&first_errors, &detail)
+        )),
+        None if cancelled => failure("cancelled".to_string()),
+        None => failure(format!("timed out after {}s", probe.timeout.as_secs())),
     }
 }
 
@@ -1272,15 +1312,107 @@ pub fn detach_from_terminal(command: &mut std::process::Command) {
 /// process group), then reap it.
 fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
-    {
-        // SAFETY: `killpg` takes a plain process-group id; the child is the
-        // leader of the group it was spawned into.
-        unsafe {
-            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-        }
-    }
+    kill_process_group(child);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn kill_process_group(child: &std::process::Child) {
+    // SAFETY: `killpg` takes a plain process-group id; the child is the
+    // leader of the group it was spawned into.
+    unsafe {
+        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+/// Kill the child's process group, then every process left in its session.
+#[cfg(unix)]
+fn end_session_of(child: &std::process::Child) {
+    let session = child.id() as libc::pid_t;
+    kill_process_group(child);
+    // A member may fork while it is killed: a few rounds, until none is left.
+    for _ in 0..20 {
+        let members: Vec<libc::pid_t> = session_members(session)
+            .into_iter()
+            .filter(|pid| *pid != session)
+            .collect();
+        if members.is_empty() {
+            break;
+        }
+        for pid in members {
+            // SAFETY: `getsid` reads, `kill` signals a plain pid; read again just
+            // before the kill, so a pid reused since the listing is not hit.
+            unsafe {
+                if libc::getsid(pid) == session {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The live processes of session `session`.
+#[cfg(target_os = "macos")]
+fn session_members(session: libc::pid_t) -> Vec<libc::pid_t> {
+    // SAFETY: a null buffer asks for the count; the second call fills the
+    // buffer it is given, of the size it is told.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    let mut pids: Vec<libc::pid_t> = vec![0; count as usize + 64];
+    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // SAFETY: as above.
+    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    pids.truncate((filled.max(0) as usize).min(pids.len()));
+    // SAFETY: `getsid` only reads the session of a pid.
+    pids.retain(|pid| *pid > 0 && unsafe { libc::getsid(*pid) } == session);
+    pids
+}
+
+#[cfg(target_os = "linux")]
+fn session_members(session: libc::pid_t) -> Vec<libc::pid_t> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<libc::pid_t>().ok())
+        // SAFETY: `getsid` only reads the session of a pid.
+        .filter(|pid| unsafe { libc::getsid(*pid) } == session)
+        .collect()
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn session_members(_session: libc::pid_t) -> Vec<libc::pid_t> {
+    Vec::new()
+}
+
+/// Has the child exited, left unreaped (`WNOWAIT`)? A failed `waitid` (other
+/// than an interrupted one, retried) says yes, so the wait that follows reports it.
+#[cfg(unix)]
+fn exited_unreaped(child: &std::process::Child) -> bool {
+    loop {
+        // SAFETY: `waitid` only writes the zeroed `siginfo_t` it is given.
+        let (status, info) = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let status = libc::waitid(
+                libc::P_PID,
+                child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            (status, info)
+        };
+        if status == 0 {
+            // SAFETY: `si_pid` reads the field `waitid` filled.
+            return unsafe { info.si_pid() } != 0;
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return true;
+        }
+    }
 }
 
 /// What a probe's pipe held: its last [`PROBE_DETAIL_BYTES`] and, when scanned,

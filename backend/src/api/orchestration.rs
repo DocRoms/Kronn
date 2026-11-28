@@ -3433,8 +3433,16 @@ async fn provision_task_execution_inner(
     // eight lanes would launch one after the other). The execution and its
     // worktree are persisted; the warm-up, smoke check, brief and dispatch
     // continue in a background task, the execution `Provisioning` meanwhile.
+    let validations = if launch.is_claude_worker() {
+        execution_validation_commands(db, &launch.prepared.execution.id).await
+    } else {
+        Vec::new()
+    };
     if launch.is_claude_worker()
-        && crate::core::task_worker_lane_warm::first_build_pending(&launch.worktree_path)
+        && crate::core::task_worker_lane_warm::first_build_pending(
+            &launch.worktree_path,
+            &validations,
+        )
     {
         return defer_native_provisioning(db, launch).await;
     }
@@ -4954,6 +4962,7 @@ async fn land_integration(
     // behind (KT-1316). Publication is total and idempotent.
     publish_accepted_delivery_or_warn(db, execution).await;
     cleanup_integrated_execution(db, execution, repo, child_path, &integrated).await?;
+    spawn_integration_seed_refresh(db, execution, run, repo).await;
     if into_default {
         // Tasks integrated earlier into a feature branch may have reached the
         // default branch with this landing.
@@ -4963,6 +4972,33 @@ async fn land_integration(
     }
     advance_campaign_after_integration(db, run).await;
     Ok(IntegrationOutcome::Integrated { sha: integrated })
+}
+
+/// KT-1727 — rebuild the integration branch's seed at its new tip in the
+/// background, so the next lane of the branch only clones it.
+async fn spawn_integration_seed_refresh(
+    db: &Database,
+    execution: &TaskExecution,
+    run: &crate::models::OrchestrationRun,
+    repo: &std::path::Path,
+) {
+    if crate::core::test_mode::on() {
+        return;
+    }
+    let Some(branch) = run.target_branch.clone() else {
+        return;
+    };
+    let validations = execution_validation_commands(db, &execution.id).await;
+    let repo = repo.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let outcome = crate::core::task_worker_lane_warm::refresh_integration_seed(
+            &repo,
+            &branch,
+            &validations,
+            crate::core::task_worker_dep_fetch::seed_fetch(&repo),
+        );
+        tracing::info!(%branch, ?outcome, "integration seed refreshed after an integration");
+    });
 }
 
 /// The project an integration landed in: the run's, else the one the task
@@ -13096,6 +13132,23 @@ async fn execution_validation_commands(db: &Database, exec_id: &str) -> Vec<Stri
     })
 }
 
+/// KT-1727 — the branch the execution integrates into: its seed warms the lane.
+async fn execution_target_branch(db: &Database, exec_id: &str) -> Option<String> {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| {
+        let Some(execution) = crate::db::orchestration::get_task_execution(conn, &id)? else {
+            return Ok(None);
+        };
+        Ok(
+            crate::db::orchestration::get_orchestration_run(conn, &execution.orchestration_run_id)?
+                .and_then(|run| run.target_branch),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// How many times a skipped warm-up re-reads validations that changed under it.
 const WARM_SKIP_RECHECKS: usize = 3;
 
@@ -13161,10 +13214,15 @@ pub async fn record_lane_warm_start(
     let (queued_tx, mut queued_rx) = tokio::sync::mpsc::unbounded_channel::<usize>();
     let path = worktree.to_path_buf();
     let validations = validations.to_vec();
+    let branch = execution_target_branch(db, exec_id).await;
     let warm = tokio::task::spawn_blocking(move || {
+        let seed_fetch = crate::core::lane_git::managed_worktree_repo(&path)
+            .and_then(|repo| crate::core::task_worker_dep_fetch::seed_fetch(&repo));
         crate::core::task_worker_lane_warm::warm_worktree(
             &path,
             &validations,
+            branch.as_deref(),
+            seed_fetch,
             runner.as_ref(),
             &cancel,
             |ahead| {

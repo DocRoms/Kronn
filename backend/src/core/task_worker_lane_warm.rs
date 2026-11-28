@@ -29,15 +29,21 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::background_priority::Priority;
+use crate::core::integration_seed::{
+    self, RefreshRequest, SeedFetch, SeedInputs, SeedRefresh, SeedRunner, UsableSeed,
+};
 use crate::core::project_toolchains::{self, CargoMetadata, RustRoot};
 use crate::core::seed_prune::{self, PruneReport};
 use crate::core::task_worker_env::{
-    prepare_launch, ProbeCommand, ProbeRunner, ProcessProbeRunner, Provisioned, WorkerLane,
+    prepare_launch, ProbeCommand, ProbeRunner, ProcessProbeRunner, Provisioned, SharedCaches,
+    WorkerLane,
 };
 use crate::core::task_worker_lane_settings;
 use crate::core::task_worker_root_marks::{self, RootMark, RootState};
 pub use crate::core::task_worker_seed_align::SeedAlignment;
 use crate::core::task_worker_seed_align::{self, AlignRequest, Assessment};
+use crate::core::task_worker_seed_portable::{self, PortabilityReport};
+use crate::core::task_worker_warm_plan::{self, PlannedBuild, WarmPlan};
 use crate::core::task_worker_warm_skip::{self, WarmDecision, WarmSkip};
 use crate::models::WarmingStepKind;
 
@@ -331,9 +337,11 @@ pub fn host_build_gate() -> &'static BuildGate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeedSourceKind {
-    /// The main checkout's `target/`: the only source, because no worker's
-    /// sandbox can write it.
+    /// The main checkout's `target/`: no worker's sandbox can write it.
     MainCheckout,
+    /// KT-1727 — Kronn's own seed of the integration branch, built at its tip
+    /// with the lane's first-build commands ([`crate::core::integration_seed`]).
+    IntegrationSeed,
     /// Journal rows written before lane-to-lane seeding was removed (a lane
     /// target is writable by its worker). Never produced.
     #[serde(other)]
@@ -429,6 +437,53 @@ pub struct WarmStartRecord {
     /// later gate is checked against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_by_validations: Option<WarmSkip>,
+    /// KT-1727 — what the validations said to build, when they could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_plan: Option<WarmPlan>,
+    /// KT-1727 — whether the integration branch's seed was used, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_seed: Option<IntegrationSeedUse>,
+    /// KT-1727 — the cloned units dropped because they name the checkout the
+    /// seed was built in, and how many lane sources took the seed's mtimes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_portability: Option<SeedPortability>,
+}
+
+/// KT-1727 — the integration seed's part in a warm-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationSeedUse {
+    pub branch: String,
+    pub used: bool,
+    pub detail: String,
+    /// The refresh this warm-up ran first, when the seed was not at the tip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<SeedRefresh>,
+}
+
+/// KT-1727 — what of a cloned seed is valid at the lane's path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeedPortability {
+    /// The checkout the seed was built in.
+    pub built_in: PathBuf,
+    pub units: usize,
+    pub dropped: usize,
+    /// The first dropped units, for the journal.
+    pub dropped_sample: Vec<String>,
+    /// Lane sources given the seed checkout's mtimes (`None`: not attempted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtimes_aligned: Option<usize>,
+}
+
+impl SeedPortability {
+    fn of(built_in: &Path, report: PortabilityReport, mtimes_aligned: Option<usize>) -> Self {
+        Self {
+            built_in: built_in.to_path_buf(),
+            units: report.units,
+            dropped: report.dropped.len(),
+            dropped_sample: report.dropped.into_iter().take(12).collect(),
+            mtimes_aligned,
+        }
+    }
 }
 
 /// One Rust root (a workspace root or a standalone crate, found from the
@@ -499,6 +554,9 @@ impl WarmStartRecord {
             seed_ms: None,
             crates: Vec::new(),
             skipped_by_validations: None,
+            warm_plan: None,
+            integration_seed: None,
+            seed_portability: None,
         }
     }
 
@@ -555,10 +613,24 @@ impl HomeKey {
 /// and copy-on-write, or fails. Injectable so the fallback is testable.
 pub type CloneTree<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
+/// A source that is a link would be cloned as one, or through.
+#[cfg(unix)]
+fn source_is_not_a_link(source: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(source).is_ok_and(|meta| !meta.is_symlink()) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{} is a link or is missing", source.display()),
+    ))
+}
+
 /// APFS `clonefile(2)`: the whole tree in one call, no data copied.
 #[cfg(target_os = "macos")]
 pub fn clone_tree(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
+    const CLONE_NOFOLLOW: u32 = 0x0001;
+    source_is_not_a_link(source)?;
     extern "C" {
         fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32)
             -> libc::c_int;
@@ -569,7 +641,7 @@ pub fn clone_tree(source: &Path, destination: &Path) -> io::Result<()> {
     };
     let (source, destination) = (to_c(source)?, to_c(destination)?);
     // SAFETY: both pointers are valid NUL-terminated strings for the call.
-    let status = unsafe { clonefile(source.as_ptr(), destination.as_ptr(), 0) };
+    let status = unsafe { clonefile(source.as_ptr(), destination.as_ptr(), CLONE_NOFOLLOW) };
     if status == 0 {
         Ok(())
     } else {
@@ -590,6 +662,7 @@ pub fn clone_tree(source: &Path, destination: &Path) -> io::Result<()> {
     all(unix, any(test, feature = "test-support"))
 ))]
 fn cp_reflink_tree(cp: &std::ffi::OsStr, source: &Path, destination: &Path) -> io::Result<()> {
+    source_is_not_a_link(source)?;
     // Like `clonefile(2)`: `cp` would copy into an existing directory.
     if destination.symlink_metadata().is_ok() {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists));
@@ -717,10 +790,10 @@ fn seed_lane(
     home: &HomeKey,
     targets: &[PathBuf],
     clone: CloneTree<'_>,
-) -> SeedOutcome {
+) -> (SeedOutcome, Option<PortabilityReport>) {
     let destination = lane.cargo_target_dir.join(DEBUG_DIR);
     if destination.exists() {
-        return SeedOutcome::AlreadyPresent;
+        return (SeedOutcome::AlreadyPresent, None);
     }
     let candidates = seed_candidates(lane, home, targets);
     if candidates.is_empty() {
@@ -730,13 +803,21 @@ fn seed_lane(
             "the main checkout's target was built under the host's CARGO_HOME, which this \
              lane does not use (lane targets are never a seed source)"
         };
-        return SeedOutcome::NoSource {
-            reason: reason.into(),
-        };
+        return (
+            SeedOutcome::NoSource {
+                reason: reason.into(),
+            },
+            None,
+        );
     }
-    let staging = lane
-        .cargo_target_dir
-        .join(format!(".{DEBUG_DIR}-seeding-{}", std::process::id()));
+    let Some(staging) = private_staging(lane) else {
+        return (
+            SeedOutcome::NoSource {
+                reason: "the lane has no main checkout to stage its seed in".into(),
+            },
+            None,
+        );
+    };
     let mut skipped: Vec<String> = Vec::new();
     let mut unsupported: Option<String> = None;
     let mut seeded: Option<SeedOutcome> = None;
@@ -768,7 +849,7 @@ fn seed_lane(
         }
         if seeded.is_some() {
             // KT-1742 — a further workspace's target: its units join the lane's.
-            let merged = merge_seed(&source, &destination, clone);
+            let merged = merge_seed(&source, &staging, clone);
             let _ = FileExt::unlock(&lock);
             if let Err(error) = merged {
                 tracing::warn!(
@@ -780,8 +861,7 @@ fn seed_lane(
         }
         let _ = std::fs::remove_dir_all(&staging);
         let started = Instant::now();
-        let cloned =
-            clone(&source, &staging).and_then(|()| std::fs::rename(&staging, &destination));
+        let cloned = clone(&source, &staging);
         let _ = FileExt::unlock(&lock);
         match cloned {
             Ok(()) => {
@@ -805,14 +885,109 @@ fn seed_lane(
         }
     }
     if let Some(seeded) = seeded {
-        return seeded;
+        // The owner's target is not the lane's to trust: a symlink in it is not taken.
+        let linked = match task_worker_seed_portable::first_symlink(&staging) {
+            Ok(None) => None,
+            Ok(Some(link)) => Some(format!("it holds a symlink ({})", link.display())),
+            Err(error) => Some(format!("it cannot be checked ({error})")),
+        };
+        if let Some(what) = linked {
+            let _ = std::fs::remove_dir_all(&staging);
+            return (
+                SeedOutcome::NoSource {
+                    reason: format!("the main checkout's target is not cloned: {what}"),
+                },
+                None,
+            );
+        }
+        // KT-1727 — the main checkout's workspace units name its files: dropped in
+        // the private copy, before it becomes the lane's.
+        let report = match &lane.main_checkout {
+            Some(main) => {
+                let debugs: Vec<PathBuf> = targets
+                    .iter()
+                    .map(|target| target.join(DEBUG_DIR))
+                    .collect();
+                match drop_foreign(&staging, main, &debugs) {
+                    Ok(report) => Some(report),
+                    Err(reason) => return (SeedOutcome::NoSource { reason }, None),
+                }
+            }
+            None => None,
+        };
+        if let Err(error) = commit_into_lane(&staging, &lane.cargo_target_dir) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return (
+                SeedOutcome::Unsupported {
+                    reason: format!("the clone cannot be moved into the lane: {error}"),
+                },
+                None,
+            );
+        }
+        return (seeded, report);
     }
-    match unsupported {
+    let _ = std::fs::remove_dir_all(&staging);
+    let outcome = match unsupported {
         Some(reason) => SeedOutcome::Unsupported { reason },
         None => SeedOutcome::NoSource {
             reason: format!("no usable source: {}", skipped.join("; ")),
         },
+    };
+    (outcome, None)
+}
+
+/// Where a lane's seed is cloned and checked before it becomes the lane's: under
+/// the main checkout's `target/`, beside the lane targets, no sandbox's write
+/// root (a lane target is its worker's: a process left there could swap it).
+fn private_staging(lane: &WorkerLane) -> Option<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = lane
+        .main_checkout
+        .as_ref()?
+        .join("target")
+        .join(".kronn-seeding");
+    std::fs::create_dir_all(&dir).ok()?;
+    // What an interrupted warm-up of this lane left (one warm-up per lane at a time).
+    let own = format!("{}~", lane.name);
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&own) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(dir.join(format!("{own}{}-{next}", std::process::id())))
+}
+
+/// Move the checked `staging` in as the lane's `debug/` by one rename relative to
+/// the lane target, opened without following a link: a lane target a process
+/// swapped for a link is never written through.
+#[cfg(unix)]
+fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(lane_target)?;
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(lane_target)?;
+    let from = std::ffi::CString::new(staging.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
+    let to = std::ffi::CString::new(DEBUG_DIR).map_err(io::Error::other)?;
+    // SAFETY: both names are NUL-terminated strings and `dir` an open directory.
+    let status =
+        unsafe { libc::renameat(libc::AT_FDCWD, from.as_ptr(), dir.as_raw_fd(), to.as_ptr()) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(lane_target)?;
+    std::fs::rename(staging, lane_target.join(DEBUG_DIR))
 }
 
 // ─── Warm start ───────────────────────────────────────────────────────────
@@ -864,6 +1039,22 @@ pub struct WarmHost<'a> {
     pub seed_runner: &'a dyn ProbeRunner,
     /// How long that build waits for Cargo's lock on the seed.
     pub lock_wait: Duration,
+    /// KT-1727 — what the execution's validations build; `None` when they
+    /// could not be read (the detected roots are warmed, as before).
+    pub plan: Option<WarmPlan>,
+    /// KT-1727 — the integration branch whose Kronn-built seed this lane may clone.
+    pub integration_seed: Option<IntegrationSeedHost<'a>>,
+}
+
+/// KT-1727 — where a lane's integration seed is and how it is built.
+pub struct IntegrationSeedHost<'a> {
+    /// The main checkout.
+    pub repo: PathBuf,
+    pub branch: String,
+    /// Runs the seed's builds under the lane sandbox profile (integrated code
+    /// is worker-written), and its lock-only dependency fetch.
+    pub runner: &'a SeedRunner,
+    pub fetch: Option<SeedFetch>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -984,6 +1175,7 @@ fn warm_units(
     command: Option<&str>,
     aggregate: Option<&str>,
     compiler_env: &[(String, String)],
+    plan: Option<&WarmPlan>,
 ) -> Vec<Unit> {
     if command.is_some() {
         return vec![Unit {
@@ -997,11 +1189,28 @@ fn warm_units(
             label: root.label(),
             key: task_worker_root_marks::root_key(
                 &root.label(),
-                root.lock_hash().as_deref(),
+                planned_lock(root, plan).as_deref(),
                 compiler_env,
             ),
         })
         .collect()
+}
+
+/// KT-1727 — a root's lock hash, folded with the builds the plan runs on it:
+/// other validations warm the lane again.
+fn planned_lock(root: &RustRoot, plan: Option<&WarmPlan>) -> Option<String> {
+    let lock = root.lock_hash();
+    let label = root.label();
+    let builds: Vec<&PlannedBuild> = plan
+        .map(|plan| plan.builds_of(&label).collect())
+        .unwrap_or_default();
+    if builds.is_empty() {
+        return lock;
+    }
+    let lock = lock?;
+    let default = plan.is_some_and(|plan| plan.keeps_default(&label));
+    let builds = serde_json::to_string(&(builds, default)).unwrap_or_default();
+    Some(project_toolchains::text_hash(&format!("{lock}\n{builds}")))
 }
 
 /// The lane's marker, when what it vouches for is still there: a Cargo lane
@@ -1104,6 +1313,9 @@ fn record_of(
         seed_ms,
         crates,
         skipped_by_validations: None,
+        warm_plan: None,
+        integration_seed: None,
+        seed_portability: None,
     }
 }
 
@@ -1179,15 +1391,84 @@ pub fn warm_lane_cancellable(
     cancel: &CancellationToken,
     on_wait: impl FnOnce(usize),
 ) -> WarmStartRecord {
+    let mut extras = WarmExtras::default();
+    let mut record = warm_lane_inner(
+        lane,
+        provisioned,
+        settings,
+        host,
+        gate,
+        runner,
+        clone,
+        cancel,
+        on_wait,
+        &mut extras,
+    );
+    // Only a plan the warm-up followed: the owner's roots or command override it.
+    record.warm_plan = host
+        .plan
+        .clone()
+        .filter(|_| host.rust_roots.is_none() && host.first_build_command.is_none());
+    record.integration_seed = extras.integration_seed;
+    record.seed_portability = extras.portability;
+    record
+}
+
+/// What [`warm_lane_inner`] learns besides its record (KT-1727).
+#[derive(Default)]
+struct WarmExtras {
+    integration_seed: Option<IntegrationSeedUse>,
+    portability: Option<SeedPortability>,
+    /// When this warm-up's own seed refresh ended.
+    refreshed_at: Option<Instant>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn warm_lane_inner(
+    lane: &WorkerLane,
+    provisioned: &Provisioned,
+    settings: &WarmStartSettings,
+    host: &WarmHost<'_>,
+    gate: &BuildGate,
+    runner: &dyn ProbeRunner,
+    clone: CloneTree<'_>,
+    cancel: &CancellationToken,
+    on_wait: impl FnOnce(usize),
+    extras: &mut WarmExtras,
+) -> WarmStartRecord {
     let jobs = settings.build_jobs;
     let home = HomeKey::of(lane, provisioned);
-    let (roots, unknown_roots) = project_toolchains::select_roots(
-        project_toolchains::rust_roots(&lane.worktree),
-        host.rust_roots.as_deref(),
-    );
+    // KT-1727 — the validations pick the roots, unless the owner listed them or
+    // declared the first build.
+    let plan = host
+        .plan
+        .as_ref()
+        .filter(|_| host.rust_roots.is_none() && host.first_build_command.is_none());
+    let detected = project_toolchains::rust_roots(&lane.worktree);
+    let (roots, unknown_roots) = match plan {
+        Some(plan) => {
+            let wanted = plan.roots();
+            let kept = detected
+                .into_iter()
+                .filter(|root| wanted.contains(&root.label()))
+                .collect();
+            (kept, Vec::new())
+        }
+        None => project_toolchains::select_roots(detected, host.rust_roots.as_deref()),
+    };
     let command = host.first_build_command.clone();
     if roots.is_empty() && command.is_none() {
-        let reason = if host.rust_roots.is_some() {
+        let reason = if let Some(plan) = plan {
+            let notes = if plan.notes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", plan.notes.join("; "))
+            };
+            format!(
+                "no validation of the execution builds a Rust root of the repository{notes}: \
+                 nothing to warm"
+            )
+        } else if host.rust_roots.is_some() {
             format!(
                 "the project's Rust roots setting names no Rust workspace of the repository \
                  ({}): nothing to warm",
@@ -1262,117 +1543,183 @@ pub fn warm_lane_cancellable(
             reason: "the worktree has no Cargo.lock to match a warm target against".into(),
         };
     } else {
-        states.extend(roots.iter().map(|root| CrateState::new(root, "")));
-        // Where each root builds in the MAIN checkout: asked of Cargo there.
-        for state in &mut states {
-            match lane.main_checkout.as_ref() {
-                None => {
-                    state.unresolved =
-                        Some("the worktree is not a managed one: there is no main checkout".into());
-                }
-                Some(main) => match (host.metadata)(&state.root.in_checkout(main)) {
-                    Ok(CargoMetadata {
-                        target_directory, ..
-                    }) => state.seed_target = Some(target_directory),
-                    Err(error) => {
-                        state.unresolved = Some(format!("{}: {error}", state.root.label()));
-                    }
-                },
-            }
-        }
-        // Align every seed with the lane's compiler environment, when due.
-        let skip_reason = if !host.seed_alignment {
-            Some("seed alignment is off for this project")
-        } else if host.compiler_env.is_empty() {
-            Some("the lane sets no compiler environment: nothing to align")
-        } else if !home.main_checkout_reusable {
-            Some("the lane does not use the host's Cargo home: the seed is not reusable")
-        } else {
-            None
+        let choice = match host.integration_seed.as_ref() {
+            Some(seed_host) => choose_integration_seed(
+                lane,
+                provisioned,
+                settings,
+                host,
+                seed_host,
+                plan,
+                &home,
+                &mut slot,
+                cancel,
+                extras,
+            ),
+            None => IntegrationChoice::Fallback(None),
         };
-        for state in &mut states {
-            let Some(target) = state.seed_target.clone() else {
-                let why = state
-                    .unresolved
-                    .clone()
-                    .unwrap_or_else(|| "no seed target".into());
-                state.alignment = SeedAlignment::skipped(format!("no seed: {why}"));
-                continue;
-            };
-            if let Some(reason) = skip_reason {
-                state.alignment = SeedAlignment::skipped(reason);
-                continue;
-            }
-            let Some(main) = lane.main_checkout.as_ref() else {
-                continue;
-            };
-            let main_dir = state.root.in_checkout(main);
-            let request = AlignRequest {
-                main_crate_dir: &main_dir,
-                target: &target,
-                lock_hash: project_toolchains::file_hash(&main_dir.join("Cargo.lock")),
-                compiler_env: &host.compiler_env,
-                build_env: seed_build_env(lane, provisioned, host, &target),
-                timeout: settings.first_build_timeout / 2,
-                lock_wait: host.lock_wait,
-            };
-            state.alignment = match task_worker_seed_align::assess(&request) {
-                Assessment::Settled(alignment) => alignment,
-                Assessment::NeedsBuild(stale) => match slot.take() {
-                    Ok(()) => task_worker_seed_align::build_aligned(
-                        &request,
-                        &stale,
-                        host.seed_runner,
-                        cancel,
-                    ),
-                    Err(SlotFailure::Cancelled) => {
-                        return record_of(
-                            lock_hash,
-                            SeedOutcome::NotApplicable {
-                                reason: "cancelled while the seed was aligned".into(),
-                            },
-                            jobs,
-                            FirstBuild::Cancelled { duration_ms: 0 },
-                            slot.queued_ms,
-                            Some(seeding.elapsed().as_millis() as u64),
-                            Vec::new(),
-                        );
-                    }
-                    Err(SlotFailure::TimedOut) => SeedAlignment::NotAligned {
-                        reason: format!(
-                            "no build slot freed within {}s: the seed is cloned as it is",
-                            settings.first_build_timeout.as_secs()
-                        ),
+        match choice {
+            IntegrationChoice::Cancelled(used) => {
+                extras.integration_seed = used;
+                return record_of(
+                    lock_hash,
+                    SeedOutcome::NotApplicable {
+                        reason: "cancelled while the integration seed was refreshed".into(),
                     },
-                },
-            };
-        }
-        let targets: Vec<PathBuf> = states
-            .iter()
-            .filter_map(|state| state.seed_target.clone())
-            .collect();
-        seed = if targets.is_empty() {
-            let unresolved: Vec<String> = states
-                .iter()
-                .filter_map(|state| state.unresolved.clone())
-                .collect();
-            SeedOutcome::NoSource {
-                reason: format!(
-                    "no seed target could be resolved: {}",
-                    unresolved.join("; ")
-                ),
+                    jobs,
+                    FirstBuild::Cancelled { duration_ms: 0 },
+                    slot.queued_ms,
+                    Some(seeding.elapsed().as_millis() as u64),
+                    Vec::new(),
+                );
             }
-        } else {
-            seed_lane(lane, &home, &targets, clone)
-        };
-        if let SeedOutcome::Cloned {
-            source, aligned, ..
-        } = &mut seed
-        {
-            *aligned = states
-                .iter()
-                .find(|state| state.seed_target.as_deref() == Some(source.as_path()))
-                .map(|state| state.alignment.clone());
+            IntegrationChoice::Use(usable, used) => {
+                let alignment = match &used.refresh {
+                    Some(SeedRefresh::Built {
+                        build_ms, rebuilt, ..
+                    }) => SeedAlignment::Aligned {
+                        rebuilt: *rebuilt,
+                        build_ms: *build_ms,
+                    },
+                    _ => SeedAlignment::Aligned {
+                        rebuilt: false,
+                        build_ms: 0,
+                    },
+                };
+                extras.integration_seed = Some(used);
+                states.extend(roots.iter().map(|root| CrateState {
+                    root: root.clone(),
+                    seed_target: Some(usable.layout.target.clone()),
+                    unresolved: None,
+                    alignment: alignment.clone(),
+                }));
+                let (outcome, portability) =
+                    clone_integration_seed(lane, &usable, clone, alignment, host.lock_wait, cancel);
+                seed = outcome;
+                extras.portability = portability;
+            }
+            IntegrationChoice::Fallback(used) => {
+                extras.integration_seed = used;
+                states.extend(roots.iter().map(|root| CrateState::new(root, "")));
+                // Where each root builds in the MAIN checkout: asked of Cargo there.
+                for state in &mut states {
+                    match lane.main_checkout.as_ref() {
+                        None => {
+                            state.unresolved = Some(
+                                "the worktree is not a managed one: there is no main checkout"
+                                    .into(),
+                            );
+                        }
+                        Some(main) => match (host.metadata)(&state.root.in_checkout(main)) {
+                            Ok(CargoMetadata {
+                                target_directory, ..
+                            }) => state.seed_target = Some(target_directory),
+                            Err(error) => {
+                                state.unresolved = Some(format!("{}: {error}", state.root.label()));
+                            }
+                        },
+                    }
+                }
+                // Align every seed with the lane's compiler environment, when due.
+                let skip_reason = if !host.seed_alignment {
+                    Some("seed alignment is off for this project")
+                } else if host.compiler_env.is_empty() {
+                    Some("the lane sets no compiler environment: nothing to align")
+                } else if !home.main_checkout_reusable {
+                    Some("the lane does not use the host's Cargo home: the seed is not reusable")
+                } else {
+                    None
+                };
+                for state in &mut states {
+                    let Some(target) = state.seed_target.clone() else {
+                        let why = state
+                            .unresolved
+                            .clone()
+                            .unwrap_or_else(|| "no seed target".into());
+                        state.alignment = SeedAlignment::skipped(format!("no seed: {why}"));
+                        continue;
+                    };
+                    if let Some(reason) = skip_reason {
+                        state.alignment = SeedAlignment::skipped(reason);
+                        continue;
+                    }
+                    let Some(main) = lane.main_checkout.as_ref() else {
+                        continue;
+                    };
+                    let main_dir = state.root.in_checkout(main);
+                    let request = AlignRequest {
+                        main_crate_dir: &main_dir,
+                        target: &target,
+                        lock_hash: project_toolchains::file_hash(&main_dir.join("Cargo.lock")),
+                        compiler_env: &host.compiler_env,
+                        commands: alignment_commands(&state.root, main, plan),
+                        build_env: seed_build_env(lane, provisioned, host, &target),
+                        timeout: settings.first_build_timeout / 2,
+                        lock_wait: host.lock_wait,
+                    };
+                    state.alignment = match task_worker_seed_align::assess(&request) {
+                        Assessment::Settled(alignment) => alignment,
+                        Assessment::NeedsBuild(stale) => match slot.take() {
+                            Ok(()) => task_worker_seed_align::build_aligned(
+                                &request,
+                                &stale,
+                                host.seed_runner,
+                                cancel,
+                            ),
+                            Err(SlotFailure::Cancelled) => {
+                                return record_of(
+                                    lock_hash,
+                                    SeedOutcome::NotApplicable {
+                                        reason: "cancelled while the seed was aligned".into(),
+                                    },
+                                    jobs,
+                                    FirstBuild::Cancelled { duration_ms: 0 },
+                                    slot.queued_ms,
+                                    Some(seeding.elapsed().as_millis() as u64),
+                                    Vec::new(),
+                                );
+                            }
+                            Err(SlotFailure::TimedOut) => SeedAlignment::NotAligned {
+                                reason: format!(
+                                    "no build slot freed within {}s: the seed is cloned as it is",
+                                    settings.first_build_timeout.as_secs()
+                                ),
+                            },
+                        },
+                    };
+                }
+                let targets: Vec<PathBuf> = states
+                    .iter()
+                    .filter_map(|state| state.seed_target.clone())
+                    .collect();
+                seed = if targets.is_empty() {
+                    let unresolved: Vec<String> = states
+                        .iter()
+                        .filter_map(|state| state.unresolved.clone())
+                        .collect();
+                    SeedOutcome::NoSource {
+                        reason: format!(
+                            "no seed target could be resolved: {}",
+                            unresolved.join("; ")
+                        ),
+                    }
+                } else {
+                    let (outcome, report) = seed_lane(lane, &home, &targets, clone);
+                    if let (Some(report), Some(main)) = (report, &lane.main_checkout) {
+                        extras.portability = Some(SeedPortability::of(main, report, None));
+                    }
+                    outcome
+                };
+                if let SeedOutcome::Cloned {
+                    source, aligned, ..
+                } = &mut seed
+                {
+                    *aligned = states
+                        .iter()
+                        .find(|state| state.seed_target.as_deref() == Some(source.as_path()))
+                        .map(|state| state.alignment.clone());
+                }
+            }
         }
     }
     let seed_ms = seeding.elapsed().as_millis() as u64;
@@ -1430,6 +1777,7 @@ pub fn warm_lane_cancellable(
         command.as_deref(),
         lock_hash.as_deref(),
         &host.compiler_env,
+        plan,
     );
     let marker = usable_marker(lane, roots.is_empty());
     let mut marks: Vec<RootMark> = marker
@@ -1599,15 +1947,20 @@ pub fn warm_lane_cancellable(
         };
     }
     let queued_ms = slot.queued_ms;
-    let deadline = slot.held_since.unwrap_or_else(Instant::now) + settings.first_build_timeout;
+    // A seed refresh run by this warm-up has its own bound: the first build's starts after it.
+    let deadline = extras
+        .refreshed_at
+        .or(slot.held_since)
+        .unwrap_or_else(Instant::now)
+        + settings.first_build_timeout;
     let env = lane_build_env(lane, provisioned, host);
 
     // What to run: the declared command, or one `cargo test` per pending Rust root.
     let mut attempted: Vec<(String, FirstBuild)> = Vec::new();
-    let mut run = |label: &str, probe: ProbeCommand| -> bool {
+    let run = |probe: ProbeCommand| -> FirstBuild {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let started = Instant::now();
-        let build = if remaining.is_zero() {
+        if remaining.is_zero() {
             FirstBuild::TimedOut { duration_ms: 0 }
         } else {
             let outcome = runner.run_cancellable(
@@ -1618,13 +1971,13 @@ pub fn warm_lane_cancellable(
                 cancel,
             );
             classify(outcome, started, cancel)
-        };
-        let stop = matches!(
+        }
+    };
+    let stops = |build: &FirstBuild| {
+        matches!(
             build,
             FirstBuild::TimedOut { .. } | FirstBuild::Cancelled { .. }
-        );
-        attempted.push((label.to_string(), build));
-        stop
+        )
     };
     if let Some(command) = &command {
         let (program, args) = shell_for(command);
@@ -1637,21 +1990,32 @@ pub fn warm_lane_cancellable(
             priority: Priority::Background,
             clean_env: false,
         };
-        run("command", probe);
+        attempted.push(("command".to_string(), run(probe)));
     } else {
         for &index in &pending {
             let state = &states[index];
-            let probe = ProbeCommand {
-                program: "cargo".into(),
-                args: first_build_args(&state.root.manifest_dir),
-                cwd: state.root.manifest_dir.clone(),
-                env: env.clone(),
-                timeout: settings.first_build_timeout,
-                // The lane's first build compiles the whole dependency graph.
-                priority: Priority::Background,
-                clean_env: false,
-            };
-            if run(&state.root.label(), probe) {
+            let label = state.root.label();
+            let mut total_ms = 0;
+            let mut build = FirstBuild::Succeeded { duration_ms: 0 };
+            for (cwd, args) in first_build_commands(lane, &state.root, plan) {
+                let probe = ProbeCommand {
+                    program: "cargo".into(),
+                    args,
+                    cwd,
+                    env: env.clone(),
+                    timeout: settings.first_build_timeout,
+                    // The lane's first build compiles the whole dependency graph.
+                    priority: Priority::Background,
+                    clean_env: false,
+                };
+                build = with_total(run(probe), &mut total_ms);
+                if !matches!(build, FirstBuild::Succeeded { .. }) {
+                    break;
+                }
+            }
+            let stop = stops(&build);
+            attempted.push((label, build));
+            if stop {
                 break;
             }
         }
@@ -1774,6 +2138,328 @@ pub fn warm_lane_cancellable(
     )
 }
 
+// ─── KT-1727: the integration seed ────────────────────────────────────────
+
+/// How a lane's seed is chosen when the integration branch is known.
+enum IntegrationChoice {
+    Use(UsableSeed, IntegrationSeedUse),
+    /// The main checkout's target is the seed, as before; why, when it was tried.
+    Fallback(Option<IntegrationSeedUse>),
+    Cancelled(Option<IntegrationSeedUse>),
+}
+
+/// The integration seed of the lane's branch when it is usable for this lane,
+/// refreshed first (in the lane's build slot) when the lane is at the branch tip
+/// and the seed is not.
+#[allow(clippy::too_many_arguments)]
+fn choose_integration_seed<F: FnOnce(usize)>(
+    lane: &WorkerLane,
+    provisioned: &Provisioned,
+    settings: &WarmStartSettings,
+    host: &WarmHost<'_>,
+    seed_host: &IntegrationSeedHost<'_>,
+    plan: Option<&WarmPlan>,
+    home: &HomeKey,
+    slot: &mut Slot<'_, F>,
+    cancel: &CancellationToken,
+    extras: &mut WarmExtras,
+) -> IntegrationChoice {
+    let branch = seed_host.branch.clone();
+    let not_used = |detail: String, refresh: Option<SeedRefresh>| IntegrationSeedUse {
+        branch: branch.clone(),
+        used: false,
+        detail,
+        refresh,
+    };
+    let fallback =
+        |detail: String, refresh| IntegrationChoice::Fallback(Some(not_used(detail, refresh)));
+    let Some(plan) = plan.filter(|plan| !plan.builds.is_empty()) else {
+        return fallback(
+            "the validations name no cargo build the seed can reproduce: the main \
+             checkout's target is the seed"
+                .into(),
+            None,
+        );
+    };
+    if !home.main_checkout_reusable {
+        return fallback(
+            "the lane does not use the host's Cargo home: no shared seed is reusable".into(),
+            None,
+        );
+    }
+    let key = integration_seed::seed_key(&plan.builds, &host.compiler_env);
+    let head = match integration_seed::head_of(&lane.worktree) {
+        Ok(head) => head,
+        Err(error) => return fallback(error, None),
+    };
+    let why = match integration_seed::usable(&seed_host.repo, &branch, &head, &key) {
+        Ok(usable) => {
+            let detail = format!("cloned from the integration seed of {branch} at {head}");
+            return IntegrationChoice::Use(
+                usable,
+                IntegrationSeedUse {
+                    branch: branch.clone(),
+                    used: true,
+                    detail,
+                    refresh: None,
+                },
+            );
+        }
+        Err(why) => why,
+    };
+    // Only a lane at the branch tip may have the seed rebuilt for it.
+    if integration_seed::branch_tip(&seed_host.repo, &branch).as_deref() != Ok(head.as_str()) {
+        return fallback(
+            format!("{why}; the lane is not at the tip of {branch}, so no seed is built for it"),
+            None,
+        );
+    }
+    match slot.take() {
+        Ok(()) => {}
+        Err(SlotFailure::Cancelled) => {
+            return IntegrationChoice::Cancelled(Some(not_used(why, None)))
+        }
+        Err(SlotFailure::TimedOut) => {
+            return fallback(format!("{why}; no build slot freed to refresh it"), None)
+        }
+    }
+    let bootstrap = lane.main_checkout.as_ref().and_then(|main| {
+        let first = plan.roots().into_iter().next()?;
+        let target = (host.metadata)(&bootstrap_dir(main, &first)?)
+            .ok()?
+            .target_directory;
+        Some((target, main.clone()))
+    });
+    // The lane is at the tip: its own tree gave these, as the tip's would.
+    let inputs = SeedInputs {
+        builds: plan.builds.clone(),
+        compiler_env: host.compiler_env.clone(),
+        build_env: seed_build_env(lane, provisioned, host, &lane.cargo_target_dir),
+        bootstrap,
+    };
+    let request = RefreshRequest {
+        repo: &seed_host.repo,
+        branch: &branch,
+        inputs: &|_| Some(inputs.clone()),
+        timeout: settings.first_build_timeout,
+        // A refresh in progress is not waited out: the lane seeds as before.
+        lock_wait: integration_seed::BRIEF_LOCK_WAIT,
+        fetch: seed_host.fetch.clone(),
+    };
+    let refresh = integration_seed::refresh(&request, seed_host.runner, cancel);
+    extras.refreshed_at = Some(Instant::now());
+    if cancel.is_cancelled() {
+        return IntegrationChoice::Cancelled(Some(not_used(why, Some(refresh))));
+    }
+    match integration_seed::usable(&seed_host.repo, &branch, &head, &key) {
+        Ok(usable) => IntegrationChoice::Use(
+            usable,
+            IntegrationSeedUse {
+                branch: branch.clone(),
+                used: true,
+                detail: format!("{why}: refreshed for this lane, then cloned"),
+                refresh: Some(refresh),
+            },
+        ),
+        Err(still) => fallback(
+            format!("{why}; the refresh left it unusable: {still}"),
+            Some(refresh),
+        ),
+    }
+}
+
+/// Above this many untracked files a lane is not dated file by file: it starts cold.
+const MAX_LANE_ONLY_FILES: usize = 100_000;
+
+/// Clone the integration seed into a private staging directory under the seed's
+/// shared lock, check that copy (no link, the units that name the seed checkout
+/// dropped), make it the lane's by one rename, then give the lane's unchanged
+/// sources the seed checkout's mtimes.
+fn clone_integration_seed(
+    lane: &WorkerLane,
+    usable: &UsableSeed,
+    clone: CloneTree<'_>,
+    alignment: SeedAlignment,
+    lock_wait: Duration,
+    cancel: &CancellationToken,
+) -> (SeedOutcome, Option<SeedPortability>) {
+    let source = usable.layout.target.join(DEBUG_DIR);
+    let no_source = |reason: String| (SeedOutcome::NoSource { reason }, None);
+    let Some(staging) = private_staging(lane) else {
+        return no_source("the lane has no main checkout to stage its seed in".into());
+    };
+    let lock = match integration_seed::lock_shared(&usable.layout, lock_wait, cancel) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            return no_source("a refresh holds the integration seed: not waited for".into())
+        }
+        Err(error) => {
+            return no_source(format!(
+                "the integration seed's lock cannot be taken: {error}"
+            ))
+        }
+    };
+    // A refresh may have started between the check and the lock.
+    if !integration_seed::still_at(&usable.layout, &usable.commit) {
+        return no_source("the integration seed was being refreshed: not cloned".into());
+    }
+    let linked = |tree: &Path| match task_worker_seed_portable::first_symlink(tree) {
+        Ok(None) => None,
+        Ok(Some(link)) => Some(format!("it holds a symlink ({})", link.display())),
+        Err(error) => Some(format!("it cannot be checked ({error})")),
+    };
+    let mut refused = linked(&usable.layout.target);
+    let mut clone_ms = 0;
+    if refused.is_none() {
+        let started = Instant::now();
+        let cloned = clone(&source, &staging);
+        clone_ms = started.elapsed().as_millis() as u64;
+        if let Err(error) = cloned {
+            drop(lock);
+            let _ = std::fs::remove_dir_all(&staging);
+            return (
+                SeedOutcome::Unsupported {
+                    reason: format!("cannot clone {}: {error}", usable.layout.target.display()),
+                },
+                None,
+            );
+        }
+        integration_seed::test_hook::reach("lane-seed-cloned");
+        // What the lane gets is checked, not only what it was cloned from.
+        refused = linked(&staging);
+    }
+    drop(lock);
+    if let Some(what) = refused {
+        let _ = std::fs::remove_dir_all(&staging);
+        integration_seed::discard(&usable.layout);
+        return no_source(format!(
+            "the integration seed is not cloned: {what}; it is dropped"
+        ));
+    }
+    let report = match drop_foreign(&staging, &usable.layout.checkout, &[source]) {
+        Ok(report) => report,
+        Err(reason) => return no_source(reason),
+    };
+    // What only the lane holds (its lane seeds, generated assets) was never in the
+    // seed: made newer than every seed unit, a unit that reads it rebuilds.
+    let Some(lane_only) = integration_seed::untracked_files(&lane.worktree, MAX_LANE_ONLY_FILES)
+    else {
+        let _ = std::fs::remove_dir_all(&staging);
+        return no_source(
+            "the lane's untracked files could not be listed (or are too many to date): the \
+             lane starts cold"
+                .into(),
+        );
+    };
+    if let Err(error) = commit_into_lane(&staging, &lane.cargo_target_dir) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return (
+            SeedOutcome::Unsupported {
+                reason: format!("the clone cannot be moved into the lane: {error}"),
+            },
+            None,
+        );
+    }
+    task_worker_seed_portable::touch_files(&lane.worktree, &lane_only, SystemTime::now());
+    let mtimes =
+        integration_seed::clean_tracked_files(&lane.worktree, &usable.commit).map(|files| {
+            task_worker_seed_portable::align_mtimes(&lane.worktree, &usable.layout.checkout, &files)
+        });
+    (
+        SeedOutcome::Cloned {
+            source: usable.layout.target.clone(),
+            kind: SeedSourceKind::IntegrationSeed,
+            clone_ms,
+            pruned: None,
+            aligned: Some(alignment),
+        },
+        Some(SeedPortability::of(&usable.layout.checkout, report, mtimes)),
+    )
+}
+
+/// [`task_worker_seed_portable::drop_foreign_units`] on a private copy; a copy
+/// that cannot be checked is removed, never kept (it may hold stale units).
+fn drop_foreign(
+    debug: &Path,
+    built_in: &Path,
+    ignored: &[PathBuf],
+) -> Result<PortabilityReport, String> {
+    task_worker_seed_portable::drop_foreign_units(debug, built_in, ignored).map_err(|error| {
+        let _ = std::fs::remove_dir_all(debug);
+        format!(
+            "the clone could not be checked for units naming {} ({error}): removed, the lane starts cold",
+            built_in.display()
+        )
+    })
+}
+
+/// The seed alignment of `root` in the main checkout runs the lane's first
+/// build there (KT-1727: never a separate `cargo build`).
+fn alignment_commands(
+    root: &RustRoot,
+    main: &Path,
+    plan: Option<&WarmPlan>,
+) -> Vec<(PathBuf, Vec<String>)> {
+    first_build_commands_in(main, root, plan)
+}
+
+/// The lane's first builds of `root`: the plan's, from the repository root as
+/// the validations run; else the default build in the crate.
+fn first_build_commands(
+    lane: &WorkerLane,
+    root: &RustRoot,
+    plan: Option<&WarmPlan>,
+) -> Vec<(PathBuf, Vec<String>)> {
+    first_build_commands_in(&lane.worktree, root, plan)
+}
+
+fn first_build_commands_in(
+    checkout: &Path,
+    root: &RustRoot,
+    plan: Option<&WarmPlan>,
+) -> Vec<(PathBuf, Vec<String>)> {
+    let label = root.label();
+    let mut commands: Vec<(PathBuf, Vec<String>)> = plan
+        .map(|plan| {
+            plan.builds_of(&label)
+                .map(|build| (checkout.to_path_buf(), build.args.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if commands.is_empty() || plan.is_some_and(|plan| plan.keeps_default(&label)) {
+        let dir = root.in_checkout(checkout);
+        let args = first_build_args(&dir);
+        commands.push((dir, args));
+    }
+    commands
+}
+
+/// `build` with its duration added to `total_ms`, and the total reported.
+fn with_total(build: FirstBuild, total_ms: &mut u64) -> FirstBuild {
+    match build {
+        FirstBuild::Succeeded { duration_ms } => {
+            *total_ms += duration_ms;
+            FirstBuild::Succeeded {
+                duration_ms: *total_ms,
+            }
+        }
+        FirstBuild::Failed {
+            duration_ms,
+            detail,
+        } => FirstBuild::Failed {
+            duration_ms: *total_ms + duration_ms,
+            detail,
+        },
+        FirstBuild::TimedOut { duration_ms } => FirstBuild::TimedOut {
+            duration_ms: *total_ms + duration_ms,
+        },
+        FirstBuild::Cancelled { duration_ms } => FirstBuild::Cancelled {
+            duration_ms: *total_ms + duration_ms,
+        },
+        skipped @ FirstBuild::Skipped { .. } => skipped,
+    }
+}
+
 /// The program and arguments that run a declared command through the host's shell.
 fn shell_for(command: &str) -> (String, Vec<String>) {
     if cfg!(windows) {
@@ -1807,7 +2493,7 @@ fn first_build_args(manifest_dir: &Path) -> Vec<String> {
 /// Will warming this worktree's lane run a first build? Side-effect free: the
 /// launch uses it to decide whether the worker's start has to wait for one (and
 /// is therefore handed to a background task) or can go on at once.
-pub fn first_build_pending(work_dir: &Path) -> bool {
+pub fn first_build_pending(work_dir: &Path, validations: &[String]) -> bool {
     let Ok(worktree) = work_dir.canonicalize() else {
         return false;
     };
@@ -1824,7 +2510,16 @@ pub fn first_build_pending(work_dir: &Path) -> bool {
     let Some(hash) = warm_key(&roots, command) else {
         return false;
     };
-    let units = warm_units(&roots, command, Some(&hash), &effective.compiler_env);
+    // Keyed as the warm-up keys its marks: with the plan when it applies.
+    let plan = tree_plan(&lane.worktree, validations)
+        .filter(|_| effective.rust_roots.is_none() && command.is_none());
+    let units = warm_units(
+        &roots,
+        command,
+        Some(&hash),
+        &effective.compiler_env,
+        plan.as_ref(),
+    );
     let marker = usable_marker(&lane, roots.is_empty());
     // A root that failed before in another lane is only known once the seed's
     // target is resolved (a `cargo metadata` run): it counts as pending here, and
@@ -1845,6 +2540,8 @@ pub fn first_build_pending(work_dir: &Path) -> bool {
 pub fn warm_worktree(
     work_dir: &Path,
     validations: &[String],
+    integration_branch: Option<&str>,
+    seed_fetch: Option<SeedFetch>,
     runner: &dyn ProbeRunner,
     cancel: &CancellationToken,
     on_wait: impl FnOnce(usize),
@@ -1868,6 +2565,17 @@ pub fn warm_worktree(
                     ..WarmStartRecord::skipped_by_validations(skip, settings.build_jobs)
                 };
             }
+            let plan = tree_plan(&lane.worktree, validations);
+            let seed_runner = SeedRunner::host();
+            let integration_seed = match (integration_branch, lane.main_checkout.clone()) {
+                (Some(branch), Some(repo)) => Some(IntegrationSeedHost {
+                    fetch: seed_fetch,
+                    repo,
+                    branch: branch.to_string(),
+                    runner: &seed_runner,
+                }),
+                _ => None,
+            };
             let host = WarmHost {
                 seed_alignment: effective.seed_alignment,
                 compiler_env: effective.compiler_env,
@@ -1876,6 +2584,8 @@ pub fn warm_worktree(
                 metadata: &project_toolchains::host_cargo_metadata,
                 seed_runner: &ProcessProbeRunner,
                 lock_wait: task_worker_seed_align::DEFAULT_LOCK_WAIT,
+                plan,
+                integration_seed,
             };
             WarmStartRecord {
                 provision_ms: Some(provision_ms),
@@ -1897,6 +2607,194 @@ pub fn warm_worktree(
             WarmStartSettings::from_host().build_jobs,
         ),
     }
+}
+
+/// KT-1727 — the warm plan of `validations` on the tree `tree`: the lane's own
+/// worktree, or the seed checkout at the tip (one derivation, one key).
+pub fn tree_plan(tree: &Path, validations: &[String]) -> Option<WarmPlan> {
+    task_worker_warm_plan::derive(validations, tree, &project_toolchains::rust_roots(tree))
+}
+
+/// KT-1727 — bring the integration seed of `branch` to its new tip once Kronn
+/// integrated a candidate there, so the next lane only clones it. Seeds of
+/// branches that are gone are removed first. Runs on the calling thread through
+/// a slot of the host's build gate; never raises.
+pub fn refresh_integration_seed(
+    repo: &Path,
+    branch: &str,
+    validations: &[String],
+    fetch: Option<SeedFetch>,
+) -> Option<SeedRefresh> {
+    refresh_integration_seed_with(
+        repo,
+        branch,
+        validations,
+        &SeedRunner::host(),
+        host_build_gate(),
+        fetch,
+    )
+}
+
+/// The post-integration refresh running per seed root: a newer integration
+/// cancels it, so only the newest tip builds.
+type SeedRefreshes = Mutex<std::collections::HashMap<PathBuf, (u64, CancellationToken)>>;
+
+fn seed_refreshes() -> &'static SeedRefreshes {
+    static RUNNING: OnceLock<SeedRefreshes> = OnceLock::new();
+    RUNNING.get_or_init(SeedRefreshes::default)
+}
+
+/// [`refresh_integration_seed`] with its runner, gate and fetch given.
+pub fn refresh_integration_seed_with(
+    repo: &Path,
+    branch: &str,
+    validations: &[String],
+    runner: &SeedRunner,
+    gate: &BuildGate,
+    fetch: Option<SeedFetch>,
+) -> Option<SeedRefresh> {
+    let root = integration_seed::SeedLayout::of(repo, branch).root;
+    let (generation, cancel) = {
+        let mut running = seed_refreshes().lock().unwrap_or_else(|e| e.into_inner());
+        // Global: a generation is never reused once an entry is removed.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((_, older)) = running.get(&root) {
+            older.cancel();
+        }
+        let cancel = CancellationToken::new();
+        running.insert(root.clone(), (generation, cancel.clone()));
+        (generation, cancel)
+    };
+    let outcome = refresh_newest(repo, branch, validations, runner, gate, fetch, &cancel);
+    let mut running = seed_refreshes().lock().unwrap_or_else(|e| e.into_inner());
+    if running
+        .get(&root)
+        .is_some_and(|(current, _)| *current == generation)
+    {
+        running.remove(&root);
+    }
+    outcome
+}
+
+fn refresh_newest(
+    repo: &Path,
+    branch: &str,
+    validations: &[String],
+    runner: &SeedRunner,
+    gate: &BuildGate,
+    fetch: Option<SeedFetch>,
+    cancel: &CancellationToken,
+) -> Option<SeedRefresh> {
+    for removed in integration_seed::prune_gone(repo) {
+        tracing::info!(seed = %removed.display(), "seed of a gone branch removed");
+    }
+    let names_cargo = validations.iter().any(|command| {
+        command
+            .split_whitespace()
+            .any(|word| task_worker_warm_skip::base_name(word) == "cargo")
+    });
+    if !names_cargo {
+        return None;
+    }
+    let settings = WarmStartSettings::from_host_with_timeout(
+        task_worker_lane_settings::effective_for(repo, Some(repo)).configured_first_build_timeout(),
+    );
+    let deadline = Instant::now() + settings.first_build_timeout;
+    let layout = integration_seed::SeedLayout::of(repo, branch);
+    // Read from the tip's tree, as a lane at the tip reads its own worktree.
+    let inputs = |checkout: &Path| {
+        let plan = tree_plan(checkout, validations)?;
+        let effective = task_worker_lane_settings::effective_for(checkout, Some(repo));
+        let mut build_env: Vec<(String, OsString)> = vec![
+            ("CARGO_NET_OFFLINE".into(), OsString::from("true")),
+            (
+                CARGO_BUILD_JOBS_NAME.into(),
+                OsString::from(settings.build_jobs.to_string()),
+            ),
+        ];
+        build_env.extend(
+            effective
+                .compiler_env
+                .iter()
+                .map(|(name, value)| (name.clone(), OsString::from(value))),
+        );
+        let first = plan
+            .roots()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| ".".into());
+        let bootstrap = bootstrap_dir(repo, &first)
+            .and_then(|dir| project_toolchains::host_cargo_metadata(&dir).ok())
+            .map(|metadata| (metadata.target_directory, repo.to_path_buf()));
+        Some(SeedInputs {
+            builds: plan.builds,
+            compiler_env: effective.compiler_env,
+            build_env,
+            bootstrap,
+        })
+    };
+    let request = RefreshRequest {
+        repo,
+        branch,
+        inputs: &inputs,
+        timeout: settings.first_build_timeout,
+        lock_wait: integration_seed::BRIEF_LOCK_WAIT,
+        fetch,
+    };
+    loop {
+        // The seed is waited for without a build slot: a slot goes to a build.
+        let left = deadline.saturating_duration_since(Instant::now());
+        match integration_seed::wait_free(&layout, left, cancel) {
+            Ok(true) => {}
+            Ok(false) => {
+                let reason = if cancel.is_cancelled() {
+                    "cancelled: a newer integration refreshes the seed".to_string()
+                } else {
+                    integration_seed::BUSY.to_string()
+                };
+                return Some(SeedRefresh::Failed { reason });
+            }
+            Err(error) => {
+                return Some(SeedRefresh::Failed {
+                    reason: format!("the seed lock cannot be taken: {error}"),
+                })
+            }
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let permit = match gate.acquire_within(settings.max_concurrent_builds, left, cancel, |_| {})
+        {
+            GateWait::Acquired(permit) => permit,
+            GateWait::TimedOut | GateWait::Cancelled => return None,
+        };
+        let refresh = integration_seed::refresh(&request, runner, cancel);
+        drop(permit);
+        let busy =
+            matches!(&refresh, SeedRefresh::Failed { reason } if reason == integration_seed::BUSY);
+        if !busy || cancel.is_cancelled() || Instant::now() >= deadline {
+            return Some(refresh);
+        }
+    }
+}
+
+/// Where the main checkout's target of the seed's first root is asked of Cargo:
+/// a plain directory of the repository, never under its `target/` (the seeds).
+fn bootstrap_dir(repo: &Path, first: &str) -> Option<PathBuf> {
+    let relative = Path::new(first);
+    let plain = relative.components().all(|part| {
+        matches!(
+            part,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    });
+    if !plain || relative.starts_with("target") {
+        return None;
+    }
+    let dir = repo.join(relative);
+    let real = dir.canonicalize().ok()?;
+    let seeds = integration_seed::seeds_dir(repo);
+    let seeds = seeds.canonicalize().unwrap_or(seeds);
+    (real.starts_with(repo.canonicalize().ok()?) && !real.starts_with(seeds)).then_some(dir)
 }
 
 #[cfg(test)]
