@@ -85,7 +85,7 @@ keeps its months-old mtime and is exactly what a lane wants):
   list — a removed dependency — is stale whatever its age. No lock read means no such rule, never "everything
   is stale".
 [src: file: backend/src/core/seed_prune.rs:267-342#stale_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:759-777#main_checkout_locked_packages]
+[src: file: backend/src/core/task_worker_lane_warm.rs:725-743#main_checkout_locked_packages]
 
 `incremental/` is left alone: its directories are keyed by crate name, and a library and its tests share one
 and are both current. Pruning a seed at worst makes a lane rebuild one crate it would have found warm: it
@@ -96,7 +96,7 @@ a held lock, shared or exclusive, makes the prune a no-op and the seed is not cl
 empty, as before). The lock is then handed back *shared* for the clone, so a build that starts waits instead of
 changing what is being cloned. The result (units, entries and bytes removed) is recorded on the lane's
 `lane_warm_start` event (`seed.pruned`) and logged.
-[src: file: backend/src/core/task_worker_lane_warm.rs:800-852#seed_lane]
+[src: file: backend/src/core/task_worker_lane_warm.rs:766-818#seed_lane]
 
 Only the main checkout's `target/` is ever a seed, and so the only one ever pruned: a lane's own target is
 never a seed source (a worker may write it, KT-1250).
@@ -218,8 +218,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:5662-5700#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:16799-16810#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:5768-5806#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:16969-16980#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -247,7 +247,7 @@ derive in common is attributed to nobody and stays `foreign`.
 [src: file: backend/src/api/disk.rs:151-162#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
-[src: file: backend/src/api/disk.rs:1312-1334#spawn_periodic_sweep]
+[src: file: backend/src/api/disk.rs:1320-1342#spawn_periodic_sweep]
 
 ## Foreign, ownerless and stalled (KT-1691)
 
@@ -282,8 +282,8 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    gave back, **before creating anything**. A worker launch parks its execution `Blocked` (resumable once
    space is free) and posts a system message in the **principal room**.
 
-[src: file: backend/src/api/disk.rs:1132-1200#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:12717-12740#post_disk_pressure_alert]
+[src: file: backend/src/api/disk.rs:1245-1313#ensure_launch_headroom]
+[src: file: backend/src/api/orchestration.rs:12865-12888#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
@@ -308,7 +308,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
-  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1386-1398#run_purge]
+  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1394-1406#run_purge]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
   is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7870-7902#call_disk_usage]

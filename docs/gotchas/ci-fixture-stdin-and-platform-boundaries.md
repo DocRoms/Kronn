@@ -8,7 +8,7 @@ prompt to its child's stdin, but the success fixture emitted its result and
 exited without reading that pipe. Whether a small prompt fit before the child
 exited was a scheduling accident, not a coverage-threshold failure.
 [src: file: backend/src/acp/claude_adapter.rs:369-397#write_all]
-[src: file: backend/src/acp/claude_adapter.rs:535-556#FIXTURE_BODY]
+[src: file: backend/src/acp/claude_adapter.rs:542-563#FIXTURE_BODY]
 [src: url: https://github.com/DocRoms/Kronn/actions/runs/34250607216/job/102143783105]
 
 The fixture now drains stdin before emitting its response. The existing
@@ -17,8 +17,8 @@ session and response assertions. A prompt larger than pipe capacity exposed
 the old fixture deterministically: the regression failed with the same broken
 pipe before the drain was added and passed afterwards. No production write
 error is swallowed, and no retry, sleep or timeout increase was added.
-[src: file: backend/src/acp/claude_adapter.rs:535-556#FIXTURE_BODY]
-[src: file: backend/src/acp/claude_adapter.rs:566-620#create_then_prompt_uses_session_id_then_resume_uses_resume_flag]
+[src: file: backend/src/acp/claude_adapter.rs:542-563#FIXTURE_BODY]
+[src: file: backend/src/acp/claude_adapter.rs:573-627#create_then_prompt_uses_session_id_then_resume_uses_resume_flag]
 [src: file: backend/src/acp/claude_adapter.rs:379-396#prompt_write_failure]
 
 ## Windows compilation is not POSIX execution

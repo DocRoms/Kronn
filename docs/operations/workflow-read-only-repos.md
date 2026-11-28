@@ -49,10 +49,10 @@ Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:4805-4810#read_only_repos]
-[src: file: backend/src/agents/runner.rs:4863-4865#read_only_repos]
+[src: file: backend/src/agents/runner.rs:4865-4867#read_only_repos]
 [src: file: backend/src/agents/read_only_repos.rs:1511-1521#apply]
-[src: file: backend/src/agents/runner.rs:15087-15098#sandbox_required]
-[src: file: backend/src/agents/runner.rs:15332-15343#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:15098-15109#sandbox_required]
+[src: file: backend/src/agents/runner.rs:15343-15354#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:464-478#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -60,7 +60,7 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:14938-14957#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:14949-14968#codex_project_trust_override]
 [src: file: backend/src/agents/runner.rs:15100-15114#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
@@ -104,7 +104,7 @@ the same policy at every launch, so a revoke applies from the next turn; revokin
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
 [src: file: backend/src/agents/read_only_repos.rs:1160-1231#resolve_room]
-[src: file: backend/src/api/discussions/messaging.rs:1556-1585#stop_running_turn]
+[src: file: backend/src/api/discussions/messaging.rs:1558-1587#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
 or not the path exists when the turn starts:
@@ -388,7 +388,7 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:1714-1735#fixture]
+[src: file: backend/src/agents/read_only_repos.rs:1766-1787#fixture]
 [src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:

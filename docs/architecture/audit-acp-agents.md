@@ -39,7 +39,7 @@ One refused read therefore ended the whole audit step.
 The decision has to be made inside OpenCode, by pattern, before any question is
 asked. Kronn starts `opencode acp` with an inline configuration
 (`OPENCODE_CONFIG_CONTENT`, merged after the user's and the project's own files)
-[src: file: backend/src/acp.rs:954-967#apply_opencode_policy]:
+[src: file: backend/src/acp.rs:957-970#apply_opencode_policy]:
 
 - `permission.read` denies `*.env` and `*.env.*`, then allows the four template
   suffixes (`*.env.<suffix>` and `*.env.*.<suffix>`). OpenCode honours the last
@@ -84,14 +84,14 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:5731-5733#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6183-6202#task_cancel] [src: file: backend/src/agents/runner.rs:6263-6269#shutdown].
+   [src: file: backend/src/agents/runner.rs:5734-5736#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6183-6202#task_cancel] [src: file: backend/src/agents/runner.rs:6263-6269#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
-   with it [src: file: backend/src/acp.rs:1070-1074#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1871-1879#shutdown].
+   with it [src: file: backend/src/acp.rs:1073-1077#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1871-1879#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:6262-6265#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:6271-6274#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -145,7 +145,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15469-15475#total_cost_usd] [src: file: backend/src/agents/runner.rs:6158-6160#usd_micros] [src: file: backend/src/agents/runner.rs:10717-10723#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15480-15486#total_cost_usd] [src: file: backend/src/agents/runner.rs:6167-6169#usd_micros] [src: file: backend/src/agents/runner.rs:10727-10733#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost
