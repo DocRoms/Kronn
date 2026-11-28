@@ -47,8 +47,7 @@ use crate::core::task_worker_warm_plan::{self, PlannedBuild, WarmPlan};
 use crate::core::task_worker_warm_skip::{self, WarmDecision, WarmSkip};
 use crate::models::WarmingStepKind;
 
-/// Overrides the `CARGO_BUILD_JOBS` a worker gets.
-pub const BUILD_JOBS_OVERRIDE_ENV: &str = "KRONN_WORKER_CARGO_JOBS";
+pub use crate::core::task_worker_lane_settings::{worker_build_jobs, BUILD_JOBS_OVERRIDE_ENV};
 /// Overrides how many task workers may compile at once on this host.
 pub const MAX_CONCURRENT_BUILDS_ENV: &str = "KRONN_WORKER_MAX_CONCURRENT_BUILDS";
 /// Overrides the first build's time limit, in seconds.
@@ -100,7 +99,7 @@ impl WarmStartSettings {
             var(BUILD_JOBS_OVERRIDE_ENV).as_deref(),
             var(MAX_CONCURRENT_BUILDS_ENV).as_deref(),
             var(FIRST_BUILD_TIMEOUT_ENV).as_deref(),
-            performance_cores(),
+            task_worker_lane_settings::performance_cores(),
         )
     }
 
@@ -165,9 +164,7 @@ impl WarmStartSettings {
                 .filter(|value| *value > 0)
         };
         Self {
-            build_jobs: positive(jobs)
-                .map(|jobs| jobs.min(u32::MAX as u64) as u32)
-                .unwrap_or_else(|| (performance_cores / 2).max(1) as u32),
+            build_jobs: task_worker_lane_settings::resolve_build_jobs(jobs, performance_cores),
             max_concurrent_builds: positive(max_concurrent)
                 .map(|max| max as usize)
                 .unwrap_or(DEFAULT_MAX_CONCURRENT_BUILDS),
@@ -176,37 +173,6 @@ impl WarmStartSettings {
                 .unwrap_or(DEFAULT_FIRST_BUILD_TIMEOUT),
         }
     }
-}
-
-/// The `CARGO_BUILD_JOBS` a worker of this host gets.
-pub fn worker_build_jobs() -> u32 {
-    WarmStartSettings::from_host().build_jobs
-}
-
-/// Performance cores of the host: Apple silicon's `perflevel0`, else every
-/// logical CPU the process may use.
-fn performance_cores() -> usize {
-    static CORES: OnceLock<usize> = OnceLock::new();
-    *CORES.get_or_init(|| {
-        #[cfg(target_os = "macos")]
-        {
-            let perf =
-                crate::core::cmd::sync_cmd("sysctl", crate::core::child_env::ChildRoute::Tool)
-                    .args(["-n", "hw.perflevel0.physicalcpu"])
-                    .output()
-                    .ok()
-                    .filter(|output| output.status.success())
-                    .and_then(|output| String::from_utf8(output.stdout).ok())
-                    .and_then(|text| text.trim().parse::<usize>().ok())
-                    .filter(|cores| *cores > 0);
-            if let Some(perf) = perf {
-                return perf;
-            }
-        }
-        std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(2)
-    })
 }
 
 // ─── Host-wide build gate ─────────────────────────────────────────────────

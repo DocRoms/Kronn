@@ -9,7 +9,7 @@ ARG CARGO_PROFILE=release
 # Cache dependencies: copy manifests + dummy build.
 # BuildKit cache mounts keep cargo registry & target dir across rebuilds,
 # so only changed crates recompile (not the full dep tree every time).
-# The backend is a workspace: the `kronn` package and the layer crates under
+# The backend is a workspace: the `kronn` package and the layer and feature crates under
 # `crates/`, whose sources all live in `src/` (one root file per crate).
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -42,7 +42,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     # The layer crates were built from empty roots too: same cleaning.
     { cargo clean -p kronn; \
       for manifest in crates/*/Cargo.toml; do \
-        cargo clean -p "$(sed -n 's|^name = "\(kronn-l[0-9]*\)"$|\1|p' "$manifest")"; \
+        cargo clean -p "$(sed -n 's|^name = "\(kronn-[a-z0-9]*\)"$|\1|p' "$manifest")"; \
       done; } 2>/dev/null || true \
     && touch src/*.rs \
     && cargo build --profile ${CARGO_PROFILE} -p kronn \

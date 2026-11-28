@@ -231,7 +231,7 @@ fn the_lane_environment_carries_the_whole_budget_of_the_host() {
     let lane = fx.lane();
     let provisioned = lane.provision_with(&SharedCaches::default(), false);
     let env = lane.env(&provisioned);
-    let jobs = crate::core::task_worker_lane_warm::worker_build_jobs().to_string();
+    let jobs = crate::core::task_worker_lane_settings::worker_build_jobs().to_string();
     for (name, expected) in build_budget_env(jobs.parse().unwrap()) {
         assert_eq!(env_value(&env, name), Some(expected), "{name}");
     }

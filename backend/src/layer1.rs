@@ -64,7 +64,6 @@ pub mod core {
     pub mod docs_sidecar;
     pub mod git_guard;
     pub mod home_credentials;
-    pub mod integration_seed;
     pub mod legacy_docs;
     pub mod mcp_scanner;
     pub mod model_catalog;
@@ -90,11 +89,7 @@ pub mod core {
     pub mod skills;
     pub mod task_worker_env;
     pub mod task_worker_lane_settings;
-    pub mod task_worker_lane_warm;
     pub mod task_worker_sandbox;
-    pub mod task_worker_seed_align;
-    pub mod task_worker_seed_portable;
-    pub mod task_worker_warm_plan;
     pub mod task_worker_warm_skip;
     pub mod td_index;
     pub mod trust;
@@ -168,8 +163,6 @@ mod uptests {
     mod core__checksums__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__child_env__child_env_test;
-    #[cfg(test)]
-    mod core__disk_usage__disk_usage_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }

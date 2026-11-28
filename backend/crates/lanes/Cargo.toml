@@ -1,0 +1,34 @@
+[package]
+name = "kronn-lanes"
+description = "Kronn backend, feature crate: the warm worker lane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_lanes"
+path = "../../src/lanes.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["kronn-l0/test-support", "kronn-l1/test-support"]
+
+[dependencies]
+kronn-l0 = { path = "../l0", default-features = false }
+kronn-l1 = { path = "../l1", default-features = false }
+fs2 = { workspace = true }
+inventory = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+tempfile = { workspace = true }
