@@ -1446,3 +1446,28 @@ fn restoring_staged_docs_fires_no_hook_of_the_worktree() {
     git(&worktree, &["checkout", "HEAD", "--", "README.md"]);
     assert!(marker.exists(), "the control checkout fires the hook");
 }
+
+/// KT-2131 fifth review — a process the worker left swaps `docs/` for a link
+/// before Kronn writes the re-anchored docs: nothing is written through it.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_doc_is_never_written_through_a_docs_folder_swapped_for_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("lane");
+    let victim = tmp.path().join("dot-claude");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&victim).unwrap();
+    fs::write(victim.join("a.md"), "mine").unwrap();
+    std::os::unix::fs::symlink(&victim, root.join("docs")).unwrap();
+
+    assert!(merge::write_doc(&root, Path::new("docs/a.md"), "injected").is_err());
+
+    assert_eq!(fs::read_to_string(victim.join("a.md")).unwrap(), "mine");
+    fs::remove_file(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    merge::write_doc(&root, Path::new("docs/a.md"), "re-anchored").unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("docs/a.md")).unwrap(),
+        "re-anchored"
+    );
+}

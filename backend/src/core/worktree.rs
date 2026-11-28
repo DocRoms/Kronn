@@ -2828,14 +2828,38 @@ pub fn copy_agent_configs(repo_path: &Path, worktree_path: &Path) {
         if !source.is_file() {
             continue;
         }
-        let target = worktree_path.join(&relative);
-        if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::copy(&source, &target) {
-            Ok(_) => tracing::info!("Copied {} to worktree", relative.display()),
+        match copy_agent_config(&source, worktree_path, &relative) {
+            Ok(()) => tracing::info!("Copied {} to worktree", relative.display()),
             Err(e) => tracing::warn!("Failed to copy {} to worktree: {}", relative.display(), e),
         }
+    }
+}
+
+/// KT-2131 — the worktree's checkout may hold a tracked link at a config path
+/// (a reviewed head, an integration branch): the copy is a fresh file renamed in
+/// place, below directories reached without following a link, never through one.
+fn copy_agent_config(source: &Path, worktree_path: &Path, relative: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let name = relative.file_name().ok_or_else(missing)?;
+        let parent = relative.parent().unwrap_or(Path::new(""));
+        let dir = crate::core::rooted_fd::Dir::open_path(worktree_path, parent, true)?
+            .ok_or_else(missing)?;
+        if dir.entry_stat(name).is_ok_and(|stat| stat.is_symlink()) {
+            return Err(std::io::Error::other(
+                "the worktree holds a link there: left as it is",
+            ));
+        }
+        dir.write_from(name, &mut std::fs::File::open(source)?)
+    }
+    #[cfg(not(unix))]
+    {
+        let target = worktree_path.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(source, &target).map(|_| ())
     }
 }
 
@@ -5801,7 +5825,23 @@ pub fn materialize_task_submodules(source_root: &Path, worktree_root: &Path) -> 
                 target_submodule.display()
             )
         })?;
-        std::fs::create_dir_all(parent).map_err(|error| {
+        // KT-2131 — an earlier attempt's worker may have linked a directory on
+        // the way: the parent is made (and the clone lands) only below real ones.
+        let made = match parent.strip_prefix(worktree_root) {
+            #[cfg(unix)]
+            Ok(below) => crate::core::rooted_fd::Dir::open_path(worktree_root, below, true)
+                .map(|_| ())
+                .and_then(|()| match std::fs::symlink_metadata(&target_submodule) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        Err(std::io::Error::other("the submodule path is a link"))
+                    }
+                    _ => Ok(()),
+                }),
+            #[cfg(not(unix))]
+            Ok(_) => std::fs::create_dir_all(parent),
+            Err(_) => Err(std::io::Error::other("outside the worktree")),
+        };
+        made.map_err(|error| {
             format!(
                 "cannot create task submodule parent {}: {error}",
                 parent.display()

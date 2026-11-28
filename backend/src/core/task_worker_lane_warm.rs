@@ -699,8 +699,22 @@ struct SeedCandidate {
     kind: SeedSourceKind,
 }
 
+/// A lane's marker, never read through a link nor from a FIFO (KT-2131).
 fn read_marker(target: &Path) -> Option<WarmMarker> {
-    serde_json::from_slice(&std::fs::read(target.join(WARM_MARKER)).ok()?).ok()
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    let mut file = options.open(target.join(WARM_MARKER)).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The sources a lane may be seeded from: the main checkout's own targets (one
@@ -1009,13 +1023,14 @@ fn write_marker(
             .map(|elapsed| elapsed.as_secs())
             .unwrap_or(0),
     };
-    let path = lane.cargo_target_dir.join(WARM_MARKER);
-    let staging = lane.cargo_target_dir.join(format!("{WARM_MARKER}.tmp"));
-    std::fs::write(
-        &staging,
-        serde_json::to_vec(&marker).map_err(io::Error::other)?,
-    )?;
-    std::fs::rename(&staging, path)
+    let bytes = serde_json::to_vec(&marker).map_err(io::Error::other)?;
+    // KT-2131 — a link the worker planted at the old fixed staging name goes as
+    // an entry; the marker is a fresh file renamed into the lane target.
+    #[cfg(unix)]
+    if let Ok(Some(dir)) = lane.open_in_write_root(&lane.cargo_target_dir, false) {
+        let _ = dir.unlink_file(std::ffi::OsStr::new(&format!("{WARM_MARKER}.tmp")));
+    }
+    lane.write_in_write_root(&lane.cargo_target_dir, WARM_MARKER, &bytes)
 }
 
 /// What a warm-up needs besides the lane itself: the project's settings, the way

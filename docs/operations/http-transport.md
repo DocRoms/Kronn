@@ -321,4 +321,4 @@ instruction to inspect it with their own image/file tools before describing it.
 Kronn does not claim that every CLI/model can decode every format. The HTTP
 image parts described here apply to ordinary discussion turns; workflow Agent
 steps do not implicitly import attachments from an unrelated discussion.
-[src: file: backend/src/core/context_files.rs:763-786#build_context_prompt]
+[src: file: backend/src/core/context_files.rs:788-811#build_context_prompt]

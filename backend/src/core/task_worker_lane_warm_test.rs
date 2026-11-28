@@ -3050,3 +3050,35 @@ fn a_main_checkout_target_holding_a_symlink_is_not_cloned_into_the_lane() {
     );
     assert!(std::fs::symlink_metadata(lane.cargo_target_dir.join(DEBUG_DIR)).is_err());
 }
+
+// ─── KT-2131 ─────────────────────────────────────────────────────────────────
+
+/// The worker plants a link to a file of the user's at the marker's staging
+/// path; the next warm-up of the lane writes its marker without touching it.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn the_warm_marker_is_never_written_through_a_link_the_worker_planted() {
+    let fx = fixture();
+    let lane = fx.lane("kt-2131-marker", LOCK_A);
+    let victim = fx.repo.join("zshrc");
+    std::fs::write(&victim, "export MINE=1\n").unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    for planted in [format!("{WARM_MARKER}.tmp"), WARM_MARKER.to_string()] {
+        let _ = std::fs::remove_file(lane.cargo_target_dir.join(&planted));
+        std::os::unix::fs::symlink(&victim, lane.cargo_target_dir.join(&planted)).unwrap();
+
+        warm(
+            &lane,
+            &ScriptedBuild::ok(),
+            &RecordingClone::new(),
+            &BuildGate::new(),
+        );
+
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "export MINE=1\n");
+        let marker = std::fs::symlink_metadata(lane.cargo_target_dir.join(WARM_MARKER)).unwrap();
+        assert!(
+            marker.is_file(),
+            "{planted}: the marker is a file of the lane"
+        );
+    }
+}
