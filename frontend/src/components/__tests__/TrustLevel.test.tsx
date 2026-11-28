@@ -403,7 +403,7 @@ describe('TrustSection', () => {
     trustMock.overview.mockResolvedValue({ ...OVERVIEW, proof: { ...OVERVIEW.proof, enrolled: false } });
     trustMock.instance.mockResolvedValue(view('standard', 'instance', null));
     wrap(<TrustSection />);
-    expect((await screen.findByTestId('trust-need-proof')).textContent).toMatch(/configure d'abord l'authentificateur/);
+    expect((await screen.findByTestId('trust-need-proof')).textContent).toMatch(/configurez d'abord l'authentificateur/);
     expect(screen.getByTestId('trust-need-proof-link').getAttribute('href')).toBe('/config/security#settings-authenticator');
     // The authenticator has its own card now.
     expect(screen.queryByTestId('trust-proof-section')).toBeNull();

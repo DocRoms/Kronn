@@ -119,7 +119,7 @@ describe('TrustProofSection', () => {
   it('warns that agents can read the admin secret too when the data folder is not protected', async () => {
     trustMock.overview.mockResolvedValue(overview(NONE, { available: false, protect_vault: true, protected: false }));
     wrap();
-    expect((await screen.findByTestId('trust-proof-unprotected')).textContent).toMatch(/tes agents peuvent aussi lire ce fichier/);
+    expect((await screen.findByTestId('trust-proof-unprotected')).textContent).toMatch(/vos agents peuvent aussi lire ce fichier/);
   });
 
   it('asks for a proof before it renews the codes, replaces or disables the enrolment', async () => {
@@ -172,7 +172,7 @@ describe('TrustProofSection', () => {
     expect(help.textContent).toContain(`cat "${ENROLLED.admin_secret_path}"`);
     // Where the secret came from, and why the current code is needed as well.
     expect(help.textContent).toContain('au premier démarrage, ou à la dernière récupération');
-    expect(help.textContent).toContain('le code actuel que tu détiens');
+    expect(help.textContent).toContain('le code actuel que vous détenez');
     fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
     fireEvent.click(screen.getByTestId('trust-proof-replace-cancel'));
     expect(screen.queryByTestId('trust-proof-admin-secret')).toBeNull();
@@ -232,9 +232,9 @@ describe('TrustProofSection', () => {
     expect(hint.textContent).toContain('faire tourner un secret avec lui et remplacer l\'authentificateur demandent aussi son code ; lister les identifiants, non');
     expect(hint.textContent).toContain('dernière récupération ou rotation');
     expect(hint.textContent).not.toContain('seulement pour le premier enrôlement');
-    const who = screen.getByText(/Seul ton compte utilisateur/);
+    const who = screen.getByText(/Seul votre compte utilisateur/);
     expect(who.textContent).toContain('tant que sa protection est active');
-    expect(who.textContent).toContain('une CLI que tu lances toi-même');
+    expect(who.textContent).toContain('une CLI que vous lancez vous-même');
     expect(who.textContent).toContain('avant de lui confier des tâches');
     first.unmount();
 

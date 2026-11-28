@@ -1426,7 +1426,7 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('wf-reg'));
 
     const footer = sidebar.querySelector('.disc-sidebar-footer') as HTMLElement;
-    expect(footer).toHaveTextContent('Sélectionne une ressource pour l’ouvrir');
+    expect(footer).toHaveTextContent('Sélectionnez une ressource pour l’ouvrir');
     expect(within(footer).getByText('↑↓')).toBeInTheDocument();
     expect(within(footer).getByText('/')).toBeInTheDocument();
   });

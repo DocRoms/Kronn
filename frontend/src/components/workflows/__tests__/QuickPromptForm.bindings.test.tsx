@@ -189,7 +189,7 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
     const [iconInput, nameInput] = screen.getAllByRole('textbox');
     void iconInput; // keep the destructure positional
     fireEvent.change(nameInput, { target: { value: 'My QP' } });
-    const promptArea = screen.getByPlaceholderText(/Analyse le ticket|Analyse the ticket|Analiza el ticket/i);
+    const promptArea = screen.getByPlaceholderText(/Analysez le ticket|Analyse the ticket|Analiza el ticket/i);
     fireEvent.change(promptArea, { target: { value: 'Hello {{name}}' } });
 
     // Open each section and pick the first chip.

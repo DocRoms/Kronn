@@ -12,8 +12,8 @@ and checks new labels against them. Pairs with
   files. One term per concept in en, fr, es and zh, the synonyms to avoid, the
   French register and two proposals for the homonym « principal ».
 - **Baseline:** `frontend/src/lib/i18n/terms-baseline.json`: every label that
-  broke a rule on 2026-11-21 (hash of its text + the rules it breaks) and the
-  count per cluster.
+  broke a glossary term on 2026-11-21 (hash of its text + the rules it breaks)
+  and the count per cluster. The French register is not in it.
 - **Check:** `frontend/scripts/i18n-terms.mjs`, no dependency.
   `node frontend/scripts/i18n-terms.mjs` (or `pnpm run lint:terms` in
   `frontend/`), and the same check in vitest:
@@ -55,9 +55,14 @@ enforce these yet.
   (`cross-repo`, `/Users/vous/Repos`, `config.json`). In zh only Latin
   characters count. Inline code, fenced code, `{{templates}}` and URLs are
   skipped.
-- **A « tu » form** in French: tu, te, t’, toi, ton, ta, tes, tien(ne)(s).
-  « le ton », « un ton », « même ton »… (the tone) are allowed. Imperatives
-  such as « Décris » are not detected: only the pronouns and possessives.
+- **A « tu » form** in French (`register.fr` in the glossary):
+  - the pronouns and possessives tu, te, t’, toi, ton, ta, tes,
+    tien(ne)(s); « le ton », « un ton », « même ton »… (the tone) are allowed;
+  - a verb joined to a pronoun, « Ajoute-le », « Donne-moi » (an « -ez » or
+    « -es » ending is not reported: « Ajoutez-le »);
+  - an imperative from the `imperatives` list (« Vérifie », « Choisis »…), only
+    where a sentence, a list item or a clause after « : » or « — » starts:
+    mid-sentence, « Kronn vérifie » is the third person.
 - **Allowed phrases:** a concept's `allow` list holds literal, case-sensitive
   phrases; a match that overlaps one is not reported. The tab names
   « Automatisation », « Automation », « Automatización » and « serveur MCP »,
@@ -65,9 +70,17 @@ enforce these yet.
   discussion; KT-1936).
   `[src: file: frontend/scripts/i18n-terms.mjs:128#findViolations]`
 
-It fails only on a label that is **new**, **touched** (its text changed and it
-still breaks a rule) or that breaks a rule its baseline entry does not list
-(the glossary grew). A recorded label left as it is passes.
+For the glossary terms, it fails only on a label that is **new**, **touched**
+(its text changed and it still breaks a rule) or that breaks a rule its
+baseline entry does not list (the glossary grew). A recorded label left as it
+is passes.
+
+The French register has **no baseline** (KT-2144): « vous » everywhere is an
+owner decision, so any « tu » form fails, recorded label or not. A label whose
+flagged word is not a « tu » form (the verb « tenir », a button that Kronn
+« vérifie »…) goes in `register.fr.allowKeys`, its key with the reason; an
+entry without a reason fails the glossary check.
+`[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
 
 ## Writing a label
 

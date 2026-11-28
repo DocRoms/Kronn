@@ -287,7 +287,7 @@ describe('an agent card row stores ONE fallback of its own (the engine keeps one
     const inherited = screen.getByTestId('agent-fallback-ClaudeCode-standard-inherited-0');
     const via = within(inherited).getByTestId('agent-fallback-ClaudeCode-standard-inherited-0-via');
     expect(via.textContent).toBe('via Codex');
-    expect(via.title).toBe('Défini sur la carte Codex : clique pour l’ouvrir');
+    expect(via.title).toBe('Défini sur la carte Codex : cliquez pour l’ouvrir');
     // Next to its number: right after it, before the chip.
     expect(inherited.children[0].className).toContain('fbc-n');
     expect(inherited.children[1]).toBe(via);
@@ -380,7 +380,7 @@ describe('the media rows of ComfyUI and of an HTTP connection use the same chain
     });
     const via = screen.getByTestId('media-inherited-0-via');
     expect(via.textContent).toBe('via LiteLLM');
-    expect(via.title).toBe('Défini sur la carte LiteLLM : clique pour l’ouvrir');
+    expect(via.title).toBe('Défini sur la carte LiteLLM : cliquez pour l’ouvrir');
     await act(async () => { fireEvent.click(via); });
     expect(onOpenConnection).toHaveBeenCalledWith('conn-b');
   });

@@ -1,8 +1,9 @@
 // KT-1879 — the glossary and the French register, checked on the locale files.
 //
 // Existing labels are not rewritten here: `terms-baseline.json` records each
-// label that already breaks a rule (hash of its text + what it breaks), and
-// the check fails only on a new label, or on a touched one, that does.
+// label that already uses a synonym (hash of its text + what it breaks), and
+// the check fails only on a new label, or on a touched one, that does. The
+// French register (KT-2144) has no baseline: any « tu » form fails.
 
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error no declaration file for the check script
@@ -17,7 +18,7 @@ type Baseline = {
   counts: Record<string, Record<string, Record<string, number>>>;
   labels: Record<string, Record<string, string[]>>;
 };
-type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation'; violations: string[] };
+type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation' | 'register'; violations: string[] };
 type Report = { failures: Failure[]; resolved: string[]; counts: Baseline['counts'] };
 type Glossary = typeof glossaryJson;
 
@@ -112,7 +113,7 @@ describe('findViolations', () => {
   });
 
   it('reports « tu » forms in French and nothing else, under the register rule', () => {
-    expect(violations('fr', 'Décris ton besoin')).toEqual(['register:fr:ton']);
+    expect(violations('fr', 'Décris ton besoin')).toEqual(['register:fr:ton', 'register:fr:Décris']);
     expect(violations('fr', 'Comment veux-tu décrire ton API ?')).toEqual(['register:fr:tu', 'register:fr:ton']);
     expect(violations('fr', 'Un agent relit tes réponses et te demande')).toEqual(['register:fr:te', 'register:fr:tes']);
     expect(violations('fr', 'Il t’aide')).toEqual(["register:fr:t(?=['’])"]);
@@ -120,6 +121,17 @@ describe('findViolations', () => {
     expect(violations('fr', 'Garder le même ton, régler le ton')).toEqual([]);
     expect(violations('fr', 'Tests et statuts')).toEqual([]);
     expect(violations('en', 'Tell me what you need')).toEqual([]);
+  });
+
+  it('reports a « tu » imperative where a sentence, a list item or a clause starts', () => {
+    expect(violations('fr', 'Vérifie la syntaxe.')).toEqual(['register:fr:Vérifie']);
+    expect(violations('fr', 'Échec. Choisis une autre version.')).toEqual(['register:fr:Choisis']);
+    expect(violations('fr', 'Diagramme illisible — vérifie la syntaxe')).toEqual(['register:fr:Vérifie']);
+    expect(violations('fr', 'Étapes :\n- Cherche les secrets')).toEqual(['register:fr:Cherche']);
+    expect(violations('fr', 'Ouvre le workflow, puis crée-les et modifie-la.')).toEqual(["register:fr:\\p{L}+(?<!ez|es)-(?:le|la|les|en|lui|leur|moi)"]);
+    expect(violations('fr', 'Kronn vérifie la syntaxe puis choisis')).toEqual([]);
+    expect(violations('fr', 'Vérifiez la syntaxe, puis créez-les et dites-le.')).toEqual([]);
+    expect(violations('fr', 'Les logs pré-remplis (supprime la discussion)')).toEqual([]);
   });
 });
 
@@ -136,8 +148,8 @@ describe('checkTerms against a baseline', () => {
     ],
   };
   const before: Dicts = {
-    fr: { 'a.old': 'Une conversation', 'a.ok': 'Une discussion', 'a.tu': 'Décris ton besoin' },
-    en: { 'a.old': 'A conversation', 'a.ok': 'A discussion', 'a.tu': 'Describe your need' },
+    fr: { 'a.old': 'Une conversation', 'a.ok': 'Une discussion', 'a.old2': 'Deux conversations' },
+    en: { 'a.old': 'A conversation', 'a.ok': 'A discussion', 'a.old2': 'Two conversations' },
     es: {}, zh: {},
   };
   const baseline = terms.buildBaseline({ dictionaries: before, glossary: glossaryMini, acceptNew: true });
@@ -145,10 +157,10 @@ describe('checkTerms against a baseline', () => {
   it('records each breaking label with the hash of its text, and the count per cluster', () => {
     expect(baseline.labels.fr).toEqual({
       'a.old': [terms.hashLabel('Une conversation'), 'term:discussion:conversations?'],
-      'a.tu': [terms.hashLabel('Décris ton besoin'), 'register:fr:ton'],
+      'a.old2': [terms.hashLabel('Deux conversations'), 'term:discussion:conversations?'],
     });
-    expect(baseline.counts.fr).toEqual({ discussion: { 'conversations?': 1 }, 'register:fr': { ton: 1 } });
-    expect(baseline.counts.en).toEqual({ discussion: { 'conversations?': 1 } });
+    expect(baseline.counts.fr).toEqual({ discussion: { 'conversations?': 2 } });
+    expect(baseline.counts.en).toEqual({ discussion: { 'conversations?': 2 } });
   });
 
   it('passes while the recorded labels are untouched', () => {
@@ -160,7 +172,7 @@ describe('checkTerms against a baseline', () => {
     const { failures } = terms.checkTerms({ dictionaries: after, glossary: glossaryMini, baseline });
     expect(failures).toEqual([
       { locale: 'fr', key: 'a.new', reason: 'new', violations: ['term:discussion:conversations?'] },
-      { locale: 'fr', key: 'a.new2', reason: 'new', violations: ['register:fr:tu'] },
+      { locale: 'fr', key: 'a.new2', reason: 'register', violations: ['register:fr:tu'] },
     ]);
   });
 
@@ -169,25 +181,26 @@ describe('checkTerms against a baseline', () => {
     expect(terms.checkTerms({ dictionaries: touched, glossary: glossaryMini, baseline }).failures).toEqual([
       { locale: 'fr', key: 'a.old', reason: 'touched', violations: ['term:discussion:conversations?'] },
     ]);
-    const fixed = { ...before, fr: { ...before.fr, 'a.old': 'Une discussion', 'a.tu': 'Décrivez votre besoin' } };
+    const fixed = { ...before, fr: { ...before.fr, 'a.old': 'Une discussion', 'a.old2': 'Deux discussions' } };
     const report = terms.checkTerms({ dictionaries: fixed, glossary: glossaryMini, baseline });
     expect(report.failures).toEqual([]);
-    expect(report.resolved).toEqual(['fr a.old', 'fr a.tu']);
+    expect(report.resolved).toEqual(['fr a.old', 'fr a.old2']);
   });
 
   it('fails when a glossary change finds a new violation in an untouched label', () => {
-    const wider = { ...glossaryMini, register: { fr: { use: 'vous', forbidden: ['tu', 'ton', 'une'], allow: [] } } };
+    const discussion = glossaryMini.concepts[0];
+    const wider = { ...glossaryMini, concepts: [{ ...discussion, synonyms: { ...discussion.synonyms, fr: ['conversations?', 'une'] } }] };
     const { failures } = terms.checkTerms({ dictionaries: before, glossary: wider, baseline });
     expect(failures.map(f => [f.key, f.reason, f.violations])).toEqual([
-      ['a.old', 'new-violation', ['term:discussion:conversations?', 'register:fr:une']],
-      ['a.ok', 'new', ['register:fr:une']],
+      ['a.old', 'new-violation', ['term:discussion:conversations?', 'term:discussion:une']],
+      ['a.ok', 'new', ['term:discussion:une']],
     ]);
   });
 
   it('refreshing the baseline without acceptNew drops resolved labels but never records a new one', () => {
-    const after = { ...before, fr: { 'a.old': 'Une discussion', 'a.ok': 'Une discussion', 'a.tu': 'Décris ton besoin', 'a.new': 'Tu peux' } };
+    const after = { ...before, fr: { 'a.old': 'Une discussion', 'a.ok': 'Une discussion', 'a.old2': 'Deux conversations', 'a.new': 'Trois conversations' } };
     const next = terms.buildBaseline({ dictionaries: after, glossary: glossaryMini, previous: baseline });
-    expect(Object.keys(next.labels.fr)).toEqual(['a.tu']);
+    expect(Object.keys(next.labels.fr)).toEqual(['a.old2']);
     expect(terms.checkTerms({ dictionaries: after, glossary: glossaryMini, baseline: next }).failures.map(f => f.key)).toEqual(['a.new']);
   });
 
@@ -203,6 +216,54 @@ describe('checkTerms against a baseline', () => {
     expect(out).toContain("fr 'a.new' (new): term:discussion:conversations?");
     expect(out).toContain('glossary.json');
     expect(out).toContain('docs/conventions/ui-text.md');
+  });
+});
+
+describe('the French register has no baseline', () => {
+  const glossaryReg = {
+    version: 1,
+    register: {
+      fr: { use: 'vous', forbidden: ['tu', 'ton'], allow: [], imperatives: ['Vérifie'], allowKeys: { 'a.desc': 'the button verifies' } },
+    },
+    concepts: [],
+  };
+  const dicts = (fr: Record<string, string>): Dicts => ({ fr, en: {}, es: {}, zh: {} });
+
+  it('fails on a « tu » label even when the baseline records it, and never records one', () => {
+    const recorded: Baseline = {
+      version: 1,
+      counts: {},
+      labels: { fr: { 'a.tu': [terms.hashLabel('Vérifie ton besoin'), 'register:fr:ton', 'register:fr:Vérifie'] }, en: {}, es: {}, zh: {} },
+    };
+    const report = terms.checkTerms({ dictionaries: dicts({ 'a.tu': 'Vérifie ton besoin' }), glossary: glossaryReg, baseline: recorded });
+    expect(report.failures).toEqual([
+      { locale: 'fr', key: 'a.tu', reason: 'register', violations: ['register:fr:ton', 'register:fr:Vérifie'] },
+    ]);
+    const accepted = terms.buildBaseline({ dictionaries: dicts({ 'a.tu': 'Vérifie ton besoin' }), glossary: glossaryReg, acceptNew: true });
+    expect(accepted.labels.fr).toEqual({});
+  });
+
+  it('passes a key of the allow-list, and only that key', () => {
+    const empty = terms.buildBaseline({ dictionaries: dicts({}), glossary: glossaryReg, acceptNew: true });
+    const report = terms.checkTerms({
+      dictionaries: dicts({ 'a.desc': 'Vérifie chaque citation.', 'a.other': 'Vérifie chaque citation.' }),
+      glossary: glossaryReg,
+      baseline: empty,
+    });
+    expect(report.failures.map(f => f.key)).toEqual(['a.other']);
+  });
+
+  it('rejects an allow-list entry without a reason', () => {
+    const noReason = { ...glossary, register: { fr: { ...glossary.register.fr, allowKeys: { 'a.key': ' ' } } } };
+    expect(terms.validateGlossary(noReason).join('\n')).toMatch(/allowKeys 'a.key' has no reason/);
+  });
+
+  it('fails the shipped French file once a « tu » string is put back in it', () => {
+    const fr = { ...(dictionaries.fr as Record<string, string>), 'mermaid.parseError': 'Impossible de rendre ce diagramme — vérifie la syntaxe.' };
+    const report = terms.checkTerms({ dictionaries: { ...(dictionaries as Dicts), fr }, glossary, baseline: baselineJson as Baseline });
+    expect(report.failures).toEqual([
+      { locale: 'fr', key: 'mermaid.parseError', reason: 'register', violations: ['register:fr:Vérifie'] },
+    ]);
   });
 });
 
