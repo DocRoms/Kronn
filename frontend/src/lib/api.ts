@@ -1,7 +1,7 @@
 import type { AcceptAuditStepResponse, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
-import type { CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
+import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
 import type { ComfyUiConfig, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
 import type {
   DecideScopeRequest, DiscussionProjectGrant, DiscussionScope, GrantDiscussionProjectRequest,
@@ -4412,6 +4412,8 @@ export interface DiskReport {
   entries: DiskEntry[];
   /** KT-2142 — the base itself; null in a bridge token's view or when unreadable. */
   database?: DatabaseDiskReport | null;
+  /** KT-2141 — database copies and the leftovers of interrupted ones. */
+  backups?: BackupInventory | null;
 }
 
 export interface DiskPurgeItem {
@@ -4450,6 +4452,9 @@ export const diskApi = {
   /** KT-2142 — retention then the reclaim, in the background; progress is in the report. */
   compactNow: () => api<CompactNowResult>('POST', '/maintenance/disk/compact', {}),
   compactProgress: () => api<RetentionProgress>('GET', '/maintenance/disk/compact'),
+  /** KT-2141 — delete named database copies; each is looked up again server-side. */
+  purgeBackups: (paths: string[]) =>
+    api<BackupPurgeItem[]>('POST', '/maintenance/disk/backups/purge', { paths, confirm: true }),
 };
 
 /** Shared catalog consumed by discussion, QP/compare and workflow pickers. */

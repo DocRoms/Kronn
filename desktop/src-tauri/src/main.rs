@@ -891,6 +891,8 @@ async fn start_backend(
     // KT-984 — periodic, chunked run retention. Mirror of the spawn in
     // backend/src/main.rs (feature in the lib, spawn per-binary).
     kronn::core::run_retention::spawn(state.db.clone(), state.config.clone());
+    // KT-2141 — drop what interrupted database copies left behind.
+    kronn::core::backup_files::spawn_boot_sweep(state.db.path().clone());
 
     // Start WS client manager for multi-user sync
     let ws_state = state.clone();

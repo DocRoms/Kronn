@@ -1,17 +1,17 @@
-// KT-2142 — the database part of the disk report: who fills the base, what
-// retention cannot reach, and "Compact now".
+// KT-2142 / KT-2141 — the database part of the disk report: who fills the
+// base, what retention cannot reach, "Compact now", and the database copies.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { diskApi, configApi } = vi.hoisted(() => ({
-  diskApi: { compactNow: vi.fn(), compactProgress: vi.fn() },
+  diskApi: { compactNow: vi.fn(), compactProgress: vi.fn(), purgeBackups: vi.fn() },
   configApi: { setServerConfig: vi.fn() },
 }));
 
 vi.mock('../../../lib/api', () => ({ diskApi, config: configApi }));
 
-import { DiskDatabase } from '../DiskDatabase';
+import { DiskBackups, DiskDatabase } from '../DiskDatabase';
 import { RunStorageLimits } from '../RunStorageLimits';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -43,6 +43,24 @@ function database(overrides: Record<string, unknown> = {}) {
     ],
     retention: { payload_days: 0, keep_last_runs: 50, scheduled_days: 30, step_output_max_kib: 256 },
     progress: idle,
+    ...overrides,
+  };
+}
+
+function backups(overrides: Record<string, unknown> = {}) {
+  return {
+    dir: '/data/backups',
+    external: false,
+    files: [
+      { name: 'kronn-auto-20261127-030000.db', path: '/data/backups/kronn-auto-20261127-030000.db', kind: 'auto', bytes: 24 * GB, modified_at: '2026-11-27T03:00:00Z' },
+      { name: '.kronn-auto-20261128-030000.db.partial', path: '/data/backups/.kronn-auto-20261128-030000.db.partial', kind: 'partial', bytes: 9 * GB, modified_at: '2026-11-28T03:00:00Z' },
+    ],
+    total_bytes: 33 * GB,
+    partial_bytes: 9 * GB,
+    keep: 7,
+    max_bytes: 20 * GB,
+    min_free_bytes: 5 * GB,
+    last_refusal: { at: '2026-11-28T03:00:00Z', reason: 'free space after the copy would drop under 5 GiB' },
     ...overrides,
   };
 }
@@ -101,6 +119,52 @@ describe('DiskDatabase', () => {
     await act(async () => { vi.advanceTimersByTime(3_000); });
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(diskApi.compactProgress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DiskBackups', () => {
+  it('lists copies and leftovers with the policy and the last refusal', () => {
+    render(<DiskBackups backups={backups() as never} busy={false} setBusy={vi.fn()} reload={vi.fn()} toast={vi.fn()} t={t} />);
+    const rows = screen.getAllByTestId('disk-backup');
+    expect(rows.map(row => row.getAttribute('data-kind'))).toEqual(['auto', 'partial']);
+    // Dates follow the UI language (French by default), not the browser locale.
+    expect(rows[0].textContent).toContain('27 nov. 2026');
+    expect(screen.getByTestId('disk-backups-policy').textContent).toBe('settings.disk.backups.policy(7|20 Go|5 Go)');
+    expect(screen.getByTestId('disk-backups-refused').textContent).toContain('free space after the copy');
+  });
+
+  it('deletes the leftovers of interrupted copies only after a confirmation', async () => {
+    const reload = vi.fn().mockResolvedValue(undefined);
+    const toast = vi.fn();
+    diskApi.purgeBackups.mockResolvedValue([
+      { path: '/data/backups/.kronn-auto-20261128-030000.db.partial', purged: true, bytes: 9 * GB, reason: null },
+    ]);
+    render(<DiskBackups backups={backups() as never} busy={false} setBusy={vi.fn()} reload={reload} toast={toast} t={t} />);
+    const button = screen.getByTestId('disk-backups-purge-partials');
+    fireEvent.click(button);
+    let dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('settings.disk.backups.confirmPartials.one(1|9 Go)');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(diskApi.purgeBackups).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.disk.backups.deleteLeftovers.one(1)' }));
+    await waitFor(() => expect(diskApi.purgeBackups).toHaveBeenCalledWith(['/data/backups/.kronn-auto-20261128-030000.db.partial']));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(toast).toHaveBeenCalledWith('settings.disk.purged.one(1|9 Go)', 'success');
+  });
+
+  it('reports a copy the server refused to delete', async () => {
+    diskApi.purgeBackups.mockResolvedValue([
+      { path: '/data/backups/kronn-auto-20261127-030000.db', purged: false, bytes: 0, reason: 'not a listed copy' },
+    ]);
+    const toast = vi.fn();
+    render(<DiskBackups backups={backups() as never} busy={false} setBusy={vi.fn()} reload={vi.fn().mockResolvedValue(undefined)} toast={toast} t={t} />);
+    fireEvent.click(screen.getAllByTestId('disk-delete-backup')[0]);
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.disk.backups.delete(kronn-auto-20261127-030000.db)' }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('settings.disk.refused(not a listed copy)', 'error'));
   });
 });
 

@@ -744,6 +744,8 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
 
     // KT-984 — run retention runs as a periodic, chunked task, never at boot.
     kronn::core::run_retention::spawn(state.db.clone(), state.config.clone());
+    // KT-2141 — drop what interrupted database copies left behind.
+    kronn::core::backup_files::spawn_boot_sweep(state.db.path().clone());
 
     match state
         .db

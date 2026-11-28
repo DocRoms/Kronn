@@ -1,26 +1,21 @@
-// KT-2142 — the database part of the disk report: what fills the base, what
-// retention cannot reach and why, and "Compact now".
+// KT-2142 / KT-2141 — the database part of the disk report: what fills the
+// base, what retention cannot reach and why, "Compact now", and the database
+// copies with the leftovers of interrupted ones.
 import { useEffect, useState } from 'react';
-import { Database, Minimize2 } from 'lucide-react';
+import { Archive, Database, Minimize2, Trash2 } from 'lucide-react';
 import { diskApi } from '../../lib/api';
 import { useConfirm } from '../ui/useConfirm';
-import type { DatabaseDiskReport, RetentionHold, RetentionProgress } from '../../types/generated';
+import type { BackupFile, BackupInventory, DatabaseDiskReport, RetentionHold, RetentionProgress } from '../../types/generated';
 import { formatBytes } from '../../lib/weightFormat';
+import { formatResourceDate } from '../../lib/formatResourceDate';
 import type { ToastFn } from '../../hooks/useToast';
 import { useT } from '../../lib/I18nContext';
-import { pluralForm } from '../../lib/i18n/plural';
+import { usePlural } from './usePlural';
 
 type T = (key: string, ...args: (string | number)[]) => string;
-type TP = (key: string, count: number, ...args: (string | number)[]) => string;
 
 /** How often the report is read again while a pass runs. */
 const PROGRESS_POLL_MS = 3_000;
-
-/** `tp` over the `t` the section receives, so both read the same dictionary. */
-function usePlural(t: T): TP {
-  const { locale } = useT();
-  return (key, count, ...args) => t(`${key}.${pluralForm(locale, count)}`, count, ...args);
-}
 
 function durationLabel(seconds: number, t: T): string {
   if (seconds < 60) return t('settings.disk.seconds', Math.max(1, Math.round(seconds)));
@@ -34,6 +29,7 @@ function holdLabel(hold: RetentionHold, t: T): string {
   }
   return t(`settings.disk.db.hold.${hold.reason}`);
 }
+
 
 interface DatabaseProps {
   database: DatabaseDiskReport;
@@ -200,6 +196,124 @@ export function DiskDatabase({ database, busy, reload, toast, t }: DatabaseProps
             ))}
           </ul>
         </>
+      )}
+    </div>
+  );
+}
+
+interface BackupsProps {
+  backups: BackupInventory;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  reload: () => Promise<void>;
+  toast: ToastFn;
+  t: T;
+}
+
+export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: BackupsProps) {
+  const partials = backups.files.filter(file => file.kind === 'partial');
+  const { confirm, dialog } = useConfirm();
+  const tp = usePlural(t);
+  const { locale } = useT();
+  const dateLabel = (iso: string | null) => formatResourceDate(iso ?? undefined, locale);
+
+  const purge = async (files: BackupFile[], title: string, message: string, confirmLabel: string) => {
+    if (busy || files.length === 0) return;
+    if (!(await confirm({ title, message, confirmLabel, tone: 'danger' }))) return;
+    setBusy(true);
+    try {
+      const items = await diskApi.purgeBackups(files.map(file => file.path));
+      const purged = items.filter(item => item.purged);
+      const refused = items.find(item => !item.purged);
+      if (purged.length > 0) {
+        toast(tp('settings.disk.purged', purged.length, formatBytes(purged.reduce((sum, item) => sum + item.bytes, 0))), 'success');
+      }
+      if (refused) toast(t('settings.disk.refused', refused.reason ?? ''), 'error');
+      await reload();
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="set-section" data-testid="disk-backups">
+      {dialog}
+      <div className="flex-row gap-4 set-section-header-lg">
+        <Archive size={14} className="text-accent" />
+        <span className="font-semibold">{t('settings.disk.backups.title')}</span>
+        <span className="text-sm text-dim" style={{ marginLeft: 'auto' }}>
+          {tp('settings.disk.backups.total', backups.files.length, formatBytes(backups.total_bytes))}
+        </span>
+      </div>
+      <p className="set-hint">{t('settings.disk.backups.dir', backups.dir)}</p>
+      <p className="set-hint" data-testid="disk-backups-policy">
+        {t('settings.disk.backups.policy', backups.keep, formatBytes(backups.max_bytes), formatBytes(backups.min_free_bytes))}
+      </p>
+      {backups.last_refusal && (
+        <p className="set-db-usage-error" role="alert" data-testid="disk-backups-refused">
+          {t('settings.disk.backups.refused', dateLabel(backups.last_refusal.at), backups.last_refusal.reason)}
+        </p>
+      )}
+      {partials.length > 0 && (
+        <button
+          className="set-action-btn mb-8"
+          onClick={() => purge(
+            partials,
+            t('settings.disk.backups.partialsTitle'),
+            tp('settings.disk.backups.confirmPartials', partials.length, formatBytes(backups.partial_bytes)),
+            tp('settings.disk.backups.deleteLeftovers', partials.length),
+          )}
+          disabled={busy}
+          data-testid="disk-backups-purge-partials"
+        >
+          <Trash2 size={14} />
+          {t('settings.disk.backups.purgePartials', partials.length, formatBytes(backups.partial_bytes))}
+        </button>
+      )}
+      {backups.files.length === 0 ? (
+        <p className="set-hint">{t('settings.disk.backups.none')}</p>
+      ) : (
+        <div className="set-db-usage-scroll">
+          <table className="set-db-usage-table" data-testid="disk-backups-files">
+            <thead>
+              <tr>
+                <th align="left">{t('settings.disk.backups.col.file')}</th>
+                <th align="left">{t('settings.disk.backups.col.kind')}</th>
+                <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
+                <th align="left">{t('settings.disk.backups.col.date')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {backups.files.map(file => (
+                <tr key={file.path} data-testid="disk-backup" data-kind={file.kind}>
+                  <td className="set-db-usage-file" title={file.path}>{file.name}</td>
+                  <td>{t(`settings.disk.backups.kind.${file.kind}`)}</td>
+                  <td className="set-db-usage-num">{formatBytes(file.bytes)}</td>
+                  <td>{dateLabel(file.modified_at)}</td>
+                  <td className="set-db-usage-action">
+                    <button
+                      className="set-action-btn"
+                      onClick={() => purge(
+                        [file],
+                        t('settings.disk.backups.deleteTitle', file.name),
+                        t('settings.disk.backups.confirm', file.name, formatBytes(file.bytes)),
+                        t('settings.disk.backups.delete', file.name),
+                      )}
+                      disabled={busy}
+                      aria-label={t('settings.disk.backups.delete', file.name)}
+                      data-testid="disk-delete-backup"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

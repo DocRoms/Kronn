@@ -75,9 +75,9 @@ function report(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function measured(next = report()) {
+async function measured(next = report(), toast = vi.fn()) {
   diskApi.report.mockResolvedValue(next);
-  render(<DiskSection toast={vi.fn()} t={t} />);
+  render(<DiskSection toast={toast} t={t} />);
   fireEvent.click(screen.getByTestId('disk-measure'));
   await screen.findByTestId('disk-entries');
 }
@@ -124,7 +124,8 @@ describe('DiskSection', () => {
   });
 
   it('purges orphans only after a confirmation, then reloads', async () => {
-    await measured();
+    const toast = vi.fn();
+    await measured(report(), toast);
     diskApi.purgeOrphans.mockResolvedValue({
       mode: 'orphans',
       items: [{ path: '/repo/target/wt-kt-1-aaaa', purged: true, bytes: 12 * GB, unique_bytes: 3 * GB, bytes_are_partial: false, reason: null }],
@@ -145,6 +146,8 @@ describe('DiskSection', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(diskApi.purgeEntries).not.toHaveBeenCalled();
     await waitFor(() => expect(diskApi.report).toHaveBeenCalledTimes(2));
+    // One removed folder reads in the singular (French by default).
+    expect(toast).toHaveBeenCalledWith('settings.disk.purged.one(1|3 Go)', 'success');
   });
 
   it('disables the orphan purge when there is no orphan', async () => {
