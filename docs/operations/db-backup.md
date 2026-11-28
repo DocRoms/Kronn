@@ -71,7 +71,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
 - **Runs without changes (KT-1100), on by default.** A top-level run that
   succeeded without any effect is stored with `outcome = 'no_op'` and deleted
   24 h after it finished (`DEFAULT_NO_OP_RETENTION_HOURS`), with the same
-  rules and chunking; its unchanged Page publication does not hold it, the
+  rules and chunking; its unchanged Artifact publication does not hold it, the
   publication stays with its run link cleared. Its step outputs are cut to
   2 000 characters as soon as it is classified (every step succeeded, so no
   error is cut). See [Runs without changes](#runs-without-changes-kt-1100).

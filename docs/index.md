@@ -42,9 +42,9 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [0.15.2 release notes](../CHANGELOG.md#0152---2026-11-08).
 - New guides: [the Kronn way](guides/the-kronn-way.md) and
   [auditing a repository](guides/ai-audit.md).
-- A Live Page action can run without its card once a human approves it, and
+- An Artifact action can run without its card once a human approves it, and
   Kronn ships « Ma Todo », a task board that runs without an agent. See
-  [Live Pages](architecture/live-pages.md).
+  [Artifacts](architecture/live-pages.md).
 - A workflow run executes only the revision it started with, a stopped run
   keeps uncommitted work, the Security settings take effect, and every save
   says whether the workflow can start. Workflows gain a `Watch` trigger, a
@@ -83,7 +83,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [kronn-internal](operations/mcp-servers/kronn-internal.md).
 - `ApiCall` can return an image or another file (`api_response: Binary`) that an
   Artifact displays without opening its sandbox to the network. See
-  [Live Pages](architecture/live-pages.md) and
+  [Artifacts](architecture/live-pages.md) and
   [de-agentified ApiCall](operations/deagent-apicall.md).
 - Anthropic prompt caching through LiteLLM is on by default;
   `KRONN_LITELLM_PROMPT_CACHE=0` turns it off. See
@@ -109,7 +109,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - Empty optional workflow inputs remain in execution snapshots; required and
   undeclared variables retain validation. See
   [execution variables](architecture/execution-variables.md).
-- Live Pages follow Kronn's theme and no longer reset local state when polled
+- Artifacts follow Kronn's theme and no longer reset local state when polled
   data is unchanged. See the [0.14.0 release notes](../CHANGELOG.md) for these
   changes, setup improvements and validation limits.
 

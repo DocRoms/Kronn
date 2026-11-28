@@ -101,10 +101,10 @@ La garde anti-hallucination signale les fichiers et lignes inventés. Voir [le g
 
 <p align="center"><img src="site/screenshots/KronnDocumentationView.jpg" alt="Vue Documentation d'un projet : les docs IA générées par l'audit, section par section" /></p>
 
-### Pages vivantes et médias
+### Artifacts et médias
 
-Un **Artifact** (Page vivante) est un rapport HTML isolé et versionné, alimenté par les jeux de données des workflows, dont les boutons de ligne lancent un Quick Prompt, un appel d'API ou un workflow.
-Une image ou un clip peut partir de plusieurs images sources, ComfyUI compris (FLUX.2 Klein 4B en prend jusqu'à quatre), et une étape de workflow sur un agent local ou HTTP (Ollama, LiteLLM…) génère elle-même ses médias. Les clips générés s'enchaînent en un seul film dans la discussion. Voir [les Pages vivantes](docs/architecture/live-pages.md) et [la génération de médias](docs/architecture/media-generation.md).
+Un **Artifact** est un rapport HTML isolé et versionné, alimenté par les jeux de données des workflows, dont les boutons de ligne lancent un Quick Prompt, un appel d'API ou un workflow.
+Une image ou un clip peut partir de plusieurs images sources, ComfyUI compris (FLUX.2 Klein 4B en prend jusqu'à quatre), et une étape de workflow sur un agent local ou HTTP (Ollama, LiteLLM…) génère elle-même ses médias. Les clips générés s'enchaînent en un seul film dans la discussion. Voir [les Artifacts](docs/architecture/live-pages.md) et [la génération de médias](docs/architecture/media-generation.md).
 
 <p align="center"><img src="site/screenshots/kronn-media-room.png" alt="Une discussion où un agent a généré un court clip vidéo d'un tableau de bord d'erreurs, avec son coût et l'image source" /></p>
 
@@ -176,7 +176,7 @@ Docker sur macOS ne peut ni lancer tes agents hôtes ni lire le Trousseau : sur 
 | **Quick Prompt / Quick API / Quick Exec** | Modèle de prompt réutilisable avec `{{variables}}` ; appel d'API enregistré ; collecteur CLI borné, sans shell. |
 | **Workflow** | Un pipeline multi-étapes (15 types de step) lancé à la main, par cron, par un tracker ou par un Watch. |
 | **Shadow d'étape** | Un rejeu sans effet de bord d'une étape à côté de son exécution principale, sur la même entrée, avec un autre agent, modèle, prompt ou d'autres versions de skills (ou rien, pour mesurer le déterminisme) ; fusionnable en option dans la sortie de l'étape. |
-| **Artifact (Page vivante)** | Un rapport HTML isolé et versionné, adossé à des jeux de données JSON. |
+| **Artifact** | Un rapport HTML isolé et versionné, adossé à des jeux de données JSON. |
 | **Profil / Skill / Directive** | Qui est l'agent, ce qu'il sait, comment il parle : 18 profils et 30 skills intégrés, plus les tiens. |
 | **Plugin** | Intégration MCP, API, hybride ou Custom API avec secrets chiffrés : plus de 55 intégrés (GitHub, GitLab, Jira, Slack, Stripe…), n'importe quelle API REST via Custom API. |
 | **Niveau de confiance** | Standard, Confiance ou Accès complet : ce que les agents peuvent faire sans demander, par instance, workflow ou room. |

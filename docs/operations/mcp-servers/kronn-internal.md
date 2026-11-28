@@ -1061,9 +1061,9 @@ support atomic admission per launch-variable key, within that workflow.
 [src: file: backend/src/api/discussion_questions.rs:64-135#launch_question_resume]
 [src: file: backend/src/workflows/concurrency.rs:179-217#insert_run_within_limit]
 
-## Building workflows and Pages: the workflow guide
+## Building workflows and Artifacts: the workflow guide
 
-Every agent reads one guide before composing a workflow, a Page, its actions or
+Every agent reads one guide before composing a workflow, an Artifact, its actions or
 its datasets: the built-in `workflow-architect` skill. CLI agents (MCP) and HTTP
 agents load it through the same tool, `tool_manual({tool: "workflow-architect"})`,
 which returns its role and table of contents; `section` returns one section
@@ -1441,9 +1441,9 @@ contracts; they are not claimed as entries in this first version.
 - Participate in a live multi-agent discussion (e.g. 2 agents debugging together, one agent acting as reviewer).
 - Surface the user's Kronn-configured plugins (`mcp_list`) without re-asking for credentials.
 - Draft a workflow / QP from the agent side, then let the user review + enable in the Kronn UI.
-- Discover and author shared Live Pages with `page_list`, `page_get`,
+- Discover and author shared Artifacts with `page_list`, `page_get`,
   `page_create` and `page_update_html`. Before drafting a
-  `PublishPageData` step, resolve a real Page id; for a multi-source report,
+  `PublishPageData` step, resolve a real Artifact id; for a multi-source report,
   resolve every Quick API through `qa_list` and every reusable CLI collector
   through `qe_list`. If no QE exists, create it with `qe_create_draft`, test it
   with `qe_run`, reference its `quick_exec_id`, and include its bare command in
@@ -1451,13 +1451,13 @@ contracts; they are not claimed as entries in this first version.
   `CollectApiData -> TransformData -> PublishPageData` contract returned by
   `workflow_step_schema`. `page_create` links the artifact to the current
   Discussion when one is bound, accepts an explicit optional `discussion_id`,
-  and also works from an unbound host CLI for a standalone Page. Pass
+  and also works from an unbound host CLI for a standalone Artifact. Pass
   `datasets: []` for standalone HTML or seed `initial` values for a mock-backed
-  Page. `page_get` returns both Workflow and Discussion links.
-- Rename a Page's slug with `page_update_html({page_id, slug})` (`html` is
-  optional then). The former slug keeps opening the Page and stays reserved for
+  Artifact. `page_get` returns both Workflow and Discussion links.
+- Rename an Artifact's slug with `page_update_html({page_id, slug})` (`html` is
+  optional then). The former slug keeps opening the Artifact and stays reserved for
   it, so existing links and workflow steps keep working.
-- Put buttons on a Page that launch a real QP, QA, QE or Workflow for each data
+- Put buttons on an Artifact that launch a real QP, QA, QE or Workflow for each data
   row. `tool_manual({tool: "page_create"})` and
   `tool_manual({tool: "page_update_html"})` carry the contract: one inert
   `application/kronn-action` block per action, one `data-kronn-bindings`

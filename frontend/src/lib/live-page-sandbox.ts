@@ -956,7 +956,7 @@ export function requestRenderedPageHtml(
   capture: typeof captureRenderedPageImages = captureRenderedPageImages,
 ): Promise<RenderedPageExport> {
   const target = frame.contentWindow;
-  if (!target) return Promise.reject(new Error('Page preview is not ready'));
+  if (!target) return Promise.reject(new Error('Artifact preview is not ready'));
   const requestId = globalThis.crypto?.randomUUID?.() ?? `export-${Date.now()}-${Math.random()}`;
 
   return new Promise((resolve, reject) => {
@@ -983,11 +983,11 @@ export function requestRenderedPageHtml(
         return;
       }
       if (typeof message.html !== 'string' || !message.html.trim()) {
-        fail('Page preview returned an empty document');
+        fail('Artifact preview returned an empty document');
         return;
       }
       if (message.html.length > MAX_RENDERED_PAGE_HTML_CHARS) {
-        fail('Rendered Page is too large to export');
+        fail('Rendered Artifact is too large to export');
         return;
       }
       const renderedHtml = message.html;
@@ -999,7 +999,7 @@ export function requestRenderedPageHtml(
           || pageImages.some(image => typeof image !== 'string' || !image.startsWith('data:image/png;base64,'))
           || pageImages.reduce((total, image) => total + image.length, 0) > MAX_RENDERED_PAGE_IMAGE_CHARS
         ) {
-          fail('Page preview returned invalid rendered pages');
+          fail('Artifact preview returned invalid rendered pages');
           return;
         }
         cleanup();
@@ -1009,7 +1009,7 @@ export function requestRenderedPageHtml(
       });
     };
     const timer = window.setTimeout(
-      () => fail('Page preview did not answer the export request'),
+      () => fail('Artifact preview did not answer the export request'),
       timeoutMs,
     );
     window.addEventListener('message', onMessage);
@@ -1062,11 +1062,11 @@ export async function captureRenderedPageImages(
   const width = Math.max(1, Math.ceil(viewportWidth ?? 0));
   const totalHeight = Math.max(1, Math.ceil(contentHeight ?? 0));
   if (!Number.isFinite(width) || !Number.isFinite(totalHeight)) {
-    throw new Error('Page preview returned invalid render dimensions');
+    throw new Error('Artifact preview returned invalid render dimensions');
   }
   const pageHeight = Math.max(1, Math.floor(width * 297 / 210));
   const pageCount = Math.ceil(totalHeight / pageHeight);
-  if (pageCount > 50) throw new Error('Rendered Page exceeds 50 export pages');
+  if (pageCount > 50) throw new Error('Rendered Artifact exceeds 50 export pages');
   const parser = new DOMParser();
   const parsed = parser.parseFromString(html, 'text/html');
   parsed.documentElement.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');

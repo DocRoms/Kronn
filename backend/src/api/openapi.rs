@@ -63,7 +63,7 @@ const KRONN_VERSION: &str = env!("CARGO_PKG_VERSION");
         (name = "version", description = "Version & update-check endpoint feeding the bell's update notice."),
         (name = "discussions", description = "Discussion CRUD, messaging, and the kronn-internal introspection endpoints."),
         (name = "agents", description = "Agent detection, install / uninstall, runtime warnings."),
-        (name = "pages", description = "Versioned HTML Pages and their workflow publishers."),
+        (name = "pages", description = "Versioned HTML Artifacts and their workflow publishers."),
     ),
 )]
 pub struct ApiDoc;
@@ -96,9 +96,9 @@ fn version_check_path() {}
     get,
     path = "/api/pages/{id}/workflows",
     tag = "pages",
-    params(("id" = String, Path, description = "Page UUID or slug")),
+    params(("id" = String, Path, description = "Artifact UUID or slug")),
     responses(
-        (status = 200, description = "Configured workflows targeting the Page"),
+        (status = 200, description = "Configured workflows targeting the Artifact"),
     ),
 )]
 #[allow(dead_code)]
@@ -109,9 +109,9 @@ fn live_page_workflows_path() {}
     get,
     path = "/api/pages/{id}/publications",
     tag = "pages",
-    params(("id" = String, Path, description = "Page UUID or slug")),
+    params(("id" = String, Path, description = "Artifact UUID or slug")),
     responses(
-        (status = 200, description = "Three newest Page publication-ledger entries"),
+        (status = 200, description = "Three newest Artifact publication-ledger entries"),
     ),
 )]
 #[allow(dead_code)]

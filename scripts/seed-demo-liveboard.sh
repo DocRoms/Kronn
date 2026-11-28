@@ -108,5 +108,5 @@ cat <<'EOF'
 
 Les deux Quick APIs interrogent des services publics réels, sans aucune clé.
 Prochaine étape : le workflow qui les collecte, les fait relire par un agent
-et publie dans une Live Page.
+et publie dans un Artifact.
 EOF

@@ -7760,7 +7760,7 @@ class LivePageToolTests(unittest.TestCase):
             "params": {},
         })
         instructions = response["result"]["instructions"]
-        self.assertIn("Live Pages", instructions)
+        self.assertIn("Artifacts (shared HTML reports)", instructions)
         self.assertIn("page_list", instructions)
         self.assertIn("page_add_dataset", instructions)
         self.assertIn("page_delete_dataset", instructions)

@@ -39,7 +39,7 @@
         "page_publish.writes"
       ],
       "optional": [],
-      "note": "Typed, zero-token sink for Kronn Live Pages. Each write requires dataset, operation (replace|append|upsert|clear), and value_from as one typed context path such as steps.fetch.data.series (not for clear, which empties the dataset). Upsert also requires key_field; append is idempotent per workflow run by default.",
+      "note": "Typed, zero-token sink for Kronn Artifacts. Each write requires dataset, operation (replace|append|upsert|clear), and value_from as one typed context path such as steps.fetch.data.series (not for clear, which empties the dataset). Upsert also requires key_field; append is idempotent per workflow run by default.",
       "example": {
         "name": "publish-report",
         "step_type": {

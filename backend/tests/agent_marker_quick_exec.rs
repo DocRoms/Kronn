@@ -438,13 +438,13 @@ async fn every_human_only_route_refuses_a_marked_request() {
             "POST",
             "/api/live-page-actions/some-action/trust",
             Some(json!({"fingerprint": "f"})),
-            "Only a human can approve a Page action",
+            "Only a human can approve an Artifact action",
         ),
         (
             "DELETE",
             "/api/live-page-actions/some-action/trust",
             None,
-            "Only a human can change a Page action's approval",
+            "Only a human can change an Artifact action's approval",
         ),
         (
             "GET",

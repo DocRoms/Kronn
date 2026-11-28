@@ -69,7 +69,7 @@ Attempts without a saved connection ID do not invent one.
 
 [src: file: frontend/src/components/workflows/AgentProvenance.tsx:36-75#AgentProvenanceDetails]
 
-## In templates and Page publication
+## In templates and Artifact publication
 
 Later steps read the provenance of an earlier Agent step under
 `steps.<name>.provenance` (and `previous_step.provenance`), the same way they
@@ -86,7 +86,7 @@ read `steps.<name>.data`:
 | `.attempts` | number of launches recorded for the step |
 
 `PublishPageData` can write the whole object with
-`value_from: "steps.advise.provenance"`, so a Page attributes its analysis to
+`value_from: "steps.advise.provenance"`, so an Artifact attributes its analysis to
 the agent that produced it instead of hard-coding a provider in its HTML. A
 step with no recorded provenance (older runs, non-Agent steps) exposes nothing:
 `render_strict` fails on these paths rather than inventing an author from the

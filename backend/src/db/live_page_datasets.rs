@@ -36,11 +36,11 @@ impl std::fmt::Display for DatasetReferenced {
             references.push(format!("written by workflow {names}"));
         }
         if usage.html_referenced {
-            references.push("named in the Page HTML".to_string());
+            references.push("named in the Artifact HTML".to_string());
         }
         if !usage.action_refs.is_empty() {
             references.push(format!(
-                "bound by Page button {}",
+                "bound by Artifact button {}",
                 usage.action_refs.join(", ")
             ));
         }
@@ -196,7 +196,7 @@ pub(super) fn bump_data_revision(conn: &Connection, page_id: &str) -> Result<u64
         params![page_id, Utc::now().to_rfc3339()],
         |row| row.get(0),
     )?;
-    u64::try_from(revision).context("Negative Page data revision")
+    u64::try_from(revision).context("Negative Artifact data revision")
 }
 
 /// Removes every dataset of a Page, for a caller that declares them again.
@@ -220,7 +220,8 @@ pub fn delete_live_page_dataset(
     force: bool,
 ) -> Result<DeleteLivePageDatasetResult> {
     let tx = conn.unchecked_transaction()?;
-    let page = get_live_page_summary(&tx, page_ref)?.ok_or_else(|| anyhow!("Page not found"))?;
+    let page =
+        get_live_page_summary(&tx, page_ref)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     let dataset = find_dataset(&tx, &page.id, name)?;
     let usage = usage_of(&tx, &page, std::slice::from_ref(&dataset.name))?
         .pop()
@@ -267,7 +268,8 @@ pub fn update_live_page_dataset_limits(
         bail!("Dataset '{name}' max_age_days must be greater than zero");
     }
     let tx = conn.unchecked_transaction()?;
-    let page = get_live_page_summary(&tx, page_ref)?.ok_or_else(|| anyhow!("Page not found"))?;
+    let page =
+        get_live_page_summary(&tx, page_ref)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     let mut dataset = find_dataset(&tx, &page.id, name)?;
     if let Some(max_points) = request.max_points {
         dataset.max_points = max_points;

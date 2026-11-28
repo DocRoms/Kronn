@@ -163,7 +163,7 @@ impl ToolExecutor for RecordingTools {
         } else {
             fail(
                 call,
-                "This isolated Page trial only executes Page and disabled workflow authoring tools",
+                "This isolated Artifact trial only executes Artifact and disabled workflow authoring tools",
             )
         };
         self.calls.lock().unwrap().push(json!({"name":call.name,"arguments":call.arguments,"ok":result.ok,"content":result.content,"fixture_refusal":!allowed}));
@@ -188,7 +188,7 @@ async fn bench_native_page_workflow() {
         calls: calls.clone(),
     };
     let directory = tempfile::tempdir().unwrap();
-    let prompt = "Find the existing live Page with slug mon-suivi and read it. Replace its complete HTML with a self-contained document titled Mon suivi that displays summary data from window.KronnPageData and updates on kronn:page-data. Add an empty collection dataset named tickets. Then save a disabled manual workflow named Page trial with exactly two deterministic steps: JsonData emits {\"count\":3}; PublishPageData replaces the existing Page's summary dataset with that typed output. Discover the canonical workflow step schemas before authoring. Do not enable or launch the workflow; the test operator will execute this isolated draft. Use actual native tools and saved ids, not an HTML preview or instructions for a human.";
+    let prompt = "Find the existing Artifact with slug mon-suivi and read it. Replace its complete HTML with a self-contained document titled Mon suivi that displays summary data from window.KronnPageData and updates on kronn:page-data. Add an empty collection dataset named tickets. Then save a disabled manual workflow named Page trial with exactly two deterministic steps: JsonData emits {\"count\":3}; PublishPageData replaces the existing Page's summary dataset with that typed output. Discover the canonical workflow step schemas before authoring. Do not enable or launch the workflow; the test operator will execute this isolated draft. Use actual native tools and saved ids, not an HTML preview or instructions for a human.";
     let config = crate::core::config::default_config();
     let started = std::time::Instant::now();
     let attempt = start_agent_with_config(AgentStartConfig {

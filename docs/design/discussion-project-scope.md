@@ -98,7 +98,7 @@ request body.
 ## A room without a project: the general resources (KT-1346)
 
 A room without a project reaches no project. It reads the general resources:
-the Quick Prompts, Quick APIs, Pages and workflows with no project, which every
+the Quick Prompts, Quick APIs, Artifacts and workflows with no project, which every
 project sees and runs. Writing them is therefore a cross-project write, and is
 a human's decision, like every project in write:
 
@@ -108,7 +108,7 @@ a human's decision, like every project in write:
   red in the room header, recorded in the journal, and revocable. Migration 270
   widens the grants table for it.
 - With it, the room's own agents (CLI and HTTP alike) may create general
-  Quick Prompts, Quick APIs, Pages and workflows, and edit or delete the ones
+  Quick Prompts, Quick APIs, Artifacts and workflows, and edit or delete the ones
   this room created. The gate records that provenance at creation
   (`general_resource_origins`, migration 271), from the token, never from the
   request. Every other general resource stays a human's to edit. Without the

@@ -66,7 +66,7 @@ pub fn list_live_page_publications(
         return Ok(None);
     };
     let bounded_limit = i64::try_from(limit.clamp(1, 100))
-        .context("Page publication limit exceeds SQLite range")?;
+        .context("Artifact publication limit exceeds SQLite range")?;
     let mut stmt = conn.prepare(
         "SELECT publications.id, publications.page_id, publications.data_revision,
                 publications.workflow_id, workflows.name,
@@ -155,7 +155,8 @@ pub fn create_live_page_in_transaction(
             page.title,
             page.slug,
             page.current_revision_id,
-            i64::try_from(page.data_revision).context("Page data revision exceeds SQLite range")?,
+            i64::try_from(page.data_revision)
+                .context("Artifact data revision exceeds SQLite range")?,
             page.created_at.to_rfc3339(),
             page.updated_at.to_rfc3339(),
             page.last_published_at.map(|value| value.to_rfc3339()),
@@ -170,7 +171,7 @@ pub fn create_live_page_in_transaction(
         params![
             revision.id,
             revision.page_id,
-            i64::try_from(revision.revision).context("Page revision exceeds SQLite range")?,
+            i64::try_from(revision.revision).context("Artifact revision exceeds SQLite range")?,
             revision.html,
             revision.created_by_agent,
             revision.created_at.to_rfc3339(),
@@ -329,7 +330,7 @@ pub struct SlugUnavailable;
 
 impl std::fmt::Display for SlugUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("This Page slug is not available; choose another")
+        f.write_str("This Artifact slug is not available; choose another")
     }
 }
 
@@ -554,7 +555,7 @@ pub struct HtmlRevisionConflict(pub Option<String>);
 
 impl std::fmt::Display for HtmlRevisionConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("The Page HTML changed since this edit started: ")?;
+        f.write_str("The Artifact HTML changed since this edit started: ")?;
         match &self.0 {
             Some(current) => write!(f, "its current revision is {current}"),
             None => f.write_str("it has no current revision"),
@@ -575,7 +576,7 @@ pub fn update_live_page_html_from(
 ) -> Result<LivePageRevision> {
     let tx = conn.unchecked_transaction()?;
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Page not found"))?;
+        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     if let Some(base) = base_revision_id {
         // The column is nullable: no revision is a state, never the base.
         let current: Option<String> = tx.query_row(
@@ -596,7 +597,7 @@ pub fn update_live_page_html_from(
     let revision = LivePageRevision {
         id: Uuid::new_v4().to_string(),
         page_id: canonical_page_id.clone(),
-        revision: u64::try_from(next_revision).context("Negative Page revision")?,
+        revision: u64::try_from(next_revision).context("Negative Artifact revision")?,
         html: html.to_string(),
         created_by_agent: created_by_agent.map(str::to_string),
         created_at: now,
@@ -722,7 +723,7 @@ fn dataset_views(
         let data_size_bytes = points.iter().try_fold(current_size, |total, point| {
             total
                 .checked_add(json_size_bytes(&point.payload)?)
-                .ok_or_else(|| anyhow!("Page dataset size overflow"))
+                .ok_or_else(|| anyhow!("Artifact dataset size overflow"))
         })?;
         views.push(LivePageDatasetView {
             dataset,
@@ -764,7 +765,7 @@ pub fn read_live_page_data(
             }));
         }
     }
-    let full = get_live_page(&tx, &page.id)?.ok_or_else(|| anyhow!("Page not found"))?;
+    let full = get_live_page(&tx, &page.id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     Ok(Some(LivePageDataDelta {
         page: full.page.clone(),
         full: Some(full),
@@ -792,9 +793,9 @@ fn datasets_changed_since(
         .query_map(
             params![
                 page.id,
-                i64::try_from(since).context("Page data revision exceeds SQLite range")?,
+                i64::try_from(since).context("Artifact data revision exceeds SQLite range")?,
                 i64::try_from(page.data_revision)
-                    .context("Page data revision exceeds SQLite range")?,
+                    .context("Artifact data revision exceeds SQLite range")?,
             ],
             |row| parse_string_vec_sql(row.get(0)?, 0),
         )?
@@ -838,7 +839,7 @@ pub fn add_live_page_dataset(
 
     let tx = conn.unchecked_transaction()?;
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Page not found"))?;
+        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
 
     let existing = tx
         .query_row(
@@ -953,11 +954,11 @@ pub fn publish_live_page(
     request: &PublishLivePageRequest,
 ) -> Result<PublishLivePageResult> {
     if request.writes.is_empty() {
-        bail!("A Page publication requires at least one dataset write");
+        bail!("An Artifact publication requires at least one dataset write");
     }
     let tx = conn.unchecked_transaction()?;
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Page not found"))?;
+        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     let current_revision: i64 = tx.query_row(
         "SELECT data_revision FROM live_pages WHERE id = ?1",
         [&canonical_page_id],
@@ -1118,7 +1119,7 @@ pub fn publish_live_page(
     let data_revision = if content_changed {
         current_revision
             .checked_add(1)
-            .ok_or_else(|| anyhow!("Page data revision overflow"))?
+            .ok_or_else(|| anyhow!("Artifact data revision overflow"))?
     } else {
         current_revision
     };
@@ -1153,7 +1154,7 @@ pub fn publish_live_page(
 
     Ok(PublishLivePageResult {
         page_id: canonical_page_id,
-        data_revision: u64::try_from(data_revision).context("Negative Page data revision")?,
+        data_revision: u64::try_from(data_revision).context("Negative Artifact data revision")?,
         datasets_updated: updated,
         content_changed,
         changed_datasets,
@@ -1334,7 +1335,7 @@ fn parse_json_sql(value: String) -> rusqlite::Result<serde_json::Value> {
 }
 
 fn json_size_bytes(value: &serde_json::Value) -> Result<u64> {
-    u64::try_from(serde_json::to_vec(value)?.len()).context("Page dataset size overflow")
+    u64::try_from(serde_json::to_vec(value)?.len()).context("Artifact dataset size overflow")
 }
 
 fn parse_string_vec_sql(value: String, column: usize) -> rusqlite::Result<Vec<String>> {
@@ -2053,7 +2054,7 @@ pub mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("Page not found"));
+        assert!(error.contains("Artifact not found"));
     }
 
     fn rename(conn: &Connection, page: &str, slug: &str) -> Result<Option<LivePageDetail>> {

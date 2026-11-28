@@ -20,7 +20,7 @@ a shadow covers, the shadow re-runs **only that step**, with the step's rendered
 prompt context, previous outputs and variables as the main step received them.
 **Only the main output continues the workflow**: a shadow's output never feeds a
 later step (a later step can read a summary of what ran, never an output: see
-[Show the shadows on a Page](#show-the-shadows-on-a-page)).
+[Show the shadows on an Artifact](#show-the-shadows-on-an-artifact)).
 [src: file: backend/src/workflows/shadow.rs:506-512#start_for_step]
 
 Only an Agent step can carry shadows, and not one marked **Acts outside Kronn**.
@@ -89,7 +89,7 @@ stored ones.
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
 [src: file: backend/src/workflows/shadow.rs:960-962#validate]
-A Page's **Quick Prompts and skills** panel also adds a shadow that tests a
+An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
 A shadow costs as much as its step: its agent is paid again, unless it runs on a
@@ -339,15 +339,15 @@ one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
 [src: file: frontend/src/lib/shadowRuns.ts:352-357#mergeTally]
 
-## Show the shadows on a Page
+## Show the shadows on an Artifact
 
-A Page only reads the datasets a workflow published, and a shadow's output
+An Artifact only reads the datasets a workflow published, and a shadow's output
 never reaches a later step. What a later step can read is a **summary** of the
 step's shadows and merge, `{{steps.<name>.shadows}}` (also
 `{{previous_step.shadows}}`): who ran with which agent, model and transport,
 how each ended and what it cost, what the merge kept, and how deterministic the
 step is. A `PublishPageData` step writes it into a dataset with
-`value_from: "steps.advise.shadows"`, and the Page then shows the merged shadow
+`value_from: "steps.advise.shadows"`, and the Artifact then shows the merged shadow
 and the identical one beside the step's own agent.
 [src: file: backend/src/workflows/shadow_summary.rs:296-298#summarize]
 [src: file: backend/src/workflows/template.rs:202-206#set_step_shadows]
@@ -399,7 +399,7 @@ and the identical one beside the step's own agent.
 
 ## Promote the better version
 
-A Page shows, in its **Quick Prompts and skills** panel, every Quick Prompt and
+An Artifact shows, in its **Quick Prompts and skills** panel, every Quick Prompt and
 skill used by the workflows behind it, step by step, with the version each step
 loads and the one each of its shadows tests.
 [src: file: backend/src/db/live_pages.rs:2244-2266#list_live_page_resources]
@@ -447,5 +447,5 @@ ignores.
   step at a time: no option publishes every execution of a step on its own.
 
 See also: [the Kronn way](the-kronn-way.md) and the
-[glossary](../glossary.md) entries *Step shadow*, *Shadow run* and *Page
+[glossary](../glossary.md) entries *Step shadow*, *Shadow run* and *Artifact
 resources*.

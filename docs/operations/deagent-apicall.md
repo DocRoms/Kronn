@@ -124,10 +124,10 @@ Omitting the field (or `{"type": "Json"}`) keeps the JSON behaviour unchanged.
 [src: file: backend/src/api/workflows.rs:1309-1310#resolve_binary_policy]
 
 `base64` and `data_uri` carry the same bytes. Use `api_extract` to keep the one
-you need, for example `{"path": "$.data_uri"}` for a Page image, so the payload
+you need, for example `{"path": "$.data_uri"}` for an Artifact image, so the payload
 is not stored twice. A `BatchApiCall` of N items holds up to N × `max_bytes`.
 
-**Jira attachment thumbnails on a Page.** Pages only load images from `data:`
+**Jira attachment thumbnails on an Artifact.** Artifacts only load images from `data:`
 or `blob:` URIs (`img-src data: blob:`), so an authenticated Jira URL cannot be
 used directly. Fetch the thumbnails through the broker and publish data URIs:
 
@@ -136,7 +136,7 @@ used directly. Fetch the thumbnails through the broker and publish data URIs:
    `api_response: {"type": "Binary"}` and `api_extract: {"path": "$.data_uri"}`.
 2. A `PublishPageData` `replace` of `steps.<batch>.data.items` into a snapshot
    dataset. Each item keeps its `input.id` next to its `response` data URI.
-3. The Page indexes them by id (`input.id` → `response`) and sets `<img src>`.
+3. The Artifact indexes them by id (`input.id` → `response`) and sets `<img src>`.
 
 The whole path, with a mock server that requires the credential, is covered by
 `batch_thumbnails_reach_a_page_dataset_as_data_uris_indexed_by_attachment`.

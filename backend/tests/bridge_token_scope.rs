@@ -3181,7 +3181,7 @@ async fn a_slug_conflict_names_no_other_project() {
     assert_eq!(status, 200, "{response}");
     let error = response["error"].as_str().unwrap_or_default();
     assert_eq!(
-        error, "This Page slug is not available; choose another",
+        error, "This Artifact slug is not available; choose another",
         "{response}"
     );
     let (_, uuid_slug) = call(
@@ -3523,7 +3523,7 @@ async fn a_renamed_page_stays_in_scope_and_its_old_slug_stays_its_own() {
     ] {
         let (_, response) = call(&app, method, path, Some(foreign.value()), Some(body)).await;
         assert_eq!(
-            response["error"], "This Page slug is not available; choose another",
+            response["error"], "This Artifact slug is not available; choose another",
             "{method} {path}: {response}"
         );
     }

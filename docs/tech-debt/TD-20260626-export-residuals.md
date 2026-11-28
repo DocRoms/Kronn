@@ -22,7 +22,7 @@
     `planning_task_links`, `planning_task_tags`, `planning_task_blockers`,
     `planning_task_events`), plus `planning_proposals` /
     `planning_proposal_items` and `task_board_orders`.
-  - Live Pages: `live_pages`, `live_page_revisions`, `live_page_publications`,
+  - Artifacts: `live_pages`, `live_page_revisions`, `live_page_publications`,
     `live_page_slug_aliases`, `live_page_discussion_links`,
     `live_page_datasets` / `live_page_dataset_points`,
     `live_page_action_trusts` / `live_page_action_trust_deps`.
@@ -41,11 +41,11 @@
   exporting machine, so a restore needs a decision on what such a row means on
   another machine (and on the trust and approval records it carries, which
   must not be reinstated blindly: see the KT-1017 seal for the same question
-  on workflows). Live Pages carry published slugs and trust grants with the
+  on workflows). Artifacts carry published slugs and trust grants with the
   same concern. Each family needs its own model, import order and tests; none
   fits in a context-file change.
 - **Impact**: correctness (a restore loses the Planning backlog, the Live
-  Pages and the task execution history).
+  Artifacts and the task execution history).
 - **Where (pointers)**: `backend/src/models/db.rs` (`DbExport`), the
   `/api/config/export` and `/api/config/import` handlers in
   `backend/src/api/setup.rs` (`build_export`, `do_import_db`,

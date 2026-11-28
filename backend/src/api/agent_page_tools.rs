@@ -22,13 +22,13 @@ pub(super) fn declarations() -> Vec<Value> {
         "initial": {}, "schema": {},
         "max_points": {"type":"integer"}, "max_age_days": {"type":"integer"}
     });
-    let selector = json!({"type":"string","description":"Page id or slug from page_list."});
+    let selector = json!({"type":"string","description":"Id or slug from page_list."});
     let mut add_dataset = dataset.clone();
     add_dataset["page_id"] = selector.clone();
     [
-        ("page_list", "List shared Live Pages (id, title, slug, project, data revision and timestamps). Reuse an existing destination before authoring PublishPageData.", json!({}), json!([])),
-        ("page_get", "Read a shared Live Page by id or slug: current HTML revision, datasets, retained points, workflow and discussion links. Read before editing.", json!({"page_id":selector}), json!(["page_id"])),
-        ("page_create", "Create a sandboxed Live Page and its first immutable HTML revision. Call page_list first; use the returned id in PublishPageData. Read tool_manual for data and action buttons.", json!({
+        ("page_list", "List shared Artifacts (id, title, slug, project, data revision and timestamps). Reuse an existing destination before authoring PublishPageData.", json!({}), json!([])),
+        ("page_get", "Read a shared Artifact by id or slug: current HTML revision, datasets, retained points, workflow and discussion links. Read before editing.", json!({"page_id":selector}), json!(["page_id"])),
+        ("page_create", "Create a sandboxed Artifact and its first immutable HTML revision. Call page_list first; use the returned id in PublishPageData. Read tool_manual for data and action buttons.", json!({
             "title":{"type":"string","description":"Title, 1-200 chars."},
             "slug":{"type":"string","description":"Optional ASCII slug."},
             "project_id":{"type":"string","description":"Optional project binding; otherwise inherits the current scope."},
@@ -36,7 +36,7 @@ pub(super) fn declarations() -> Vec<Value> {
             "html":{"type":"string","description":"Complete self-contained HTML."},
             "datasets":{"type":"array","description":"Named PublishPageData contracts; may be empty.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
         }), json!(["title","html","datasets"])),
-        ("page_update_html", "New immutable HTML revision of a Live Page; keeps datasets and publication history. Read page_get first; send the complete HTML. `slug` renames it. Read tool_manual for action buttons.", json!({"page_id":selector,"html":{"type":"string","description":"Complete HTML document."},"slug":{"type":"string"}}), json!(["page_id"])),
+        ("page_update_html", "New immutable HTML revision of an Artifact; keeps datasets and publication history. Read page_get first; send the complete HTML. `slug` renames it. Read tool_manual for action buttons.", json!({"page_id":selector,"html":{"type":"string","description":"Complete HTML document."},"slug":{"type":"string"}}), json!(["page_id"])),
         ("page_add_dataset", "Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts.", add_dataset, json!(["page_id","name","kind"]))
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
 }
@@ -78,7 +78,7 @@ fn page_edit(arguments: &Value) -> Result<(Option<String>, Option<String>), &'st
     Ok((html, slug))
 }
 
-const OUT_OF_SCOPE: &str = "Page is not available in this scope; use page_list";
+const OUT_OF_SCOPE: &str = "Artifact is not available in this scope; use page_list";
 
 impl KronnToolExecutor {
     /// The canonical id of a Page this executor may read and write.
@@ -106,7 +106,7 @@ impl KronnToolExecutor {
                     .optional()?)
             })
             .await
-            .map_err(|error| format!("Unable to load Page: {error}"))?;
+            .map_err(|error| format!("Unable to load Artifact: {error}"))?;
         match found {
             Some((id, project)) if project_is_in_scope(project.as_deref(), scope.as_deref()) => {
                 Ok(id)
@@ -229,7 +229,7 @@ impl KronnToolExecutor {
                     .map(crate::db::discussions::format_agent_type));
                 let request: CreateLivePageRequest = match serde_json::from_value(body) {
                     Ok(request) => request,
-                    Err(error) => return fail(call, format!("Invalid Page: {error}")),
+                    Err(error) => return fail(call, format!("Invalid Artifact: {error}")),
                 };
                 let Json(response) = live_pages::create(state, None, Json(request)).await;
                 unwrap_api_noticed(call, response)
@@ -260,7 +260,9 @@ impl KronnToolExecutor {
                             _ => {
                                 return fail(
                                     call,
-                                    response.error.unwrap_or_else(|| "Page not found".into()),
+                                    response
+                                        .error
+                                        .unwrap_or_else(|| "Artifact not found".into()),
                                 )
                             }
                         };
@@ -271,7 +273,7 @@ impl KronnToolExecutor {
                                 call,
                                 workflows
                                     .error
-                                    .unwrap_or_else(|| "Unable to load Page workflows".into()),
+                                    .unwrap_or_else(|| "Unable to load Artifact workflows".into()),
                             );
                         }
                         let trusts_page = id.clone();
@@ -280,9 +282,9 @@ impl KronnToolExecutor {
                         if !discussions.success {
                             return fail(
                                 call,
-                                discussions
-                                    .error
-                                    .unwrap_or_else(|| "Unable to load Page discussions".into()),
+                                discussions.error.unwrap_or_else(|| {
+                                    "Unable to load Artifact discussions".into()
+                                }),
                             );
                         }
                         detail["workflows"] = json!(workflows.data.unwrap_or_default());
@@ -324,7 +326,9 @@ impl KronnToolExecutor {
                                 _ => {
                                     return fail(
                                         call,
-                                        response.error.unwrap_or_else(|| "Page not found".into()),
+                                        response
+                                            .error
+                                            .unwrap_or_else(|| "Artifact not found".into()),
                                     )
                                 }
                             }
@@ -371,7 +375,7 @@ impl KronnToolExecutor {
                             match serde_json::from_value(call.arguments.clone()) {
                                 Ok(dataset) => dataset,
                                 Err(error) => {
-                                    return fail(call, format!("Invalid Page dataset: {error}"))
+                                    return fail(call, format!("Invalid Artifact dataset: {error}"))
                                 }
                             };
                         let Json(response) =
@@ -380,11 +384,11 @@ impl KronnToolExecutor {
                     }
                 }
             }
-            _ => fail(call, "Unknown Page tool"),
+            _ => fail(call, "Unknown Artifact tool"),
         }
     }
 }
 
-pub(super) const CREATE_MANUAL: &str = "Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Live Page HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Pages are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent. Inline action buttons follow the page_update_html manual.";
+pub(super) const CREATE_MANUAL: &str = "Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent. Inline action buttons follow the page_update_html manual.";
 
-pub(super) const UPDATE_MANUAL: &str = "Replace the whole HTML document; datasets and publication history survive. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Page values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers.";
+pub(super) const UPDATE_MANUAL: &str = "Replace the whole HTML document; datasets and publication history survive. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers.";

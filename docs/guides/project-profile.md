@@ -39,12 +39,12 @@ transitions, delivery workflows.
   that approvals compare. Callers needing that identity use
   `run_pins::revision_fingerprint_with_profiles` with snapshots resolved
   beforehand; `revision_fingerprint` alone does not cover profiles.
-- Trusted Page actions (KT-1029) approve that identity. The approval, the
+- Trusted Artifact actions (KT-1029) approve that identity. The approval, the
   approvals panel and a trusted run's admission read the profiles fresh,
   before their database transaction; the approval stores its snapshot, and
   the admitted run pins exactly the snapshot its admission compared. A
   changed profile value therefore invalidates the approval (`changed`); a
-  new commit with the same values does not. Checks that run inside a Page
+  new commit with the same values does not. Checks that run inside an Artifact
   write or a claim, which cannot read git, compare the approved snapshot;
   the admission re-checks fresh before anything runs.
 

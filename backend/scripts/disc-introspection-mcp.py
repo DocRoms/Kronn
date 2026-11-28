@@ -178,7 +178,7 @@ TOOLS = [
         "name": "tool_manual",
         "description": (
             "A tool's contract, `signals`, or `workflow-architect` (by `section`): "
-            "read it before building a workflow or Page."
+            "read it before building a workflow or Artifact."
         ),
         "inputSchema": {
             "type": "object",
@@ -1563,9 +1563,9 @@ TOOLS = [
     {
         "name": "page_list",
         "description": (
-            "List Live Pages (all, or one project's): id, title, slug, "
+            "List Artifacts (all, or one project's): id, title, slug, "
             "project_id, data_revision, timestamps. Reuse a matching page_id "
-            "before authoring PublishPageData; several workflows may feed one Page."
+            "before authoring PublishPageData; several workflows may feed one Artifact."
         ),
         "inputSchema": {
             "type": "object",
@@ -1575,14 +1575,14 @@ TOOLS = [
     {
         "name": "page_get",
         "description": (
-            "Fetch a Live Page by id or slug: current HTML revision, datasets, "
+            "Fetch an Artifact by id or slug: current HTML revision, datasets, "
             "retained points and workflow steps targeting it. Read before "
             "editing the HTML or wiring a workflow."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Page id or slug from page_list."},
+                "page_id": {"type": "string", "description": "Id or slug from page_list."},
             },
             "required": ["page_id"],
         },
@@ -1590,10 +1590,10 @@ TOOLS = [
     {
         "name": "page_create",
         "description": (
-            "Create a sandboxed Live Page and its first immutable HTML revision. "
+            "Create a sandboxed Artifact and its first immutable HTML revision. "
             "Call `page_list` first. Data arrives through `window.KronnPageData` "
             "and `kronn:page-data`; use the returned id in PublishPageData. Scope "
-            "inherits a bound discussion's; host CLIs may create standalone Pages. "
+            "inherits a bound discussion's; host CLIs may create standalone Artifacts. "
             "Inline QP/QA/QE/Workflow buttons: `tool_manual({tool: \"page_create\"})`."
         ),
         "inputSchema": {
@@ -1627,7 +1627,7 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "New immutable HTML revision of a Live Page; datasets and history "
+            "New immutable HTML revision of an Artifact; datasets and history "
             "are kept. Call page_get first; send the complete HTML, "
             "not a patch. `slug` renames it. Manual: "
             "`tool_manual({tool: \"page_update_html\"})`."
@@ -1635,7 +1635,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Page id or slug from page_list."},
+                "page_id": {"type": "string", "description": "Id or slug from page_list."},
                 "html": {"type": "string", "description": "Complete HTML document."},
                 "slug": {"type": "string"},
             },
@@ -10122,10 +10122,10 @@ def call_kronn_intro(_args):
             "→ 'Crée un workflow : récupère les PRs ouvertes, review chacune, poste un résumé' "
             "(workflow_create_draft — je connais le schéma canonique des " + str(len(STEP_TYPES)) + " types de steps)\n"
             "→ 'Lance le PR-review sur la 123' (workflow_trigger) · 'Qu'est-ce qui tourne ?' (workflow_active_runs)\n\n"
-            "## 📄 Pages vivantes — des rapports HTML alimentés par les workflows\n"
-            "Je peux réutiliser ou créer une Page, puis composer CollectApiData → TransformData → "
+            "## 📄 Artifacts — des rapports HTML alimentés par les workflows\n"
+            "Je peux réutiliser ou créer un Artifact, puis composer CollectApiData → TransformData → "
             "PublishPageData avec des Quick APIs déterministes.\n"
-            "→ 'Crée une Page qui suit mes métriques Adobe toutes les heures' "
+            "→ 'Créez un Artifact qui suit mes métriques Adobe toutes les heures' "
             "(qa_list + page_list/page_create + workflow_create_draft)\n\n"
             "## 🌐 APIs déclarées dans Kronn — sans exposer le secret au modèle\n"
             "mcp_list indique les plugins qui exposent une interface API et leurs endpoints autorisés. "
@@ -10229,7 +10229,7 @@ _PAGE_ACTION_CONTRACT = (
     "running is never launched twice. Kronn marks each button with "
     "`data-kronn-action-state` (launching, running, succeeded, failed, "
     "preflight_failed) and a default indicator: style that attribute instead of "
-    "tracking launches in Page scripts. `data-kronn-action-launch` holds the id of "
+    "tracking launches in Artifact scripts. `data-kronn-action-launch` holds the id of "
     "that latest launch, so a new attempt of a row is told from the previous one. "
     "A click on a running row reopens its run: the steps, the discussions it "
     "opened with the agent's answer. Any other click opens a fresh offer, which "
@@ -10241,7 +10241,7 @@ _PAGE_ACTION_CONTRACT = (
     "that site (scheme, host, port) is in the destination Kronn's allowed sites "
     "(Configuration > Artifacts > External content); otherwise Kronn shows a warning "
     "with a link to allow it. At most 8 are drawn. A site may itself refuse to be "
-    "framed. The Page's CSP is unchanged: page scripts still cannot fetch that site."
+    "framed. The Artifact's CSP is unchanged: page scripts still cannot fetch that site."
 )
 
 TOOL_MANUALS = {
@@ -10572,19 +10572,19 @@ TOOL_MANUALS = {
         "service with a plugin through ApiCall, Exec for logic only, one script never copied, "
         "state through step outputs. Then the workflow guide: "
         "tool_manual({tool: \"workflow-architect\"}), and the sections you need. "
-        "Live Page HTML is a complete, self-contained document rendered without network "
+        "Artifact HTML is a complete, self-contained document rendered without network "
         "access. Declare named datasets as snapshot, time_series or collection contracts; "
         "an empty array creates standalone HTML, while `initial` values support mock design "
         "validation. Retention may be bounded with max_points or max_age_days.\n\n"
         "A bound discussion supplies project scope and is linked as the origin. A host CLI "
-        "may omit discussion_id and create a standalone Page. The returned id is the exact "
+        "may omit discussion_id and create a standalone Artifact. The returned id is the exact "
         "PublishPageData.page_publish.page_id. HTML reads the initial value from "
         "window.KronnPageData and listens for the `kronn:page-data` CustomEvent."
         "\n\n" + _PAGE_ACTION_CONTRACT
     ),
     "page_update_html": (
-        "`slug` renames the Page, alone or with `html`: lowercase ASCII letters, digits and "
-        "single '-', unique across every project. The former slug keeps opening the Page and "
+        "`slug` renames the Artifact, alone or with `html`: lowercase ASCII letters, digits and "
+        "single '-', unique across every project. The former slug keeps opening the Artifact and "
         "stays reserved for it, so existing links, workflow steps and calls still work.\n\n"
         "The new revision replaces the whole document. Keep each action block's "
         "`data-action-id` and its button's `data-kronn-action` unchanged across "
@@ -10623,7 +10623,7 @@ TOOL_MANUALS = {
         "lifecycle) and continues at once, so loops between workflows are possible. Both "
         "pass `sub_workflow_variables: {childVariable: template}`; a child's required "
         "variables must be mapped. "
-        "Every referenced plugin, binding, Quick API, Quick Exec and Page must come from its "
+        "Every referenced plugin, binding, Quick API, Quick Exec and Artifact must come from its "
         "current list tool; unresolved bindings require asking the user, never guessing.\n\n"
         "Four separate facts: saved (the call succeeded), enabled (a human's "
         "authorization to run: a disabled workflow refuses every launch, manual or "
@@ -10647,14 +10647,14 @@ TOOL_MANUALS = {
         "setting, 0 keeps forever) sets how long a new draft's finished runs are kept. A run "
         "that changed nothing ends with `outcome: no_op` and goes after 24 h by default: an "
         "Exec step declares it with a `KRONN_NOOP` line on stdout or stderr, an Agent step "
-        "with `\"no_change\": true` in its envelope; an identical Page publish is inferred. "
+        "with `\"no_change\": true` in its envelope; an identical Artifact publish is inferred. "
         "On an existing workflow retention is human-only: `workflow_update` does not take it; "
         "ask the user to change it in the editor (\"Run retention\").\n\n"
         "Mark every step that acts outside Kronn (posts, comments, sends, deploys, pushes, moves a ticket) with external_effect: true: a step shadow never runs it and the step cannot carry shadows. "
         "Write {{refs.<name>}} (Exec env KRONN_REF_<NAME>) rather than a pasted id. "
         "An export carries a custom skill named by its whole id anywhere in a step; any other pasted id is not exported. "
         "`custom-x@N` in skill_ids pins a skill version. "
-        "Step shadows are human-only: workflow_get shows each step's shadows, no agent tool sets them and a save keeps the stored ones; a shadow re-runs only its step beside the main execution, on the same input, with another agent, model, prompt or skills (or none, to measure determinism), and never runs a Gate or a step marked external_effect, nor fails or delays the main step; a step's optional shadow_merge (human-only too) waits for the shadows it selects, condenses them with the main output and verifies every point, and its result becomes the step's output; point the user to the step editor's Shadows section, and to the Resources panel of a Page the workflow feeds to promote a version. "
+        "Step shadows are human-only: workflow_get shows each step's shadows, no agent tool sets them and a save keeps the stored ones; a shadow re-runs only its step beside the main execution, on the same input, with another agent, model, prompt or skills (or none, to measure determinism), and never runs a Gate or a step marked external_effect, nor fails or delays the main step; a step's optional shadow_merge (human-only too) waits for the shadows it selects, condenses them with the main output and verifies every point, and its result becomes the step's output; point the user to the step editor's Shadows section, and to the Resources panel of an Artifact the workflow feeds to promote a version. "
         'Details: tool_manual({tool: "workflow-architect", section: "Versions and shadow runs"}).'
     ),
     "skill_get": (
@@ -10859,7 +10859,7 @@ TOOL_MANUALS = {
         "`mcp_list.configs[].env_keys`; never copy a masked/resolved value. Kronn resolves "
         "the current value at each run. `output_format` is `json`, `csv`, "
         "`text` or `lines`; CSV is normalized into an array of objects using its header "
-        "row so TransformData and Pages receive ordinary JSON. Test the saved resource "
+        "row so TransformData and Artifacts receive ordinary JSON. Test the saved resource "
         "with `qe_run`. In a workflow, use `CollectApiData.sources[].quick_exec_id` and "
         "add the saved binary to the workflow `exec_allowlist`. Keep inline `quick_exec` "
         "only for a truly one-off command.\n\n"
@@ -11028,7 +11028,7 @@ def call_tool_manual(args):
             "available": sorted([*TOOL_MANUALS, "signals", WORKFLOW_GUIDE]),
             "hint": (
                 "Pass `tool` to read one of these. workflow-architect is the guide "
-                "to read before building a workflow or a Page, by `section`."
+                "to read before building a workflow or an Artifact, by `section`."
             ),
         }
     name = name.strip()
@@ -12351,7 +12351,7 @@ def _handle(req):
                     "• Workflows (multi-step pipelines): `workflow_list` (compact) · `workflow_get` (FULL, every step) · `workflow_step_schema` (CANONICAL step schema as an untruncatable result — the closed " + str(len(STEP_TYPES)) + " `step_type`s, per-type fields, runtime contracts and `authoring_doctrine`, which step type to prefer; call before authoring) · `workflow_create_draft` · `workflow_clone`/`workflow_update`/`workflow_set_enabled` · `workflow_trigger`/`workflow_run_status` · run history `workflow_runs`/`workflow_run_get` · `workflow_active_runs`/`workflow_cancel_run`. Agent-step bindings (full CRUD): `skills_list`/`profiles_list`/`directives_list` enumerate valid ids; `skill_get`/`profile_get`/`directive_get` read FULL bodies; `skill_create`/`skill_update`/`skill_delete` (+ `profile_*`/`directive_*`) author & edit custom ones.\n"
                     "• Quick Prompts (reusable prompt templates): `qp_list` (no body) · `qp_get` (FULL incl `prompt_template` — read this to know what a QP does, or to run it yourself) · `qp_create_draft`/`qp_update`/`qp_delete` · `qp_run`/`qp_batch_run`.\n"
                     "• Quick APIs + API broker: `qa_list`/`qa_run`/`qa_create_draft`/`qa_update` · `mcp_list` → `api_call` (configured plugins, auth injected). Quick Execs: `qe_list`/`qe_run`/`qe_create_draft`/`qe_update` for saved shell-free CLI collectors.\n"
-                    "• Live Pages (shared HTML reports): `page_list` · `page_get` · `page_create` · `page_update_html` · `page_add_dataset` · `page_delete_dataset`. Resolve or create the Page before authoring a `PublishPageData` step. A Page button can launch a real QP/QA/QE/Workflow for each data row and shows that row's live state and outcome: `tool_manual({tool: \"page_create\"})`.\n"
+                    "• Artifacts (shared HTML reports): `page_list` · `page_get` · `page_create` · `page_update_html` · `page_add_dataset` · `page_delete_dataset`. Resolve or create the Artifact before authoring a `PublishPageData` step. An Artifact button can launch a real QP/QA/QE/Workflow for each data row and shows that row's live state and outcome: `tool_manual({tool: \"page_create\"})`.\n"
                     "• Docs/conventions: `convention_get`. Continual learning: `learning_propose`.\n"
                     "**Navigation rule:** to understand a CAPABILITY, read the relevant tool's description AND `*_get` a REAL, rich example — never infer what the system can do from a single workflow/QP you happened to open.\n\n"
                     "**API actions — order to avoid burning tokens:** "
