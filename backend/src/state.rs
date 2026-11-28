@@ -438,7 +438,27 @@ impl Drop for AgentRuntimeGuard {
 pub struct CancelGuard {
     registry: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
     key: String,
+    generation: u64,
     pub token: tokio_util::sync::CancellationToken,
+}
+
+type CancelRegistry = Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>;
+
+/// Which guard registered the current entry of `(registry, key)`: a token has no
+/// identity of its own, so a late guard could not tell its entry from a newer one.
+static CANCEL_GENERATIONS: std::sync::LazyLock<Mutex<HashMap<(usize, String), u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static CANCEL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn claim_generation(registry: &CancelRegistry, key: &str) -> u64 {
+    let generation = CANCEL_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut generations) = CANCEL_GENERATIONS.lock() {
+        generations.insert(
+            (Arc::as_ptr(registry) as usize, key.to_string()),
+            generation,
+        );
+    }
+    generation
 }
 
 impl CancelGuard {
@@ -458,10 +478,12 @@ impl CancelGuard {
             return None;
         }
         map.insert(key.clone(), token.clone());
+        let generation = claim_generation(registry, &key);
         drop(map);
         Some(Self {
             registry: registry.clone(),
             key,
+            generation,
             token,
         })
     }
@@ -478,12 +500,15 @@ impl CancelGuard {
     ) -> Self {
         let key = key.into();
         let token = tokio_util::sync::CancellationToken::new();
+        let mut generation = 0;
         if let Ok(mut map) = registry.lock() {
             map.insert(key.clone(), token.clone());
+            generation = claim_generation(registry, &key);
         }
         Self {
             registry: registry.clone(),
             key,
+            generation,
             token,
         }
     }
@@ -492,12 +517,16 @@ impl CancelGuard {
 impl Drop for CancelGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.registry.lock() {
-            // Simple remove-by-key: if a later registration replaced this one
-            // before Drop runs (rare race), we'd wipe the fresh entry — but
-            // that scenario doesn't happen in practice since a disc_id/run_id
-            // is only active in one task at a time. If it ever does, the
-            // user's ⏹ button would briefly no-op until the next request.
-            map.remove(&self.key);
+            // A later registration under the same key owns the entry now: leave it.
+            let id = (Arc::as_ptr(&self.registry) as usize, self.key.clone());
+            let Ok(mut generations) = CANCEL_GENERATIONS.lock() else {
+                map.remove(&self.key);
+                return;
+            };
+            if generations.get(&id) == Some(&self.generation) {
+                generations.remove(&id);
+                map.remove(&self.key);
+            }
         }
     }
 }

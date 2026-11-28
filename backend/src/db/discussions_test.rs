@@ -3772,6 +3772,29 @@ mod tests {
         );
     }
 
+    /// KT-2115 — a CLI author that left the room is no target: the answer must
+    /// not be addressed to a session that will never read it.
+    #[test]
+    fn a_cli_author_that_left_is_no_target() {
+        let conn = test_conn();
+        let (_, cli_2) = litellm_room_with_cli_turn(&conn, "d-author-left");
+        assert!(
+            message_cli_author_target(&conn, "d-author-left", "c-cli-turn")
+                .unwrap()
+                .is_some()
+        );
+        conn.execute(
+            "UPDATE discussion_sessions SET status = 'left' WHERE id = ?1",
+            [cli_2],
+        )
+        .unwrap();
+        assert!(
+            message_cli_author_target(&conn, "d-author-left", "c-cli-turn")
+                .unwrap()
+                .is_none()
+        );
+    }
+
     #[test]
     fn native_reply_to_a_human_turn_stays_untargeted() {
         let conn = test_conn();

@@ -6052,7 +6052,7 @@ pub fn restorable_approval(
 /// The verdict of [`reopen_approval_after_rework`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReopenOutcome {
-    /// The execution is `Approved` again, its worker stood down.
+    /// The execution is `Approved` again; its worker's dispatch, if it had one, is cancelled.
     Reopened {
         from: TaskExecutionStatus,
         approval: RestorableApproval,
@@ -7024,6 +7024,66 @@ pub fn held_reviews_released_for_task(
     if !pending_decision_cards_for_task(conn, discussion_id, task_ref)?.is_empty() {
         return Ok(Vec::new());
     }
+    Ok(held_reviews(conn, discussion_id)?
+        .into_iter()
+        .filter(|(_, reference)| reference.as_deref() == Some(task_ref))
+        .map(|(exec_id, _)| exec_id)
+        .collect())
+}
+
+/// Held reviews of `discussion_id` that no pending card holds any more, whatever
+/// removed the card (its message was deleted by an edit, for one).
+pub fn held_reviews_released_in_room(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<String>> {
+    let mut released = Vec::new();
+    for (exec_id, reference) in held_reviews(conn, discussion_id)? {
+        let still_held = match reference {
+            Some(reference) => {
+                !pending_decision_cards_for_task(conn, discussion_id, &reference)?.is_empty()
+            }
+            None => false,
+        };
+        if !still_held {
+            released.push(exec_id);
+        }
+    }
+    Ok(released)
+}
+
+/// Executions of the room awaiting review that carry a held-review mark since
+/// their latest transition, with their task reference.
+/// KT-2022 — whether the answer to a card that held `exec_id`'s review (since its
+/// last transition) queued a turn for the agent that asked it, still to run or
+/// running: that turn reads the answer and continues, so the release adds no
+/// notice and no turn over it.
+pub fn held_card_answer_turn_active(
+    conn: &Connection,
+    exec_id: &str,
+    discussion_id: &str,
+) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_execution_events h \
+         JOIN json_each(h.changes_json, '$.cards') card \
+         JOIN discussion_questions q \
+           ON q.discussion_id = ?2 AND q.question_key = card.value \
+         JOIN agent_dispatch_jobs j \
+           ON j.discussion_id = ?2 AND j.status IN ('Pending', 'Running') \
+          AND j.trigger_message_id IN ('question-answer:' || q.id, \
+                                       'question-decline:' || q.id, \
+                                       'question-relay:' || q.id) \
+         WHERE h.task_execution_id = ?1 AND h.action = ?3 \
+           AND h.rowid > COALESCE((SELECT MAX(t.rowid) FROM task_execution_events t \
+                                    WHERE t.task_execution_id = ?1 \
+                                      AND t.to_status IS NOT NULL), 0))",
+        params![exec_id, discussion_id, REVIEW_WAKE_HELD_ACTION],
+        |row| row.get(0),
+    )
+    .map_err(Into::into)
+}
+
+fn held_reviews(conn: &Connection, discussion_id: &str) -> Result<Vec<(String, Option<String>)>> {
     let held: Vec<(String, String)> = {
         let mut statement = conn.prepare(
             "SELECT e.id, e.task_id FROM task_executions e \
@@ -7048,16 +7108,14 @@ pub fn held_reviews_released_for_task(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
-    let mut released = Vec::new();
+    let mut out = Vec::new();
     for (exec_id, task_id) in held {
         // Same reference the wake compares the card's `task_ref` with.
-        if crate::db::planning::get_task(conn, &task_id)?
-            .is_some_and(|task| task.summary.reference == task_ref)
-        {
-            released.push(exec_id);
-        }
+        let reference =
+            crate::db::planning::get_task(conn, &task_id)?.map(|task| task.summary.reference);
+        out.push((exec_id, reference));
     }
-    Ok(released)
+    Ok(out)
 }
 
 /// Every terminal child event leaves a bounded, deterministic obligation in the

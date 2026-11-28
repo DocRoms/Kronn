@@ -959,7 +959,7 @@ where
     {
         return WorkerProcessStop::Foreign;
     }
-    let recorded_launch = row.is_some();
+    let launch_stamp = row.as_ref().map(|row| row.recorded_at.clone());
     if let Some(stop) = worker_stop_without_looking(can_look) {
         // Nothing waits on a session nobody can look for: the launch is
         // settled, and the journal says once that nothing was looked at.
@@ -967,7 +967,7 @@ where
             db,
             dispatch_job_id,
             execution_id,
-            recorded_launch,
+            launch_stamp,
             WORKER_STOP_UNSUPPORTED,
             &ReapReport::default(),
             true,
@@ -1022,7 +1022,7 @@ where
         db,
         dispatch_job_id,
         execution_id,
-        recorded_launch,
+        launch_stamp,
         agent,
         &report,
         false,
@@ -1038,12 +1038,13 @@ async fn record_worker_process_stop(
     db: &Database,
     dispatch_job_id: &str,
     execution_id: String,
-    recorded_launch: bool,
+    launch_stamp: Option<String>,
     agent: &'static str,
     report: &crate::core::dispatch_reaper::ReapReport,
     once: bool,
 ) {
     let settled = !report.may_still_run();
+    let recorded_launch = launch_stamp.is_some();
     // An unrecorded launch keeps its silent reap unless it stopped something.
     let journaled = recorded_launch || report.signalled > 0;
     let changes = serde_json::json!({
@@ -1054,10 +1055,20 @@ async fn record_worker_process_stop(
         "unverified": report.unverified,
     });
     let dispatch = dispatch_job_id.to_string();
+    let signalled_any = report.signalled > 0;
     let written = db
         .with_conn(move |conn| {
-            if recorded_launch && settled {
-                crate::db::worker_processes::mark_stopped(conn, &dispatch)?;
+            let mut already_settled = false;
+            if let Some(stamp) = launch_stamp.as_deref().filter(|_| settled) {
+                // One stop settles a launch and journals it; an overlapping stop
+                // that finds it settled, or re-opened by a later run, stays silent
+                // unless it signalled a process of its own.
+                if !crate::db::worker_processes::mark_stopped_launch(conn, &dispatch, stamp)? {
+                    if !signalled_any {
+                        return Ok(());
+                    }
+                    already_settled = true;
+                }
             }
             if !journaled
                 || crate::db::orchestration::get_task_execution(conn, &execution_id)?.is_none()
@@ -1066,7 +1077,7 @@ async fn record_worker_process_stop(
             }
             // A session that stays unverifiable is stopped again by every
             // sweep: the same outcome is journaled once.
-            if !settled || once {
+            if !settled || once || already_settled {
                 let already: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM task_execution_events
                       WHERE task_execution_id = ?1 AND action = ?2 AND changes_json = ?3)",
@@ -1520,6 +1531,10 @@ pub async fn notify_waiting_fallback_dispatches(state: &AppState) -> Vec<String>
             .as_deref()
             .is_some_and(|reason| reason.starts_with(RATE_LIMIT_WAIT_PREFIX))
         {
+            continue;
+        }
+        // A transient-upstream retry has run too: the provider is what it waits for.
+        if wait.last_error.as_deref() == Some("transient_upstream_error") {
             continue;
         }
         let message_id = fallback_dispatch_waiting_message_id(&wait.dispatch_id);
@@ -2777,17 +2792,20 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             principal.agent.clone(),
         )?;
         let wakes_cli = target.kind == MessageTargetKind::Cli;
-        // A running room-agent turn stands for a native principal only: a CLI
-        // principal reads nothing of it and still needs its own notice.
+        // KT-2022 — the agent that asked the card is woken by its answer and
+        // reads it: no second notice, no second turn.
         if !wakes_cli
-            && crate::db::agent_dispatch::has_active_for_discussion(
+            && crate::db::orchestration::held_card_answer_turn_active(
                 &tx,
+                &id,
                 &execution.parent_discussion_id,
             )?
         {
             tx.commit()?;
-            return Ok("existing principal dispatch resumed".into());
+            return Ok("the card's answer wakes the agent that asked it".into());
         }
+        // Any other busy room is no reason to skip: with several executions
+        // awaiting review, each one needs its own notice and its own queued turn.
         let message_id = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
@@ -2826,9 +2844,22 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             tx.commit()?;
             return Ok("pinned CLI principal notified".into());
         }
-        let dispatch_id = Uuid::new_v4().to_string();
         let dedupe = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
-        crate::db::agent_dispatch::enqueue_for_latest_user(
+        // One review turn per room is enough: a queued one has not started, so it
+        // reads this notice too. A running one began before it and does not count.
+        let queued_review: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_dispatch_jobs \
+             WHERE discussion_id = ?1 AND status = 'Pending' \
+               AND dedupe_key LIKE 'orch-recovery-review:%' AND dedupe_key <> ?2)",
+            rusqlite::params![execution.parent_discussion_id, dedupe],
+            |row| row.get(0),
+        )?;
+        if queued_review {
+            tx.commit()?;
+            return Ok("review turn already queued for this room".into());
+        }
+        let dispatch_id = Uuid::new_v4().to_string();
+        let job = crate::db::agent_dispatch::enqueue_for_latest_user(
             &tx,
             crate::db::agent_dispatch::NewLatestUserDispatch {
                 id: &dispatch_id,
@@ -2842,7 +2873,16 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             },
         )?;
         tx.commit()?;
-        Ok("principal review obligation re-dispatched".into())
+        // The dedupe key hands back the attempt's earlier turn: nothing new was queued.
+        Ok(if matches!(
+            job.status,
+            crate::db::agent_dispatch::DispatchStatus::Pending
+                | crate::db::agent_dispatch::DispatchStatus::Running
+        ) {
+            "principal review obligation re-dispatched".into()
+        } else {
+            "review turn of this attempt already ran".into()
+        })
     })
     .await
 }
@@ -5821,7 +5861,8 @@ async fn reclaim_lane_target(db: &Database, repo_path: &std::path::Path, child_p
 }
 
 /// The removal half of [`reclaim_lane_target`]: `None` when the worktree names
-/// no lane, else the lane target and what removing it did.
+/// no lane or its lane cannot be resolved (logged), else the lane target and what
+/// removing it did.
 fn remove_lane_target_outcome(repo_path: &std::path::Path, child_path: &str) -> LaneRemoval {
     let lane_target =
         match worktree::lane_target_for_worktree(repo_path, std::path::Path::new(child_path)) {
@@ -5869,6 +5910,9 @@ pub struct ReleaseCandidate {
     db_path: String,
     branch: String,
     head_sha: Option<String>,
+    /// What the integration made of the task, and its room: an integrated
+    /// execution's branch and room pointer go with its checkout.
+    integrated: Option<(String, Option<String>)>,
     /// The checkout's directory name, never a path.
     name: String,
 }
@@ -5892,9 +5936,9 @@ pub fn claim_finished_checkout(
     conn: &rusqlite::Connection,
     exec_id: &str,
 ) -> Result<Option<ReleaseCandidate>> {
-    if crate::db::orchestration::get_task_execution(conn, exec_id)?.is_none() {
+    let Some(execution) = crate::db::orchestration::get_task_execution(conn, exec_id)? else {
         return Ok(None);
-    }
+    };
     let Some(workspace) =
         crate::db::discussion_workspaces::get_managed_for_execution(conn, exec_id)?
     else {
@@ -5930,6 +5974,11 @@ pub fn claim_finished_checkout(
         db_path: path,
         branch: workspace.branch,
         head_sha: workspace.head_sha,
+        integrated: execution
+            .integrated_sha
+            .clone()
+            .filter(|_| execution.status == TaskExecutionStatus::Done)
+            .map(|sha| (sha, execution.sub_discussion_id.clone())),
         name,
     }))
 }
@@ -5952,6 +6001,14 @@ pub fn remove_finished_checkout(
         worktree::TerminalWorktreeRelease::Removed { ignored_copied, .. } => ignored_copied,
         worktree::TerminalWorktreeRelease::AlreadyGone => None,
     };
+    // An integrated task branch is merged: it goes as the integration removes it.
+    if let Some((integrated_sha, _)) = &candidate.integrated {
+        if let Err(reason) =
+            worktree::delete_integrated_branch(&candidate.repo, &candidate.branch, integrated_sha)
+        {
+            tracing::warn!(execution_id = %candidate.exec_id, "integrated branch kept: {reason}");
+        }
+    }
     Ok(FinishedCheckoutRemoval {
         lane: remove_lane_target_outcome(&candidate.repo, &candidate.checkout),
         ignored_copied,
@@ -5984,6 +6041,9 @@ pub fn settle_finished_checkout(
                 }
             }
             let tx = conn.unchecked_transaction()?;
+            if let Some((_, Some(room))) = &candidate.integrated {
+                crate::db::discussions::clear_discussion_workspace(&tx, room)?;
+            }
             crate::db::discussion_workspaces::retire_managed_for_execution(
                 &tx,
                 exec_id,
@@ -9940,7 +10000,8 @@ async fn deliver_authorized_worker_manifest_inner(
     if manifest.task_ref != task.summary.reference {
         return Ok(DeliverOutcome::InvalidManifest(format!(
             "task_ref `{}` does not match execution task `{}`",
-            manifest.task_ref, task.summary.reference
+            quoted_claim(&manifest.task_ref),
+            task.summary.reference
         )));
     }
     if let Err(detail) = validate_manifest_claims(&task.definition_of_done, None, &manifest) {
@@ -10617,6 +10678,19 @@ pub fn same_git_identity(trailer: &str, identity: &str) -> bool {
     matches!((parts(trailer), parts(identity)), (Some(a), Some(b)) if a == b)
 }
 
+/// A worker-supplied identifier quoted in a refusal that reaches the journal and
+/// the principal's notice: one line, bounded.
+fn quoted_claim(claim: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    let flat = claim.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= MAX_CHARS {
+        return flat;
+    }
+    let mut cut = flat.chars().take(MAX_CHARS).collect::<String>();
+    cut.push('…');
+    cut
+}
+
 /// `worker_dod_ids` is the execution's launch-time DoD snapshot, passed when a
 /// delivered manifest is judged AFTER the task's DoD may have changed (KT-1291):
 /// the manifest pinned those ids, so one the principal since removed or carried
@@ -10637,13 +10711,13 @@ pub fn validate_manifest_claims(
         if !seen.insert(status.dod_id.as_str()) {
             return Err(format!(
                 "dod_status contains duplicate DoD id `{}`",
-                status.dod_id
+                quoted_claim(&status.dod_id)
             ));
         }
         if !expected.contains(status.dod_id.as_str()) {
             return Err(format!(
                 "dod_status references unknown DoD id `{}`",
-                status.dod_id
+                quoted_claim(&status.dod_id)
             ));
         }
         if status
@@ -10653,7 +10727,10 @@ pub fn validate_manifest_claims(
             .unwrap_or_default()
             .is_empty()
         {
-            return Err(format!("DoD `{}` has no non-empty evidence", status.dod_id));
+            return Err(format!(
+                "DoD `{}` has no non-empty evidence",
+                quoted_claim(&status.dod_id)
+            ));
         }
     }
     let missing = task_dod
@@ -12469,6 +12546,13 @@ fn build_sub_discussion(prepared: &Prepared, worker: &MessageTarget) -> Discussi
     }
 }
 
+/// An HTTP chat worker (Custom included) has no shell on the host.
+fn worker_can_run_shell(agent: Option<&str>) -> bool {
+    !agent
+        .and_then(|agent| crate::db::orchestration::agent_type_from_db(agent).ok())
+        .is_some_and(|agent| crate::agents::runner::is_http_chat_agent(&agent))
+}
+
 /// The worker brief (KT-318 DoD-6): objective, DoD, decisions/scope, constraints,
 /// tests, workspace and the concrete delivery format — the focused context, not
 /// the whole plan. Its id is deterministic per `(execution, attempt)` so a
@@ -12481,10 +12565,7 @@ pub fn build_brief(
     toolchain: Option<&ToolchainCapabilities>,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let can_run_shell = !matches!(
-        prepared.execution.worker_agent_type.as_deref(),
-        Some("Ollama" | "LiteLlm" | "Nvidia")
-    );
+    let can_run_shell = worker_can_run_shell(prepared.execution.worker_agent_type.as_deref());
     let mut content = worker_brief_markdown_in(
         lang,
         &prepared.task_reference,
@@ -12736,9 +12817,10 @@ fn insert_toolchain_section_in(
     )
 }
 
-/// Put `section` right before the brief's `## Tests` section.
+/// Put `section` right before the brief's `## Tests` section. The last heading
+/// is Kronn's own: a task description may carry one earlier.
 fn insert_before_tests(content: String, section: &str) -> String {
-    match content.find("## Tests\n") {
+    match content.rfind("## Tests\n") {
         Some(at) => format!("{}{section}{}", &content[..at], &content[at..]),
         None => format!("{content}\n\n{section}"),
     }
@@ -16850,6 +16932,8 @@ pub async fn settle_cancelled_workspace(
     // Whether the checkout is still on disk when this settles. Preserve keeps
     // it by policy; RemoveIfClean keeps it whenever the removal is refused.
     let mut survives = true;
+    // A session that may still run is building in it: its `target/` stays too.
+    let mut session_kept = false;
     if cleanup == crate::models::CancellationCleanupPolicy::RemoveIfClean {
         // Only a clean checkout goes at cancel time: the cancel merely signalled
         // the worker, which may still be writing. A dirty tree (and every
@@ -16860,6 +16944,7 @@ pub async fn settle_cancelled_workspace(
         // cancelled sessions are stopped first, the sweep retries a kept one.
         let session_alive = worker_sessions_blocking_release(db, exec_id).await;
         if let Some(reason) = session_alive.as_deref() {
+            session_kept = true;
             record_release_kept(db, exec_id, reason).await;
         }
         let released = match session_alive {
@@ -16910,7 +16995,7 @@ pub async fn settle_cancelled_workspace(
             Err(error) => outcome.push_str(&format!("; workspace preserved: {error}")),
         }
     }
-    if survives {
+    if survives && !session_kept {
         // KT-396 — Cancelled is a terminal state, yet this was the one terminal
         // path that never reclaimed the preserved worktree's `target/`: the
         // 39 MiB of task-kt-377-49a08eeb survived its cancellation intact. The
@@ -17006,8 +17091,11 @@ pub async fn cancel_execution(
         ));
     };
     let exec_id_log = exec_id.clone();
-    let signalled_keys = if let Ok(registry) = state.cancel_registry.lock() {
-        let mut keys = Vec::new();
+    // The tokens are only read here: a crash or a refusal before the rows are
+    // durable must not leave a stopped process under a row that says it runs.
+    let (signalled_keys, tokens) = if let Ok(registry) = state.cancel_registry.lock() {
+        let mut keys: Vec<String> = Vec::new();
+        let mut tokens = Vec::new();
         for key in [
             execution.dispatch_job_id.as_deref(),
             execution.sub_discussion_id.as_deref(),
@@ -17016,28 +17104,18 @@ pub async fn cancel_execution(
         .flatten()
         {
             if let Some(token) = registry.get(key) {
-                token.cancel();
-                tracing::info!(
-                    "Cancellation token signalled for execution {}: registry key {}",
-                    exec_id_log,
-                    key
-                );
                 if !keys.iter().any(|existing| existing == key) {
                     keys.push(key.to_string());
+                    tokens.push(token.clone());
                 }
             }
         }
-        keys
+        (keys, tokens)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let tokens_cancelled = signalled_keys.len();
     let cancellation_signal_sent = tokens_cancelled > 0;
-    tracing::info!(
-        "Cancellation signal sent for execution {}: {} tokens in registry",
-        exec_id_log,
-        tokens_cancelled
-    );
     let reason = request.reason.trim().to_string();
     let reason_log = reason.clone();
     let id = exec_id.clone();
@@ -17057,6 +17135,14 @@ pub async fn cancel_execution(
         "Execution {} marked as Cancelled in durable state (reason: {})",
         exec_id_log,
         reason_log
+    );
+    for token in &tokens {
+        token.cancel();
+    }
+    tracing::info!(
+        "Cancellation signal sent for execution {}: {} tokens in registry",
+        exec_id_log,
+        tokens_cancelled
     );
     // KT-1250 — an execution whose lane is still warming has no dispatch yet,
     // but it has a first build compiling (or queued): stop it and free its
@@ -21854,6 +21940,24 @@ pub mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::sync::Arc;
+
+    /// KT-2115 — a worker on a custom HTTP provider is not briefed as a CLI.
+    #[test]
+    fn an_http_worker_has_no_shell_whatever_its_provider() {
+        for agent in ["Ollama", "LiteLlm", "Nvidia", "Custom"] {
+            assert!(!worker_can_run_shell(Some(agent)), "{agent}");
+        }
+        assert!(worker_can_run_shell(Some("ClaudeCode")));
+        assert!(worker_can_run_shell(None));
+    }
+
+    /// KT-2115 — a `## Tests` heading in the task description is not Kronn's.
+    #[test]
+    fn a_tests_heading_in_the_objective_does_not_take_the_inserted_section() {
+        let brief = "## Objective\n## Tests\nmine\n\n## Tests\nkronn\n".to_string();
+        let out = insert_before_tests(brief, "SECTION\n");
+        assert!(out.ends_with("SECTION\n## Tests\nkronn\n"), "{out}");
+    }
     use std::time::Duration;
     use tokio::sync::RwLock;
 

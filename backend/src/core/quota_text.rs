@@ -203,6 +203,9 @@ pub fn announced_quota_reset(
             let same_day = at(today)?;
             if same_day > now {
                 same_day
+            } else if now - same_day <= WALL_CLOCK_GRACE {
+                // A reset read seconds after its minute is "now", not tomorrow's.
+                now + Duration::seconds(1)
             } else {
                 at(today.succ_opt()?)?
             }
@@ -210,6 +213,9 @@ pub fn announced_quota_reset(
     };
     (reset > now && reset <= now + chrono::Duration::days(45)).then_some(reset)
 }
+
+/// How long past a wall-clock reset it still reads as "just came back".
+const WALL_CLOCK_GRACE: Duration = Duration::minutes(2);
 
 /// Longest reset Kronn trusts; anything further is a misparse.
 const MAX_RESET_HORIZON: Duration = Duration::days(45);
@@ -361,4 +367,30 @@ fn iso_reset(error: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(&caps[1])
         .ok()
         .map(|at| at.with_timezone(&Utc))
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod tests {
+    use super::*;
+
+    fn utc(stamp: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(stamp)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    /// KT-2117 — a wall-clock reset read seconds after its minute is "now".
+    #[test]
+    fn a_reset_read_just_after_its_minute_is_not_tomorrows() {
+        // 4:20pm Paris (UTC+2 in September) is 14:20Z.
+        let reset =
+            announced_quota_reset("resets 4:20pm (Europe/Paris)", utc("2026-09-27T14:20:20Z"))
+                .expect("a reset");
+        assert!(reset - utc("2026-09-27T14:20:20Z") < Duration::minutes(1));
+        // Past the grace, it is the next occurrence.
+        assert_eq!(
+            announced_quota_reset("resets 4:20pm (Europe/Paris)", utc("2026-09-27T14:30:00Z")),
+            Some(utc("2026-09-28T14:20:00Z"))
+        );
+    }
 }

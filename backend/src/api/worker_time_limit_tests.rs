@@ -382,6 +382,8 @@ fn a_limit_stop_is_read_back_for_its_dispatch() {
     assert_eq!(
         limit_stop_of_dispatch(&conn, "dispatch-1").unwrap(),
         Some(LimitStop {
+            unread: false,
+            no_worktree: false,
             kind: StopKind::TimeLimit,
             elapsed: secs(120),
             limit: secs(120),
@@ -414,6 +416,8 @@ fn an_inactivity_stop_is_read_back_with_its_kind() {
     assert_eq!(
         limit_stop_of_dispatch(&conn, "dispatch-1").unwrap(),
         Some(LimitStop {
+            unread: false,
+            no_worktree: false,
             kind: StopKind::Inactivity,
             elapsed: secs(95),
             limit: secs(20),
@@ -440,6 +444,8 @@ fn an_inactivity_stop_is_read_back_with_its_kind() {
 #[test]
 fn the_inactivity_diagnostic_names_its_cause_within_160_characters() {
     let diagnostic = stop_diagnostic(&LimitStop {
+        unread: false,
+        no_worktree: false,
         kind: StopKind::Inactivity,
         elapsed: secs(95),
         limit: secs(20),
@@ -508,6 +514,8 @@ fn a_stop_of_an_earlier_claim_is_not_this_runs_stop() {
 #[test]
 fn the_stop_diagnostic_names_the_limit_within_160_characters() {
     let stop = |files, commit: Option<&str>| LimitStop {
+        unread: false,
+        no_worktree: false,
         kind: StopKind::TimeLimit,
         elapsed: secs(240),
         limit: secs(240),
@@ -543,15 +551,19 @@ fn the_stop_diagnostic_names_the_limit_within_160_characters() {
 /// run ends; the warnings keep their notice.
 #[test]
 fn the_time_limit_clock_is_returned_while_the_limit_is_far() {
-    use chrono::TimeZone;
-    let started = chrono::Utc.with_ymd_and_hms(2026, 1, 1, 20, 22, 0).unwrap();
+    // Today, early: the stamp names the date of any other day, so a fixed date would drift.
+    let started = chrono::Utc::now()
+        .date_naive()
+        .and_hms_opt(8, 22, 0)
+        .unwrap()
+        .and_utc();
 
     let far = time_limit_clock(secs(120), secs(30), started);
     assert_eq!(far["stage"], "ok");
     assert_eq!(far["elapsed_min"], 30);
     assert_eq!(far["limit_min"], 120);
     assert_eq!(far["remaining_min"], 90);
-    assert_eq!(far["ends_at"], "22:22 UTC");
+    assert_eq!(far["ends_at"], "10:22 UTC");
     assert!(far.get("notice").is_none(), "{far}");
 
     let near = time_limit_clock(secs(120), secs(91), started);
@@ -560,7 +572,7 @@ fn the_time_limit_clock_is_returned_while_the_limit_is_far() {
         .as_str()
         .unwrap()
         .contains("task_exec_commit"));
-    assert_eq!(near["ends_at"], "22:22 UTC");
+    assert_eq!(near["ends_at"], "10:22 UTC");
 
     let imminent = time_limit_clock(secs(120), secs(111), started);
     assert_eq!(imminent["stage"], "imminent");
@@ -568,7 +580,7 @@ fn the_time_limit_clock_is_returned_while_the_limit_is_far() {
         .as_str()
         .unwrap()
         .contains("FINAL WARNING"));
-    assert_eq!(imminent["ends_at"], "22:22 UTC");
+    assert_eq!(imminent["ends_at"], "10:22 UTC");
 }
 
 /// KT-2037 — a resumed worker is told its run has a limit too and not to start
@@ -673,4 +685,59 @@ fn the_brief_section_states_the_budget() {
         "{hosted}"
     );
     assert!(brief_section(secs(240), true, false, true).contains("agents locaux (Ollama)"));
+}
+
+/// KT-2115 item 20 — a stop whose worktree could not be inspected does not read
+/// back as a clean worktree, in the handoff or in the stop's own sentence.
+#[test]
+fn a_worktree_that_could_not_be_inspected_is_not_reported_clean() {
+    let (conn, exec) = seeded_execution();
+    stop_event(&conn, &exec, Some(&unread_checkpoint()));
+
+    let note = handoff_note(&conn, &exec, false).unwrap();
+    assert!(note.contains("could not be inspected"), "{note}");
+    assert!(!note.contains("was clean"), "{note}");
+    let fr = handoff_note(&conn, &exec, true).unwrap();
+    assert!(fr.contains("n'a pas pu être inspecté"), "{fr}");
+}
+
+/// KT-2115 item 11 — the stop is not a transition into `Working`: a delivery
+/// refusal made before it still reaches the principal's notice.
+#[test]
+fn a_limit_stop_keeps_the_delivery_refusal_made_before_it() {
+    let (conn, exec) = seeded_execution();
+    crate::db::orchestration::record_delivery_refusal(
+        &conn,
+        &exec,
+        0,
+        "the manifest names no DoD item",
+        &crate::models::PlanningActor {
+            kind: crate::models::PlanningActorKind::Backend,
+            id: Some("test".into()),
+            session_id: None,
+            source_message_id: None,
+            token_declared: false,
+        },
+    )
+    .unwrap();
+
+    stop_event(&conn, &exec, None);
+
+    assert_eq!(
+        crate::db::orchestration::latest_delivery_refusal(&conn, &exec)
+            .unwrap()
+            .as_deref(),
+        Some("the manifest names no DoD item")
+    );
+}
+
+/// KT-2115 review — a stop with no managed worktree says so, not "could not be inspected".
+#[test]
+fn a_stop_without_a_managed_worktree_says_so() {
+    let (conn, exec) = seeded_execution();
+    stop_event(&conn, &exec, Some(&no_worktree_checkpoint()));
+
+    let note = handoff_note(&conn, &exec, false).unwrap();
+    assert!(note.contains("no managed worktree"), "{note}");
+    assert!(!note.contains("could not be inspected"), "{note}");
 }

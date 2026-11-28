@@ -1018,7 +1018,8 @@ pub fn list_waiting_fallback_dispatches(
     let waiting = waiting_task_worker("ahead");
     let mut statement = conn.prepare(&format!(
         "SELECT job.id, execution.id, execution.parent_discussion_id,
-                execution.worker_agent_type, job.created_at, job.available_at,
+                execution.worker_agent_type, CASE WHEN job.last_error = 'transient_upstream_error' OR job.last_error LIKE 'rate_limit_wait%'
+                     THEN MAX(job.created_at, job.available_at) ELSE job.created_at END, job.available_at,
                 job.progress_detail, job.last_error,
                 (SELECT COUNT(*) FROM agent_dispatch_jobs AS family
                  WHERE family.status = 'Running' AND ({family}) = ({provider})),
@@ -1033,7 +1034,8 @@ pub fn list_waiting_fallback_dispatches(
          JOIN task_execution_quota_origin AS origin
               ON origin.task_execution_id = execution.id
          WHERE job.status = 'Pending'
-           AND job.created_at <= ?1
+           AND (CASE WHEN job.last_error = 'transient_upstream_error' OR job.last_error LIKE 'rate_limit_wait%'
+                     THEN MAX(job.created_at, job.available_at) ELSE job.created_at END) <= ?1
            AND execution.status = 'Working'
            AND COALESCE(execution.worker_target_kind, '') <> 'cli'
          ORDER BY job.created_at, job.rowid"
@@ -1170,6 +1172,9 @@ pub struct AgentDispatchRestartRecovery {
     /// turn is visible in the boot log rather than inferred later from an
     /// agent answering something nobody asked any more.
     pub superseded: u64,
+    /// Jobs of a task execution that is already `Done` or `Cancelled`: nothing
+    /// is left for them to do, so a restart does not start them again.
+    pub finished_executions: u64,
 }
 
 pub fn recover_after_restart(conn: &Connection) -> Result<AgentDispatchRestartRecovery> {
@@ -1307,6 +1312,31 @@ pub fn recover_after_restart(conn: &Connection) -> Result<AgentDispatchRestartRe
             )",
         [&now],
     )?;
+    let finished_executions = tx.execute(
+        "UPDATE agent_dispatch_jobs
+         SET status = 'Cancelled', completed_at = ?1, updated_at = ?1,
+             claimed_at = NULL, agent_started_at = NULL,
+             last_error = 'execution_finished'
+         WHERE status = 'Running'
+           AND EXISTS (
+               SELECT 1 FROM task_executions owner
+                WHERE owner.dispatch_job_id = agent_dispatch_jobs.id
+                  AND owner.status IN ('Done', 'Cancelled')
+           )",
+        [&now],
+    )?;
+    tx.execute(
+        "UPDATE discussions
+            SET awaiting_agent = 0
+          WHERE awaiting_agent = 1
+            AND id IN (
+                SELECT discussion_id FROM agent_dispatch_jobs
+                 WHERE status = 'Cancelled'
+                   AND last_error = 'execution_finished'
+                   AND completed_at = ?1
+            )",
+        [&now],
+    )?;
     let requeued = tx.execute(
         "UPDATE agent_dispatch_jobs
          SET status = 'Pending', claimed_at = NULL, agent_started_at = NULL,
@@ -1320,6 +1350,7 @@ pub fn recover_after_restart(conn: &Connection) -> Result<AgentDispatchRestartRe
         requeued: requeued as u64,
         cancelled_workflow_children: cancelled as u64,
         superseded: superseded as u64,
+        finished_executions: finished_executions as u64,
     })
 }
 

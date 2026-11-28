@@ -161,6 +161,21 @@ pub fn mark_stopped(conn: &Connection, dispatch_job_id: &str) -> Result<bool> {
     Ok(changed > 0)
 }
 
+/// [`mark_stopped`] for the launch stamped `recorded_at` only: a stop of an
+/// earlier run does not settle the run that re-opened the row since.
+pub fn mark_stopped_launch(
+    conn: &Connection,
+    dispatch_job_id: &str,
+    recorded_at: &str,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE task_worker_processes SET stopped_at = ?2
+          WHERE dispatch_job_id = ?1 AND stopped_at IS NULL AND recorded_at = ?3",
+        params![dispatch_job_id, Utc::now().to_rfc3339(), recorded_at],
+    )?;
+    Ok(changed > 0)
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
@@ -296,5 +311,19 @@ mod tests {
         assert!(unsettled_for_discussion(&conn, "d-room")
             .unwrap()
             .is_empty());
+    }
+
+    /// KT-2118 — a stop of run N does not settle the row run N+1 re-opened.
+    #[test]
+    fn a_stop_of_an_earlier_launch_does_not_settle_the_new_one() {
+        let conn = connection();
+        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        let first = get(&conn, "d-1").unwrap().unwrap().recorded_at;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        record_launch(&conn, "d-1", "exec-1", "inst-a").unwrap();
+        assert!(!mark_stopped_launch(&conn, "d-1", &first).unwrap());
+        assert!(get(&conn, "d-1").unwrap().unwrap().stopped_at.is_none());
+        let second = get(&conn, "d-1").unwrap().unwrap().recorded_at;
+        assert!(mark_stopped_launch(&conn, "d-1", &second).unwrap());
     }
 }

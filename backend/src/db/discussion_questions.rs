@@ -1015,7 +1015,7 @@ fn publish_human_resolution(
         )?;
         return Ok(());
     }
-    let cli_target = super::discussions::message_cli_author_target(
+    let cli_target = super::discussions::message_cli_author_session(
         conn,
         discussion_id,
         &question.source_message_id,

@@ -3592,6 +3592,18 @@ mod cancel_guard_tests {
             "the key becomes available when its run ends"
         );
     }
+
+    /// KT-2118 — an earlier run dropped after a new registration leaves the new token.
+    #[test]
+    fn a_late_guard_leaves_the_token_of_the_run_that_replaced_it() {
+        let registry = Arc::new(Mutex::new(HashMap::new()));
+        let old = CancelGuard::insert(&registry, "job-1");
+        let new = CancelGuard::insert(&registry, "job-1");
+        drop(old);
+        assert!(registry.lock().unwrap().contains_key("job-1"));
+        drop(new);
+        assert!(!registry.lock().unwrap().contains_key("job-1"));
+    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]
