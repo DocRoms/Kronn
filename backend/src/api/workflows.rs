@@ -7606,14 +7606,21 @@ pub async fn test_worktree(
     // and a duplicate branch would conflict). The operator can then
     // experiment freely; deleting the worktree leaves the original
     // preserved branch untouched.
-    let output = match crate::core::cmd::async_git_cmd() // lane-git-allow: registered checkout
-        .args(["worktree", "add", "--detach"])
+    let mut add = crate::core::cmd::git_cmd(); // lane-git-allow: registered checkout
+    add.args(["worktree", "add", "--detach"])
         .arg(&test_dir)
         .arg(&branch.head_sha)
-        .current_dir(&repo_path)
-        .output()
-        .await
-    {
+        .current_dir(&repo_path);
+    // Bounded and off the runtime (KT-2100): a FIFO in another registration never ends.
+    let (repo, made, run) = (repo_path.clone(), test_dir.clone(), run_id.clone());
+    let added = tokio::task::spawn_blocking(move || {
+        crate::core::worktree::bounded_worktree_add(&repo, add, &made, None, || {
+            crate::core::worktree::remove_test_run_worktree(&repo, &run)
+        })
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("task failed: {e}")));
+    let output = match added {
         Ok(o) => o,
         Err(e) => return Json(ApiResponse::err(format!("git worktree add failed: {}", e))),
     };
@@ -7708,34 +7715,22 @@ pub async fn delete_test_worktree(
     };
 
     let repo_path = crate::core::scanner::resolve_host_path(&project_path);
-    let test_dir = repo_path.join(".kronn/test-runs").join(&run_id);
-
-    if !test_dir.exists() {
-        return Json(ApiResponse::ok(()));
-    }
-
-    let output = match crate::core::cmd::async_git_cmd() // lane-git-allow: registered checkout
-        .args(["worktree", "remove", "--force"])
-        .arg(&test_dir)
-        .current_dir(&repo_path)
-        .output()
+    let removed = tokio::task::spawn_blocking(move || discard_test_worktree(&repo_path, &run_id))
         .await
-    {
-        Ok(o) => o,
-        Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "git worktree remove failed: {}",
-                e
-            )))
-        }
-    };
-
-    if !output.status.success() {
-        // Fallback: rm -rf
-        let _ = std::fs::remove_dir_all(&test_dir);
+        .unwrap_or_else(|e| Err(format!("removal task failed: {e}")));
+    match removed {
+        Ok(()) => Json(ApiResponse::ok(())),
+        Err(e) => Json(ApiResponse::err(format!(
+            "the test worktree was not removed: {e}"
+        ))),
     }
+}
 
-    Json(ApiResponse::ok(()))
+/// Remove the run's test checkout and its registration with Kronn's own removal (KT-2100):
+/// git's follows what the checkout's files name. A folder already gone still has its
+/// registration taken, or the next test worktree of the run is refused.
+fn discard_test_worktree(repo_path: &std::path::Path, run_id: &str) -> Result<(), String> {
+    crate::core::worktree::remove_test_run_worktree(repo_path, run_id)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -8437,6 +8432,41 @@ pub async fn test_api_call(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2100 — a run's test worktree whose folder is already gone still has its registration
+    /// taken: the run's next test worktree is then made at the same path.
+    #[test]
+    fn a_test_worktree_registration_goes_with_its_folder_already_gone() {
+        let git = |cwd: &std::path::Path, args: &[&str]| {
+            let output = crate::core::cmd::git_cmd()
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        };
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init", "-q", "-b", "main"]);
+        git(
+            repo.path(),
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        );
+        let test_dir = repo.path().join(".kronn/test-runs/run-1");
+        let path = test_dir.to_str().unwrap();
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", path, "HEAD"],
+        );
+        std::fs::remove_dir_all(&test_dir).unwrap();
+
+        discard_test_worktree(repo.path(), "run-1").unwrap();
+
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", path, "HEAD"],
+        );
+    }
 
     /// Regression for #234 on workflow runs and "test step": an Agent step
     /// silent longer than the transport idle limit still reaches the client.

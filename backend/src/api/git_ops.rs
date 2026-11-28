@@ -799,6 +799,43 @@ pub fn run_git_diff_committed(
     })
 }
 
+/// Largest untracked file the panel shows as a diff.
+const UNTRACKED_DIFF_CAP: u64 = 1024 * 1024;
+
+/// The text of the untracked file `file_path` of the checkout (KT-2100): a plain relative
+/// path git lists as untracked, read without following a link, a regular file with one
+/// name, under the cap.
+fn read_untracked(repo_path: &Path, file_path: &str) -> Option<String> {
+    use std::path::Component;
+    let relative = Path::new(file_path);
+    let plain = relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    if !plain || file_path.is_empty() {
+        return None;
+    }
+    // Only a file git itself lists as untracked and not ignored: never `.git/config`, a `.env`.
+    let listed = crate::core::lane_git::git_or_refuse(repo_path)
+        .args(["ls-files", "--others", "--exclude-standard", "-z", "--"])
+        .arg(format!(":(literal){file_path}"))
+        .current_dir(repo_path)
+        .bounded_output()
+        .ok()?;
+    if !listed.status.success() || listed.stdout != format!("{file_path}\0").into_bytes() {
+        return None;
+    }
+    let bytes = crate::core::fs_guard::guarded_read_head_one_name(
+        repo_path,
+        &repo_path.join(relative),
+        UNTRACKED_DIFF_CAP + 1,
+    )
+    .ok()??;
+    if bytes.len() as u64 > UNTRACKED_DIFF_CAP {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 pub fn run_git_diff(repo_path: &Path, file_path: &str) -> Result<GitDiffResponse, String> {
     let run_diff = |args: &[&str]| -> String {
         crate::core::lane_git::git_or_refuse(repo_path)
@@ -822,26 +859,21 @@ pub fn run_git_diff(repo_path: &Path, file_path: &str) -> Result<GitDiffResponse
 
     // For untracked or newly added files, git diff returns nothing.
     let untracked_diff = if unstaged.is_empty() && staged.is_empty() {
-        let full_path = repo_path.join(file_path);
-        if full_path.exists() {
-            match std::fs::read_to_string(&full_path) {
-                Ok(content) => {
-                    let lines: Vec<String> = content.lines().map(|l| format!("+{}", l)).collect();
-                    if lines.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{}",
-                            file_path,
-                            lines.len(),
-                            lines.join("\n")
-                        )
-                    }
+        match read_untracked(repo_path, file_path) {
+            Some(content) => {
+                let lines: Vec<String> = content.lines().map(|l| format!("+{}", l)).collect();
+                if lines.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n{}",
+                        file_path,
+                        lines.len(),
+                        lines.join("\n")
+                    )
                 }
-                Err(_) => String::new(),
             }
-        } else {
-            String::new()
+            None => String::new(),
         }
     } else {
         String::new()
@@ -1759,6 +1791,17 @@ pub fn github_https_url(remote_url: &str) -> Option<String> {
     (!path.is_empty()).then(|| format!("https://github.com/{path}"))
 }
 
+/// Refuses `current` when the worktree has a branch of its own and `current` is another.
+fn check_own_branch(current: &str, own_branch: Option<&str>) -> Result<(), String> {
+    match own_branch {
+        Some(own) if own != current => Err(format!(
+            "This worktree's branch is '{own}', but its HEAD is on '{current}': only the \
+             discussion's own branch is pushed from here"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// What pushes the local branch `branch` to the branch of the same name, both named in full
 /// (KT-2084): a short name is a refspec git resolves itself, and may reach another ref.
 fn branch_refspec(branch: &str) -> String {
@@ -1810,6 +1853,16 @@ pub fn run_git_push(
     repo_path: &Path,
     github_env: &[(String, String)],
 ) -> Result<GitPushResponse, String> {
+    run_git_push_own_branch(repo_path, github_env, None)
+}
+
+/// [`run_git_push`] for a discussion's worktree: `own_branch` names the only branch it may
+/// push (KT-2100), since the agent can point the worktree's `HEAD` at any branch.
+pub fn run_git_push_own_branch(
+    repo_path: &Path,
+    github_env: &[(String, String)],
+    own_branch: Option<&str>,
+) -> Result<GitPushResponse, String> {
     // KT-1745 — a push from a managed worktree (a discussion's) goes through the
     // lane builder too: the repository is pinned, never read from the worktree's
     // `.git` file, and no hook runs.
@@ -1827,6 +1880,7 @@ pub fn run_git_push(
     }
     // Read from the checkout: a name git would take as an option is never pushed (KT-2084).
     crate::core::lane_git::check_branch_name(&branch)?;
+    check_own_branch(&branch, own_branch)?;
 
     let token = github_env
         .iter()
@@ -2278,20 +2332,26 @@ pub fn run_create_pr(
     body: &str,
     base: &str,
     github_env: &[(String, String)],
+    own_branch: Option<&str>,
 ) -> Result<String, String> {
     // The base reaches `gh` / `glab` as an option's value: only a name git takes as a branch
     // (KT-2084). The head is the current branch, which they read through the pinned git.
     crate::core::lane_git::check_branch_name(base)?;
-    // Ensure the branch is pushed before creating the PR
-    let has_upstream = crate::core::lane_git::git_or_refuse(repo_path)
-        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-        .current_dir(repo_path)
-        .bounded_output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    if own_branch.is_some() {
+        check_own_branch(&current_branch_name(repo_path), own_branch)?;
+    }
+    // Ensure the branch is pushed before creating the PR. A worktree's own branch is always
+    // pushed by name (KT-2100): its upstream is the agent's to set, e.g. to a local branch.
+    let has_upstream = own_branch.is_none()
+        && crate::core::lane_git::git_or_refuse(repo_path)
+            .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            .current_dir(repo_path)
+            .bounded_output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
 
     if !has_upstream {
-        let push_result = run_git_push(repo_path, github_env)?;
+        let push_result = run_git_push_own_branch(repo_path, github_env, own_branch)?;
         if !push_result.success {
             return Err(format!(
                 "Auto-push failed before PR creation: {}",
@@ -2301,42 +2361,11 @@ pub fn run_create_pr(
     }
 
     let provider = detect_provider(repo_path);
-
-    let output = match provider {
-        "gitlab" => {
-            let mut args = vec![
-                "mr",
-                "create",
-                "--title",
-                title,
-                "--target-branch",
-                base,
-                "--no-editor",
-            ];
-            if !body.is_empty() {
-                args.push("--description");
-                args.push(body);
-            }
-            host_cli_command("glab", repo_path, github_env)
-                .args(&args)
-                .bounded_output_within(push_timeout())
-                .map_err(|e| forge_error("glab", &e))?
-        }
-        _ => {
-            // Default to GitHub
-            let mut args = vec!["pr", "create", "--title", title, "--base", base];
-            if body.is_empty() {
-                args.push("--fill");
-            } else {
-                args.push("--body");
-                args.push(body);
-            }
-            host_cli_command("gh", repo_path, github_env)
-                .args(&args)
-                .bounded_output_within(push_timeout())
-                .map_err(|e| forge_error("gh", &e))?
-        }
-    };
+    let program = if provider == "gitlab" { "glab" } else { "gh" };
+    let output = host_cli_command(program, repo_path, github_env)
+        .args(forge_create_args(provider, title, body, base, own_branch))
+        .bounded_output_within(push_timeout())
+        .map_err(|e| forge_error(program, &e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2351,6 +2380,45 @@ pub fn run_create_pr(
     let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
     forget_pr_urls(repo_path);
     Ok(url)
+}
+
+/// The `glab mr create` / `gh pr create` arguments. `head` names the source branch outright
+/// (KT-2100): left out, the forge CLI reads it from `HEAD`, which the agent can move.
+pub fn forge_create_args<'a>(
+    provider: &str,
+    title: &'a str,
+    body: &'a str,
+    base: &'a str,
+    head: Option<&'a str>,
+) -> Vec<&'a str> {
+    if provider == "gitlab" {
+        let mut args = vec![
+            "mr",
+            "create",
+            "--title",
+            title,
+            "--target-branch",
+            base,
+            "--no-editor",
+        ];
+        if !body.is_empty() {
+            args.extend(["--description", body]);
+        }
+        if let Some(head) = head {
+            args.extend(["--source-branch", head]);
+        }
+        return args;
+    }
+    let mut args = vec!["pr", "create", "--title", title, "--base", base];
+    if body.is_empty() {
+        args.push("--fill");
+    } else {
+        args.extend(["--body", body]);
+    }
+    if let Some(head) = head {
+        args.extend(["--head", head]);
+    }
+    args
 }
 
 /// How long a branch's PR lookup is reused. `gh pr view` is a network call and

@@ -1552,6 +1552,19 @@ impl ReadOnlyRepos {
                     .map(|root| self.settings_root(root, work_dir))
                     .collect();
                 let mut deny_read: Vec<String> = Vec::new();
+                // KT-2100 — a linked worktree's `.git` pointer names the repository Kronn and
+                // the owner's git trust there: read, never written (as for a task worker).
+                if git_pointer_file(work_dir) {
+                    let root = self.settings_root(work_dir, work_dir);
+                    // The file tools match the name as written: every case of it, for the
+                    // case-insensitive file systems of macOS and Windows.
+                    for name in git_name_cases() {
+                        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+                            deny.push(rule(tool, &root, &name));
+                        }
+                    }
+                    deny_write.push(format!("{root}/.git"));
+                }
                 // A granted project the launch does not open has no rule of its
                 // own: its directory is closed whole, secrets included.
                 for closed in &self.closed_roots {
@@ -1664,6 +1677,16 @@ impl ReadOnlyRepos {
                         serde_json::to_string(root).expect("validated UTF-8 path")
                     ));
                 }
+                // KT-2100 — the worktree's `.git` pointer is read only, as for Claude.
+                if git_pointer_file(work_dir) {
+                    let dir = work_dir
+                        .canonicalize()
+                        .unwrap_or_else(|_| work_dir.to_path_buf());
+                    filesystem.push(format!(
+                        "{}=\"read\"",
+                        serde_json::to_string(&dir.join(".git")).expect("UTF-8 path")
+                    ));
+                }
                 args.extend(["-c".into(), format!(
                     "permissions={{kronn_read_only_repos={{extends=\":workspace\",workspace_roots={{}},filesystem={{{}}}}}}}",
                     filesystem.join(",")
@@ -1673,6 +1696,35 @@ impl ReadOnlyRepos {
             _ => unreachable!("provider checked at resolution"),
         }
     }
+}
+
+/// Whether `work_dir` is a linked worktree: its `.git` is a pointer file (or a link), whose
+/// content names the repository Kronn and the owner's git trust there (KT-2100).
+fn git_pointer_file(work_dir: &Path) -> bool {
+    work_dir
+        .join(".git")
+        .symlink_metadata()
+        .is_ok_and(|meta| !meta.is_dir())
+}
+
+/// `.git` in each of its eight cases.
+fn git_name_cases() -> Vec<String> {
+    (0..8u8)
+        .map(|mask| {
+            let letters = ['g', 'i', 't']
+                .iter()
+                .enumerate()
+                .map(|(at, c)| {
+                    if mask & (1 << at) != 0 {
+                        c.to_ascii_uppercase()
+                    } else {
+                        *c
+                    }
+                })
+                .collect::<String>();
+            format!(".{letters}")
+        })
+        .collect()
 }
 
 fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
@@ -1798,6 +1850,98 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(policy.roots, vec![repo]);
+    }
+
+    /// KT-2100 — a discussion agent in a linked worktree cannot rewrite its `.git` pointer,
+    /// neither through its shell nor its file tools; a checkout's own `.git` directory stays
+    /// as it was.
+    #[cfg(unix)] // ReadOnlyRepos::resolve* refuses Windows in check_platform
+    #[test]
+    fn a_worktree_agent_cannot_write_its_git_pointer() {
+        let settings_for = |work: &Path, repo: &Path| -> serde_json::Value {
+            let policy =
+                ReadOnlyRepos::resolve(&AgentType::ClaudeCode, work, &[repo.display().to_string()])
+                    .unwrap()
+                    .unwrap();
+            let mut args = vec!["prompt".into()];
+            policy.apply(&AgentType::ClaudeCode, work, &mut args);
+            serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1])
+                .unwrap()
+        };
+        let (_temp, work, repo) = fixture();
+        std::fs::write(work.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let settings = settings_for(&work, &repo);
+        let pointer = work.join(".git").display().to_string();
+        let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap();
+        assert!(
+            deny_write.iter().any(|p| p == pointer.as_str()),
+            "{deny_write:?}"
+        );
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+            for name in [".git", ".GIT", ".Git", ".gIT"] {
+                let wanted = format!("{tool}(/{}/{name})", work.display());
+                assert!(deny.iter().any(|r| r == wanted.as_str()), "{wanted}");
+            }
+        }
+
+        let (_temp, work, repo) = fixture();
+        std::fs::create_dir(work.join(".git")).unwrap();
+        let settings = settings_for(&work, &repo);
+        let pointer = work.join(".git").display().to_string();
+        assert!(!settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == pointer.as_str()));
+    }
+
+    /// KT-2100 — a Codex room agent cannot change its worktree's `.git` pointer: written,
+    /// in another case, renamed or hard-linked, through Codex's own sandbox with the policy's
+    /// real profile. Runs where a `codex` is installed.
+    #[cfg(target_os = "macos")] // `codex sandbox` is the macOS Seatbelt sandbox-exec
+    #[test]
+    fn a_codex_room_agent_cannot_write_its_git_pointer() {
+        let (_temp, work, repo) = fixture();
+        std::fs::write(work.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let policy =
+            ReadOnlyRepos::resolve(&AgentType::Codex, &work, &[repo.display().to_string()])
+                .unwrap()
+                .unwrap();
+        let args = policy.args(&AgentType::Codex, &work);
+        let pointer = serde_json::to_string(&work.canonicalize().unwrap().join(".git")).unwrap();
+        assert!(
+            args.iter()
+                .any(|arg| arg.contains(&format!("{pointer}=\"read\""))),
+            "{args:?}"
+        );
+        let Ok(codex) = which::which("codex") else {
+            eprintln!("no codex installed: the sandbox itself is not exercised");
+            return;
+        };
+        let mut sandbox = std::process::Command::new(codex);
+        sandbox.arg("sandbox");
+        for pair in args.windows(2).filter(|pair| pair[0] == "-c") {
+            sandbox.args(["-c", &pair[1]]);
+        }
+        let probe = "echo x > .git; echo x > .GIT; ln .git hard; mv .git moved; echo x > ok.txt";
+        let output = sandbox
+            .args(["--", "sh", "-c", probe])
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(work.join(".git")).unwrap(),
+            "gitdir: /elsewhere\n",
+            "{output:?}"
+        );
+        assert!(!work.join("hard").exists() && !work.join("moved").exists());
+        assert!(
+            work.join("ok.txt").exists(),
+            "the sandbox wrote nothing: {output:?}"
+        );
     }
 
     #[cfg(unix)] // ReadOnlyRepos::resolve* refuses Windows in check_platform

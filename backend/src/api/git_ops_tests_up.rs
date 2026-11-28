@@ -1481,6 +1481,150 @@ fn a_push_names_its_branch_in_full_and_moves_no_other_branch() {
     );
 }
 
+/// KT-2100 — an agent that points its worktree's `HEAD` at `main` cannot make the panel's
+/// push (or a PR's auto-push) publish the local `main`: only the discussion's branch goes.
+#[test]
+fn a_worktree_push_refuses_a_branch_other_than_the_discussions_own() {
+    let (_base, repo, remote) = repo_with_origin("push-own-branch");
+    let lane =
+        crate::core::worktree::create_discussion_worktree(repo.path(), "proj", "lane", "main")
+            .unwrap();
+    let lane_path = Path::new(&lane.path).canonicalize().unwrap();
+    let published = resolved(&remote, "refs/heads/main");
+    commit_file(repo.path(), "unpublished.txt");
+    repo_git(&lane_path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+    let refused = run_git_push_own_branch(&lane_path, &[], Some(&lane.branch)).unwrap_err();
+    assert!(refused.contains("own branch"), "{refused}");
+    let refused_pr = run_create_pr(&lane_path, "t", "b", "main", &[], Some(&lane.branch));
+    assert!(
+        refused_pr.as_ref().is_err_and(|e| e.contains("own branch")),
+        "{refused_pr:?}"
+    );
+    assert_eq!(resolved(&remote, "refs/heads/main"), published);
+
+    // Back on its own branch, the worktree pushes it.
+    repo_git(
+        &lane_path,
+        &[
+            "symbolic-ref",
+            "HEAD",
+            &format!("refs/heads/{}", lane.branch),
+        ],
+    );
+    let pushed = run_git_push_own_branch(&lane_path, &[], Some(&lane.branch)).unwrap();
+    assert!(pushed.success, "{}", pushed.message);
+    assert_eq!(resolved(&remote, "refs/heads/main"), published);
+    assert!(!resolved(&remote, &format!("refs/heads/{}", lane.branch)).is_empty());
+}
+
+/// KT-2100 — a PR from a worktree pushes its own branch by name even when the agent set an
+/// upstream (here a local branch), and names it as the PR's head: `HEAD` is never re-read.
+#[test]
+fn a_worktree_pr_pushes_and_names_its_own_branch() {
+    let (_base, repo, remote) = repo_with_origin("pr-own-branch");
+    let lane =
+        crate::core::worktree::create_discussion_worktree(repo.path(), "proj", "lane", "main")
+            .unwrap();
+    let lane_path = Path::new(&lane.path).canonicalize().unwrap();
+    let remote_key = format!("branch.{}.remote", lane.branch);
+    let merge_key = format!("branch.{}.merge", lane.branch);
+    repo_git(&lane_path, &["config", &remote_key, "."]);
+    repo_git(&lane_path, &["config", &merge_key, "refs/heads/main"]);
+
+    // The forge CLI then fails on a remote it does not know: the push came first.
+    let _ = run_create_pr(&lane_path, "t", "b", "main", &[], Some(&lane.branch));
+    assert!(
+        !resolved(&remote, &format!("refs/heads/{}", lane.branch)).is_empty(),
+        "a local upstream skipped the push"
+    );
+
+    let gh = forge_create_args("github", "t", "", "main", Some("kronn/lane"));
+    assert!(
+        gh.windows(2).any(|pair| pair == ["--head", "kronn/lane"]),
+        "{gh:?}"
+    );
+    let glab = forge_create_args("gitlab", "t", "b", "main", Some("kronn/lane"));
+    assert!(
+        glab.windows(2)
+            .any(|pair| pair == ["--source-branch", "kronn/lane"]),
+        "{glab:?}"
+    );
+    assert!(!forge_create_args("github", "t", "b", "main", None).contains(&"--head"));
+}
+
+/// KT-2100 — the panel's diff of an untracked file reads that file only: never a file a link
+/// or a path outside the checkout names, never a FIFO, never past its cap.
+#[cfg(unix)] // symlink and FIFO through unix APIs
+#[test]
+fn an_untracked_diff_reads_nothing_outside_the_checkout() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = make_test_repo("diff-untracked");
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret.txt");
+    std::fs::write(&secret, "TOP-SECRET\n").unwrap();
+    std::os::unix::fs::symlink(&secret, repo.path().join("link.txt")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), repo.path().join("dir")).unwrap();
+    std::fs::hard_link(&secret, repo.path().join("hard.txt")).unwrap();
+    let fifo = repo.path().join("pipe.txt");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: mkfifo(3) on a NUL-terminated path inside the test's folder.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    std::fs::write(repo.path().join("big.txt"), vec![b'a'; 2 * 1024 * 1024]).unwrap();
+    std::fs::write(repo.path().join("new.txt"), "fresh line\n").unwrap();
+
+    let absolute = secret.to_str().unwrap().to_string();
+    for path in [
+        "link.txt",
+        "dir/secret.txt",
+        "hard.txt",
+        "../secret.txt",
+        absolute.as_str(),
+        "pipe.txt",
+        "big.txt",
+    ] {
+        let (sent, received) = std::sync::mpsc::channel();
+        let (repo_path, asked) = (repo.path().to_path_buf(), path.to_string());
+        std::thread::spawn(move || {
+            let _ = sent.send(run_git_diff(&repo_path, &asked));
+        });
+        let shown = received
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("the diff of {path} waited"))
+            .unwrap();
+        assert!(!shown.diff.contains("TOP-SECRET"), "{path}: {}", shown.diff);
+        assert!(shown.diff.is_empty(), "{path}: {}", shown.diff.len());
+    }
+    let shown = run_git_diff(repo.path(), "new.txt").unwrap();
+    assert!(shown.diff.contains("+fresh line"), "{}", shown.diff);
+}
+
+/// KT-2100 — the untracked diff shows only what git lists as untracked: never the checkout's
+/// `.git/config` (a token in a remote URL), never an ignored `.env`.
+#[test]
+fn an_untracked_diff_shows_only_what_git_lists_as_untracked() {
+    let repo = make_test_repo("diff-listed");
+    repo_git(
+        repo.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://x-access-token:TOP-SECRET@github.com/o/r.git",
+        ],
+    );
+    std::fs::write(repo.path().join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(repo.path().join(".env"), "TOKEN=TOP-SECRET\n").unwrap();
+    std::fs::write(repo.path().join("new.txt"), "fresh line\n").unwrap();
+
+    for path in [".git/config", ".env"] {
+        let shown = run_git_diff(repo.path(), path).unwrap();
+        assert!(shown.diff.is_empty(), "{path}: {}", shown.diff);
+    }
+    let shown = run_git_diff(repo.path(), "new.txt").unwrap();
+    assert!(shown.diff.contains("+fresh line"), "{}", shown.diff);
+}
+
 /// KT-2084 — `git` typed in the panel's terminal for a managed worktree is Kronn's pinned git:
 /// a repository put in place of the worktree's `.git` is not the one git reads, and the
 /// program it names never runs.
@@ -1603,7 +1747,7 @@ fn a_forge_cli_that_never_answers_is_stopped_at_kronns_bound() {
         let home = dir.to_string_lossy().into_owned();
         let created = crate::core::child_env::with_parent_env(
             &[("PATH", path.as_str()), ("HOME", home.as_str())],
-            || run_create_pr(&dir, "title", "body", "main", &[]),
+            || run_create_pr(&dir, "title", "body", "main", &[], None),
         );
         let _ = sent.send(created);
     });
@@ -1618,7 +1762,7 @@ fn a_forge_cli_that_never_answers_is_stopped_at_kronns_bound() {
         "{created:?}"
     );
     // A base that is no branch name never reaches the forge CLI.
-    let refused = run_create_pr(repo.path(), "title", "body", "--repo=other/one", &[]);
+    let refused = run_create_pr(repo.path(), "title", "body", "--repo=other/one", &[], None);
     assert!(
         refused
             .as_ref()

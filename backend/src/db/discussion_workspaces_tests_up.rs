@@ -439,6 +439,84 @@ fn expired_history_lease_never_blocks_the_next_session() {
     ));
 }
 
+/// KT-2100 — a checkout's record is found through any spelling of its path; only a live row
+/// names its branch, and the owner's main checkout is never a lane, whatever a run recorded.
+#[test]
+fn a_checkout_record_names_the_live_branch_and_never_the_main_checkout() {
+    let conn = fixture();
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().canonicalize().unwrap().join("repo");
+    let lane = main.join(".kronn/worktrees/lane");
+    let left = main.join(".kronn/worktrees/left");
+    for dir in [&lane, &left] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let text = |path: &std::path::Path| path.to_string_lossy().to_string();
+    conn.execute("UPDATE projects SET path = ?1", [text(&main)])
+        .unwrap();
+    let exec = seed_execution(&conn, "task-rec", 4);
+    upsert_managed(
+        &conn,
+        &exec,
+        "d1",
+        "d-parent",
+        Some("task-rec"),
+        "p1",
+        &text(&lane),
+        &text(&lane),
+        "kronn/old",
+        "head",
+        "base",
+    )
+    .unwrap();
+    conn.execute("UPDATE discussion_workspaces SET state = 'detached'", [])
+        .unwrap();
+    for (id, archived, branch, at, path) in [
+        ("gone", 1, "kronn/archived", "2026-01-02", &lane),
+        ("live", 0, "kronn/live", "2026-01-01", &lane),
+        ("left", 1, "kronn/left", "2026-01-01", &left),
+    ] {
+        conn.execute(
+            "INSERT INTO discussions (id, project_id, title, created_at, updated_at,
+                 workspace_mode, workspace_path, worktree_branch, archived)
+             VALUES (?1, 'p1', 'D', ?4, ?4, 'Isolated', ?2, ?3, ?5)",
+            params![id, text(path), branch, at, archived],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO workflows (id, name, project_id, trigger_json, steps_json, actions_json,
+             safety_json, created_at, updated_at)
+         VALUES ('w-main', 'wf', NULL, '{}', '[]', '[]', '{}', 'now', 'now')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workflow_runs (id, workflow_id, workspace_path, started_at)
+         VALUES ('r-main', 'w-main', ?1, 'now')",
+        [text(&main)],
+    )
+    .unwrap();
+
+    let live = CheckoutRecord {
+        branch: Some("kronn/live".into()),
+        kronn_made: true,
+    };
+    assert_eq!(checkout_record(&conn, &lane), live);
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        checkout_record(&conn, &main.join(".kronn/worktrees/LANE")),
+        live
+    );
+    assert_eq!(checkout_record(&conn, &main), CheckoutRecord::default());
+    // Only an archived discussion's: still Kronn's, but no branch of a live one.
+    let archived_only = CheckoutRecord {
+        branch: None,
+        kronn_made: true,
+    };
+    assert_eq!(checkout_record(&conn, &left), archived_only);
+}
+
 // ─── KT-318 socle: backend-owned managed workspaces ──────────────────────
 
 /// Seed the parent discussion + a planning task, then launch a REAL execution

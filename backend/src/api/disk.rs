@@ -882,7 +882,15 @@ async fn purge_one(
             Ok(liveness) => liveness,
             Err(error) => return refused(raw, format!("durable state unreadable: {error}")),
         };
-        let outcome = worktree::clean_worktree_build_artifacts(repo, &worktree_path, liveness);
+        // Off the runtime (KT-2100): the removal walks a whole build tree.
+        let outcome = {
+            let (repo, target) = (repo.to_path_buf(), worktree_path.to_path_buf());
+            tokio::task::spawn_blocking(move || {
+                worktree::clean_worktree_build_artifacts(&repo, &target, liveness)
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("cleanup task failed: {error}")))
+        };
         let audited = match &outcome {
             Ok(report) => Ok((report.bytes_reclaimed, report.bytes_are_partial)),
             Err(reason) => Err(reason.clone()),

@@ -1378,6 +1378,16 @@ fn fix_worktree_paths(repo_path: &Path, worktree_path: &Path) {
         Some(n) => n.to_string_lossy().to_string(),
         None => return,
     };
+    // The registration is the one git named in the pointer, never assumed (KT-2100): on a
+    // taken folder name the rewrite would point this checkout at another's record.
+    let given = crate::core::lane_git::pointer_registration_id(worktree_path);
+    if given.as_deref() != Some(wt_name.as_str()) {
+        tracing::warn!(
+            worktree = %worktree_path.display(),
+            "paths left as git wrote them: its registration is not named after its folder"
+        );
+        return;
+    }
 
     // Relative path from the repo root down to the worktree (POSIX slashes), e.g.
     // ".kronn/worktrees/<name>". Falls back to the canonical layout when the worktree
@@ -2168,6 +2178,15 @@ pub fn create_discussion_worktree(
                         crate::core::lane_git::pointer_problem(&checkout, admin).is_none()
                     })
             });
+        // A checkout git never finished making is no worktree to hand an agent (KT-2100).
+        if existing.admin.as_deref().is_some_and(add_never_ended) {
+            return Err(format!(
+                "the worktree at {} is locked: git's `worktree add` may have stopped before its \
+                 checkout was complete, or someone locked it. Unlock or remove that worktree, \
+                 then retry.",
+                existing.path.display()
+            ));
+        }
         if !own {
             return Err(format!(
                 "Branch {branch} is checked out at {}, which is not the worktree Kronn gives this \
@@ -2203,13 +2222,20 @@ pub fn create_discussion_worktree(
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
     // Create the worktree with a new branch based on base_branch
-    let output = crate::core::cmd::project_git_cmd()
-        .args(["worktree", "add", "-b", &branch])
+    let mut add = crate::core::cmd::project_git_cmd();
+    add.args(["worktree", "add", "-b", &branch])
         .arg(&worktree_path)
         .arg(base_branch)
-        .current_dir(repo_path)
-        .output()
-        .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
+        .current_dir(repo_path);
+    // Bounded (KT-2100): git reads every registration, and a FIFO in one never ends.
+    let output = bounded_worktree_add(
+        repo_path,
+        add,
+        &worktree_path,
+        Some((&branch, base_branch)),
+        || remove_owned_worktree(repo_path, &worktree_path),
+    )
+    .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2293,13 +2319,15 @@ pub fn create_review_worktree(
     crate::core::git_global_config::ensure_safe_directory(repo_path);
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
-    let output = crate::core::cmd::project_git_cmd()
-        .args(["worktree", "add", "--detach"])
+    let mut add = crate::core::cmd::project_git_cmd();
+    add.args(["worktree", "add", "--detach"])
         .arg(&worktree_path)
         .arg(&head_sha)
-        .current_dir(repo_path)
-        .output()
-        .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
+        .current_dir(repo_path);
+    let output = bounded_worktree_add(repo_path, add, &worktree_path, None, || {
+        remove_owned_worktree(repo_path, &worktree_path)
+    })
+    .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
     if !output.status.success() {
         return Err(format!(
             "git worktree add failed: {}",
@@ -2686,6 +2714,27 @@ pub fn remove_owned_worktree(repo_path: &Path, worktree_path: &Path) -> Result<(
     remove_owned_checkout(repo_path, &root, &checkout, true)
 }
 
+/// Remove the operator's test checkout `<repo>/.kronn/test-runs/<run_id>` and the registration
+/// naming it (KT-2100): Kronn's handle-based removal, no link followed from the repository down.
+/// Its changes go with it, as the operator asked; every branch stays.
+pub fn remove_test_run_worktree(repo_path: &Path, run_id: &str) -> Result<(), String> {
+    let plain = !run_id.is_empty()
+        && Path::new(run_id).components().count() == 1
+        && Path::new(run_id).file_name() == Some(std::ffi::OsStr::new(run_id));
+    if !plain {
+        return Err(format!("{run_id:?} is not a run id"));
+    }
+    let repo = repo_path
+        .canonicalize()
+        .map_err(|error| format!("{} cannot be resolved: {error}", repo_path.display()))?;
+    let repo = crate::core::lane_git::without_verbatim_prefix(repo);
+    let root = repo.join(".kronn").join("test-runs");
+    let checkout = root.join(run_id);
+    crate::core::fs_guard::assert_contained_no_symlink(&repo, &checkout)?;
+    assert_no_reparse_component(&repo, &checkout)?;
+    remove_owned_checkout(&repo, &root, &checkout, true)
+}
+
 /// The registration of Kronn's checkout `worktree_path`, gone from disk, removed by its own
 /// id (KT-2084): a blanket `git worktree prune` would also drop a user's own worktree sitting
 /// on an unmounted drive.
@@ -2868,7 +2917,7 @@ fn reattach_holder_advice(repo_path: &Path, worktree_path: &Path, branch: &str) 
 /// `command`, one that changes the owner's checkout (a checkout, a stash, a `worktree add`),
 /// run to its end within five times the judgement's bound, its process group killed past it
 /// (KT-2084): git reads every registration there, and a FIFO in one makes it wait forever.
-fn bounded_change(
+pub fn bounded_change(
     mut command: std::process::Command,
     what: &str,
 ) -> Result<std::process::Output, String> {
@@ -2881,6 +2930,53 @@ fn bounded_change(
         )),
         Err(error) => Err(format!("git {what} could not be started: {error}")),
     }
+}
+
+/// `git worktree add` of `worktree_path`, bounded as [`bounded_change`]. Stopped at its bound,
+/// git's own cleanup never ran (KT-2100): `remove` takes the checkout and registration it left,
+/// unless the folder was there before, and `made_branch` goes while still at its start commit.
+pub fn bounded_worktree_add(
+    repo_path: &Path,
+    add: std::process::Command,
+    worktree_path: &Path,
+    made_branch: Option<(&str, &str)>,
+    remove: impl FnOnce() -> Result<(), String>,
+) -> Result<std::process::Output, String> {
+    let mut add = add;
+    // git's own messages and its `locked` reason untranslated (KT-2100).
+    add.env("LC_ALL", "C");
+    let existed = std::fs::symlink_metadata(worktree_path).is_ok();
+    // A branch that was there before the add is not the add's to take back.
+    let start = made_branch
+        .filter(|(branch, _)| resolve_commit(repo_path, &format!("refs/heads/{branch}")).is_err())
+        .and_then(|(_, start)| resolve_commit(repo_path, start).ok());
+    let error = match bounded_change(add, "worktree add") {
+        Ok(output) => return Ok(output),
+        Err(error) => error,
+    };
+    if !existed {
+        if let Err(left) = remove() {
+            tracing::warn!(path = %worktree_path.display(), "a stopped worktree add left: {left}");
+        }
+    }
+    if let (Some((branch, _)), Some(start)) = (made_branch, start) {
+        let deleted = crate::core::lane_git::git(repo_path).and_then(|mut command| {
+            let full = format!("refs/heads/{branch}");
+            command.args(["update-ref", "-d", "--end-of-options", &full, &start]);
+            bounded(command, "update-ref")
+        });
+        if !deleted.is_ok_and(|output| output.status.success()) {
+            tracing::warn!(branch, "the branch a stopped worktree add made is kept");
+        }
+    }
+    Err(error)
+}
+
+/// Whether git's `worktree add` that made the registration `admin` may never have ended: it
+/// locks the registration until the checkout is complete, under a reason git may translate,
+/// and Kronn locks none of its own (KT-2100).
+fn add_never_ended(admin: &Path) -> bool {
+    std::fs::symlink_metadata(admin.join("locked")).is_ok()
 }
 
 /// Re-attach an existing branch to a new worktree path.
@@ -2937,8 +3033,10 @@ pub fn reattach_worktree(
         .arg(&worktree_path)
         .arg(existing_branch)
         .current_dir(repo_path);
-    let output = bounded_change(add, "worktree add")
-        .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
+    let output = bounded_worktree_add(repo_path, add, &worktree_path, None, || {
+        remove_owned_worktree(repo_path, &worktree_path)
+    })
+    .map_err(|e| format!("Failed to execute git worktree add: {}", e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -5902,13 +6000,19 @@ pub fn create_task_worktree(
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
     // Create from the EXACT pinned commit (a SHA, not a branch name).
-    let output = crate::core::cmd::project_git_cmd()
-        .args(["worktree", "add", "-b", &branch])
+    let mut add = crate::core::cmd::project_git_cmd();
+    add.args(["worktree", "add", "-b", &branch])
         .arg(&worktree_path)
         .arg(base_sha)
-        .current_dir(repo_path)
-        .output()
-        .map_err(|e| format!("Failed to execute git worktree add: {e}"))?;
+        .current_dir(repo_path);
+    let output = bounded_worktree_add(
+        repo_path,
+        add,
+        &worktree_path,
+        Some((&branch, base_sha)),
+        || remove_owned_worktree(repo_path, &worktree_path),
+    )
+    .map_err(|e| format!("Failed to execute git worktree add: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "git worktree add failed: {}",
@@ -7132,21 +7236,22 @@ pub fn committed_file_changes(
     base_rev: &str,
     head_rev: &str,
 ) -> Result<Vec<CommittedFileChange>, String> {
-    let output = crate::core::lane_git::git(worktree_path)?
-        .args([
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--name-status",
-            "--no-renames",
-            "-z",
-            "--end-of-options",
-            base_rev,
-            head_rev,
-            "--",
-        ])
-        .output()
-        .map_err(|e| format!("git diff failed in worktree: {e}"))?;
+    let mut command = crate::core::lane_git::git(worktree_path)?;
+    command.args([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-status",
+        "--no-renames",
+        "-z",
+        "--end-of-options",
+        base_rev,
+        head_rev,
+        "--",
+    ]);
+    // Bounded (KT-2100): a FIFO in the worker's tree would hold the integration.
+    let output =
+        bounded(command, "diff").map_err(|e| format!("git diff failed in worktree: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "git diff failed in worktree ({}): {}",
@@ -7209,9 +7314,9 @@ pub fn parse_commit_log(stdout: &[u8]) -> Vec<(String, String)> {
 /// Raw bytes of `path` as committed at `rev`.
 pub fn file_at_revision(worktree_path: &Path, rev: &str, path: &str) -> Result<Vec<u8>, String> {
     reject_option_like_rev(rev)?;
-    let output = crate::core::lane_git::git(worktree_path)?
-        .args(["cat-file", "blob", &format!("{rev}:{path}")])
-        .output()
+    let mut command = crate::core::lane_git::git(worktree_path)?;
+    command.args(["cat-file", "blob", &format!("{rev}:{path}")]);
+    let output = bounded(command, "cat-file")
         .map_err(|e| format!("git cat-file failed in worktree: {e}"))?;
     if !output.status.success() {
         return Err(format!(
@@ -7224,10 +7329,9 @@ pub fn file_at_revision(worktree_path: &Path, rev: &str, path: &str) -> Result<V
 
 /// The `Name <email>` that `git commit -s` signs with in this worktree.
 pub fn committer_identity(worktree_path: &Path) -> Result<String, String> {
-    let output = crate::core::lane_git::git(worktree_path)?
-        .args(["var", "GIT_COMMITTER_IDENT"])
-        .output()
-        .map_err(|e| format!("git var failed in worktree: {e}"))?;
+    let mut command = crate::core::lane_git::git(worktree_path)?;
+    command.args(["var", "GIT_COMMITTER_IDENT"]);
+    let output = bounded(command, "var").map_err(|e| format!("git var failed in worktree: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "git has no committer identity in this worktree: {}",
@@ -8262,7 +8366,7 @@ mod tests {
         // Regular files are rewritten as before.
         fs::remove_file(wt.join(".git")).unwrap();
         fs::remove_file(admin.join("gitdir")).unwrap();
-        fs::write(wt.join(".git"), "stale").unwrap();
+        fs::write(wt.join(".git"), "gitdir: /stale/.git/worktrees/feat\n").unwrap();
         fs::write(admin.join("gitdir"), "stale").unwrap();
         fix_worktree_paths(&repo, &wt);
         assert_eq!(
@@ -8272,6 +8376,30 @@ mod tests {
         assert_eq!(
             fs::read_to_string(admin.join("gitdir")).unwrap(),
             "../../../.kronn/worktrees/feat/.git\n"
+        );
+    }
+
+    /// KT-2100 — a checkout whose pointer names another registration than its folder's name
+    /// (a taken id) is left as git wrote it: the other registration's `gitdir` is not touched.
+    #[test]
+    fn fix_worktree_paths_never_rewrites_a_registration_named_otherwise() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let wt = repo.join(".kronn/worktrees/feat");
+        let taken = repo.join(".git/worktrees/feat");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&taken).unwrap();
+        fs::create_dir_all(repo.join(".git/worktrees/feat1")).unwrap();
+        let pointer = format!("gitdir: {}/.git/worktrees/feat1\n", repo.display());
+        fs::write(wt.join(".git"), &pointer).unwrap();
+        fs::write(taken.join("gitdir"), "/elsewhere/other/.git\n").unwrap();
+
+        fix_worktree_paths(&repo, &wt);
+
+        assert_eq!(fs::read_to_string(wt.join(".git")).unwrap(), pointer);
+        assert_eq!(
+            fs::read_to_string(taken.join("gitdir")).unwrap(),
+            "/elsewhere/other/.git\n"
         );
     }
 
@@ -13485,6 +13613,272 @@ mod tests {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(checkout.exists());
+    }
+
+    /// KT-2100 — a `worktree add` stopped at its bound mid-checkout (a smudge filter that never
+    /// ends) leaves nothing behind: no folder, no registration, no branch it made.
+    #[cfg(unix)] // the smudge filter is a sh script (`sleep`)
+    #[test]
+    fn a_stopped_worktree_add_takes_what_it_made() {
+        let repo = make_test_repo("add-stopped");
+        fs::write(repo.path().join(".gitattributes"), "*.slow filter=slow\n").unwrap();
+        fs::write(repo.path().join("a.slow"), "x\n").unwrap();
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-q", "-m", "slow file"]);
+        git(
+            repo.path(),
+            &["config", "filter.slow.smudge", "sleep 60; cat"],
+        );
+        let repo_path = repo.path().to_path_buf();
+
+        let outcome = within(std::time::Duration::from_secs(90), move || {
+            crate::core::lane_git::snapshot::set_timeout_for_tests(Some(
+                std::time::Duration::from_secs(1),
+            ));
+            let discussion = create_discussion_worktree(&repo_path, "proj", "slow", "main");
+            let task =
+                create_task_worktree(&repo_path, "KT-2100", "abcd1234", &head_sha(&repo_path));
+            (discussion, task)
+        });
+
+        let (discussion, task) = outcome.expect("a worktree add was not stopped");
+        assert!(
+            discussion.is_err() && task.is_err(),
+            "{discussion:?} {task:?}"
+        );
+        let admin = repo.path().join(".git/worktrees");
+        let left: Vec<_> = fs::read_dir(&admin)
+            .map(|dir| dir.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "registrations left: {left:?}");
+        let managed = worktree_base_dir(repo.path());
+        let folders: Vec<_> = fs::read_dir(&managed)
+            .map(|dir| dir.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        assert!(folders.is_empty(), "checkouts left: {folders:?}");
+        let branches = std::process::Command::new("git")
+            .args(["branch", "--format=%(refname)"])
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        let branches = String::from_utf8_lossy(&branches.stdout);
+        assert_eq!(
+            branches.trim(),
+            "refs/heads/main",
+            "branches left: {branches}"
+        );
+    }
+
+    /// KT-2100 — a registration git never finished (locked by a stopped `worktree add`, under
+    /// a reason git translates) is never handed to the discussion as its worktree.
+    #[test]
+    fn an_unfinished_registration_is_never_reused() {
+        let repo = make_test_repo("add-unfinished");
+        let lane = create_discussion_worktree(repo.path(), "proj", "lane", "main").unwrap();
+        fs::write(
+            git_dir_of(Path::new(&lane.path)).join("locked"),
+            "initialisation\n",
+        )
+        .unwrap();
+
+        let again = create_discussion_worktree(repo.path(), "proj", "lane", "main");
+        assert!(
+            again.as_ref().is_err_and(|e| e.contains("is locked")),
+            "{again:?}"
+        );
+    }
+
+    /// KT-2100 — a stopped add takes back only a branch it made: one that was there before,
+    /// at the same start commit, stays.
+    #[cfg(unix)] // the stopped add runs the POSIX `sleep`
+    #[test]
+    fn a_stopped_worktree_add_keeps_a_branch_it_did_not_make() {
+        let repo = make_test_repo("add-stopped-branch");
+        git(repo.path(), &["branch", "kronn/before"]);
+        let (repo_path, path) = (repo.path().to_path_buf(), repo.path().join("never"));
+        let outcome = within(std::time::Duration::from_secs(60), move || {
+            crate::core::lane_git::snapshot::set_timeout_for_tests(Some(
+                std::time::Duration::from_secs(1),
+            ));
+            let mut add = std::process::Command::new("sleep");
+            add.arg("60");
+            bounded_worktree_add(
+                &repo_path,
+                add,
+                &path,
+                Some(("kronn/before", "HEAD")),
+                || Ok(()),
+            )
+        });
+        assert!(outcome.expect("the add was not stopped").is_err());
+        assert_eq!(
+            resolve_commit(repo.path(), "refs/heads/kronn/before").ok(),
+            Some(head_sha(repo.path()))
+        );
+    }
+
+    /// KT-2100 — a FIFO left at a registration's `commondir` makes git's `worktree add` wait
+    /// for ever: every creation stops at Kronn's bound and says so.
+    #[cfg(unix)] // FIFO made with libc::mkfifo
+    #[test]
+    fn a_fifo_in_another_registration_bounds_every_worktree_creation() {
+        let repo = make_test_repo("add-fifo");
+        let lane = create_discussion_worktree(repo.path(), "proj", "lane", "main").unwrap();
+        let commondir = git_dir_of(Path::new(&lane.path)).join("commondir");
+        fs::remove_file(&commondir).unwrap();
+        fifo(&commondir);
+        let _unblock = Unblock(commondir.clone());
+        let repo_path = repo.path().to_path_buf();
+
+        let outcome = within(std::time::Duration::from_secs(90), move || {
+            crate::core::lane_git::snapshot::set_timeout_for_tests(Some(
+                std::time::Duration::from_secs(1),
+            ));
+            let discussion = create_discussion_worktree(&repo_path, "proj", "next", "main");
+            let task =
+                create_task_worktree(&repo_path, "KT-2100", "abcd1234", &head_sha(&repo_path));
+            let review =
+                create_review_worktree(&repo_path, "proj", "d-review", &head_sha(&repo_path), None)
+                    .map(|_| ());
+            (discussion, task, review)
+        });
+
+        let (discussion, task, review) = outcome.expect("a worktree creation waited on the FIFO");
+        assert!(
+            review.as_ref().is_err_and(|e| e.contains("timeout")),
+            "{review:?}"
+        );
+        assert!(
+            discussion.as_ref().is_err_and(|e| e.contains("timeout")),
+            "{discussion:?}"
+        );
+        assert!(
+            task.as_ref().is_err_and(|e| e.contains("timeout")),
+            "{task:?}"
+        );
+    }
+
+    /// KT-2100 — the operator's test checkout of a run goes through Kronn's own removal: its
+    /// registration with it, a link inside unlinked and not followed, a linked `test-runs`
+    /// refused, a run id that is a path refused.
+    #[cfg(unix)] // symlinks through std::os::unix
+    #[test]
+    fn a_test_run_checkout_is_removed_by_kronn_and_never_past_a_link() {
+        let repo = make_test_repo("test-run-remove");
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("keep"), "kept").unwrap();
+        let test_dir = repo.path().join(".kronn/test-runs/run-1");
+        fs::create_dir_all(test_dir.parent().unwrap()).unwrap();
+        git(
+            repo.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                test_dir.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        let admin = git_dir_of(&test_dir);
+        std::os::unix::fs::symlink(outside.path(), test_dir.join("out")).unwrap();
+        fs::write(test_dir.join("scratch.txt"), "changed").unwrap();
+
+        remove_test_run_worktree(repo.path(), "run-1").unwrap();
+
+        assert!(!test_dir.exists());
+        assert!(!admin.exists(), "its registration stays");
+        assert!(outside.path().join("keep").is_file());
+        for refused in ["../worktrees", "a/b", "", ".."] {
+            assert!(
+                remove_test_run_worktree(repo.path(), refused).is_err(),
+                "{refused}"
+            );
+        }
+
+        // `test-runs` replaced by a link to another folder: nothing there is touched.
+        fs::remove_dir(repo.path().join(".kronn/test-runs")).unwrap();
+        fs::create_dir(outside.path().join("run-2")).unwrap();
+        fs::write(outside.path().join("run-2/file"), "kept").unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.path().join(".kronn/test-runs")).unwrap();
+        assert!(remove_test_run_worktree(repo.path(), "run-2").is_err());
+        assert!(outside.path().join("run-2/file").is_file());
+    }
+
+    /// KT-2100 — the lane reader [`crate::core::lane_git::git_output`] stops at its bound.
+    #[cfg(unix)] // FIFO made with libc::mkfifo
+    #[test]
+    fn a_lane_git_read_stops_at_its_bound() {
+        let repo = make_test_repo("lane-read-fifo");
+        let lane = create_discussion_worktree(repo.path(), "proj", "lane", "main").unwrap();
+        let lane = Path::new(&lane.path).canonicalize().unwrap();
+        let pipe = lane.join(".gitignore");
+        fifo(&pipe);
+        let _unblock = Unblock(pipe);
+
+        let read = within(std::time::Duration::from_secs(60), move || {
+            crate::core::lane_git::snapshot::set_timeout_for_tests(Some(
+                std::time::Duration::from_secs(1),
+            ));
+            crate::core::lane_git::git_output(&lane, &["status", "--porcelain"])
+        });
+
+        assert_eq!(
+            read,
+            Some(None),
+            "the read waited, or read through the FIFO"
+        );
+    }
+
+    /// KT-2100 — a writer that keeps creating files and swapping folders for links to an
+    /// outside folder while Kronn removes the worktree never makes the removal reach outside.
+    #[cfg(unix)] // symlinks through std::os::unix
+    #[test]
+    fn a_concurrent_writer_never_makes_the_removal_reach_outside() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let repo = make_test_repo("remove-race");
+        let outside = tempfile::tempdir().unwrap();
+        for at in 0..20 {
+            fs::write(outside.path().join(format!("keep-{at}")), "kept").unwrap();
+        }
+        let info = create_discussion_worktree(repo.path(), "proj", "race", "main").unwrap();
+        let checkout = Path::new(&info.path).canonicalize().unwrap();
+        for at in 0..200 {
+            let dir = checkout.join(format!("d{}", at % 20));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("f{at}")), "x").unwrap();
+        }
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (checkout, target, stop) =
+                (checkout.clone(), outside.path().to_path_buf(), stop.clone());
+            std::thread::spawn(move || {
+                let mut at = 0usize;
+                while !stop.load(Ordering::SeqCst) {
+                    let dir = checkout.join(format!("d{}", at % 20));
+                    let _ = fs::remove_dir_all(&dir);
+                    let _ = std::os::unix::fs::symlink(&target, &dir);
+                    let _ = fs::remove_file(&dir);
+                    let _ = fs::create_dir_all(&dir);
+                    let _ = fs::write(dir.join(format!("late-{at}")), "x");
+                    at += 1;
+                }
+            })
+        };
+
+        let removed = remove_owned_worktree(repo.path(), &checkout);
+        stop.store(true, Ordering::SeqCst);
+        writer.join().unwrap();
+
+        for at in 0..20 {
+            let kept = outside.path().join(format!("keep-{at}"));
+            assert!(
+                kept.is_file(),
+                "{} was removed ({removed:?})",
+                kept.display()
+            );
+        }
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 20);
     }
 
     /// The copy lives in Kronn's data directory and goes with the judgement.

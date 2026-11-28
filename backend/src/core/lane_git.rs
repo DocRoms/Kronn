@@ -77,7 +77,11 @@ fn canonical(path: &Path) -> PathBuf {
 pub fn git_output(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
     // KT-1745 — also asked of a worker's worktree (the doc citations gate): the
     // repository is the registered one, never what the worktree's `.git` names.
-    let output = git(repo).ok()?.args(args).output().ok()?;
+    let mut command = git(repo).ok()?;
+    command.args(args);
+    // Bounded (KT-2100): a FIFO the worker leaves where git reads would hold the caller.
+    let output =
+        snapshot::bounded_output(command, args.first().copied().unwrap_or_default()).ok()?;
     output.status.success().then_some(output.stdout)
 }
 
