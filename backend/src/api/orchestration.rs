@@ -2814,6 +2814,22 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             tx.commit()?;
             return Ok("the card's answer wakes the agent that asked it".into());
         }
+        let dedupe = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
+        // KT-2115 — the attempt's review turn already completed: never run again, nor
+        // announced again.
+        if !wakes_cli {
+            let earlier: Option<String> = tx
+                .query_row(
+                    "SELECT status FROM agent_dispatch_jobs WHERE dedupe_key = ?1",
+                    [&dedupe],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if earlier.as_deref() == Some("Completed") {
+                tx.commit()?;
+                return Ok(REVIEW_TURN_ALREADY_DONE.into());
+            }
+        }
         // Any other busy room is no reason to skip: with several executions
         // awaiting review, each one needs its own notice and its own queued turn.
         let message_id = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
@@ -2854,7 +2870,6 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             tx.commit()?;
             return Ok("pinned CLI principal notified".into());
         }
-        let dedupe = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
         // One review turn per room is enough: a queued one has not started, so it
         // reads this notice too. A running one began before it and does not count.
         let queued_review: bool = tx.query_row(
@@ -2884,18 +2899,27 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
         )?;
         tx.commit()?;
         // The dedupe key hands back the attempt's earlier turn: nothing new was queued.
-        Ok(if matches!(
-            job.status,
+        Ok(match job.status {
             crate::db::agent_dispatch::DispatchStatus::Pending
-                | crate::db::agent_dispatch::DispatchStatus::Running
-        ) {
-            "principal review obligation re-dispatched".into()
-        } else {
-            "review turn of this attempt already ran".into()
+            | crate::db::agent_dispatch::DispatchStatus::Running
+                if job.id == dispatch_id =>
+            {
+                "principal review obligation re-dispatched".into()
+            }
+            crate::db::agent_dispatch::DispatchStatus::Pending
+            | crate::db::agent_dispatch::DispatchStatus::Running => {
+                "review turn of this attempt already queued".into()
+            }
+            crate::db::agent_dispatch::DispatchStatus::Completed => REVIEW_TURN_ALREADY_DONE.into(),
+            status => format!("review turn of this attempt ended {status:?}: not run again"),
         })
     })
     .await
 }
+
+/// What [`wake_recovered_principal`] answers when the attempt's review turn already completed.
+pub const REVIEW_TURN_ALREADY_DONE: &str =
+    "review turn of this attempt already done: not run again";
 
 /// Everything Phase A resolves and hands to the Git-interleaving phases.
 pub struct Prepared {

@@ -36078,7 +36078,54 @@ async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
 
     let again = wake_recovered_principal(&db, &exec_id).await.unwrap();
 
-    assert_eq!(again, "review turn of this attempt already ran");
+    assert_eq!(again, REVIEW_TURN_ALREADY_DONE);
+}
+
+/// KT-2115 item 5 — on a later restart the attempt's review turn already completed: it is
+/// reported done and not run again, even while another review turn waits in the room.
+#[tokio::test]
+async fn a_completed_review_turn_is_never_run_or_announced_again() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    wake_recovered_principal(&db, &exec_id).await.unwrap();
+    {
+        let parent = parent.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE agent_dispatch_jobs SET status = 'Completed' \
+                 WHERE dedupe_key LIKE 'orch-recovery-review:%'",
+                [],
+            )?;
+            // Another execution's review turn waits in the same room.
+            crate::db::agent_dispatch::enqueue_for_latest_user(
+                conn,
+                crate::db::agent_dispatch::NewLatestUserDispatch {
+                    id: "other-review-turn",
+                    discussion_id: &parent,
+                    dedupe_key: "orch-recovery-review:other-exec:1",
+                    agent_override: None,
+                    chain_prompt_ids: &[],
+                    batch_item: None,
+                    group_id: None,
+                    group_concurrency_limit: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    let again = wake_recovered_principal(&db, &exec_id).await.unwrap();
+
+    assert_eq!(again, REVIEW_TURN_ALREADY_DONE);
+    assert_eq!(
+        recovery_review_dispatch(&db, &exec_id)
+            .await
+            .map(|job| job.status),
+        Some(crate::db::agent_dispatch::DispatchStatus::Completed)
+    );
 }
 
 /// KT-2115 item 8 — the card was answered while the room's agent was busy with
