@@ -4,6 +4,7 @@
 use super::*;
 use crate::core::agent_fallback as fallback;
 use crate::models::{AgentFallback, AgentSettings, ModelTier, RunStatus, StepResult};
+use chrono::Utc;
 use std::sync::Arc;
 
 fn link(agent: AgentType) -> AgentFallback {
@@ -148,9 +149,9 @@ async fn cooldown(state: &AppState, agent: AgentType) -> Option<fallback::Cooldo
 
 fn rerun(next: Next) -> (WorkflowStep, String) {
     match next {
-        Next::Rerun { step, notice } => (*step, notice),
+        Next::Rerun { step, hop } => (*step, hop.notice),
         Next::Keep => panic!("expected a rerun, the outcome was kept"),
-        Next::Stopped { notice } => panic!("expected a rerun, stopped: {notice}"),
+        Next::Stopped { hop } => panic!("expected a rerun, stopped: {}", hop.notice),
     }
 }
 
@@ -390,10 +391,16 @@ async fn a_step_starts_on_the_fallback_while_its_agent_cools_down_and_returns_af
         })
         .await
         .unwrap();
-    let (moved, notice) =
+    let (moved, hop) =
         start_on_fallback_with(&state, &silent, &agents, &step(), Some(everyone()), "")
             .await
             .expect("straight to the fallback");
+    let notice = hop.notice.clone();
+    assert!(hop.skipped, "the configured agent was never launched");
+    assert_eq!(hop.from_agent, AgentType::ClaudeCode);
+    assert_eq!(hop.to_agent, Some(AgentType::Codex));
+    assert_eq!(hop.reason, "quota_exhausted");
+    assert!(hop.until.is_some());
     assert_eq!(moved.agent, AgentType::Codex);
     assert!(
         notice.starts_with("Claude Code · claude-opus-4: quota exhausted until ")
@@ -467,10 +474,11 @@ async fn a_model_refusal_cools_only_the_model_it_names_and_the_other_models_run_
     );
 
     // The Fable step itself is asked on Fable before it leaves Claude Code.
-    let (moved, notice) =
+    let (moved, hop) =
         start_on_fallback_with(&state, &probe, &agents, &fable, Some(everyone()), "")
             .await
             .expect("the refused model still refuses: the fallback");
+    let notice = hop.notice;
     assert_eq!(moved.agent, AgentType::Codex);
     assert_eq!(
         probe.asked(),
@@ -623,19 +631,110 @@ async fn a_paused_run_whose_provider_still_refuses_is_offered_the_same_chain() {
     );
 }
 
+/// KT-2124 — a step result served by Codex after Claude Code was rate limited.
+fn served_by_fallback() -> (StepResult, WorkflowAgentFallback) {
+    use crate::models::{WorkflowAgentAttempt, WorkflowAgentAttemptRole as Role};
+    let mut result = outcome(RunStatus::Success, "answer").result;
+    result.step_agent = Some(AgentType::Codex);
+    result.step_model = Some("gpt-6.1-sol".into());
+    result.agent_provenance = Some(Box::new(WorkflowAgentProvenance {
+        attempts: vec![WorkflowAgentAttempt {
+            id: 1,
+            role: Role::Initial,
+            retry: 1,
+            agent: AgentType::Codex,
+            tier: ModelTier::Default,
+            connection_id: None,
+            requested_model: None,
+            resolved_model: Some("gpt-6.1-sol".into()),
+            preflight_warning: None,
+            model_applied: None,
+            observed_models: vec![],
+            format_fallback: false,
+            npx_fallback_command: None,
+            npx_fallback_version: None,
+            started_at: Utc::now(),
+            duration_ms: 1,
+            succeeded: true,
+            cached_prompt_tokens: None,
+            cache_write_prompt_tokens: None,
+            session_id: None,
+            cost_usd: None,
+            cost_unknown_reason: None,
+        }],
+        selected_attempt: Some(1),
+        fallbacks: Vec::new(),
+    }));
+    let hop = WorkflowAgentFallback {
+        from_agent: AgentType::ClaudeCode,
+        from_model: Some("tier:Default".into()),
+        to_agent: Some(AgentType::Codex),
+        to_model: Some("gpt-6.1-sol".into()),
+        reason: "rate_limit".into(),
+        until: None,
+        skipped: false,
+        notice:
+            "Claude Code · tier:Default: rate limited → continued with Codex · gpt-6.1-sol [CLI]"
+                .into(),
+    };
+    record_hops(&mut result, vec![hop.clone()]);
+    (result, hop)
+}
+
+/// KT-2124 — the hops are the step result's metadata: the output stays the
+/// agent's answer, the serving attempt is the fallback, the hop says why.
 #[test]
-fn the_notices_lead_the_steps_output_as_quoted_lines() {
-    assert_eq!(with_notices("result".into(), &[]), "result");
+fn a_hop_is_recorded_in_the_provenance_and_never_in_the_output() {
+    let (mut result, hop) = served_by_fallback();
+    assert_eq!(result.output, "answer");
+    let provenance = result.agent_provenance.as_ref().unwrap();
+    assert_eq!(provenance.fallbacks, vec![hop]);
     assert_eq!(
-        with_notices(
-            "result".into(),
-            &[
-                "Claude Code · eco mode: rate limited → continued with Codex · eco mode [CLI]"
-                    .into()
-            ]
-        ),
-        "> Claude Code · eco mode: rate limited → continued with Codex · eco mode [CLI]\n\nresult"
+        provenance.attempts[0].role,
+        crate::models::WorkflowAgentAttemptRole::Fallback
     );
+    record_hops(&mut result, Vec::new());
+    assert_eq!(result.agent_provenance.as_ref().unwrap().fallbacks.len(), 1);
+}
+
+/// KT-2124 — the main execution's card names who ran the step, not the
+/// configured agent.
+#[test]
+fn the_main_execution_names_the_agent_that_served_the_step() {
+    use crate::db::step_shadows::StepShadowRow;
+    use crate::workflows::shadow::{main_execution, ExecutionIdentity, ShadowStatus};
+    let (result, hop) = served_by_fallback();
+    let row = StepShadowRow {
+        run_id: "r".into(),
+        result_index: 0,
+        step_name: "analyse".into(),
+        shadow_id: "main".into(),
+        label: String::new(),
+        status: ShadowStatus::Running,
+        identity: ExecutionIdentity {
+            agent: "ClaudeCode".into(),
+            model: Some("tier:Default".into()),
+            ..Default::default()
+        },
+        output: String::new(),
+        tokens_used: None,
+        duration_ms: None,
+        cost_usd: None,
+        model: None,
+        stopped: None,
+        started_at: String::new(),
+        finished_at: None,
+    };
+    let main = main_execution(&row, Some(&result));
+    assert_eq!(main.identity.agent, "Codex");
+    assert_eq!(main.identity.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(main.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(main.output, "answer");
+    assert_eq!(main.fallbacks, Some(vec![hop]));
+    // Without a fallback the configured identity stands.
+    let plain = main_execution(&row, Some(&outcome(RunStatus::Success, "x").result));
+    assert_eq!(plain.identity.agent, "ClaudeCode");
+    assert!(plain.fallbacks.is_none());
 }
 
 #[tokio::test]
@@ -744,7 +843,9 @@ async fn a_fallback_link_without_its_provider_key_is_skipped_like_one_that_canno
     )
     .await
     {
-        Next::Stopped { notice } => {
+        Next::Stopped {
+            hop: WorkflowAgentFallback { notice, .. },
+        } => {
             assert!(notice.contains("no NVIDIA API key"), "{notice}");
         }
         Next::Keep => panic!("a keyless NVIDIA link must stop the walk, not keep"),

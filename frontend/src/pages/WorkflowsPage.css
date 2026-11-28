@@ -8488,10 +8488,12 @@
 .wf-shadow-exec { padding: 8px 10px; border: 1px solid var(--kr-border-subtle); border-radius: var(--kr-r-sm); background: var(--kr-bg-surface); min-width: 0; font-size: var(--kr-fs-xs); }
 .wf-shadow-exec[data-status="failed"], .wf-shadow-exec[data-status="timed_out"], .wf-shadow-exec[data-status="interrupted"] { border-left: 3px solid var(--kr-error); }
 .wf-shadow-exec[data-status="over_budget"], .wf-shadow-exec[data-status="skipped"] { border-left: 3px solid var(--kr-warning); }
-.wf-shadow-exec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wf-shadow-exec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .wf-shadow-exec-name { font-size: var(--kr-fs-sm); overflow-wrap: anywhere; }
 .wf-shadow-exec-status { padding: 1px 7px; border-radius: var(--kr-r-pill); border: 1px solid var(--kr-border-subtle); color: var(--kr-text-secondary); white-space: nowrap; }
 .wf-shadow-exec-status[data-status="success"] { background: var(--kr-success-bg); border-color: var(--kr-success); color: var(--kr-text-primary); }
+.wf-shadow-exec-status[data-status="fallback"] { background: var(--kr-accent-bg); border-color: var(--kr-accent-border); color: var(--kr-accent-ink); }
+.wf-shadow-exec-tags { display: inline-flex; flex-wrap: nowrap; gap: 4px; margin-left: auto; }
 .wf-shadow-exec-status[data-status="running"] { background: var(--kr-accent-bg); border-color: var(--kr-accent-border); color: var(--kr-accent-ink); }
 .wf-shadow-exec-status[data-status="failed"], .wf-shadow-exec-status[data-status="timed_out"], .wf-shadow-exec-status[data-status="interrupted"] { border-color: var(--kr-error); color: var(--kr-error); }
 .wf-shadow-exec-diff { margin: 6px 0 0; display: grid; gap: 2px; }

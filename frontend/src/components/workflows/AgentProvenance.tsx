@@ -6,6 +6,7 @@ type Translate = (key: string, ...args: (string | number)[]) => string;
 
 const ROLE_KEYS: Record<WorkflowAgentAttempt['role'], string> = {
   Initial: 'wf.attemptRoleInitial',
+  Fallback: 'wf.attemptRoleFallback',
   Repair: 'wf.attemptRoleRepair',
   Escalation: 'wf.attemptRoleEscalation',
   Review: 'wf.attemptRoleReview',

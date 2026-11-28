@@ -680,6 +680,7 @@ mod tests {
                     "agent_provenance": WorkflowAgentProvenance {
                         attempts,
                         selected_attempt: None,
+                        fallbacks: Vec::new(),
                     },
                 })
             })

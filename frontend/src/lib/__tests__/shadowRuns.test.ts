@@ -42,9 +42,19 @@ describe('an execution is named with the agent and model that answered', () => {
   const execution = (shadow_id: string | null, label: string, agent: string, model?: string) =>
     ({ shadow_id, label, identity: { agent, model } }) as unknown as ShadowExecution;
 
+  it('shows the resolved model when known and a tier only as an unresolved model', () => {
+    const t = (key: string, ...a: (string | number)[]) => (a.length ? `${key}|${a.join(',')}` : key);
+    const known = { identity: { agent: 'ClaudeCode', model: 'tier:Default' }, model: 'claude-opus-4' } as unknown as ShadowExecution;
+    expect(shadowLabel(known, 'Main', t)).toBe('Main (Claude Code · claude-opus-4)');
+    expect(readableFieldValue(known, 'model', {}, 'W', t)).toBe('claude-opus-4');
+    const unresolved = { identity: { agent: 'ClaudeCode', model: 'tier:Default' } } as unknown as ShadowExecution;
+    expect(readableFieldValue(unresolved, 'model', {}, 'W', t))
+      .toBe('wf.shadow.compare.tierUnresolved|wf.shadow.compare.tier.default');
+  });
+
   it('adds the agent and the model after the name', () => {
-    expect(shadowLabel(execution(null, '', 'ClaudeCode', 'claude-fable-5-2'), 'Main')).toBe('Main (ClaudeCode · claude-fable-5-2)');
-    expect(shadowLabel(execution('shadow-2', '', 'LiteLlm', 'glm-5.2'), 'Main')).toBe('shadow-2 (LiteLlm · glm-5.2)');
+    expect(shadowLabel(execution(null, '', 'ClaudeCode', 'claude-fable-5-2'), 'Main')).toBe('Main (Claude Code · claude-fable-5-2)');
+    expect(shadowLabel(execution('shadow-2', '', 'LiteLlm', 'glm-5.2'), 'Main')).toBe('shadow-2 (LiteLLM · glm-5.2)');
     expect(shadowLabel(execution('shadow', 'Local qwen', 'Ollama'), 'Main')).toBe('Local qwen (Ollama)');
   });
 
@@ -155,7 +165,7 @@ describe('readableFieldValue', () => {
     const execution = ran('inline:3fa9', ['custom-gone@2']);
     expect(readableFieldValue(execution, 'prompt', names, 'WRITTEN')).toBe('WRITTEN');
     expect(readableFieldValue(execution, 'skills', {}, 'WRITTEN')).toBe('gone v2');
-    expect(readableFieldValue(execution, 'agent', names, 'WRITTEN')).toBe('ClaudeCode');
+    expect(readableFieldValue(execution, 'agent', names, 'WRITTEN')).toBe('Claude Code');
     expect(readableFieldValue(ran('', []), 'prompt', names, 'WRITTEN')).toBe('');
   });
 });

@@ -2361,12 +2361,49 @@ pub struct WorkflowAgentProvenance {
     /// One-based attempt id whose output the step retained. Absent when no
     /// attempt produced a retained output, including preflight failures.
     pub selected_attempt: Option<u32>,
+    /// KT-2124 — the configured attempts that did not serve the step, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<WorkflowAgentFallback>,
+}
+
+/// KT-2124 — one hop of a step off its configured agent. The notice used to
+/// lead the step's output; it is metadata now, so downstream steps read the
+/// agent's answer alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowAgentFallback {
+    /// The agent the step was configured with (or the one that just failed).
+    pub from_agent: AgentType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from_model: Option<String>,
+    /// The link that took over; `None` when nothing in the chain could.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_agent: Option<AgentType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_model: Option<String>,
+    /// `rate_limit`, `quota_exhausted`, `outage`, `not_authenticated`, ...
+    pub reason: String,
+    /// When the provider said it is back, if it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub until: Option<DateTime<Utc>>,
+    /// The configured agent was never launched: its cooldown was running.
+    #[serde(default)]
+    pub skipped: bool,
+    /// The line the room and the run log carry for this hop.
+    pub notice: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum WorkflowAgentAttemptRole {
     Initial,
+    /// KT-2124 — the attempt that served the step after its configured agent
+    /// could not.
+    Fallback,
     Repair,
     Escalation,
     Review,

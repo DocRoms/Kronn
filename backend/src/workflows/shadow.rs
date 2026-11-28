@@ -1270,6 +1270,10 @@ pub struct ShadowExecution {
     /// The Artifact a person made from this execution, when there is one.
     #[ts(optional)]
     pub artifact_id: Option<String>,
+    /// KT-2124 — the hops that moved this execution off its configured agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fallbacks: Option<Vec<crate::models::WorkflowAgentFallback>>,
 }
 
 /// The main execution of a step and its shadows.
@@ -1290,7 +1294,38 @@ pub fn result_cost_usd(result: &StepResult) -> Option<f64> {
     spent(result).1
 }
 
-fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExecution {
+/// KT-2124 — the identity of an execution a fallback served: the agent and
+/// model that ran it, not the ones configured. Unchanged otherwise.
+pub(super) fn served_identity(
+    identity: &ExecutionIdentity,
+    result: &StepResult,
+) -> ExecutionIdentity {
+    let served = result
+        .agent_provenance
+        .as_ref()
+        .is_some_and(|p| p.fallbacks.last().is_some_and(|hop| hop.to_agent.is_some()));
+    let (Some(agent), true) = (result.step_agent.as_ref(), served) else {
+        return identity.clone();
+    };
+    ExecutionIdentity {
+        agent: agent_name(agent),
+        model: spent(result).2,
+        ..identity.clone()
+    }
+}
+
+fn fallbacks_of(result: Option<&StepResult>) -> Option<Vec<crate::models::WorkflowAgentFallback>> {
+    result
+        .and_then(|r| r.agent_provenance.as_ref())
+        .map(|p| p.fallbacks.clone())
+        .filter(|hops| !hops.is_empty())
+}
+
+pub(super) fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExecution {
+    let identity = result.map_or_else(
+        || row.identity.clone(),
+        |r| served_identity(&row.identity, r),
+    );
     // A merge stores the main execution's own output and metrics in its row:
     // the step's result then holds the merged output.
     if row.finished_at.is_some() {
@@ -1298,15 +1333,16 @@ fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExe
             shadow_id: None,
             label: String::new(),
             status: row.status,
-            identity: row.identity.clone(),
+            model: row.model.clone().or_else(|| identity.model.clone()),
+            identity,
             output: row.output.clone(),
             tokens_used: row.tokens_used,
             duration_ms: row.duration_ms,
             cost_usd: row.cost_usd,
-            model: row.model.clone().or_else(|| row.identity.model.clone()),
             stopped: None,
             html: ExecutionHtml::of(&row.output),
             artifact_id: None,
+            fallbacks: fallbacks_of(result),
         };
     }
     let (tokens, cost, model) = result
@@ -1322,15 +1358,16 @@ fn main_execution(row: &StepShadowRow, result: Option<&StepResult>) -> ShadowExe
         shadow_id: None,
         label: String::new(),
         status,
-        identity: row.identity.clone(),
         html: ExecutionHtml::of(&output),
         output,
         tokens_used: tokens,
         duration_ms: result.map(|r| r.duration_ms),
         cost_usd: cost,
-        model: model.or_else(|| row.identity.model.clone()),
+        model: model.or_else(|| identity.model.clone()),
+        identity,
         stopped: None,
         artifact_id: None,
+        fallbacks: fallbacks_of(result),
     }
 }
 
@@ -1348,6 +1385,7 @@ fn shadow_execution(row: &StepShadowRow) -> ShadowExecution {
         stopped: row.stopped.clone(),
         html: ExecutionHtml::of(&row.output),
         artifact_id: None,
+        fallbacks: None,
     }
 }
 

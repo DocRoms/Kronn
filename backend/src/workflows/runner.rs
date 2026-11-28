@@ -2937,9 +2937,9 @@ async fn execute_run_body(
                         // KT-1518 — an agent whose provider just refused a turn is
                         // on cooldown: the step starts on its fallback instead of
                         // spending a launch on a provider known to refuse.
-                        let mut fallback_notices: Vec<String> = Vec::new();
+                        let mut fallback_hops_log: Vec<crate::models::WorkflowAgentFallback> = Vec::new();
                         let mut current_step = step.clone();
-                        if let Some((moved, notice)) =
+                        if let Some((moved, hop)) =
                             super::agent_fallback_step::start_on_fallback(
                                 &state,
                                 agents_config,
@@ -2948,7 +2948,8 @@ async fn execute_run_body(
                             )
                             .await
                         {
-                            fallback_notices.push(notice);
+                            tracing::info!(step = %step.name, "{}", hop.notice);
+                            fallback_hops_log.push(hop);
                             current_step = moved;
                         }
                         // Live-progress wiring — without this the user gets a
@@ -3046,16 +3047,17 @@ async fn execute_run_body(
                             {
                                 super::agent_fallback_step::Next::Rerun {
                                     step: moved,
-                                    notice,
+                                    hop,
                                 } if fallback_hops
                                     < crate::core::agent_fallback::MAX_CHAIN_DEPTH =>
                                 {
                                     fallback_hops += 1;
-                                    fallback_notices.push(notice);
+                                    fallback_hops_log.push(hop);
                                     current_step = *moved;
                                 }
-                                super::agent_fallback_step::Next::Stopped { notice } => {
-                                    fallback_notices.push(notice);
+                                super::agent_fallback_step::Next::Stopped { hop } => {
+                                    tracing::info!(step = %step.name, "{}", hop.notice);
+                                    fallback_hops_log.push(hop);
                                     break launched;
                                 }
                                 _ => break launched,
@@ -3063,12 +3065,10 @@ async fn execute_run_body(
                         };
                         // The forwarder ends when the last sender is gone.
                         drop(progress_tx);
-                        if !fallback_notices.is_empty() {
-                            outcome.result.output = super::agent_fallback_step::with_notices(
-                                std::mem::take(&mut outcome.result.output),
-                                &fallback_notices,
-                            );
-                        }
+                        super::agent_fallback_step::record_hops(
+                            &mut outcome.result,
+                            fallback_hops_log,
+                        );
                         if let Some(room) = step_room {
                             let stop = match outcome.result.status {
                                 RunStatus::Success => AgentRunStop::Finished,

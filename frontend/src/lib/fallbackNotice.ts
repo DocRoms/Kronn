@@ -8,7 +8,9 @@
 // read, with no transport. Kept out of the component module so that module
 // exports only components.
 
-import type { FallbackTransport } from '../types/generated';
+import type { FallbackTransport, WorkflowAgentFallback } from '../types/generated';
+import { transportOf } from './fallbackChain';
+import { agentName, readableModel } from './shadowRuns';
 
 export interface FallbackNotice {
   fromAgent: string;
@@ -70,4 +72,51 @@ export function splitStepNotices(output: string): { notices: FallbackNotice[]; r
   }
   if (notices.length === 0) return { notices, rest: output };
   return { notices, rest: lines.slice(at).join('\n').replace(/^\n+/, '') };
+}
+
+type Translate = (key: string, ...args: (string | number)[]) => string;
+
+const agentLabel = agentName;
+
+/** « 14:00 UTC », or « 28/11 19:00 UTC » on another UTC day (the backend's `stamp`). */
+function stamp(iso: string, now: Date): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())} UTC`;
+  return at.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)
+    ? time
+    : `${pad(at.getUTCDate())}/${pad(at.getUTCMonth() + 1)} ${time}`;
+}
+
+/** The reason of a hop, in words (an unknown code is shown as it is). */
+export function hopReason(code: string, t: Translate): string {
+  const key = `fallback.reason.${code}`;
+  const text = t(key);
+  return text === key ? code : text;
+}
+
+/**
+ * KT-2124 — a hop recorded in the step result, as the line the views show.
+ * `served` is the model that really ran when the link names none. `null` for a
+ * hop nothing took over from: `hopStopText` says that one.
+ */
+export function noticeFromHop(
+  hop: WorkflowAgentFallback, t: Translate, served?: string | null, now: Date = new Date(),
+): FallbackNotice | null {
+  if (!hop.to_agent) return null;
+  return {
+    fromAgent: agentLabel(hop.from_agent),
+    fromModel: readableModel(hop.from_model ?? '', t) || t('fallback.modelDefault'),
+    reason: hopReason(hop.reason, t),
+    until: hop.until ? stamp(hop.until, now) : null,
+    toAgent: agentLabel(hop.to_agent),
+    toModel: readableModel(hop.to_model ?? served ?? '', t) || t('fallback.modelDefault'),
+    toTransport: transportOf(hop.to_agent),
+  };
+}
+
+/** « Codex: quota exhausted · no fallback could take over ». */
+export function hopStopText(hop: WorkflowAgentFallback, t: Translate): string {
+  return t('fallback.noticeStopped', agentLabel(hop.from_agent), hopReason(hop.reason, t));
 }
