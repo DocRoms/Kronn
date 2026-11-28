@@ -546,7 +546,84 @@ async fn project_entries(
             });
         }
     }
+    entries.extend(seed_entries(project, repo, report_deadline).await?);
     Ok(entries)
+}
+
+/// KT-1727 — the integration seeds: live while their branch exists, an orphan
+/// (the default purge removes it) once it is gone.
+async fn seed_entries(
+    project: &Project,
+    repo: &Path,
+    report_deadline: Instant,
+) -> Result<Vec<DiskEntry>, String> {
+    let repo = repo.to_path_buf();
+    let seeds = tokio::task::spawn_blocking(move || {
+        crate::core::integration_seed::seed_dirs(&repo)
+            .into_iter()
+            .map(|seed| {
+                let bytes =
+                    disk_usage::measure_bounded(&seed.root, &[], entry_budget(report_deadline));
+                let idle = disk_usage::idle_seconds(&seed.root);
+                (seed, bytes, idle)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| format!("seed scan failed: {error}"))?;
+    Ok(seeds
+        .into_iter()
+        .map(|(seed, bytes, idle)| {
+            let branch = seed.branch.clone().unwrap_or_default();
+            let (state, reason) = if seed.gone {
+                (
+                    DiskState::Orphan,
+                    format!("the branch `{branch}` is gone: nothing clones this seed any more"),
+                )
+            } else {
+                (
+                    DiskState::Kept,
+                    format!(
+                        "the warm seed of `{branch}`: its lanes clone it; it goes with the branch"
+                    ),
+                )
+            };
+            DiskEntry {
+                project_id: project.id.clone(),
+                kind: DiskKind::IntegrationSeed,
+                name: name_of(&seed.root),
+                path: seed.root.to_string_lossy().to_string(),
+                bytes: bytes.bytes,
+                unique_bytes: bytes.unique_bytes,
+                bytes_are_partial: bytes.partial,
+                idle_seconds: idle,
+                owner: None,
+                state,
+                reason: Some(reason),
+                purgeable: seed.gone,
+            }
+        })
+        .collect())
+}
+
+/// Remove `root`, a seed whose branch is gone, measured first.
+fn purge_seed(repo: &Path, root: &Path, raw: &str) -> PurgeItem {
+    let bytes = disk_usage::measure_bounded(
+        root,
+        &[],
+        MeasureBudget::within(ENTRY_MEASURE_MAX_ENTRIES, ENTRY_MEASURE_TIME),
+    );
+    match crate::core::integration_seed::remove_gone(repo, root) {
+        Ok(()) => PurgeItem {
+            path: raw.to_string(),
+            purged: true,
+            bytes: bytes.bytes,
+            unique_bytes: bytes.unique_bytes,
+            bytes_are_partial: bytes.partial,
+            reason: None,
+        },
+        Err(reason) => refused(raw, reason),
+    }
 }
 
 fn thresholds_policy() -> DiskPolicy {
@@ -768,6 +845,27 @@ pub async fn sweep_orphans(db: &Database, projects: &[Project]) -> (Vec<PurgeIte
             }
             Err(error) => tracing::warn!(project = %project.id, "orphan sweep: {error}"),
         }
+        let seeds = {
+            let repo = repo.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::core::integration_seed::seed_dirs(&repo)
+                    .into_iter()
+                    .filter(|seed| seed.gone)
+                    .map(|seed| {
+                        let raw = seed.root.to_string_lossy().to_string();
+                        purge_seed(&repo, &seed.root, &raw)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+        };
+        match seeds {
+            Ok(seeds) => {
+                kept += seeds.iter().filter(|item| !item.purged).count();
+                items.extend(seeds.into_iter().filter(|item| item.purged));
+            }
+            Err(error) => tracing::warn!(project = %project.id, "seed sweep: {error}"),
+        }
     }
     (items, kept)
 }
@@ -862,6 +960,13 @@ async fn purge_one(
     if path.parent() == Some(repo.join("target").as_path()) && name.starts_with(LANE_TARGET_PREFIX)
     {
         return purge_lane(db, project, repo, path, raw).await;
+    }
+    // An integration seed: `<repo>/target/kronn-seed/<branch>`.
+    if path.parent() == Some(crate::core::integration_seed::seeds_dir(repo).as_path()) {
+        let (repo, path, owned) = (repo.to_path_buf(), path.to_path_buf(), raw.to_string());
+        return tokio::task::spawn_blocking(move || purge_seed(&repo, &path, &owned))
+            .await
+            .unwrap_or_else(|error| refused(raw, format!("seed purge failed: {error}")));
     }
     let managed_root = repo.join(".kronn").join("worktrees");
     // A cache: `<repo>/.kronn/worktrees/<name>/target`.

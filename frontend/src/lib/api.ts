@@ -4350,7 +4350,7 @@ export const runsApi = {
 };
 
 // ─── Disk (KT-1318) ───────────────────────────────────────────────────────────
-export type DiskKind = 'worktree' | 'lane_build_dir' | 'cache';
+export type DiskKind = 'worktree' | 'lane_build_dir' | 'cache' | 'integration_seed';
 export type DiskState = 'orphan' | 'reclaimable' | 'active' | 'kept' | 'foreign' | 'stalled';
 
 export interface DiskOwner {

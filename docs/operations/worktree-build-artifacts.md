@@ -478,11 +478,11 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 (`first_build.outcome`, `duration_ms`) and check the lane target for
 `.kronn-warm.json`.
 
-[src: file: backend/src/core/task_worker_env.rs:1336-1378#drain_output]
+[src: file: backend/src/core/task_worker_env.rs:1468-1510#drain_output]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1159-1171#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1786-1798#first_build_args]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1356-1368#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2472-2484#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:609#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:306-357#seatbelt_profile_with]
 [src: file: backend/src/api/orchestration.rs:13109-13140#warm_failure_notice]
@@ -913,14 +913,14 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `first_build.outcome`, `duration_ms`, build_jobs, host load) and look for
 `.kronn-warm.json` in the lane target.
 
-[src: file: backend/src/core/task_worker_lane_warm.rs:56-60#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1159-1171#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:980-982#warm_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1807-1810#first_build_pending]
+[src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1356-1368#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1171-1173#warm_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2493-2496#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
-[src: file: backend/src/core/task_worker_seed_align.rs:275-275#align_seed]
-[src: file: backend/src/core/task_worker_seed_align.rs:217-217#recent_failure]
+[src: file: backend/src/core/task_worker_seed_align.rs:295#align_seed]
+[src: file: backend/src/core/task_worker_seed_align.rs:237#recent_failure]
 [src: file: backend/src/core/task_worker_lane_settings.rs:91-94#resolve]
 [src: file: backend/src/core/project_toolchains.rs:113-113#select_roots]
 [src: file: backend/src/core/project_toolchains.rs:72-72#rust_roots]
@@ -1058,6 +1058,171 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/api/orchestration.rs:12990-12994#warm_lane_for_validations]
 [src: file: backend/src/api/orchestration.rs:13192-13195#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8259#refusal_for]
+
+## One warm seed per integration branch (KT-1727, slice 1)
+
+**What was measured.** On 24/11 lane creation to worker-ready took 50 to 63
+minutes, on 27/11 19 to 25 minutes, all of it compilation. Read in the code:
+the seed (the main checkout's `target/debug`) was aligned with `cargo build`
+while the lane's first build is `cargo test --lib --no-run` (another profile,
+the lib test binary, the dev-dependencies' features); every Rust root was
+aligned and warmed, `desktop/src-tauri` included, though no validation built
+it; the seed was the owner's live target, at another commit and another path.
+
+**What a lane does now.**
+
+1. **The validations say what to build** (`core/task_worker_warm_plan.rs`).
+   `cargo test --manifest-path backend/Cargo.toml --lib X` warms
+   `cargo test --manifest-path backend/Cargo.toml --lib --no-run --locked
+   --offline`, run from the repository root as the validation is; target and
+   feature flags are kept, the test filter, `--` and output flags dropped. A
+   root no validation builds is neither aligned nor warmed. `cargo fmt` builds
+   nothing. A cargo command that builds in a form the plan does not reproduce
+   (`clippy`, `check`, `nextest`, an unknown flag) keeps the default warm-up of
+   its root (`cargo test [--lib] --no-run` in the crate) besides its planned
+   builds. A validation that may build in a way this does not read (`make`, a
+   script, any shell syntax: `&&`, `;`, a pipe, a redirection, quotes, `$`)
+   leaves the plan unknown and the warm-up as before (every detected root).
+   A `+toolchain` is kept in the planned command. The project's own Rust roots
+   setting or declared first-build command still win.
+2. **Kronn's seed of the integration branch** (`core/integration_seed.rs`).
+   Per (repository, integration branch), under
+   `<repo>/target/kronn-seed/<branch>-<hash>/`: a `checkout/` of the branch tip
+   written by `git read-tree -u --reset` through a private index (only changed
+   files are rewritten, so the seed rebuilds only what changed), a `target/`
+   built there with exactly the planned commands and the lane's compiler
+   environment, and `seed.json` (commit, key of commands and environment). The
+   commands and environment are derived from the checkout at the tip, the same
+   way a lane at that tip derives them from its worktree, and the tip is read
+   under the seed's lock. It is refreshed in the background once Kronn
+   integrated a candidate into the branch, and by a lane's warm-up when the lane
+   is at the tip and the seed is not, in both cases through a slot of the host
+   build gate. A lane never waits out another refresh. The post-integration
+   refresh waits for the seed (a refresh or a clone holding it) without a build
+   slot, then takes one; a newer integration of the same branch cancels it, so
+   only the newest tip builds. A lane waits at most 120 s
+   (`task_worker_seed_align::DEFAULT_LOCK_WAIT`) for the seed's shared lock to
+   clone it, never past a cancel. The first build of a seed starts from a clone
+   of the main checkout's target minus the units that name the main checkout,
+   made in the fresh build directory before any build ran there; a target
+   holding a symlink is not taken. A planned build that writes outside
+   `target/debug` (`--release`, a profile other than `dev`/`test`, `--target`,
+   `--target-dir`) is not seeded: a seed holds `debug/` alone.
+
+   **Integrated code is not trusted** (workers wrote it). Every build in the
+   seed runs under the lane sandbox profile (`core/task_worker_sandbox.rs`).
+   Writable is one directory created for that refresh,
+   `build-<pid>-<time>-<n>/` (the target and the temp dir inside it), never a
+   path an earlier refresh's builds could write. The seed's kept `target/` is
+   moved in before the first build and out once the builds end. Not writable:
+   its `checkout/` (written by git alone), the kept target, state, index or
+   lock. No outbound connection; the environment is the lane first build's (the
+   sealed tool route). The build leads a session of its own; when it exits,
+   before it is reaped, Kronn kills its process group, then every process left
+   in its session (one that moved to a group of its own, `setpgid`, included).
+   Only a process that made a session of its own (`setsid`) escapes. Seatbelt
+   checks paths, so the build directory is then renamed out of the profile's
+   path: such a process can no longer open, create or remove anything in it,
+   and every check runs on a frozen tree. A file it opened before the rename
+   stays writable through that descriptor (a directory held open too, for
+   `openat`/`symlinkat`). So, right after the rename and before any check, the
+   target is cloned copy-on-write (`clonefile`) into a fresh private directory,
+   and the original, with everything such a descriptor still reaches, is
+   removed. The checks run on that clone, which becomes the kept target. Kronn removes a tree a sandbox could write only after renaming
+   it aside, by its name in the seed root. A build directory left behind (or a
+   link planted at its path) is swept that way at the next refresh. The checkout
+   is read-only to the builds: a build script that writes into its sources
+   fails the seed, and the failure says so. A host with no usable
+   sandbox builds no seed, and its lanes seed from the main checkout as
+   before. The dependencies are fetched first through KT-1649's lock-only path
+   (`task_worker_dep_fetch::seed_fetch`: the `Cargo.lock` is parsed, the fetch
+   runs in a scratch project with a cleared environment, never in the checkout
+   or with its `.cargo/`). The checkout is written with every filter and
+   driver the repository's configuration declares turned off (the tip's
+   `.gitattributes` runs nothing). A tip holding a symlink that resolves
+   outside its checkout (or does not resolve) is neither read nor built.
+   Before a build, what an earlier build left in the checkout goes (untracked
+   files, a rewritten tracked file); after it, a build that changed a tracked
+   file, left a symlink anywhere in the target, or replaced its build directory
+   with a link, leaves no seed. Every refusal (a failed or drifted build, a
+   symlink) wipes the seed's target. A
+   failed build is recorded with its commit and key and not retried by every
+   lane. Seeds of a branch that is gone are removed at the next
+   refresh and by the disk purge (`docs/operations/disk-usage.md`).
+3. **The lane clones it** when the seed's commit is both the branch tip and
+   the lane's HEAD and its key matches; otherwise the main checkout's target is
+   the seed, as before (its alignment now runs the lane's first-build commands,
+   never `cargo build`; stamp version 2).
+4. **What of a clone is valid at another path**
+   (`core/task_worker_seed_portable.rs`). Cargo keys a workspace unit by paths
+   relative to its package, but keeps the ABSOLUTE path of a file outside the
+   package (`include_str!("../../x")`, a `[lib] path` outside the crate) and
+   compiles `env!("CARGO_MANIFEST_DIR")` in without tracking it. Such a unit,
+   cloned to another path, would keep reading the seed checkout's files: an
+   edit in the lane would go unseen (measured on a fixture: Cargo answered
+   `Fresh` after the lane edited the included file). After every clone (the
+   integration seed or the main checkout) Kronn drops the fingerprint of each
+   unit whose Cargo dep-info, fingerprint, rustc dep-info (`deps/*.d`, which
+   keeps `env-dep:` values) or build-script output names the checkout the
+   seed was built in (paths under the seed's own `debug/` excepted: Cargo
+   relocates `OUT_DIR`). Those units rebuild, and everything above them. Then,
+   for a lane clean at the seed's commit, each tracked file takes the seed
+   checkout's mtime, so the remaining units are `Fresh`; a file the worker
+   changes gets a newer mtime and rebuilds. Every file only the lane holds
+   (untracked or ignored: its lane seeds, a generated asset) is dated now, so
+   a unit that reads one rebuilds rather than trusting the seed, which never
+   had it. A file too large to scan, or a build script's own dep-info naming
+   the seed checkout, drops its unit too.
+
+The record `lane_warm_start` carries `warm_plan`, `integration_seed` (used or
+not, why, the refresh it ran) and `seed_portability` (units dropped, sources
+aligned); a seed of kind `integration_seed`.
+
+**Safety.** The seed lives under neither of a worker's write roots (its
+worktree and its own lane target), so no worker writes it; it is built from the
+branch tip only, under the lane sandbox, and never from a lane target. A lane clones it under the seed's shared lock and only while its
+state still names the commit (a refresh removes the state first). Every seed of
+a lane (the integration seed or the main checkout's target) is cloned into a
+private staging directory, `<main checkout>/target/.kronn-seeding/`, under no
+sandbox's write root. That copy is checked there: it must hold no symlink (one
+found drops the integration seed until its next refresh), the units naming
+another checkout are dropped, and the lane's untracked files are listed. Then
+it becomes the lane's `debug/` by one `renameat` relative to the lane target,
+opened `O_NOFOLLOW|O_DIRECTORY`. A lane target that a process left by an earlier
+attempt swapped for a link is never written through. `clone_tree` refuses a
+source that is a link, and the foreign-unit clean-up, which runs outside the
+sandbox, refuses a `debug/`, `.fingerprint/`, `deps/` or `build/` that is a
+link and removes only unit directories of the clone itself. A clone that cannot
+be checked for foreign units is removed, never kept. A seed removed while a locker waited is not taken by that locker
+(the lock taken must still be the seed's file). Tested in
+`integration_seed_test.rs`, `task_worker_seed_portable_test.rs` (a real Cargo
+workspace: a changed library source, a changed `build.rs` and a changed
+`rerun-if-changed` input rebuild in the clone) and
+`task_worker_lane_warm_test.rs`.
+
+**Residual risk.** A build process that makes a session of its own (`setsid`)
+is not killed on macOS. It keeps the write access its profile gave, to the path
+of a build directory that is no longer there: recreating that path (a directory
+or a link) reaches nothing Kronn reads, and the next refresh renames it aside
+unread. A file it held open keeps taking its writes until the target is cloned,
+right after the build directory is renamed. A write that lands before the clone
+is kept as the build's output: it is not limited to what the commit's own build
+would write, since the checks read no file contents (a link it planted is still
+refused by the symlink check, which runs on the clone). Every write after the
+clone goes to the removed original. On
+Linux, bubblewrap's `--die-with-parent` and its PID namespace end every process
+of the build with it; a file system that cannot clone (`cp --reflink`) keeps the
+frozen tree itself.
+
+**Limit, measured on Kronn.** Kronn's own workspace units are never
+portable: `kronn-l0..l3` have their `[lib] path` in `../../src/`, outside
+their package, and `src/lib.rs` compiles `env!("CARGO_MANIFEST_DIR")` in
+(`BACKEND_DIR`). In a lane at another path they are dropped and rebuilt; only
+the dependency graph is reused, in the exact form the lane needs. Making them
+fresh needs the lane to build at the seed's own path (a stable lane path per
+slot, with a per-slot seed): a later slice. The 24/11 trap of a target cloned
+from another checkout keeping its binary (a test absent from the run) is what
+the drop closes, for the main-checkout seed too.
 
 ## Maintenance command
 

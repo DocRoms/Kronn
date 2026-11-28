@@ -63,6 +63,7 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -1272,6 +1273,34 @@ fn relative(worktree: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned()
+}
+
+/// KT-1727 — the integration seed's fetch: [`fetch_cargo`] on a lock of the seed
+/// checkout, staged in Kronn's scratch directory exactly as a lane's is. `None`
+/// when Kronn has no data directory to stage in.
+pub fn seed_fetch(main_checkout: &Path) -> Option<crate::core::integration_seed::SeedFetch> {
+    let scratch_root = scratch_root().ok()?;
+    let cargo_home = SharedCaches::discover(Some(main_checkout)).cargo_home;
+    Some(seed_fetch_with(scratch_root, cargo_home))
+}
+
+/// [`seed_fetch`] with its scratch root and Cargo home given.
+pub fn seed_fetch_with(
+    scratch_root: PathBuf,
+    cargo_home: Option<PathBuf>,
+) -> crate::core::integration_seed::SeedFetch {
+    Arc::new(move |checkout, lock_dir, runner, cancel| {
+        let env = crate::core::child_env::vars_os();
+        let host = FetchHost {
+            scratch_root: &scratch_root,
+            env: &env,
+            runner,
+            cancel,
+        };
+        if let Some(step) = fetch_cargo(checkout, lock_dir, cargo_home.as_deref(), &host) {
+            tracing::info!(?step, "integration seed dependencies");
+        }
+    })
 }
 
 /// Fetch what the lock files of `work_dir` reference and the host caches lack.

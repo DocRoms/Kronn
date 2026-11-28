@@ -194,16 +194,24 @@ pub enum DiskKind {
     LaneBuildDir,
     /// A regenerable cache inside a worktree (its own `target/`).
     Cache,
+    /// KT-1727 — an integration branch's warm seed (`<repo>/target/kronn-seed/<branch>`).
+    IntegrationSeed,
 }
 
 impl DiskKind {
-    pub const ALL: [DiskKind; 3] = [DiskKind::Worktree, DiskKind::LaneBuildDir, DiskKind::Cache];
+    pub const ALL: [DiskKind; 4] = [
+        DiskKind::Worktree,
+        DiskKind::LaneBuildDir,
+        DiskKind::Cache,
+        DiskKind::IntegrationSeed,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             DiskKind::Worktree => "worktree",
             DiskKind::LaneBuildDir => "lane_build_dir",
             DiskKind::Cache => "cache",
+            DiskKind::IntegrationSeed => "integration_seed",
         }
     }
 }

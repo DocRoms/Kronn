@@ -22,6 +22,8 @@ fn warm_host() -> WarmHost<'static> {
         metadata: &no_metadata,
         seed_runner: &ProcessProbeRunner,
         lock_wait: Duration::from_millis(10),
+        plan: None,
+        integration_seed: None,
     }
 }
 use std::sync::Mutex;

@@ -102,7 +102,11 @@ fn totals_group_by_kind_and_count_only_orphans_as_reclaimable() {
         entry(DiskKind::Worktree, DiskState::Kept, 5, false),
     ];
     let totals = totals_by_kind(&entries);
-    assert_eq!(totals.len(), 3, "every kind is reported, even when empty");
+    assert_eq!(
+        totals.len(),
+        DiskKind::ALL.len(),
+        "every kind is reported, even when empty"
+    );
     let lane = totals
         .iter()
         .find(|t| t.kind == DiskKind::LaneBuildDir)
@@ -248,7 +252,7 @@ async fn the_default_purge_and_the_report_of_an_unknown_project_are_refused_clea
     assert!(build_disk_report(&db, Some("nope")).await.is_err());
     let empty = build_disk_report(&db, None).await.unwrap();
     assert!(empty.entries.is_empty() && empty.orphan_count == 0 && !empty.under_pressure);
-    assert_eq!(empty.totals.len(), 3);
+    assert_eq!(empty.totals.len(), DiskKind::ALL.len());
 }
 
 const THREE_DAYS: Duration = Duration::from_secs(3 * 24 * 3600);

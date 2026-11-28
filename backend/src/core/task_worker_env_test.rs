@@ -1421,3 +1421,87 @@ fn a_claude_task_worker_gets_the_shell_limits_of_the_settings() {
     assert!(max_ms > 600_000, "above Claude Code's own 10 minute cap");
     assert!(default_ms <= max_ms);
 }
+
+/// KT-1727 second review — a process a seed build left in the background is
+/// ended with it, before Kronn checks what the build wrote.
+#[cfg(unix)] // process groups and signals (libc::kill)
+#[test]
+fn a_session_ending_runner_ends_what_the_command_left_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let script = format!(
+        "sleep 30 >/dev/null 2>&1 & echo $! > '{}'; exit 0",
+        pid_file.display()
+    );
+    let outcome = SessionEndingProbeRunner.run(&ProbeCommand {
+        program: "sh".into(),
+        args: vec!["-c".into(), script],
+        cwd: dir.path().to_path_buf(),
+        env: Vec::new(),
+        timeout: Duration::from_secs(20),
+        priority: crate::core::background_priority::Priority::Normal,
+        clean_env: false,
+    });
+    assert!(outcome.success, "{outcome:?}");
+    let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: signal 0 only probes the pid.
+    let alive = || unsafe { libc::kill(pid, 0) } == 0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let survived = alive();
+    if survived {
+        // SAFETY: the pid is the `sleep` this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(!survived, "the background child outlived the command");
+}
+
+/// KT-1727 third review — a child that moved to a process group of its own is
+/// still a member of the build's session: it is ended too.
+#[cfg(all(unix, any(target_os = "macos", target_os = "linux")))] // signals; sessions via libproc or /proc
+#[test]
+fn a_session_ending_runner_ends_a_child_that_left_the_process_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let script = format!(
+        "python3 -c 'import os,sys,time; os.setpgid(0, 0); open(sys.argv[1], \"w\").write(str(os.getpid())); time.sleep(30)' '{0}' >/dev/null 2>&1 & \
+         while [ ! -s '{0}' ]; do sleep 0.05; done; exit 0",
+        pid_file.display()
+    );
+    let outcome = SessionEndingProbeRunner.run(&ProbeCommand {
+        program: "sh".into(),
+        args: vec!["-c".into(), script],
+        cwd: dir.path().to_path_buf(),
+        env: Vec::new(),
+        timeout: Duration::from_secs(20),
+        priority: crate::core::background_priority::Priority::Normal,
+        clean_env: false,
+    });
+    assert!(outcome.success, "{outcome:?}");
+    let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: signal 0 only probes the pid.
+    let alive = || unsafe { libc::kill(pid, 0) } == 0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let survived = alive();
+    if survived {
+        // SAFETY: the pid is the python this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(
+        !survived,
+        "a child in another process group outlived the command"
+    );
+}

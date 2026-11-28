@@ -27637,7 +27637,7 @@ async fn the_disk_report_groups_by_kind_and_task_and_the_default_purge_takes_orp
         (DiskState::Foreign, false)
     );
     assert_eq!(live.orphan_count, 0);
-    assert_eq!(live.totals.len(), 3);
+    assert_eq!(live.totals.len(), DiskKind::ALL.len());
 
     fx.orphan_the_lane(LANE_IDLE + Duration::from_secs(60))
         .await;
@@ -27670,6 +27670,63 @@ async fn the_disk_report_groups_by_kind_and_task_and_the_default_purge_takes_orp
         fx.human_target.join("debug/kronn").exists(),
         "foreign stays"
     );
+}
+
+/// KT-1727 — the integration seeds are reported: kept while their branch
+/// exists, an orphan the default purge removes once it is gone.
+#[tokio::test]
+async fn the_disk_report_lists_the_integration_seeds_and_the_purge_takes_those_of_gone_branches() {
+    use crate::core::disk_usage::{DiskKind, DiskState};
+    let fx = lane_fixture().await;
+    let repo = fx.repo.path();
+    let head = String::from_utf8(
+        crate::core::cmd::git_cmd()
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let seeds = crate::core::integration_seed::seeds_dir(repo);
+    for (dir, branch) in [("live", head.trim()), ("gone", "integ/deleted-long-ago")] {
+        std::fs::create_dir_all(seeds.join(dir).join("target/debug")).unwrap();
+        std::fs::write(seeds.join(dir).join("target/debug/x"), "built").unwrap();
+        std::fs::write(seeds.join(dir).join("branch"), branch).unwrap();
+    }
+
+    let report = crate::api::disk::build_disk_report(&fx.db, Some(&fx.project_id))
+        .await
+        .unwrap();
+    let state_of = |dir: &str| {
+        let path = seeds.join(dir).to_string_lossy().to_string();
+        let entry = report.entries.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(entry.kind, DiskKind::IntegrationSeed);
+        (entry.state, entry.purgeable)
+    };
+    assert_eq!(state_of("live"), (DiskState::Kept, false));
+    assert_eq!(state_of("gone"), (DiskState::Orphan, true));
+
+    let refused = crate::api::disk::purge_entries(
+        &fx.db,
+        Some(&fx.project_id),
+        vec![seeds.join("live").to_string_lossy().to_string()],
+    )
+    .await
+    .unwrap();
+    assert!(!refused.items[0].purged, "{refused:?}");
+    let purged = crate::api::disk::purge_orphans(&fx.db, Some(&fx.project_id))
+        .await
+        .unwrap();
+    assert!(
+        purged
+            .items
+            .iter()
+            .any(|item| item.purged && item.path.ends_with("gone")),
+        "{purged:?}"
+    );
+    assert!(!seeds.join("gone").exists());
+    assert!(seeds.join("live").exists());
 }
 
 /// KT-1318 — a confirmed per-entry delete takes a finished lane that is not

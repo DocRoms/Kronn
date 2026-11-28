@@ -467,6 +467,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("api/workflows.rs", 1),
     ("core/commit_hooks.rs", 2),
     ("core/git_global_config.rs", 5),
+    ("core/integration_seed.rs", 1),
     ("core/lane_git.rs", 8),
     ("core/lane_git_snapshot.rs", 4),
     ("core/worktree.rs", 2),
@@ -596,8 +597,13 @@ fn files_that_only_run_git_on_a_worktree_never_use_a_plain_git_command() {
 
 #[test]
 fn the_functions_that_run_git_on_a_worktree_never_use_a_plain_git_command() {
-    let lists: [(&str, &[&str]); 4] = [
+    let lists: [(&str, &[&str]); 5] = [
         ("core/docs_write_filter.rs", &["document_paths"]),
+        // KT-1727 — a lane's HEAD, cleanliness and untracked files before a seed clone.
+        (
+            "core/integration_seed.rs",
+            &["head_of", "clean_tracked_files", "untracked_files"],
+        ),
         ("workflows/delegate_subtasks_step.rs", &["git_diff"]),
         (
             "core/worktree.rs",

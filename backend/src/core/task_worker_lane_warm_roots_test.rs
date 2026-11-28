@@ -194,18 +194,18 @@ fn a_first_build_is_pending_until_every_root_has_a_mark_for_its_lock() {
     // What the settings detect for a project that does not build C.
     host.compiler_env = Vec::new();
     let lane = two_root_lane(&fx, "kt-1742-pending", LOCK_B);
-    assert!(first_build_pending(&lane.worktree));
+    assert!(first_build_pending(&lane.worktree, &[]));
 
     let runner = ScriptedBuild::ok().failing_in(DESKTOP, NO_GTK);
     warm_with(&lane, &host, &runner, &RecordingClone::new());
     assert!(
-        !first_build_pending(&lane.worktree),
+        !first_build_pending(&lane.worktree, &[]),
         "a built root and a failed one are both settled for their locks"
     );
 
     std::fs::write(lane.worktree.join(DESKTOP).join("Cargo.lock"), LOCK_A).unwrap();
     assert!(
-        first_build_pending(&lane.worktree),
+        first_build_pending(&lane.worktree, &[]),
         "the changed root is pending again"
     );
 }

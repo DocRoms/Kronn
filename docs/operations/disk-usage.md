@@ -32,6 +32,7 @@ no workspace row names, and the build dirs of executions Blocked or Interrupted 
 | `worktree` | `<repo>/.kronn/worktrees/<name>` | the task execution that provisioned it | its integration or cancel flow, or the terminal-checkout release below — **never by a purge** |
 | `lane_build_dir` | `<repo>/target/wt-<lane>` (the lane's `CARGO_TARGET_DIR`) | the execution named in its ownership marker | the end-of-life cleanup, the sweeper, a purge |
 | `cache` | `<repo>/.kronn/worktrees/<name>/target` | the same execution | the artefact reclaim (KT-373), a confirmed purge |
+| `integration_seed` | `<repo>/target/kronn-seed/<branch>-<hash>` (a checkout of the branch tip, its target, its state) | Kronn, for the integration branch named in its `branch` file | the next seed refresh, the default purge or a confirmed per-entry delete — **only once its branch is gone** |
 
 A lane's env is set in `WorkerLane::for_worktree`: a managed worktree gets `<repo>/target/wt-<lane>`, and the
 worker runs with it as `CARGO_TARGET_DIR`. The scratch dir, the private `CARGO_HOME` and the Vite cache live
@@ -84,7 +85,7 @@ keeps its months-old mtime and is exactly what a lane wants):
   list — a removed dependency — is stale whatever its age. No lock read means no such rule, never "everything
   is stale".
 [src: file: backend/src/core/seed_prune.rs:267-342#stale_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:672-690#main_checkout_locked_packages]
+[src: file: backend/src/core/task_worker_lane_warm.rs:745-763#main_checkout_locked_packages]
 
 `incremental/` is left alone: its directories are keyed by crate name, and a library and its tests share one
 and are both current. Pruning a seed at worst makes a lane rebuild one crate it would have found warm: it
@@ -95,10 +96,22 @@ a held lock, shared or exclusive, makes the prune a no-op and the seed is not cl
 empty, as before). The lock is then handed back *shared* for the clone, so a build that starts waits instead of
 changing what is being cloned. The result (units, entries and bytes removed) is recorded on the lane's
 `lane_warm_start` event (`seed.pruned`) and logged.
-[src: file: backend/src/core/task_worker_lane_warm.rs:713-765#seed_lane]
+[src: file: backend/src/core/task_worker_lane_warm.rs:786-838#seed_lane]
 
 Only the main checkout's `target/` is ever a seed, and so the only one ever pruned: a lane's own target is
 never a seed source (a worker may write it, KT-1250).
+
+## Integration seeds (KT-1727)
+
+Kronn keeps one warm seed per integration branch (see
+`docs/operations/worktree-build-artifacts.md`): a checkout of the branch tip and a target built there,
+a few GB to tens of GB each. The disk report lists each one as `integration_seed`:
+
+- **its branch exists**: `kept`, never purgeable. The lanes of that branch clone it; it is rebuilt in
+  place when the branch moves.
+- **its branch is gone** (deleted, renamed, or the seed never recorded which): `orphan`. The default
+  purge removes it, a confirmed per-entry delete too, and so does every seed refresh of the project
+  (after each integration). A seed a refresh or a lane is using (its lock held) is kept and retried later.
 
 ## Real and apparent sizes (KT-1691)
 
@@ -114,14 +127,14 @@ call for reflinks) it is `null`, and the report, the panel and the MCP tool labe
 apparent instead of guessing: a real total is `null` as soon as one entry of the set could not say. Real
 sizes are per entry: deleting two lanes that share blocks with each other frees more than the sum of their
 real sizes, never less. A walk that hit its budget is still a floor (`bytes_are_partial`).
-[src: file: backend/src/core/disk_usage.rs:314-372#private_size]
+[src: file: backend/src/core/disk_usage.rs:322-380#private_size]
 
 Totals by kind, the report (`apparent_bytes`, `unique_bytes`, `orphan_unique_bytes`) and every purge item carry
 both. A purge reports `freed_bytes` (apparent) and `freed_unique_bytes` (real) and the volume's free space
 before and after it: the difference is the truth. The **pressure guard** reads the volume's free space (what
 the file system says is free, never a sum of sizes) and reports what its sweep gave back in *real* bytes
 (`swept_bytes`), so "swept 190 GB and still refused" cannot happen on cloned lanes.
-[src: file: backend/src/api/disk.rs:579-611#sum_unique]
+[src: file: backend/src/api/disk.rs:656-688#sum_unique]
 
 ## When something is removed
 
@@ -234,7 +247,7 @@ derive in common is attributed to nobody and stays `foreign`.
 [src: file: backend/src/api/disk.rs:151-162#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
-[src: file: backend/src/api/disk.rs:1207-1229#spawn_periodic_sweep]
+[src: file: backend/src/api/disk.rs:1312-1334#spawn_periodic_sweep]
 
 ## Foreign, ownerless and stalled (KT-1691)
 
@@ -285,17 +298,17 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   policy, `totals` by kind, and every `entries[]` largest first: `kind`, `path`, `bytes`
   (`bytes_are_partial` = a floor: the walk is bounded in entries and time), `idle_seconds`, `owner`
   (`task_ref`, `execution_id`, `status`), `state` and `purgeable`.
-  [src: file: backend/src/api/disk.rs:614-629#build_disk_report]
+  [src: file: backend/src/api/disk.rs:691-706#build_disk_report]
   An agent's bridge token gets a **scoped view** (KT-1347): free space, `policy`, `totals` and `orphan_*`
   stay whole-instance aggregates, but `volumes` and `entries` (paths, lane names, task refs) are those of
   the token's own project only — none for a project-less launch — and the report carries `scoped: true`.
   Naming another project in `?project_id=` is refused (403). The operator and the UI keep the full report.
-  [src: file: backend/src/api/disk.rs:668-677#scoped_for_bridge]
+  [src: file: backend/src/api/disk.rs:745-754#scoped_for_bridge]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
-  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1281-1293#run_purge]
+  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1386-1398#run_purge]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
   is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7870-7902#call_disk_usage]
@@ -309,7 +322,7 @@ once quiet), `foreign` (not Kronn's: no sweep ever touches it, a quiet one is `p
 per-entry delete) and `stalled` (an execution Blocked or Interrupted whose build dir has been idle for
 `server.disk_stalled_build_days`: confirmed per-entry delete only). `purgeable` is what the per-entry
 Purge button reads.
-[src: file: backend/src/core/disk_usage.rs:210-225#DiskState]
+[src: file: backend/src/core/disk_usage.rs:218-233#DiskState]
 
 ## Settings
 

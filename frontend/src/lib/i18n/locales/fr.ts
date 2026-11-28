@@ -3508,6 +3508,7 @@ const fr: TranslationDict = {
   'settings.disk.kind.worktree': 'Worktrees',
   'settings.disk.kind.lane_build_dir': 'Dossiers de build des lanes',
   'settings.disk.kind.cache': 'Caches',
+  'settings.disk.kind.integration_seed': "Graines d'intégration",
   'settings.disk.state.orphan': 'Orphelin',
   'settings.disk.state.reclaimable': 'Récupérable',
   'settings.disk.state.active': 'En cours d\'usage',

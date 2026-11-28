@@ -118,6 +118,8 @@ fn host() -> WarmHost<'static> {
         metadata: &fixture_metadata,
         seed_runner: &NeverRuns,
         lock_wait: Duration::from_millis(50),
+        plan: None,
+        integration_seed: None,
     }
 }
 
@@ -710,7 +712,7 @@ fn a_source_cannot_start_a_build_while_it_is_being_cloned() {
     let lock_path = source.join(DEBUG_DIR).join(CARGO_BUILD_LOCK);
 
     let home = HomeKey::of(&lane, &provisioned());
-    let outcome = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
+    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
         let cargo = std::fs::File::open(&lock_path).unwrap();
         *observed.lock().unwrap() = Some(FileExt::try_lock_exclusive(&cargo).is_ok());
         copy_dir(from, to)
@@ -765,7 +767,7 @@ fn a_lane_never_clones_stale_seed_artifacts() {
     let seen = seen_by_the_clone.clone();
 
     let home = HomeKey::of(&lane, &provisioned());
-    let outcome = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
+    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &|from, to| {
         // What the clone is about to take, listed at the moment it takes it.
         let mut names: Vec<String> = std::fs::read_dir(from.join("deps"))
             .unwrap()
@@ -1087,6 +1089,9 @@ fn the_warm_start_record_roundtrips_as_json() {
         seed_ms: Some(13),
         crates: Vec::new(),
         skipped_by_validations: None,
+        warm_plan: None,
+        integration_seed: None,
+        seed_portability: None,
     };
     let json = serde_json::to_value(&record).unwrap();
     assert_eq!(json["seed"]["outcome"], "cloned");
@@ -1138,6 +1143,9 @@ fn timed(first_build: FirstBuild, queued_ms: u64) -> WarmStartRecord {
         seed_ms: Some(35),
         crates: Vec::new(),
         skipped_by_validations: None,
+        warm_plan: None,
+        integration_seed: None,
+        seed_portability: None,
     }
 }
 
@@ -1689,7 +1697,7 @@ fn a_worker_stuck_behind_a_full_gate_starts_with_the_target_it_has() {
 fn a_first_build_is_pending_only_for_a_lock_that_is_not_already_built() {
     let fx = fixture();
     let lane = fx.lane("kt-1250-pending", LOCK_A);
-    assert!(first_build_pending(&lane.worktree));
+    assert!(first_build_pending(&lane.worktree, &[]));
 
     fx.write_build(&lane.cargo_target_dir, "built");
     write_marker(
@@ -1700,19 +1708,19 @@ fn a_first_build_is_pending_only_for_a_lock_that_is_not_already_built() {
     )
     .unwrap();
     assert!(
-        !first_build_pending(&lane.worktree),
+        !first_build_pending(&lane.worktree, &[]),
         "a lane built for this lock has nothing left to build"
     );
 
     std::fs::write(lane.worktree.join("backend").join("Cargo.lock"), LOCK_B).unwrap();
     assert!(
-        first_build_pending(&lane.worktree),
+        first_build_pending(&lane.worktree, &[]),
         "a changed lock needs a build again"
     );
 
     let none = fx.repo.join("no-crate");
     std::fs::create_dir_all(&none).unwrap();
-    assert!(!first_build_pending(&none), "no crate, no first build");
+    assert!(!first_build_pending(&none, &[]), "no crate, no first build");
 }
 
 // ── KT-1742: seed alignment, nested crates, projects that are not Cargo ones ──
@@ -1744,6 +1752,8 @@ fn aligned_host(seed_runner: &dyn ProbeRunner) -> WarmHost<'_> {
         metadata: &main_metadata,
         seed_runner,
         lock_wait: Duration::from_millis(150),
+        plan: None,
+        integration_seed: None,
     }
 }
 
@@ -1843,7 +1853,12 @@ fn a_project_that_is_not_kronn_gets_its_seed_aligned_once_and_the_next_lane_reus
     let calls = seed_build.calls();
     assert_eq!(calls.len(), 1, "one seed build");
     assert_eq!(calls[0].program, "cargo");
-    assert_eq!(calls[0].args, ["build", "--locked", "--offline"]);
+    // KT-1727 — the seed is built with the lane's own first build, never `cargo build`.
+    assert_eq!(
+        calls[0].args,
+        first_build_args(&fx.repo.join("redis-flush"))
+    );
+    assert_eq!(calls[0].args[0], "test");
     assert_eq!(calls[0].cwd, fx.repo.join("redis-flush"));
     assert_eq!(env_of(&calls[0], CC_ENV), Some(OsString::from(CC_FLAG)));
     assert_eq!(
@@ -2116,7 +2131,7 @@ fn a_project_with_no_cargo_workspace_is_not_warmed_and_the_record_says_why() {
     assert!(matches!(record.seed, SeedOutcome::NotApplicable { .. }));
     assert!(runner.calls().is_empty(), "no cargo");
     assert!(seed_build.calls().is_empty());
-    assert!(!first_build_pending(&lane.worktree));
+    assert!(!first_build_pending(&lane.worktree, &[]));
 }
 
 /// KT-1742: the owner declares the warm-up of a project that is not a Cargo one
@@ -2200,3 +2215,838 @@ fn the_alignment_is_journalled_as_tagged_json() {
 
 #[path = "task_worker_lane_warm_roots_test.rs"]
 mod roots;
+
+// ── KT-1727: the integration seed ────────────────────────────────────────
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let output = crate::core::cmd::git_cmd()
+        .args([
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// The fixture's repository as a Git repository on `integ`: a `backend` root
+/// the validations build and a `desktop` root none does.
+fn integration_repo(fx: &Fixture) {
+    for (file, text) in [
+        ("backend/Cargo.toml", "[package]\nname = \"b\"\n"),
+        ("backend/Cargo.lock", LOCK_A),
+        ("backend/src/lib.rs", "pub fn b() {}\n"),
+        ("desktop/Cargo.toml", "[package]\nname = \"d\"\n"),
+        ("desktop/Cargo.lock", LOCK_B),
+        (".gitignore", "/target/\n/.kronn/\n"),
+    ] {
+        let path = fx.repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git_in(&fx.repo, &["init", "-q", "-b", "integ"]);
+    git_in(&fx.repo, &["add", "-A"]);
+    git_in(&fx.repo, &["commit", "-qm", "base"]);
+}
+
+fn integration_lane(fx: &Fixture, name: &str, at: &str) -> WorkerLane {
+    let worktree = fx
+        .repo
+        .join(".kronn/worktrees")
+        .join(format!("task-{name}"));
+    git_in(
+        &fx.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            worktree.to_str().unwrap(),
+            at,
+        ],
+    );
+    WorkerLane::for_worktree(&worktree).unwrap()
+}
+
+/// Builds a seed as Cargo would leave it: a dependency unit and a workspace
+/// unit that names the checkout it was built in.
+struct SeedCargo {
+    calls: Mutex<Vec<ProbeCommand>>,
+}
+
+impl SeedCargo {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// The seed's builds, by their cargo arguments (they run confined).
+    fn builds(&self) -> Vec<(Vec<String>, PathBuf)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|call| {
+                let at = call.args.iter().position(|arg| arg == "cargo")?;
+                let args = call.args[at + 1..].to_vec();
+                (args[0] != "fetch").then(|| (args, call.cwd.clone()))
+            })
+            .collect()
+    }
+}
+
+impl ProbeRunner for SeedCargo {
+    fn run(&self, probe: &ProbeCommand) -> ProbeOutcome {
+        self.calls.lock().unwrap().push(probe.clone());
+        let target = probe
+            .env
+            .iter()
+            .find(|(name, _)| name == "CARGO_TARGET_DIR")
+            .map(|(_, value)| PathBuf::from(value))
+            .unwrap();
+        let fingerprints = target.join("debug/.fingerprint");
+        std::fs::create_dir_all(fingerprints.join("dep-1111aaaa")).unwrap();
+        std::fs::write(
+            fingerprints.join("dep-1111aaaa/dep-lib-dep"),
+            "/registry/dep/src/lib.rs",
+        )
+        .unwrap();
+        std::fs::create_dir_all(fingerprints.join("b-2222bbbb")).unwrap();
+        std::fs::write(
+            fingerprints.join("b-2222bbbb/dep-lib-b"),
+            format!("{}/backend/../shared.txt", probe.cwd.display()),
+        )
+        .unwrap();
+        std::fs::write(target.join("debug").join(CARGO_BUILD_LOCK), "").unwrap();
+        ProbeOutcome {
+            success: true,
+            detail: String::new(),
+        }
+    }
+}
+
+fn integration_plan() -> WarmPlan {
+    WarmPlan {
+        builds: vec![task_worker_warm_plan::PlannedBuild {
+            root: "backend".into(),
+            args: [
+                "test",
+                "--manifest-path",
+                "backend/Cargo.toml",
+                "--lib",
+                "--no-run",
+                "--locked",
+                "--offline",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }],
+        default_roots: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+fn warm_from_integration(
+    fx: &Fixture,
+    lane: &WorkerLane,
+    seed_cargo: &Arc<SeedCargo>,
+    runner: &ScriptedBuild,
+) -> WarmStartRecord {
+    let seed_runner = SeedRunner {
+        mechanism: Arc::new(|| Ok(crate::core::task_worker_sandbox::Mechanism::Seatbelt)),
+        inner: seed_cargo.clone(),
+    };
+    let host = WarmHost {
+        plan: Some(integration_plan()),
+        integration_seed: Some(IntegrationSeedHost {
+            repo: fx.repo.clone(),
+            branch: "integ".into(),
+            runner: &seed_runner,
+            fetch: None,
+        }),
+        ..host()
+    };
+    let clone = RecordingClone::new();
+    warm_lane(
+        lane,
+        &provisioned(),
+        &settings(),
+        &host,
+        &BuildGate::new(),
+        runner,
+        &|source, destination| clone.call(source, destination),
+        |_| {},
+    )
+}
+
+#[test]
+fn a_lane_at_the_integration_tip_clones_the_seed_kronn_built_there() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-1", "integ");
+    let seed_cargo = SeedCargo::new();
+    let runner = ScriptedBuild::ok();
+
+    let record = warm_from_integration(&fx, &lane, &seed_cargo, &runner);
+
+    let layout = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    let SeedOutcome::Cloned { source, kind, .. } = &record.seed else {
+        panic!("expected a clone, got {record:?}");
+    };
+    assert_eq!(
+        (source, *kind),
+        (&layout.target, SeedSourceKind::IntegrationSeed)
+    );
+    let used = record.integration_seed.as_ref().unwrap();
+    assert!(used.used, "{used:?}");
+    assert!(matches!(
+        used.refresh,
+        Some(SeedRefresh::Built { rebuilt: true, .. })
+    ));
+    // The seed was built in Kronn's checkout with the lane's command; the main
+    // checkout was not aligned.
+    let seed_build = seed_cargo.builds();
+    assert_eq!(seed_build.len(), 1);
+    assert_eq!(seed_build[0].0, integration_plan().builds[0].args);
+    assert_eq!(seed_build[0].1, layout.checkout);
+    // The unit naming the seed checkout was dropped; the dependency kept.
+    let portability = record.seed_portability.as_ref().unwrap();
+    assert_eq!(portability.dropped_sample, ["b-2222bbbb"]);
+    assert!(
+        portability.mtimes_aligned.is_some_and(|n| n >= 3),
+        "{portability:?}"
+    );
+    let lane_fingerprints = lane.cargo_target_dir.join("debug/.fingerprint");
+    assert!(lane_fingerprints.join("dep-1111aaaa").exists());
+    assert!(!lane_fingerprints.join("b-2222bbbb").exists());
+    // The lane's first build is the planned one, from the worktree root; the
+    // desktop root no validation builds is not built.
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].args, integration_plan().builds[0].args);
+    assert_eq!(calls[0].cwd, lane.worktree);
+    assert_eq!(
+        record
+            .crates
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        ["backend"]
+    );
+
+    // A second lane at the same tip clones the seed as it is.
+    let second = integration_lane(&fx, "kt-2", "integ");
+    let seed_again = SeedCargo::new();
+    let record = warm_from_integration(&fx, &second, &seed_again, &ScriptedBuild::ok());
+    assert!(
+        seed_again.calls.lock().unwrap().is_empty(),
+        "no rebuild of the seed"
+    );
+    let used = record.integration_seed.unwrap();
+    assert!(used.used && used.refresh.is_none(), "{used:?}");
+}
+
+#[test]
+fn a_lane_not_at_the_integration_tip_never_takes_or_rebuilds_the_seed() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let base = git_in(&fx.repo, &["rev-parse", "HEAD"]);
+    std::fs::write(fx.repo.join("backend/src/lib.rs"), "pub fn b() { }\n").unwrap();
+    git_in(&fx.repo, &["commit", "-qam", "tip moved"]);
+    let lane = integration_lane(&fx, "kt-3", &base);
+    let seed_cargo = SeedCargo::new();
+
+    let record = warm_from_integration(&fx, &lane, &seed_cargo, &ScriptedBuild::ok());
+
+    assert!(seed_cargo.calls.lock().unwrap().is_empty());
+    let used = record.integration_seed.unwrap();
+    assert!(!used.used);
+    assert!(used.detail.contains("not at the tip"), "{}", used.detail);
+    assert!(!matches!(
+        record.seed,
+        SeedOutcome::Cloned {
+            kind: SeedSourceKind::IntegrationSeed,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_main_checkout_seed_loses_the_units_that_name_the_main_checkout() {
+    let fx = fixture();
+    let lane = fx.lane("kt-4", LOCK_A);
+    let target = fx.main_target();
+    let fingerprints = target.join("debug/.fingerprint");
+    std::fs::create_dir_all(fingerprints.join("kronn-9999aaaa")).unwrap();
+    std::fs::write(
+        fingerprints.join("kronn-9999aaaa/dep-lib-kronn"),
+        format!(
+            "{}/backend/crates/l0/../../src/layer0.rs",
+            fx.repo.display()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(fingerprints.join("serde-1234abcd")).unwrap();
+    std::fs::write(
+        fingerprints.join("serde-1234abcd/dep-lib-serde"),
+        format!("{}/debug/build/serde-1234abcd/out/x.rs", target.display()),
+    )
+    .unwrap();
+
+    let record = warm(
+        &lane,
+        &ScriptedBuild::ok(),
+        &RecordingClone::new(),
+        &BuildGate::new(),
+    );
+
+    assert!(
+        matches!(
+            record.seed,
+            SeedOutcome::Cloned {
+                kind: SeedSourceKind::MainCheckout,
+                ..
+            }
+        ),
+        "{record:?}"
+    );
+    let lane_fingerprints = lane.cargo_target_dir.join("debug/.fingerprint");
+    assert!(
+        !lane_fingerprints.join("kronn-9999aaaa").exists(),
+        "it would read the main checkout's sources"
+    );
+    assert!(
+        lane_fingerprints.join("serde-1234abcd").exists(),
+        "an OUT_DIR of the seed's own target is relocated"
+    );
+    assert_eq!(record.seed_portability.unwrap().dropped, 1);
+}
+
+/// KT-1727 measurement on a real repository, run by hand: refreshes the
+/// integration seed of `KT1727_MEASURE_BRANCH` in the checkout
+/// `KT1727_MEASURE_REPO`, seeds the lane worktree `KT1727_MEASURE_LANE` from it
+/// with the real functions, and writes the lane's first build as a script beside
+/// its target, so it runs once with the fingerprint log.
+#[test]
+#[ignore = "measurement on a real repository, run by hand"]
+fn kt1727_measure_integration_seed() {
+    let var = |name: &str| {
+        crate::core::child_env::var_os(name)
+            .and_then(|value| value.into_string().ok())
+            .unwrap_or_else(|| panic!("{name} is not set"))
+    };
+    let repo = PathBuf::from(var("KT1727_MEASURE_REPO"));
+    let branch = var("KT1727_MEASURE_BRANCH");
+    let validations = vec![var("KT1727_MEASURE_VALIDATION")];
+    let lane = WorkerLane::for_worktree(Path::new(&var("KT1727_MEASURE_LANE"))).unwrap();
+
+    let started = Instant::now();
+    let refresh = refresh_integration_seed(&repo, &branch, &validations, None);
+    eprintln!(
+        "KT1727 seed refresh after integration: {refresh:?} in {:?}",
+        started.elapsed()
+    );
+
+    let effective =
+        task_worker_lane_settings::effective_for(&lane.worktree, lane.main_checkout.as_deref());
+    let plan = task_worker_warm_plan::derive(
+        &validations,
+        &lane.worktree,
+        &project_toolchains::rust_roots(&lane.worktree),
+    );
+    let host = WarmHost {
+        seed_alignment: false,
+        compiler_env: effective.compiler_env,
+        first_build_command: None,
+        rust_roots: None,
+        metadata: &project_toolchains::host_cargo_metadata,
+        seed_runner: &ProcessProbeRunner,
+        lock_wait: Duration::from_secs(5),
+        plan,
+        integration_seed: Some(IntegrationSeedHost {
+            repo,
+            branch,
+            runner: &SeedRunner::host(),
+            fetch: None,
+        }),
+    };
+    let first_build = ScriptedBuild::ok();
+    let started = Instant::now();
+    let record = warm_lane(
+        &lane,
+        &provisioned(),
+        &WarmStartSettings::from_host(),
+        &host,
+        &BuildGate::new(),
+        &first_build,
+        &clone_tree,
+        |_| {},
+    );
+    eprintln!(
+        "KT1727 lane seeded in {:?}: {}",
+        started.elapsed(),
+        serde_json::to_string_pretty(&record).unwrap()
+    );
+    let mut script = String::from("#!/bin/sh\nset -e\n");
+    for call in first_build.calls() {
+        for (name, value) in &call.env {
+            script.push_str(&format!("export {name}='{}'\n", value.to_string_lossy()));
+        }
+        script.push_str(&format!(
+            "cd '{}'\ncargo {} \"$@\"\n",
+            call.cwd.display(),
+            call.args.join(" ")
+        ));
+    }
+    let path = lane.cargo_target_dir.join("kt1727-first-build.sh");
+    std::fs::write(&path, script).unwrap();
+    eprintln!("KT1727 first build written to {}", path.display());
+}
+
+#[test]
+fn a_file_only_the_lane_holds_is_newer_than_every_unit_of_the_seed() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let lane = integration_lane(&fx, "kt-5", "integ");
+    // A lane seed (`.env`, a generated asset): old, absent from the seed checkout.
+    let lane_only = lane.worktree.join("backend/assets/generated.txt");
+    std::fs::create_dir_all(lane_only.parent().unwrap()).unwrap();
+    std::fs::write(&lane_only, "generated\n").unwrap();
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&lane_only)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let started = SystemTime::now() - Duration::from_secs(2);
+
+    let record = warm_from_integration(&fx, &lane, &SeedCargo::new(), &ScriptedBuild::ok());
+
+    assert!(record.integration_seed.unwrap().used);
+    let dated = std::fs::metadata(&lane_only).unwrap().modified().unwrap();
+    assert!(dated >= started, "{dated:?} is older than the seed's units");
+}
+
+#[test]
+fn a_root_a_validation_builds_unplanned_keeps_the_default_build_after_its_planned_ones() {
+    let checkout = Path::new("/nowhere/checkout");
+    let root = RustRoot {
+        rel_dir: PathBuf::from("backend"),
+        manifest_dir: checkout.join("backend"),
+    };
+    let planned = integration_plan();
+    let mut keeping = integration_plan();
+    keeping.default_roots = vec!["backend".into()];
+
+    let only = first_build_commands_in(checkout, &root, Some(&planned));
+    let both = first_build_commands_in(checkout, &root, Some(&keeping));
+
+    assert_eq!(only.len(), 1);
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert_eq!(both[0], only[0]);
+    assert_eq!(both[1].0, checkout.join("backend"));
+    assert_eq!(both[1].1[0], "test");
+}
+
+#[test]
+fn the_refresh_after_an_integration_reads_the_tip_tree_not_the_main_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("README.md"), "readme\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "one"]);
+    // Only the integration branch has the Rust root; the main checkout is elsewhere.
+    git_in(&repo, &["checkout", "-qb", "integ"]);
+    std::fs::create_dir_all(repo.join("backend/src")).unwrap();
+    std::fs::write(
+        repo.join("backend/Cargo.toml"),
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("backend/src/lib.rs"), "pub fn b() {}\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "backend"]);
+    git_in(&repo, &["checkout", "-q", "main"]);
+    let seed_cargo = SeedCargo::new();
+    let runner = SeedRunner {
+        mechanism: Arc::new(|| Ok(crate::core::task_worker_sandbox::Mechanism::Seatbelt)),
+        inner: seed_cargo.clone(),
+    };
+
+    let outcome = refresh_integration_seed_with(
+        &repo,
+        "integ",
+        &["cargo test --manifest-path backend/Cargo.toml --lib worktree".to_string()],
+        &runner,
+        &BuildGate::new(),
+        None,
+    );
+
+    assert!(
+        matches!(outcome, Some(SeedRefresh::Built { .. })),
+        "{outcome:?}"
+    );
+    let builds = seed_cargo.builds();
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    assert_eq!(
+        builds[0].0.join(" "),
+        "test --manifest-path backend/Cargo.toml --lib --no-run --locked --offline"
+    );
+}
+
+// ─── KT-1727 second review ───────────────────────────────────────────────────
+
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_seed_target_that_gained_a_symlink_after_its_build_is_not_cloned() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let first = integration_lane(&fx, "kt-1", "integ");
+    warm_from_integration(&fx, &first, &SeedCargo::new(), &ScriptedBuild::ok());
+    let layout = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    let outside = fx.repo.join("target/outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, layout.target.join("debug/planted")).unwrap();
+    let second = integration_lane(&fx, "kt-2", "integ");
+
+    let record = warm_from_integration(&fx, &second, &SeedCargo::new(), &ScriptedBuild::ok());
+
+    assert!(
+        !matches!(
+            record.seed,
+            SeedOutcome::Cloned {
+                kind: SeedSourceKind::IntegrationSeed,
+                ..
+            }
+        ),
+        "{record:?}"
+    );
+    assert!(
+        !layout.root.join("seed.json").exists(),
+        "the seed is dropped: {record:?}"
+    );
+    assert!(std::fs::symlink_metadata(second.cargo_target_dir.join("debug/planted")).is_err());
+}
+
+#[cfg(target_os = "macos")] // symlinks; APFS clonefile(2) NOFOLLOW
+#[test]
+fn a_clone_source_that_is_a_link_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("a.rlib"), "").unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    assert!(clone_tree(&link, &tmp.path().join("through")).is_err());
+    assert!(std::fs::symlink_metadata(tmp.path().join("through")).is_err());
+    assert!(clone_tree(&real, &tmp.path().join("copy")).is_ok());
+}
+
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn the_bootstrap_target_is_asked_only_in_a_plain_directory_of_the_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().canonicalize().unwrap().join("repo");
+    let seed_checkout = integration_seed::seeds_dir(&repo).join("integ-x/checkout");
+    std::fs::create_dir_all(seed_checkout.join("backend")).unwrap();
+    std::fs::create_dir_all(repo.join("backend")).unwrap();
+    std::os::unix::fs::symlink(&seed_checkout, repo.join("sneaky")).unwrap();
+
+    assert!(bootstrap_dir(&repo, ".").is_some());
+    assert_eq!(bootstrap_dir(&repo, "backend"), Some(repo.join("backend")));
+    for refused in [
+        "target/kronn-seed/integ-x/checkout",
+        "../repo/backend",
+        "/etc",
+        "missing",
+        "sneaky",
+        "sneaky/backend",
+    ] {
+        assert_eq!(bootstrap_dir(&repo, refused), None, "{refused}");
+    }
+}
+
+/// A repository whose `integ` branch alone has a Rust root in `backend/`.
+fn integration_only_repo() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(repo.join("backend/src")).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "integ"]);
+    std::fs::write(
+        repo.join("backend/Cargo.toml"),
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("backend/src/lib.rs"), "pub fn b() {}\n").unwrap();
+    std::fs::write(repo.join(".gitignore"), "/target/\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "backend"]);
+    (tmp, repo)
+}
+
+#[test]
+fn a_newer_integration_cancels_the_waiting_refresh_and_no_wait_holds_a_build_slot() {
+    static GATE: BuildGate = BuildGate::new();
+    let (_tmp, repo) = integration_only_repo();
+    let layout = integration_seed::SeedLayout::of(&repo, "integ");
+    std::fs::create_dir_all(&layout.root).unwrap();
+    // A lane clones the seed meanwhile.
+    let held = integration_seed::lock_shared(
+        &layout,
+        integration_seed::BRIEF_LOCK_WAIT,
+        &CancellationToken::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let start = |repo: PathBuf| {
+        let (sent, outcome) = mpsc::channel();
+        std::thread::spawn(move || {
+            let runner = SeedRunner {
+                mechanism: Arc::new(|| Ok(crate::core::task_worker_sandbox::Mechanism::Seatbelt)),
+                inner: SeedCargo::new(),
+            };
+            let validations = ["cargo test --manifest-path backend/Cargo.toml --lib".to_string()];
+            let _ = sent.send(refresh_integration_seed_with(
+                &repo,
+                "integ",
+                &validations,
+                &runner,
+                &GATE,
+                None,
+            ));
+        });
+        outcome
+    };
+
+    let older = start(repo.clone());
+    // Long enough for the refresh to reach its wait for the seed.
+    let watched = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < watched {
+        assert_eq!(
+            GATE.running(),
+            0,
+            "the wait for the seed holds no build slot"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let newer = start(repo.clone());
+
+    let older = older.recv_timeout(Duration::from_secs(5));
+    assert!(
+        matches!(&older, Ok(Some(SeedRefresh::Failed { reason })) if reason.contains("cancelled")),
+        "{older:?}"
+    );
+    drop(held);
+    let newer = newer.recv_timeout(Duration::from_secs(30));
+    assert!(
+        matches!(newer, Ok(Some(SeedRefresh::Built { .. }))),
+        "{newer:?}"
+    );
+}
+
+// ─── KT-1727 third review: live swaps ────────────────────────────────────────
+
+/// A survivor of an earlier attempt in the same worktree swaps the lane target
+/// for a link while the seed is cloned: the clone never lands through it.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_lane_target_swapped_for_a_link_during_the_clone_is_never_written_through() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let first = integration_lane(&fx, "kt-1", "integ");
+    warm_from_integration(&fx, &first, &SeedCargo::new(), &ScriptedBuild::ok());
+    let second = integration_lane(&fx, "kt-2", "integ");
+    let victim = fx.repo.join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    let lane_target = second.cargo_target_dir.clone();
+    let swap_to = victim.clone();
+    integration_seed::test_hook::set("lane-seed-cloned", move || {
+        std::fs::create_dir_all(&lane_target).unwrap();
+        let status = std::process::Command::new("sh")
+            .args(["-c", "rm -rf \"$1\" && ln -s \"$2\" \"$1\"", "sh"])
+            .arg(&lane_target)
+            .arg(&swap_to)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    });
+
+    let record = warm_from_integration(&fx, &second, &SeedCargo::new(), &ScriptedBuild::ok());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        !matches!(
+            record.seed,
+            SeedOutcome::Cloned {
+                kind: SeedSourceKind::IntegrationSeed,
+                ..
+            }
+        ),
+        "{record:?}"
+    );
+    assert!(
+        std::fs::symlink_metadata(victim.join(DEBUG_DIR)).is_err(),
+        "nothing landed through the link"
+    );
+    assert!(
+        std::fs::symlink_metadata(&second.cargo_target_dir).is_ok_and(|meta| meta.is_symlink()),
+        "the link itself is left for the lane's own clean-up"
+    );
+}
+
+/// KT-1727 third review — one real refresh: real cargo under the host's real
+/// sandbox, a build script that leaves a `setsid` process writing its target.
+/// Run by hand: `cargo test --lib -- --ignored a_real_seed_refresh`.
+#[cfg(target_os = "macos")] // real cargo under sandbox-exec; fork and setsid
+#[test]
+#[ignore = "real cargo and Seatbelt: run by hand"]
+fn a_real_seed_refresh_builds_under_the_host_sandbox() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().canonicalize().unwrap().join("repo");
+    let build_rs = r#"
+use std::process::Command;
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{out}/gen.rs"), "pub const N: u32 = 7;").unwrap();
+    let target = std::env::var("CARGO_TARGET_DIR").unwrap_or_default();
+    // A process of its own session, still writing the target after the build.
+    let _ = Command::new("python3")
+        .args(["-c", "import os,sys,time\nif os.fork(): sys.exit(0)\nos.setsid()\nfor i in range(80):\n    try: open(os.path.join(sys.argv[1], 'late-%d' % i), 'w').close()\n    except OSError: pass\n    time.sleep(0.1)\n", &target])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    println!("cargo:rerun-if-changed=build.rs");
+}
+"#;
+    for (file, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"seedling\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n#[test]\nfn n() { assert_eq!(N, 7); }\n",
+        ),
+        ("build.rs", build_rs),
+        (".gitignore", "/target/\n"),
+    ] {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    assert!(lock.success());
+    git_in(&repo, &["init", "-q", "-b", "integ"]);
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "base"]);
+    let validations = vec!["cargo test".to_string()];
+    let runner = SeedRunner::host();
+    let started = Instant::now();
+
+    let outcome = refresh_integration_seed_with(
+        &repo,
+        "integ",
+        &validations,
+        &runner,
+        &BuildGate::new(),
+        None,
+    );
+
+    eprintln!("refresh: {outcome:?} in {:?}", started.elapsed());
+    assert!(
+        matches!(outcome, Some(SeedRefresh::Built { rebuilt: true, .. })),
+        "{outcome:?}"
+    );
+    let layout = integration_seed::SeedLayout::of(&repo, "integ");
+    let debug = layout.target.join("debug");
+    let late = || {
+        std::fs::read_dir(&layout.target)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("late-"))
+            .count()
+    };
+    let at_refresh = late();
+    // The survivor writes for 8 s from its build script: it outlives the refresh.
+    std::thread::sleep(Duration::from_secs(8));
+    let entries: Vec<String> = std::fs::read_dir(&layout.root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    eprintln!(
+        "seed root: {entries:?}; late files at the refresh {at_refresh}, 8 s later {}; \
+         fingerprints {}",
+        late(),
+        std::fs::read_dir(debug.join(".fingerprint"))
+            .unwrap()
+            .count()
+    );
+    assert!(debug.join(".fingerprint").is_dir());
+    assert!(
+        at_refresh < 80,
+        "the survivor still ran at the refresh's end"
+    );
+    assert_eq!(late(), at_refresh, "the survivor wrote the kept target");
+    assert!(
+        !entries.iter().any(|name| name.starts_with("build-")),
+        "{entries:?}"
+    );
+    // The lane's own build, from a clone, takes the seed's units as fresh.
+    let again = refresh_integration_seed_with(
+        &repo,
+        "integ",
+        &validations,
+        &runner,
+        &BuildGate::new(),
+        None,
+    );
+    assert!(
+        matches!(again, Some(SeedRefresh::Built { rebuilt: false, .. })),
+        "{again:?}"
+    );
+}
+
+/// KT-1727 fourth review — a main checkout target holding a symlink is not
+/// cloned into a lane, as the integration seed and its bootstrap are not.
+#[cfg(target_os = "macos")] // symlinks; APFS clonefile(2) NOFOLLOW
+#[test]
+fn a_main_checkout_target_holding_a_symlink_is_not_cloned_into_the_lane() {
+    let fx = fixture();
+    let source = fx.main_target();
+    let outside = fx.repo.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, source.join("debug/deps/out")).unwrap();
+    let lane = fx.lane("kt-r4-link", LOCK_A);
+    let home = HomeKey::of(&lane, &provisioned());
+
+    let (outcome, _) = seed_lane(&lane, &home, &[fx.target_root()], &clone_tree);
+
+    assert!(
+        matches!(&outcome, SeedOutcome::NoSource { reason } if reason.contains("symlink")),
+        "{outcome:?}"
+    );
+    assert!(std::fs::symlink_metadata(lane.cargo_target_dir.join(DEBUG_DIR)).is_err());
+}

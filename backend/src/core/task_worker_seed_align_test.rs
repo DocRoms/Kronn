@@ -63,6 +63,12 @@ fn request<'a>(
         target: &seed.target,
         lock_hash: Some(lock.to_string()),
         compiler_env,
+        commands: vec![(
+            seed.crate_dir.clone(),
+            ["test", "--lib", "--no-run", "--locked", "--offline"]
+                .map(String::from)
+                .to_vec(),
+        )],
         build_env: vec![(
             "CARGO_TARGET_DIR".into(),
             seed.target.clone().into_os_string(),
@@ -199,6 +205,40 @@ fn a_build_script_that_ran_after_kronns_build_makes_the_stamp_stale() {
     assert!(why.contains("another environment built it since"), "{why}");
 }
 
+/// A `run-build-script-*` that is a link is not followed to its target's time.
+#[cfg(unix)] // creates a symlink through std::os::unix
+#[test]
+fn a_build_script_run_file_that_is_a_link_is_not_followed() {
+    let fixture = seed();
+    let flags = env("-save-temps=obj");
+    let build = Build::new(true, "");
+    script_ran(&fixture, "aws-lc-sys-abc", -120);
+    align_seed(
+        &request(&fixture, &flags, "l1"),
+        &build,
+        &CancellationToken::new(),
+    );
+    let outside = fixture.crate_dir.join("outside");
+    std::fs::write(&outside, "x").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&outside)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    let unit = fixture.target.join("debug/.fingerprint/zz-abc");
+    std::fs::create_dir_all(&unit).unwrap();
+    std::os::unix::fs::symlink(&outside, unit.join("run-build-script-build-script-build")).unwrap();
+
+    assert!(
+        matches!(
+            assess(&request(&fixture, &flags, "l1")),
+            Assessment::Settled(SeedAlignment::Aligned { rebuilt: false, .. })
+        ),
+        "the link's target time is not read"
+    );
+}
+
 #[test]
 fn a_held_cargo_lock_is_waited_for_within_the_bound_then_reported() {
     let fixture = seed();
@@ -293,7 +333,11 @@ fn the_build_runs_in_the_seeds_own_crate_offline_and_locked_at_background_priori
 
     let call = build.calls.lock().unwrap()[0].clone();
     assert_eq!(call.program, "cargo");
-    assert_eq!(call.args, ["build", "--locked", "--offline"]);
+    // KT-1727 — the lane's first build, never a separate `cargo build`.
+    assert_eq!(
+        call.args,
+        ["test", "--lib", "--no-run", "--locked", "--offline"]
+    );
     assert_eq!(call.cwd, fixture.crate_dir);
     assert_eq!(call.priority, Priority::Background);
     assert!(!call.clean_env);

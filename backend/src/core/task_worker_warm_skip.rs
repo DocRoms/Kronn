@@ -184,7 +184,7 @@ pub fn warm_reason(command: &str, build_binaries: &[String]) -> Option<String> {
 }
 
 /// The words of a command line once an `rtk` or `rtk proxy` wrapper is removed.
-fn unwrapped(mut words: Vec<&str>) -> Vec<&str> {
+pub fn unwrapped(mut words: Vec<&str>) -> Vec<&str> {
     if words.first().map(|word| base_name(word)) == Some("rtk") {
         words.remove(0);
         if words.first() == Some(&"proxy") {
@@ -194,7 +194,7 @@ fn unwrapped(mut words: Vec<&str>) -> Vec<&str> {
     words
 }
 
-fn base_name(word: &str) -> &str {
+pub fn base_name(word: &str) -> &str {
     word.rsplit(['/', '\\']).next().unwrap_or(word)
 }
 

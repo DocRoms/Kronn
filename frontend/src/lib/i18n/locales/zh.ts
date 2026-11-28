@@ -3474,6 +3474,7 @@ const zh: TranslationDict = {
   "settings.disk.kind.worktree": "Worktree",
   "settings.disk.kind.lane_build_dir": "Lane 构建目录",
   "settings.disk.kind.cache": "缓存",
+  "settings.disk.kind.integration_seed": "集成种子",
   "settings.disk.state.orphan": "孤立",
   "settings.disk.state.reclaimable": "可回收",
   "settings.disk.state.active": "使用中",
