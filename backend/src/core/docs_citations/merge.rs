@@ -328,7 +328,7 @@ pub fn resolve_anchor_only_conflicts(root: &Path) -> Result<Vec<PathBuf>, String
         let Some(merged) = resolve_anchor_only(&text) else {
             continue;
         };
-        std::fs::write(root.join(&path), merged)
+        write_doc(root, Path::new(&path), &merged)
             .map_err(|error| format!("cannot write {path}: {error}"))?;
         git_stdout(root, &["add", "--", &path])?;
         resolved.push(PathBuf::from(path));
@@ -612,10 +612,29 @@ fn refuse_unclean(plan: &Plan) -> Result<(), SettleError> {
 /// Writes the planned docs into the working tree.
 fn write_plan(root: &Path, plan: &Plan) -> Result<(), String> {
     for (doc, text) in &plan.writes {
-        std::fs::write(root.join(doc), text)
+        write_doc(root, doc, text)
             .map_err(|error| format!("cannot write {}: {error}", doc.display()))?;
     }
     Ok(())
+}
+
+/// KT-2131 — `root` may be a worker's tree, written by a process it left: the
+/// doc is a fresh file renamed in place, below directories reached without
+/// following a link, so a `docs/` swapped for a link leads nowhere.
+pub(super) fn write_doc(root: &Path, doc: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let name = doc.file_name().ok_or_else(missing)?;
+        let parent = doc.parent().unwrap_or(Path::new(""));
+        crate::core::rooted_fd::Dir::open_path(root, parent, false)?
+            .ok_or_else(missing)?
+            .write_file(name, text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(root.join(doc), text)
+    }
 }
 
 /// Re-anchors, in the merge in progress, the citations the merged index leaves

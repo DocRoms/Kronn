@@ -55,8 +55,8 @@ UTF-16) produce an explicit unavailable-preview message; no encoding is guessed.
 This is preview validation, not validation of the complete file. Office parsing
 and image storage retain their existing behavior.
 [src: file: backend/src/core/context_files.rs:12-16#PREVIEW_BYTES]
-[src: file: backend/src/core/context_files.rs:463-475#DiskFile]
-[src: file: backend/src/core/context_files.rs:478-531#attachment_preview]
+[src: file: backend/src/core/context_files.rs:488-500#DiskFile]
+[src: file: backend/src/core/context_files.rs:503-556#attachment_preview]
 
 Old/imported `extracted_text` is protected again at context assembly. When an
 original file path exists, the agent is told to read it; an inline-only legacy
@@ -68,8 +68,8 @@ summaries, archives or file bytes. There is no bulk DB repair or new message
 rejection rule: send/revise/append/import content reaches these common builders.
 Other command carriers, such as environment or MCP configuration, still use the
 existing hard preflight refusal rather than being silently repaired.
-[src: file: backend/src/core/context_files.rs:765-807#build_context_prompt]
-[src: file: backend/src/core/context_files.rs:533-541#nul_safe_prompt]
+[src: file: backend/src/core/context_files.rs:790-832#build_context_prompt]
+[src: file: backend/src/core/context_files.rs:558-566#nul_safe_prompt]
 [src: file: backend/src/api/disc_prompts.rs:43-185#build_orchestration_prompt]
 [src: file: backend/src/api/disc_prompts.rs:187-260#build_synthesis_prompt]
 [src: file: backend/src/api/disc_prompts.rs:387-398#build_agent_prompt]

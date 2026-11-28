@@ -252,15 +252,41 @@ impl SandboxPolicy {
     /// temp dir, nothing else (no `/tmp`, `/var/tmp` or per-user cache).
     /// Resolved through symlinks, because Seatbelt matches real paths.
     fn writable(&self) -> Vec<PathBuf> {
+        // KT-2131 — a root the worker swapped for a link is never granted.
         let mut roots: Vec<PathBuf> = self
             .write_roots
             .iter()
             .chain(std::iter::once(&self.temp_dir))
-            .map(|root| real_path(root))
+            .filter_map(|root| self.resolved_in_place(root).map(|(real, _, _)| real))
             .collect();
         roots.sort();
         roots.dedup();
         roots
+    }
+
+    /// `path` resolved once, with the parent of the outermost write root holding
+    /// it (no write root) and the part below: `None` when any component on the
+    /// way, `path` included, is a link. Resolved once, so a root toggled to a
+    /// link meanwhile cannot have one answer checked and another granted.
+    fn resolved_in_place(&self, path: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+        let outer = self
+            .write_roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .map_or(path, PathBuf::as_path);
+        let anchor = outer.parent()?;
+        let below = path.strip_prefix(anchor).ok()?;
+        let real = real_path(path);
+        if real != real_path(anchor).join(below) {
+            return None;
+        }
+        // A dangling link resolves as if it were not there: refused by its kind.
+        let linked = path
+            .ancestors()
+            .take_while(|step| *step != anchor)
+            .any(|step| std::fs::symlink_metadata(step).is_ok_and(|meta| meta.is_symlink()));
+        (!linked).then(|| (real, anchor.to_path_buf(), below.to_path_buf()))
     }
 }
 
@@ -683,15 +709,41 @@ fn no_mechanism_reason(subject: &str) -> String {
 }
 
 /// The command's only scratch space must exist before it starts: the sandbox
-/// grants no other.
+/// grants no other. A root or temp dir reached through a link (on the way or as
+/// itself) refuses the command, since the sandbox would grant what it leads to.
 fn create_temp_dir(policy: &SandboxPolicy) -> Result<(), String> {
-    let temp_dir = real_path(&policy.temp_dir);
-    std::fs::create_dir_all(&temp_dir).map_err(|error| {
+    let refused = |path: &Path| {
+        format!(
+            "{} is reached through a link: the lane is not run (its write roots must be its \
+             own directories)",
+            path.display()
+        )
+    };
+    for root in &policy.write_roots {
+        if policy.resolved_in_place(root).is_none() {
+            return Err(refused(root));
+        }
+    }
+    let Some((_, anchor, below)) = policy.resolved_in_place(&policy.temp_dir) else {
+        return Err(refused(&policy.temp_dir));
+    };
+    let failed = |error: std::io::Error| {
         format!(
             "cannot create the lane's temp dir {}: {error}",
-            temp_dir.display()
+            policy.temp_dir.display()
         )
-    })
+    };
+    // Made below the anchor without following a link, every component included.
+    #[cfg(unix)]
+    {
+        crate::core::rooted_fd::Dir::open_path(&anchor, &below, true)
+            .map(|_| ())
+            .map_err(failed)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(anchor.join(below)).map_err(failed)
+    }
 }
 
 /// The lane's sandbox, ready to launch a Quick Exec command in a worker's tree

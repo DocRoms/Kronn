@@ -2049,3 +2049,75 @@ fn a_confined_command_can_create_a_nested_repository_but_not_rewrite_an_existing
         "[core]\n"
     );
 }
+
+/// KT-2131 — the worker swaps the lane's temp dir, or its lane target, for a
+/// link to a directory of the user's: the next sandbox never grants it.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_lane_root_swapped_for_a_link_is_never_granted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().canonicalize().unwrap();
+    let worktree = repo.join(".kronn/worktrees/task-kt-2131");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let lane = WorkerLane::for_worktree(&worktree).unwrap();
+    let home = repo.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    std::os::unix::fs::symlink(&home, lane.tmp_dir()).unwrap();
+
+    let policy = SandboxPolicy::for_lane(&lane);
+
+    assert!(!policy.writable().contains(&real_path(&home)));
+    assert!(create_temp_dir(&policy).is_err());
+
+    std::fs::remove_file(lane.tmp_dir()).unwrap();
+    std::fs::remove_dir_all(&lane.cargo_target_dir).unwrap();
+    std::os::unix::fs::symlink(&home, &lane.cargo_target_dir).unwrap();
+    let policy = SandboxPolicy::for_lane(&lane);
+    assert!(!policy.writable().contains(&real_path(&home)));
+    assert!(create_temp_dir(&policy).is_err());
+    assert!(std::fs::symlink_metadata(home.join(".kronn-tmp")).is_err());
+}
+
+/// KT-2131 fifth review — a link on the way (not only the last step), and a
+/// write root nested in another, are never granted nor created through.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_root_or_temp_dir_reached_through_a_link_on_the_way_is_never_granted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let worktree = base.join("worktrees/task-x");
+    let victim = base.join("victim");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::create_dir_all(victim.join("b")).unwrap();
+    std::os::unix::fs::symlink(&victim, worktree.join(".kronn")).unwrap();
+    std::os::unix::fs::symlink(&victim, worktree.join("a")).unwrap();
+    let policy = |temp: PathBuf| SandboxPolicy {
+        write_roots: vec![worktree.clone(), worktree.join("a/b")],
+        temp_dir: temp,
+        docker_socket: None,
+        hidden: Vec::new(),
+        read_only: Vec::new(),
+        read_only_git_under: Vec::new(),
+    };
+
+    let through = policy(worktree.join(".kronn/tmp"));
+    let granted = through.writable();
+    assert!(granted.contains(&worktree), "{granted:?}");
+    for leaked in [victim.join("tmp"), victim.join("b")] {
+        assert!(!granted.contains(&leaked), "{leaked:?} in {granted:?}");
+    }
+    assert!(create_temp_dir(&through).is_err());
+    assert!(std::fs::symlink_metadata(victim.join("tmp")).is_err());
+
+    // A dangling link on the way leads nowhere Kronn creates.
+    std::fs::remove_file(worktree.join(".kronn")).unwrap();
+    std::os::unix::fs::symlink(victim.join("new"), worktree.join(".kronn")).unwrap();
+    let dangling = SandboxPolicy {
+        write_roots: vec![worktree.clone()],
+        ..policy(worktree.join(".kronn/tmp"))
+    };
+    assert!(!dangling.writable().contains(&worktree.join(".kronn/tmp")));
+    assert!(create_temp_dir(&dangling).is_err());
+    assert!(std::fs::symlink_metadata(victim.join("new")).is_err());
+}

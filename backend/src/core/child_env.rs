@@ -962,6 +962,10 @@ pub fn apply_agent_launch(
     // Same filesystem as the project, so an agent's rename from a temp file
     // into the work tree never crosses devices (EXDEV under Docker VirtioFS).
     let agent_tmpdir = work_dir.join(".kronn/tmp");
+    // KT-2131 — made without following a link a worker planted on the way.
+    #[cfg(unix)]
+    let _ = crate::core::rooted_fd::Dir::open_path(work_dir, Path::new(".kronn/tmp"), true);
+    #[cfg(not(unix))]
     let _ = std::fs::create_dir_all(&agent_tmpdir);
     command.env("TMPDIR", &agent_tmpdir);
     command.env("TEMP", &agent_tmpdir);

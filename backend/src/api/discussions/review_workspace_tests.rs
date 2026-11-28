@@ -459,3 +459,35 @@ fn only_a_review_worktree_can_be_released() {
         crate::core::worktree::ReviewRelease::Removed
     );
 }
+
+/// KT-2131 fifth review — the reviewed head tracks links at the agent config
+/// paths: copying the owner's configs in never writes through them.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[tokio::test]
+async fn a_tracked_link_at_an_agent_config_path_is_never_written_through() {
+    let (repo, _, _) = owner_checkout();
+    let home = tempfile::tempdir().unwrap();
+    let victim = home.path().join("zshrc");
+    std::fs::write(&victim, "export MINE=1\n").unwrap();
+    let victim_dir = home.path().join("gemini");
+    std::fs::create_dir_all(&victim_dir).unwrap();
+    run_git(repo.path(), &["checkout", "-q", "-b", "worker"]);
+    std::os::unix::fs::symlink(&victim, repo.path().join(".mcp.json")).unwrap();
+    std::os::unix::fs::symlink(&victim_dir, repo.path().join(".gemini")).unwrap();
+    run_git(repo.path(), &["add", ".mcp.json", ".gemini"]);
+    run_git(repo.path(), &["commit", "-q", "-m", "links"]);
+    let head = run_git(repo.path(), &["rev-parse", "HEAD"]);
+    run_git(repo.path(), &["checkout", "-q", "main"]);
+    std::fs::write(repo.path().join(".mcp.json"), "{\"owner\":1}").unwrap();
+    std::fs::create_dir_all(repo.path().join(".gemini")).unwrap();
+    std::fs::write(repo.path().join(".gemini/settings.json"), "{}").unwrap();
+    let state = state_with_project(repo.path()).await;
+
+    let (_, workspace) = review_of(&state, &head).await;
+
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "export MINE=1\n");
+    assert!(std::fs::symlink_metadata(victim_dir.join("settings.json")).is_err());
+    assert!(std::path::Path::new(&workspace)
+        .join(".mcp.json")
+        .is_symlink());
+}

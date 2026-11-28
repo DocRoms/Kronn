@@ -342,6 +342,61 @@ impl WorkerLane {
         roots
     }
 
+    /// KT-2131 — the directory `dir` of one of the lane's write roots, opened
+    /// from that root's parent (no write root) without following a link on the
+    /// way, and created there when `create`: a link the worker planted is never
+    /// a way out for what Kronn writes, unconfined, into the lane.
+    #[cfg(unix)]
+    pub fn open_in_write_root(
+        &self,
+        dir: &Path,
+        create: bool,
+    ) -> std::io::Result<Option<crate::core::rooted_fd::Dir>> {
+        let outside = || {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is in no write root of the lane", dir.display()),
+            )
+        };
+        let root = self
+            .write_roots()
+            .into_iter()
+            .filter(|root| dir.starts_with(root))
+            // The outermost: its parent is inside no other write root.
+            .min_by_key(|root| root.components().count())
+            .ok_or_else(outside)?;
+        let anchor = root.parent().ok_or_else(outside)?;
+        let below = dir.strip_prefix(anchor).map_err(|_| outside())?;
+        crate::core::rooted_fd::Dir::open_path(anchor, below, create)
+    }
+
+    /// Write `name` whole into the lane's directory `dir`: a fresh file renamed
+    /// over it, never through a link (KT-2131).
+    pub fn write_in_write_root(&self, dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.open_in_write_root(dir, false)?
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+                .write_file(name, bytes)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(dir.join(name), bytes)
+        }
+    }
+
+    /// Create `dir` of a write root, its missing parents too, never through a link.
+    pub fn create_in_write_root(&self, dir: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.open_in_write_root(dir, true).map(|_| ())
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(dir)
+        }
+    }
+
     /// The lane's own scratch directory (KT-1255): inside the Cargo target, so
     /// inside a write root, and the `TMPDIR` of a sandboxed lane build, which
     /// is thereby granted no global `/tmp`.
@@ -566,7 +621,7 @@ impl WorkerLane {
             }
         }
         for dir in [&self.cargo_target_dir, &self.data_dir] {
-            if let Err(error) = std::fs::create_dir_all(dir) {
+            if let Err(error) = self.create_in_write_root(dir) {
                 warnings.push(format!("cannot create {}: {error}", dir.display()));
             }
         }
@@ -673,7 +728,9 @@ impl WorkerLane {
         let Some(registry) = caches.cargo_registry() else {
             return false;
         };
-        if let Err(error) = std::fs::create_dir_all(&self.cargo_home) {
+        // The links below are made by path: in a directory just checked (or
+        // made) without a link on the way.
+        if let Err(error) = self.create_in_write_root(&self.cargo_home) {
             warnings.push(format!(
                 "cannot create {}: {error}",
                 self.cargo_home.display()
@@ -711,6 +768,15 @@ impl WorkerLane {
     /// replacing a directory the project has of its own.
     fn link_deps_at(&self, destination: &Path, source: Option<PathBuf>) -> FrontendDeps {
         let destination = destination.to_path_buf();
+        // KT-2131 — a link on the way would lead the layer (and its marker) out.
+        if let Some(parent) = destination.parent() {
+            if let Err(error) = self.create_in_write_root(parent) {
+                return FrontendDeps::Failed(format!(
+                    "{} cannot be reached without a link: {error}",
+                    parent.display()
+                ));
+            }
+        }
         match std::fs::symlink_metadata(&destination) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 // KT-1246 linked the whole directory, so Vite's config loader
@@ -766,7 +832,7 @@ impl WorkerLane {
                 ));
             }
         }
-        if let Err(error) = std::fs::create_dir_all(destination) {
+        if let Err(error) = self.create_in_write_root(destination) {
             return FrontendDeps::Failed(format!(
                 "cannot create {}: {error}",
                 destination.display()
@@ -775,7 +841,7 @@ impl WorkerLane {
         if let Err(error) = link_entries(&source, destination) {
             return FrontendDeps::Failed(error);
         }
-        if let Err(error) = std::fs::write(destination.join(LAYER_MARKER), b"") {
+        if let Err(error) = self.write_in_write_root(destination, LAYER_MARKER, b"") {
             return FrontendDeps::Failed(format!("cannot mark {}: {error}", destination.display()));
         }
         FrontendDeps::Linked(source)
@@ -1596,12 +1662,25 @@ fn check_port_binding(
     }
 }
 
-/// Prove a directory can be created and written, then leave it as it was.
-fn probe_writable(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let marker = dir.join(".kronn-write-probe");
-    std::fs::write(&marker, b"")?;
-    std::fs::remove_file(&marker)
+/// Prove the lane's directory `dir` can be created and written, then leave it as
+/// it was: a fresh file, never one reached through a link (KT-2131).
+fn probe_writable(lane: &WorkerLane, dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = lane
+            .open_in_write_root(dir, true)?
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        let (_, name) = dir.create_temp(0o600)?;
+        dir.unlink_file(&name)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = lane;
+        std::fs::create_dir_all(dir)?;
+        let marker = dir.join(".kronn-write-probe");
+        std::fs::write(&marker, b"")?;
+        std::fs::remove_file(&marker)
+    }
 }
 
 #[cfg(test)]

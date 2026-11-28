@@ -91,9 +91,9 @@ lane and no `--configLoader native` is needed. A whole-directory link from an
 earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
-[src: file: backend/src/core/task_worker_env.rs:694-732#link_frontend_deps]
-[src: file: backend/src/core/task_worker_env.rs:699-734#layer_frontend_deps]
-[src: file: backend/src/core/task_worker_env.rs:762-780#link_entries]
+[src: file: backend/src/core/task_worker_env.rs:751-798#link_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:755-799#layer_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:827-845#link_entries]
 
 The smoke check also loads the config (`vitest run --passWithNoTests <no
 match>`), which `--version` never did. That executes the worker-authored

@@ -35,7 +35,7 @@ itself is stopped.
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.
-  [src: file: backend/src/core/task_worker_sandbox.rs:611-627#host_docker_socket]
+  [src: file: backend/src/core/task_worker_sandbox.rs:635-651#host_docker_socket]
 
 The Docker socket carries the host's rights: allow it only for a project whose
 validations you trust.
@@ -46,7 +46,7 @@ On macOS a validation cannot connect to `127.0.0.1`, including to a server it
 started itself (a wiremock, a supertest app, a Python stub). The Seatbelt
 profile denies every outbound connection, loopback included; it only lets a
 loopback port be bound and accepted on.
-[src: file: backend/src/core/task_worker_sandbox.rs:284-304#seatbelt_profile]
+[src: file: backend/src/core/task_worker_sandbox.rs:308-328#seatbelt_profile]
 The reason: the Kronn API, Ollama and a local database all listen on loopback,
 and Seatbelt cannot limit loopback to the ports the validation bound itself.
 The boundary stays (owner decision, 2026-11-23). Inside the profile a Python
@@ -58,7 +58,7 @@ Linux and in CI, then fails at integration on macOS. Such a test belongs in CI
 or in the worker's run, not in a macOS validation gate. On Linux, bubblewrap
 gives the sandbox its own network namespace (`--unshare-net`), with a private
 loopback, so the same test passes there.
-[src: file: backend/src/core/task_worker_sandbox.rs:382-424#bubblewrap_args_hiding]
+[src: file: backend/src/core/task_worker_sandbox.rs:406-448#bubblewrap_args_hiding]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

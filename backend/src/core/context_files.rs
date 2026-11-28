@@ -272,16 +272,41 @@ pub fn agent_readable_path(canonical: &str, work_dir: &std::path::Path) -> Strin
     let copied = (|| -> std::io::Result<()> {
         // Attachments are immutable under their unique name: same size = done.
         let len = std::fs::metadata(source)?.len();
-        if std::fs::metadata(&mirror).is_ok_and(|meta| meta.len() == len) {
-            return Ok(());
+        let exclude = || {
+            if let Some(work_dir) = work_dir.to_str() {
+                crate::core::mcp_scanner::ensure_local_exclude(work_dir, ".kronn/context-files/");
+            }
+        };
+        // KT-2131 — the work dir may be a worker's: never written through a link.
+        #[cfg(unix)]
+        {
+            let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+            let name = mirror.file_name().ok_or_else(missing)?;
+            let dir = crate::core::rooted_fd::Dir::open_path(
+                work_dir,
+                std::path::Path::new(".kronn/context-files"),
+                true,
+            )?
+            .ok_or_else(missing)?;
+            if let Ok(Some(current)) = dir.open_regular(name) {
+                if current.metadata().is_ok_and(|meta| meta.len() == len) {
+                    return Ok(());
+                }
+            }
+            exclude();
+            dir.write_from(name, &mut std::fs::File::open(source)?)
         }
-        if let Some(dir) = mirror.parent() {
-            std::fs::create_dir_all(dir)?;
+        #[cfg(not(unix))]
+        {
+            if std::fs::metadata(&mirror).is_ok_and(|meta| meta.len() == len) {
+                return Ok(());
+            }
+            if let Some(dir) = mirror.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            exclude();
+            std::fs::copy(source, &mirror).map(|_| ())
         }
-        if let Some(work_dir) = work_dir.to_str() {
-            crate::core::mcp_scanner::ensure_local_exclude(work_dir, ".kronn/context-files/");
-        }
-        std::fs::copy(source, &mirror).map(|_| ())
     })();
     match copied {
         Ok(()) => mirror.to_string_lossy().into_owned(),

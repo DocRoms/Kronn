@@ -37,24 +37,34 @@ pub fn shim_dir(work_dir: &Path) -> PathBuf {
 
 /// Write the shim (executable) into [`shim_dir`] and return that directory.
 /// Idempotent, and safe against concurrent launches: the script is written to a
-/// private name, then renamed over `git`.
+/// fresh file, then renamed over `git`. KT-2131 — `work_dir` may be a worker's
+/// tree: `.kronn/bin` is reached and written without following a link.
 #[cfg(unix)]
 pub fn install(work_dir: &Path) -> std::io::Result<PathBuf> {
+    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
 
     let dir = shim_dir(work_dir);
-    let target = dir.join("git");
-    if std::fs::read_to_string(&target).is_ok_and(|current| current == SHIM)
-        && std::fs::metadata(&target).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-    {
-        return Ok(dir);
+    let shims = crate::core::rooted_fd::Dir::open_path(work_dir, Path::new(".kronn/bin"), true)?
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    if let Ok(Some(mut current)) = shims.open_regular("git") {
+        let mut text = String::new();
+        let executable = current
+            .metadata()
+            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
+        if executable && current.read_to_string(&mut text).is_ok() && text == SHIM {
+            return Ok(dir);
+        }
     }
-    std::fs::create_dir_all(&dir)?;
-    let staging = dir.join(format!(".git.{}.tmp", std::process::id()));
-    std::fs::write(&staging, SHIM)?;
-    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&staging, &target)?;
-    Ok(dir)
+    let (mut file, staging) = shims.create_temp(0o700)?;
+    let written = file
+        .write_all(SHIM.as_bytes())
+        .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| shims.rename_from(&shims, &staging, "git"));
+    if written.is_err() {
+        let _ = shims.unlink_file(&staging);
+    }
+    written.map(|()| dir)
 }
 
 /// `PATH` with `dir` in front.
@@ -775,6 +785,41 @@ mod tests {
             &["status", "--porcelain", "--untracked-files=all"],
         );
         assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "");
+    }
+
+    /// KT-2131 — a worker plants links where Kronn writes its shim: the file
+    /// they lead to is never written, nor made executable.
+    #[test]
+    fn the_shim_is_never_written_through_a_link_the_worker_planted() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let victim = home.path().join("zshrc");
+        std::fs::write(&victim, "export MINE=1\n").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let bin = shim_dir(work.path());
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in [
+            format!(".git.{}.tmp", std::process::id()),
+            "git".to_string(),
+        ] {
+            std::os::unix::fs::symlink(&victim, bin.join(name)).unwrap();
+        }
+
+        install(work.path()).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "export MINE=1\n");
+        let mode = std::fs::metadata(&victim).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(std::fs::symlink_metadata(bin.join("git"))
+            .unwrap()
+            .is_file());
+
+        // A `.kronn` that is a link leads the shim nowhere outside.
+        let linked = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(home.path(), linked.path().join(".kronn")).unwrap();
+        assert!(install(linked.path()).is_err());
+        assert!(std::fs::symlink_metadata(home.path().join("bin")).is_err());
     }
 
     #[test]

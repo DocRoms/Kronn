@@ -1505,3 +1505,50 @@ fn a_session_ending_runner_ends_a_child_that_left_the_process_group() {
         "a child in another process group outlived the command"
     );
 }
+
+// ── KT-2131 ──────────────────────────────────────────────────────────────
+
+/// The worker links its `frontend/` to another project of the user's: the
+/// layer (its links, its marker) is never made there.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_frontend_directory_linked_out_by_the_worker_is_never_layered() {
+    let fx = fixture();
+    fx.with_project_files();
+    fx.with_main_node_modules();
+    let victim = fx.repo.join("other-project");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("package.json"), "{}").unwrap();
+    std::fs::remove_dir_all(fx.worktree.join("frontend")).unwrap();
+    std::os::unix::fs::symlink(&victim, fx.worktree.join("frontend")).unwrap();
+    let home = fake_cargo_home(true);
+
+    let provisioned = fx.lane().provision(&caches_of(&home, &fx));
+
+    assert!(
+        matches!(provisioned.frontend_deps, FrontendDeps::Failed(_)),
+        "{:?}",
+        provisioned.frontend_deps
+    );
+    assert!(std::fs::symlink_metadata(victim.join("node_modules")).is_err());
+}
+
+/// The worker swaps the lane's Cargo home for a link to a directory of the
+/// user's: Kronn links nothing into it.
+#[cfg(unix)] // creates symlinks through std::os::unix
+#[test]
+fn a_cargo_home_linked_out_by_the_worker_gets_no_link() {
+    let fx = fixture();
+    fx.with_project_files();
+    let lane = fx.lane();
+    let victim = fx.repo.join("dot-cargo");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    std::os::unix::fs::symlink(&victim, &lane.cargo_home).unwrap();
+    let home = fake_cargo_home(true);
+
+    let provisioned = lane.provision(&caches_of(&home, &fx));
+
+    assert!(!provisioned.cargo_home_ready);
+    assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0);
+}

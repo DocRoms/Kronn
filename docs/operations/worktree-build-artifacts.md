@@ -438,6 +438,33 @@ nest, so the replay has to come from an unsandboxed shell (the principal's, or t
 owner's terminal). To test one compile alone, run the `cc` command of the failing
 file under the profile with `-save-temps=obj` added or removed.
 
+**What Kronn writes into a lane (KT-2131).** Kronn writes into a lane's write
+roots outside the sandbox, on every launch, after workers may have run there:
+the warm marker, the dependency layer and its marker, the Cargo home links, the
+lane's data and temp dirs, the git shim (`.kronn/bin/git`), the agent temp dir,
+attachment mirrors, task submodule parents, the agent configs copied into a new
+worktree (whose checkout may track a link there) and the docs a delivery
+re-anchors. Each of these is reached from the parent of the outermost write
+root (or from the work dir) through directories opened `O_NOFOLLOW|O_DIRECTORY`
+(`core/rooted_fd.rs`). The markers, the shim, the mirrors, the configs and the
+docs are fresh `O_EXCL|O_NOFOLLOW` files renamed in place, so a link a worker
+planted is replaced, never written through (a config the checkout tracks as a
+link is left as it is). A lane whose write roots or temp dir are reached through
+a link, on the way or as themselves, is not run: the sandbox resolves its roots
+once, and grants only a root that resolves to where it lies.
+
+What is left needs a process writing the lane at that very moment (a race), in
+a directory just reached without a link:
+
+- the Cargo home's links and the dependency layer's entries, links, Composer
+  copies and PHP proxies (`task_worker_env_layers.rs`), made by path while the
+  lane is provisioned;
+- a lane seed's `copy_tree` (`task_worker_lane_seeds.rs`), made in a fresh
+  staging directory of the worktree, then published by `rooted_io`;
+- the HTTP agent's workspace tools (`api/agent_workspace_tools.rs`), which
+  check a canonical path inside the workspace, then open it by path;
+- a task submodule's `git clone`, into a path just checked not to be a link.
+
 **Measuring.** The number that matters is *lane start → first targeted test
 result*: the `lane_warm_start` event's `seed_ms`, `queued_ms` and
 `first_build.duration_ms` give the warm-up's share (`timed_steps`), and the
@@ -478,11 +505,11 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 (`first_build.outcome`, `duration_ms`) and check the lane target for
 `.kronn-warm.json`.
 
-[src: file: backend/src/core/task_worker_env.rs:1468-1510#drain_output]
+[src: file: backend/src/core/task_worker_env.rs:1534-1576#drain_output]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1356-1368#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2472-2484#first_build_args]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1371-1383#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2487-2499#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:609#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:306-357#seatbelt_profile_with]
 [src: file: backend/src/api/orchestration.rs:13109-13140#warm_failure_notice]
@@ -914,9 +941,9 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `.kronn-warm.json` in the lane target.
 
 [src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1356-1368#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1171-1173#warm_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2493-2496#first_build_pending]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1371-1383#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1186-1188#warm_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2508-2511#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
 [src: file: backend/src/core/task_worker_seed_align.rs:295#align_seed]

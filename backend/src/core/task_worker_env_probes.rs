@@ -14,7 +14,7 @@ pub(super) fn check_rust(
     let Some(first) = roots.first() else {
         return Capability::no("not applicable: no Cargo.toml in the worktree");
     };
-    if let Err(error) = probe_writable(&lane.cargo_target_dir) {
+    if let Err(error) = probe_writable(lane, &lane.cargo_target_dir) {
         return Capability::no(format!(
             "the lane target directory {} is not writable: {error}",
             lane.cargo_target_dir.display()
