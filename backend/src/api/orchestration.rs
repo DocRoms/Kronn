@@ -1322,12 +1322,22 @@ async fn end_cancelled_worker_turn(state: &AppState, execution_id: &str, dispatc
         .await;
     }
     let stop = stop_worker_dispatch_processes(&state.db, dispatch_id).await;
-    tracing::info!(
-        execution_id,
-        dispatch_job_id = dispatch_id,
-        may_still_run = stop.may_still_run(),
-        "worker turn ended: the integration takes the lane"
-    );
+    // KT-2118 — a survivor holds the integration: `run_integration` stops it again and parks.
+    if stop.survivors().is_empty() {
+        tracing::info!(
+            execution_id,
+            dispatch_job_id = dispatch_id,
+            may_still_run = stop.may_still_run(),
+            "worker turn ended: the integration takes the lane"
+        );
+    } else {
+        tracing::warn!(
+            execution_id,
+            dispatch_job_id = dispatch_id,
+            survivors = ?stop.survivors(),
+            "worker turn ended with processes alive: the integration waits for them"
+        );
+    }
 }
 
 /// [`end_worker_turn_of_approved_execution`] for a review outcome: only an
@@ -4387,6 +4397,168 @@ pub async fn run_integration_waited_on(
     exec_id: &str,
     waiting_runs: &[String],
 ) -> Result<IntegrationOutcome, ProvisionError> {
+    run_integration_stopping_with(
+        db,
+        exec_id,
+        waiting_runs,
+        kill_recorded_worker_group,
+        crate::core::dispatch_reaper::reap_dispatch,
+    )
+    .await
+}
+
+/// The start of the hold reason of an integration that a process of its worker,
+/// alive after its stop, holds (KT-2118).
+pub const WORKER_PROCESS_SURVIVED: &str = "worker_process_survived";
+
+/// The start of the hold reason of an integration whose worker's stop could not be
+/// verified: sessions unreadable, process table unreadable, or a stop ended early (KT-2118).
+pub const WORKER_PROCESS_UNVERIFIED: &str = "worker_process_unverified";
+
+/// The fix of a [`WORKER_PROCESS_SURVIVED`] or [`WORKER_PROCESS_UNVERIFIED`] hold. No raw
+/// PID to signal: a reused PID is not the worker's, and Kronn's re-stop checks for that.
+const WORKER_PROCESS_HOLD_FIX: &str = "Attends que les processus du worker se terminent, puis \
+     relance l'intégration (`task_exec_resume`, ou approuve de nouveau) : Kronn arrête de \
+     nouveau les sessions du worker, avec ses contrôles d'heure de démarrage et d'étiquette, \
+     avant d'intégrer.";
+
+/// [`run_integration_waited_on`] with the stop of the worker's sessions injected. An approved
+/// execution whose worker may still run after its stop is held, its room told why and what to
+/// do; a retry stops the sessions again and integrates once nothing may run.
+pub async fn run_integration_stopping_with<K, R>(
+    db: &Database,
+    exec_id: &str,
+    waiting_runs: &[String],
+    kill: K,
+    reap: R,
+) -> Result<IntegrationOutcome, ProvisionError>
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    if let Some(held) = hold_for_worker_processes(db, exec_id, true, kill, reap).await {
+        return held;
+    }
+    integrate_approved(db, exec_id, waiting_runs).await
+}
+
+/// Hold the integration of `exec_id` when a process of its worker may still run after
+/// its stop, or when that cannot be read: fail closed. `None` lets it proceed.
+async fn hold_for_worker_processes<K, R>(
+    db: &Database,
+    exec_id: &str,
+    only_approved: bool,
+    kill: K,
+    reap: R,
+) -> Option<Result<IntegrationOutcome, ProvisionError>>
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    let reason = match worker_processes_left(db, exec_id, only_approved, kill, reap).await {
+        Ok(None) => return None,
+        Ok(Some(reason)) => reason,
+        Err(error) => {
+            tracing::warn!(
+                execution_id = exec_id,
+                "worker sessions unreadable before integration: {error}"
+            );
+            format!(
+                "{WORKER_PROCESS_UNVERIFIED}: the worker sessions of this execution cannot be \
+                 read ({error})"
+            )
+        }
+    };
+    Some(
+        hold_integration(
+            db,
+            exec_id,
+            BlockedReasonCode::IntegrationRefused,
+            reason,
+            WORKER_PROCESS_HOLD_FIX,
+        )
+        .await,
+    )
+}
+
+/// Why the worker of `exec_id` may still run: every session whose dispatch ended is
+/// stopped again first. `None` when nothing may run, or, with `only_approved`, when the
+/// execution is not `Approved`. A session whose dispatch is still pending or running, or
+/// that another backend instance launched, is not stopped from here: it holds.
+async fn worker_processes_left<K, R>(
+    db: &Database,
+    exec_id: &str,
+    only_approved: bool,
+    kill: K,
+    reap: R,
+) -> Result<Option<String>>
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    let id = exec_id.to_string();
+    let (sessions, foreign) = db
+        .with_conn(move |conn| {
+            if only_approved {
+                let approved = crate::db::orchestration::get_task_execution(conn, &id)?
+                    .is_some_and(|execution| execution.status == TaskExecutionStatus::Approved);
+                if !approved {
+                    return Ok((Vec::new(), Vec::new()));
+                }
+            }
+            let rows = crate::db::worker_processes::unsettled_for_execution(conn, &id)?;
+            let instance = crate::core::dispatch_reaper::instance_id();
+            let foreign: Vec<String> = rows
+                .iter()
+                .filter(|row| row.instance_id != instance)
+                .map(|row| {
+                    format!(
+                        "dispatch {} was launched by another backend instance ({}): Kronn \
+                         cannot stop it from here",
+                        row.dispatch_job_id, row.instance_id
+                    )
+                })
+                .collect();
+            Ok((sessions_with_activity(conn, rows)?, foreign))
+        })
+        .await?;
+    let (mut survived, mut unverified) = (Vec::new(), foreign);
+    for (row, active) in sessions {
+        let dispatch = row.dispatch_job_id;
+        // Only a cancel the approval recorded ends a turn; one still queued may yet run.
+        if active {
+            unverified.push(format!("dispatch {dispatch} is still pending or running"));
+            continue;
+        }
+        let stop =
+            stop_worker_dispatch_processes_with(db, &dispatch, kill.clone(), reap.clone()).await;
+        if !stop.survivors().is_empty() {
+            let alive: Vec<String> = stop.survivors().iter().map(u32::to_string).collect();
+            survived.push(format!(
+                "dispatch {dispatch} left process(es) {} alive after Kronn stopped it",
+                alive.join(", ")
+            ));
+        } else if stop.may_still_run() {
+            unverified.push(format!(
+                "the stop of dispatch {dispatch} could not verify that its processes are gone"
+            ));
+        }
+    }
+    let prefix = if survived.is_empty() {
+        WORKER_PROCESS_UNVERIFIED
+    } else {
+        WORKER_PROCESS_SURVIVED
+    };
+    survived.extend(unverified);
+    Ok((!survived.is_empty()).then(|| format!("{prefix}: {}", survived.join("; "))))
+}
+
+/// The integration of an approved execution, its worker's sessions checked.
+async fn integrate_approved(
+    db: &Database,
+    exec_id: &str,
+    waiting_runs: &[String],
+) -> Result<IntegrationOutcome, ProvisionError> {
     let internal = |e: String| ProvisionError::Internal(e);
 
     // ── Load the durable context ──
@@ -5249,6 +5421,40 @@ pub async fn resume_recovered_integration(
     exec_id: &str,
     action: ExecutionRecoveryAction,
 ) -> Result<IntegrationOutcome, ProvisionError> {
+    resume_recovered_integration_stopping_with(
+        db,
+        exec_id,
+        action,
+        kill_recorded_worker_group,
+        crate::core::dispatch_reaper::reap_dispatch,
+    )
+    .await
+}
+
+/// [`resume_recovered_integration`] with the stop of the worker's sessions injected.
+pub async fn resume_recovered_integration_stopping_with<K, R>(
+    db: &Database,
+    exec_id: &str,
+    action: ExecutionRecoveryAction,
+    kill: K,
+    reap: R,
+) -> Result<IntegrationOutcome, ProvisionError>
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    // KT-2118 — a resume that builds, validates or applies the candidate passes the
+    // same worker-process gate as an approval; a close of a landed apply moves nothing.
+    if matches!(
+        action,
+        ExecutionRecoveryAction::RebuildCandidate
+            | ExecutionRecoveryAction::RunValidations
+            | ExecutionRecoveryAction::ApplyFastForward
+    ) {
+        if let Some(held) = hold_for_worker_processes(db, exec_id, false, kill, reap).await {
+            return held;
+        }
+    }
     let internal = |error: String| ProvisionError::Internal(error);
     let (execution, run, workspace, project_path) = {
         let id = exec_id.to_string();
@@ -10889,6 +11095,9 @@ pub enum ReviewOutcome {
     /// (DoD-7). Reachable only after establishing the caller is the worker, so it is not an
     /// oracle — the worker already knows it is the worker.
     SelfReviewForbidden,
+    /// The caller is the execution's own native worker: it never decides its review, whatever
+    /// the run allows (KT-2118). `allow_self_review` is for a CLI worker only.
+    NativeSelfReviewForbidden,
     /// The caller is a party, but the execution is not `AwaitingReview`; `status` names the
     /// real state (reachable only after authz — not an oracle).
     NotReviewable { status: TaskExecutionStatus },
@@ -11033,18 +11242,11 @@ pub async fn decide_native_review(
     decision_json: &str,
     caller: NativeExecutionCaller<'_>,
 ) -> Result<ReviewOutcome, ProvisionError> {
-    let (execution, run, dispatch_matches) = {
+    let (execution, dispatch_matches) = {
         let execution_id = task_execution_id.to_string();
         let source_message_id = caller.source_message_id.map(str::to_string);
         db.with_conn(move |conn| {
             let execution = crate::db::orchestration::get_task_execution(conn, &execution_id)?;
-            let run = match &execution {
-                Some(execution) => crate::db::orchestration::get_orchestration_run(
-                    conn,
-                    &execution.orchestration_run_id,
-                )?,
-                None => None,
-            };
             let dispatch_matches = execution
                 .as_ref()
                 .map(|execution| {
@@ -11052,7 +11254,7 @@ pub async fn decide_native_review(
                 })
                 .transpose()?
                 .unwrap_or(false);
-            Ok((execution, run, dispatch_matches))
+            Ok((execution, dispatch_matches))
         })
         .await
         .map_err(|error| ProvisionError::Internal(error.to_string()))?
@@ -11076,8 +11278,10 @@ pub async fn decide_native_review(
     if !is_worker && !is_principal {
         return Ok(ReviewOutcome::NotAddressed);
     }
-    if is_worker && !run.as_ref().is_some_and(|run| run.allow_self_review) {
-        return Ok(ReviewOutcome::SelfReviewForbidden);
+    // KT-2118 — a native worker's executor has no `task_exec_review`: the run's opt-in is
+    // never its own.
+    if is_worker {
+        return Ok(ReviewOutcome::NativeSelfReviewForbidden);
     }
     decide_authorized_review(
         db,
@@ -21782,6 +21986,12 @@ pub fn review_outcome_to_response(outcome: ReviewOutcome) -> ApiResponse<ReviewR
         ReviewOutcome::SelfReviewForbidden => ApiResponse::err_coded(
             ApiErrorCode::Conflict,
             "the worker cannot decide its own review (self-review is not enabled for this run)"
+                .to_string(),
+        ),
+        ReviewOutcome::NativeSelfReviewForbidden => ApiResponse::err_coded(
+            ApiErrorCode::Conflict,
+            "a native worker never decides its own review: `allow_self_review` applies to CLI \
+             workers only, and the principal reviews this delivery"
                 .to_string(),
         ),
         ReviewOutcome::NotReviewable { status } => ApiResponse::err_coded(

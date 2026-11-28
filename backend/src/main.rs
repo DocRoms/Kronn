@@ -756,6 +756,7 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         Ok(count) => tracing::info!("Purged {count} expired execution-variable snapshot(s)"),
         Err(error) => tracing::warn!("Execution-variable snapshot purge failed: {error}"),
     }
+    purge_settled_worker_launches(&state.db).await;
     // Expiry is enforced continuously as well as at boot. Reveals and runtime
     // loads already reject expired rows; this bounded sweep irreversibly drops
     // ciphertext without extending retention on reads.
@@ -783,6 +784,7 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
                         tracing::warn!("Execution-variable snapshot purge failed: {error}")
                     }
                 }
+                purge_settled_worker_launches(&purge_db).await;
             }
         });
     }
@@ -1078,6 +1080,18 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
 
     tracing::info!("Kronn — Shutdown complete.");
     Ok(())
+}
+
+/// KT-2118 — the worker launches settled past their retention go, at boot and hourly.
+async fn purge_settled_worker_launches(db: &kronn::db::Database) {
+    match db
+        .with_conn(|conn| kronn::db::worker_processes::prune_settled(conn, chrono::Utc::now()))
+        .await
+    {
+        Ok(0) => {}
+        Ok(count) => tracing::info!("Purged {count} settled worker launch record(s)"),
+        Err(error) => tracing::warn!("Settled worker launch purge failed: {error}"),
+    }
 }
 
 /// The built frontend a headless `kronn` serves next to its API, when
