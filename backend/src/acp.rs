@@ -528,6 +528,9 @@ pub enum AcpSessionEvent {
     Activity,
     /// The model is reasoning. Its text is never carried.
     Thought,
+    /// KT-1777 — the CLI itself reported that its request did not reach the
+    /// provider (a frame of its own protocol, never model or tool text).
+    ProviderUnreachable(String),
     Completed,
 }
 

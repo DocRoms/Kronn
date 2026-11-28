@@ -4991,6 +4991,19 @@ pub(super) async fn make_agent_stream_inner(
                 // Stream stderr logs to the client in real-time
                 let stderr_log_capture = process.stderr_capture.clone();
                 let log_tx = tx.clone();
+                // KT-1777 — a task worker's CLI reporting its provider unreachable
+                // is stopped once a probe of that provider fails too.
+                let outage_confirmed = crate::core::network_outage::TransportSignal::default();
+                let outage_watch = cli_task_worker_context.as_ref().map(|_| {
+                    crate::core::network_outage::WatcherGuard(tokio::spawn(
+                        super::runtime::confirm_provider_outage(
+                            state.clone(),
+                            crate::db::orchestration::agent_type_to_db(&agent_type),
+                            process.transport.clone(),
+                            outage_confirmed.clone(),
+                        ),
+                    ))
+                });
                 let log_task = tokio::spawn(async move {
                     let mut last_len = 0;
                     let mut diagnostic_announced = false;
@@ -5045,6 +5058,8 @@ pub(super) async fn make_agent_stream_inner(
                 // MAX_AGENT_RESPONSE_BYTES. We then kill the child and
                 // append a footer so the user sees what happened.
                 let mut stopped_on_size: bool = false;
+                // KT-1777 — the CLI's report that stopped the run, once confirmed.
+                let mut stopped_on_outage: Option<String> = None;
                 // Set when the user clicked "⏹ Arrêter" from the UI and the
                 // POST /api/discussions/:id/stop handler triggered our token.
                 // We then kill the child and save the partial response with
@@ -5073,6 +5088,11 @@ pub(super) async fn make_agent_stream_inner(
                 let raw_stream = process.raw_token_stream();
                 while let Some(line) = tokio::select! {
                     line = process.next_line() => line,
+                    report = outage_confirmed.next() => {
+                        tracing::warn!(%report, "task worker's provider is unreachable (its CLI says so and the probe agrees): stopping it");
+                        stopped_on_outage = Some(report);
+                        None
+                    }
                     _ = cancel_token.cancelled() => {
                         tracing::info!("Agent stream for disc {} cancelled by user", disc_id);
                         stopped_on_cancel = true;
@@ -5103,6 +5123,14 @@ pub(super) async fn make_agent_stream_inner(
                         run_progress.text();
                     }
                     if is_stream_json {
+                        // KT-1777 — the direct route reads the same frames the adapter does.
+                        if cli_task_worker_context.is_some() {
+                            if let Some(report) =
+                                crate::core::network_outage::claude_transport_failure(&line)
+                            {
+                                process.transport.report(report);
+                            }
+                        }
                         direct_tool_traces.extend(
                             crate::agents::tool_trace::from_claude_line(&line)
                                 .into_iter()
@@ -5380,9 +5408,11 @@ pub(super) async fn make_agent_stream_inner(
                     || stopped_on_size
                     || stopped_on_cancel
                     || stopped_on_loop
+                    || stopped_on_outage.is_some()
                 {
                     process.kill().await;
                 }
+                drop(outage_watch);
 
                 let status = process.child.wait().await;
                 process.fix_ownership();
@@ -5422,7 +5452,8 @@ pub(super) async fn make_agent_stream_inner(
                 // A structured failed `result` is authoritative even if a CLI
                 // wrapper happens to return exit 0. Preserve its provider text
                 // before the generic empty-output fallback can overwrite it.
-                if stream_json_failure.is_some() {
+                // KT-1777 — an outage we stopped on is never a success.
+                if stream_json_failure.is_some() || stopped_on_outage.is_some() {
                     success = false;
                 }
 
@@ -5609,6 +5640,31 @@ pub(super) async fn make_agent_stream_inner(
                         Review the work above and decide whether to continue with a fresh prompt.",
                         MAX_AGENT_RESPONSE_BYTES / 1024
                     ));
+                }
+                if let Some(report) = stopped_on_outage.as_ref() {
+                    // KT-1777 — the settlement reads this record, never the reply.
+                    if let Some(job_id) = dispatch_job_id.clone() {
+                        let report = report.clone();
+                        if let Err(error) = state
+                            .db
+                            .with_conn(move |conn| {
+                                crate::db::orchestration::record_network_outage_stop(
+                                    conn, &job_id, &report,
+                                )
+                            })
+                            .await
+                        {
+                            tracing::error!("network-outage stop not recorded: {error:#}");
+                        }
+                    }
+                    let footer = format!(
+                        "\n\n---\n🌐 **Fournisseur injoignable.** La CLI du worker signale qu'elle n'atteint pas son fournisseur ({report}) et une vérification de Kronn échoue aussi : le worker est arrêté et son exécution mise en attente du réseau. Ce n'est pas un échec de la tâche."
+                    );
+                    if full_response.is_empty() {
+                        full_response = footer.trim_start_matches('\n').to_string();
+                    } else {
+                        full_response.push_str(&footer);
+                    }
                 }
                 if stopped_on_cancel {
                     // The cancel token carries no reason, so this covers a human

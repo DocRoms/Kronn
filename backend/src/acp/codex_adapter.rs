@@ -561,7 +561,15 @@ impl AcpTransport for CodexAcpAdapter {
         let mut lines = crate::agents::runner::lossy_lines(stdout);
         let mut fatal: Option<String> = None;
         loop {
-            match lines.next_line().await {
+            let line = lines.next_line().await;
+            if let Ok(Some(line)) = &line {
+                if let Some(report) = crate::core::network_outage::codex_transport_failure(line) {
+                    let _ = events
+                        .send(AcpSessionEvent::ProviderUnreachable(report))
+                        .await;
+                }
+            }
+            match line {
                 Ok(Some(line)) => match parse_codex_line(&line) {
                     CodexLineEvent::ThreadStarted(Some(thread)) => {
                         *self.thread_id.lock().await = Some(thread.clone());

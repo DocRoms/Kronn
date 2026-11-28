@@ -2952,6 +2952,11 @@ pub const WORKER_TIMED_OUT_REASON: &str = "worker_timed_out_without_delivery";
 /// KT-2107 — recovery reason of a worker Kronn stopped for lack of output.
 pub const WORKER_INACTIVE_REASON: &str = "worker_inactive_without_delivery";
 
+/// KT-1777 — recovery reason of a worker whose provider was unreachable. The
+/// execution is parked on it and resumes without a reassign reason, once the
+/// provider answers again.
+pub const WORKER_NETWORK_OUTAGE_REASON: &str = "network_outage";
+
 /// Whether a recovery reason is the one [`interrupt_undelivered_execution_for_dispatch`]
 /// writes: the worker's turn ended (by itself, or stopped) and no delivery came
 /// out of it.
@@ -2961,6 +2966,97 @@ pub fn is_undelivered_worker_reason(reason: &str) -> bool {
         || reason.starts_with("worker_stopped_without_delivery")
         || reason.starts_with(WORKER_TIMED_OUT_REASON)
         || reason.starts_with(WORKER_INACTIVE_REASON)
+        || reason.starts_with(WORKER_NETWORK_OUTAGE_REASON)
+}
+
+/// KT-1777 — an execution parked for a network outage whose resume is pending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkOutageParked {
+    pub execution_id: String,
+    pub parent_discussion_id: String,
+    /// The provider the worker ran on: where its reachability is probed.
+    pub worker_agent_type: Option<String>,
+    pub task_reference: Option<String>,
+}
+
+/// KT-1777 — the executions parked for a network outage whose worker resume is
+/// still pending, in their original order.
+pub fn list_network_outage_parked(conn: &Connection) -> Result<Vec<NetworkOutageParked>> {
+    let mut statement = conn.prepare(
+        "SELECT e.id, e.parent_discussion_id, e.worker_agent_type, t.task_number \
+         FROM task_executions e \
+         JOIN task_execution_recovery r ON r.task_execution_id = e.id \
+         LEFT JOIN planning_tasks t ON t.id = e.task_id \
+         WHERE e.status = 'Interrupted' AND r.pending = 1 \
+           AND r.recovery_action = 'resume_worker' \
+           AND r.recovery_reason LIKE 'network_outage%' \
+         ORDER BY e.created_at, e.id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(NetworkOutageParked {
+                execution_id: row.get(0)?,
+                parent_discussion_id: row.get(1)?,
+                worker_agent_type: row.get(2)?,
+                task_reference: row
+                    .get::<_, Option<i64>>(3)?
+                    .map(|number| format!("KT-{number}")),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// KT-1777 — journal action of a worker Kronn stopped for a confirmed outage.
+pub const NETWORK_OUTAGE_STOP_EVENT: &str = "network_outage_stop";
+
+/// KT-1777 — journals that Kronn stopped the worker of `dispatch_job_id` because
+/// its CLI reported its provider unreachable and the probe agreed. A dispatch
+/// that is no execution's worker records nothing.
+pub fn record_network_outage_stop(
+    conn: &Connection,
+    dispatch_job_id: &str,
+    report: &str,
+) -> Result<()> {
+    let Some(execution) = get_execution_for_dispatch(conn, dispatch_job_id)? else {
+        return Ok(());
+    };
+    record_execution_event(
+        conn,
+        &execution.id,
+        NETWORK_OUTAGE_STOP_EVENT,
+        Some(execution.status),
+        Some(execution.status),
+        &OrchestrationActor {
+            kind: crate::models::PlanningActorKind::Backend,
+            id: Some("orchestrator".to_string()),
+            session_id: None,
+            source_message_id: None,
+            token_declared: false,
+        },
+        serde_json::json!({ "dispatch_job_id": dispatch_job_id, "report": report }),
+    )
+}
+
+/// KT-1777 — the CLI report of the outage stop recorded for this claim of
+/// `dispatch_job_id`, if Kronn stopped it for one.
+pub fn network_outage_stop_of_dispatch(
+    conn: &Connection,
+    dispatch_job_id: &str,
+) -> Result<Option<String>> {
+    // Both stamps are `to_rfc3339()` of UTC: their string order is time order.
+    let report: Option<Option<String>> = conn
+        .query_row(
+            "SELECT json_extract(e.changes_json, '$.report') FROM task_execution_events e \
+             JOIN agent_dispatch_jobs j \
+               ON j.id = json_extract(e.changes_json, '$.dispatch_job_id') \
+             WHERE j.id = ?1 AND e.action = ?2 AND e.created_at >= j.claimed_at \
+             ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1",
+            rusqlite::params![dispatch_job_id, NETWORK_OUTAGE_STOP_EVENT],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(report.map(Option::unwrap_or_default))
 }
 
 /// KT-1540 — a message posted in the child room of an `Interrupted`,

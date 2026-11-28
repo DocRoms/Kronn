@@ -408,6 +408,13 @@ impl AcpTransport for ClaudeAcpAdapter {
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
+                    if let Some(report) =
+                        crate::core::network_outage::claude_transport_failure(&line)
+                    {
+                        let _ = events
+                            .send(AcpSessionEvent::ProviderUnreachable(report))
+                            .await;
+                    }
                     for trace in traces.read(&line) {
                         if matches!(
                             trace.status.as_deref(),

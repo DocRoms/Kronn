@@ -1939,6 +1939,8 @@ pub struct AgentProcess {
     /// Set when the runtime refused the requested resume and the turn went out
     /// with the full history in a new session instead.
     pub resume_fallback: Option<crate::models::SessionContinuityReason>,
+    /// KT-1777 — the CLI's own reports that its provider is unreachable.
+    pub transport: crate::core::network_outage::TransportSignal,
 }
 
 /// Reads an HTTP agent's tool activity from outside its run.
@@ -5120,6 +5122,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
         activity_watched: false,
         bridge_token: bridge,
         resume_fallback: None,
+        transport: Default::default(),
     })
 }
 
@@ -5996,6 +5999,8 @@ pub async fn run_acp_session(
     let (tx, rx) = mpsc::channel::<String>(256);
     let stderr_capture = Arc::new(Mutex::new(Vec::new()));
     let usage = Arc::new(Mutex::new(AgentUsage::default()));
+    let transport = crate::core::network_outage::TransportSignal::default();
+    let forwarder_transport = transport.clone();
     let cancel = parent_cancel
         .map(tokio_util::sync::CancellationToken::child_token)
         .unwrap_or_default();
@@ -6138,6 +6143,10 @@ pub async fn run_acp_session(
                         if let Ok(mut capture) = forwarder_stderr.lock() {
                             capture.push(trace.marker());
                         }
+                    }
+                    // KT-1777 — its own channel, never the stderr capture.
+                    AcpSessionEvent::ProviderUnreachable(report) => {
+                        forwarder_transport.report(report);
                     }
                     AcpSessionEvent::Usage {
                         input_tokens,
@@ -6283,6 +6292,7 @@ pub async fn run_acp_session(
         activity_watched: true,
         bridge_token: None,
         resume_fallback: resume_refused,
+        transport,
     })
 }
 
@@ -13132,6 +13142,7 @@ pub async fn start_ollama_http_with_idle(
         activity_watched: streamed,
         bridge_token: None,
         resume_fallback: None,
+        transport: Default::default(),
     })
 }
 

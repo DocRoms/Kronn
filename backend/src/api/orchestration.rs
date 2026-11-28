@@ -404,16 +404,27 @@ pub async fn reconcile_at_boot_with_agents(
                         .context("execution vanished after classification")?;
                     let recovery = crate::db::orchestration::get_execution_recovery(conn, &id)?
                         .context("classification left no recovery decision")?;
-                    Ok(boot_resume_is_deferred(
-                        &execution,
-                        recovery.recovery_action,
+                    // KT-1777 — resumed by the outage monitor once its provider
+                    // answers, not into the outage the restart may still be in.
+                    let outage_parked = recovery.recovery_action
+                        == ExecutionRecoveryAction::ResumeWorker
+                        && recovery
+                            .recovery_reason
+                            .starts_with(crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON);
+                    Ok((
+                        boot_resume_is_deferred(&execution, recovery.recovery_action),
+                        outage_parked,
                     ))
                 })
                 .await
         };
         match deferred {
-            Ok(false) => {}
-            Ok(true) => {
+            Ok((_, true)) => {
+                report.resumed_or_parked += 1;
+                continue;
+            }
+            Ok((false, false)) => {}
+            Ok((true, false)) => {
                 report.deferred_resumes.push(id);
                 continue;
             }
@@ -2140,17 +2151,31 @@ pub async fn classify_interrupted_execution(
             | TaskExecutionStatus::Applying
     );
 
+    // KT-1777 — a worker parked for a network outage stays the outage monitor's
+    // to resume after a restart; once resumed, its reason gates nothing.
+    let network_outage = prior_recovery.as_ref().filter(|recovery| {
+        recovery
+            .recovery_reason
+            .starts_with(crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON)
+    });
+    let network_outage_parked = network_outage.filter(|recovery| {
+        recovery.pending && recovery.recovery_action == ExecutionRecoveryAction::ResumeWorker
+    });
     // KT-1540 — an undelivered worker is parked as a pending `resume_worker` for
     // the principal; a restart must still not wake it on its own.
-    let durable_human_gate = prior_recovery.as_ref().filter(|recovery| {
-        (recovery.recovery_action == ExecutionRecoveryAction::AwaitHuman
-            && (crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason)
-                || recovery.recovery_reason.starts_with("quota_exhausted:")))
-            || (recovery.recovery_action == ExecutionRecoveryAction::ResumeWorker
-                && crate::db::orchestration::is_undelivered_worker_reason(
+    let durable_human_gate = prior_recovery
+        .as_ref()
+        .filter(|_| network_outage.is_none())
+        .filter(|recovery| {
+            (recovery.recovery_action == ExecutionRecoveryAction::AwaitHuman
+                && (crate::db::orchestration::is_undelivered_worker_reason(
                     &recovery.recovery_reason,
-                ))
-    });
+                ) || recovery.recovery_reason.starts_with("quota_exhausted:")))
+                || (recovery.recovery_action == ExecutionRecoveryAction::ResumeWorker
+                    && crate::db::orchestration::is_undelivered_worker_reason(
+                        &recovery.recovery_reason,
+                    ))
+        });
 
     let (action, reason) = if !parent_active {
         (
@@ -2182,6 +2207,11 @@ pub async fn classify_interrupted_execution(
             ExecutionRecoveryAction::BlockAgentUnavailable,
             "the assigned native/HTTP agent is disabled, unauthenticated or unavailable; reassign explicitly"
             .to_string(),
+        )
+    } else if let Some(parked) = network_outage_parked {
+        (
+            ExecutionRecoveryAction::ResumeWorker,
+            parked.recovery_reason.clone(),
         )
     } else if let Some(gate) = durable_human_gate {
         // A provider/worker failure was already settled deliberately and the
@@ -19659,6 +19689,21 @@ pub fn compact_next_action(
         return Some(CompactNextAction {
             tool: Some("task_exec_resume"),
             reason: "stopped after a stretch without output (see last_error): resume, or reassign with a reason saying what ran when the output stopped, or cancel",
+        });
+    }
+    // KT-1777 — parked for a network outage: Kronn resumes it itself.
+    if execution.status == Interrupted
+        && detail.recovery.as_ref().is_some_and(|recovery| {
+            recovery.pending
+                && recovery.recovery_action == Action::ResumeWorker
+                && recovery
+                    .recovery_reason
+                    .starts_with(crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON)
+        })
+    {
+        return Some(CompactNextAction {
+            tool: None,
+            reason: "parked for a network outage (its provider is unreachable): Kronn resumes it when the provider answers, or after 30 min at most; nothing to do unless you want to reassign or cancel",
         });
     }
     // KT-1540 — a worker that ended without delivering is parked for one resume.
