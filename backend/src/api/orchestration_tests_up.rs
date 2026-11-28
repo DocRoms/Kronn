@@ -37812,11 +37812,10 @@ async fn ghost_native_delivery_with_a_live_turn(
     }
 }
 
-/// KT-1986 — a worker the run allows to review its own delivery approves from
-/// inside its own turn: that turn is the one that integrates, so the approval
-/// does not cancel it, and the delivery lands.
+/// KT-2118 item 22 — a native worker never decides its own review, even on a run that
+/// allows self-review: the refusal says why, and its turn and delivery are left as they are.
 #[tokio::test]
-async fn a_worker_approving_its_own_delivery_keeps_its_turn_and_integrates() {
+async fn a_native_worker_never_reviews_its_own_delivery_even_when_the_run_allows_it() {
     use crate::agents::tools::ToolCall;
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -37863,30 +37862,23 @@ async fn a_worker_approving_its_own_delivery_keeps_its_turn_and_integrates() {
         })
         .await;
 
+    assert!(!outcome.ok, "the self-review was applied");
     assert!(
-        outcome.ok,
-        "the self-review is applied: {:?}",
+        outcome
+            .content
+            .to_string()
+            .contains("native worker never decides its own review"),
+        "{:?}",
         outcome.content
     );
     assert!(
         !turn.token.is_cancelled(),
-        "the turn that integrates must not be cancelled by its own approval"
-    );
-    assert_ne!(
-        dispatch_of(&db, turn.dispatch.clone()).await.status,
-        crate::db::agent_dispatch::DispatchStatus::Cancelled,
-        "the worker's own dispatch is left to end by itself"
-    );
-    assert!(
-        ghost_events(&db, &turn.exec_id, WORKER_PROCESSES_STOPPED_ACTION)
-            .await
-            .is_empty(),
-        "nothing of the running turn is stopped"
+        "the worker's turn was cancelled"
     );
     assert_eq!(
         exec_of(&db, &turn.exec_id).await.status,
-        TaskExecutionStatus::Done,
-        "the approved delivery is integrated"
+        TaskExecutionStatus::AwaitingReview,
+        "the delivery waits for its principal"
     );
 }
 
@@ -38229,4 +38221,475 @@ async fn a_command_printing_the_timeout_marker_does_not_read_as_a_timeout() {
         output,
     });
     assert!(!rework_evidence(&report, RoomLang::En).contains("not a fault"));
+}
+
+/// The orchestrator messages posted in `discussion` whose id starts with `prefix`.
+async fn messages_with_prefix(db: &Database, discussion: &str, prefix: &str) -> Vec<String> {
+    let (discussion, pattern) = (discussion.to_string(), format!("{prefix}%"));
+    db.with_conn(move |conn| {
+        let mut stmt = conn.prepare(
+            "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE ?2 ORDER BY rowid",
+        )?;
+        let rows = stmt
+            .query_map(rusqlite::params![discussion, pattern], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2118 item 15 — a worker process alive after its stop holds the approved integration:
+/// the execution stays `Approved`, the room is told which process and what to do, and the
+/// target does not move.
+#[tokio::test]
+async fn a_worker_process_surviving_its_stop_holds_the_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) =
+        approved_execution_with_commit(&db, repo.path(), "kt2118-survivor", "s.txt", "s\n", vec![])
+            .await;
+    let dispatch = ghost_dispatch("survivor");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &execution.id, instance, None).await;
+    let main_before = git_rev(repo.path(), "main");
+
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_a_survivor,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(&held, IntegrationOutcome::Refused { reason } if reason.contains("4242")),
+        "{held:?}"
+    );
+    let row = exec_of(&db, &execution.id).await;
+    assert_eq!(row.status, TaskExecutionStatus::Approved);
+    assert!(row.blocked_reason.as_deref().is_some_and(|reason| reason
+        .starts_with(WORKER_PROCESS_SURVIVED)
+        && reason.contains(&dispatch)));
+    assert_eq!(
+        git_rev(repo.path(), "main"),
+        main_before,
+        "the target moved"
+    );
+    let notices = messages_with_prefix(
+        &db,
+        &execution.parent_discussion_id,
+        "orch-integration-refused:",
+    )
+    .await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains("4242")
+            && notices[0].contains("task_exec_resume")
+            && !notices[0].contains("kill"),
+        "{}",
+        notices[0]
+    );
+    assert!(ghost_row(&db, &dispatch).await.stopped_at.is_none());
+}
+
+/// KT-2118 item 15 — once the stop finds nothing left (the survivor gone, or never there),
+/// the integration runs as before and the session is settled.
+#[tokio::test]
+async fn an_approved_integration_with_no_surviving_process_integrates() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "kt2118-no-survivor",
+        "n.txt",
+        "n\n",
+        vec![],
+    )
+    .await;
+    let dispatch = ghost_dispatch("no-survivor");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &execution.id, instance, None).await;
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_a_survivor,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(held, IntegrationOutcome::Refused { .. }),
+        "{held:?}"
+    );
+
+    let retried = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(retried, IntegrationOutcome::Integrated { .. }),
+        "{retried:?}"
+    );
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Done
+    );
+    assert!(ghost_row(&db, &dispatch).await.stopped_at.is_some());
+}
+
+fn ghost_reap_unverified(_tag: &str) -> crate::core::dispatch_reaper::ReapReport {
+    crate::core::dispatch_reaper::ReapReport {
+        unverified: true,
+        ..Default::default()
+    }
+}
+
+/// The hold of `exec_id`: still `Approved`, its reason starting with `prefix`, the target unmoved.
+async fn assert_held_approved(db: &Database, repo: &Path, exec_id: &str, prefix: &str, main: &str) {
+    let row = exec_of(db, exec_id).await;
+    assert_eq!(row.status, TaskExecutionStatus::Approved);
+    assert!(
+        row.blocked_reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with(prefix)),
+        "{:?}",
+        row.blocked_reason
+    );
+    assert_eq!(git_rev(repo, "main"), main, "the target moved");
+}
+
+/// KT-2118 item 15 — worker sessions that cannot be read hold the integration: the
+/// gate fails closed instead of integrating unguarded.
+#[tokio::test]
+async fn unreadable_worker_sessions_hold_the_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "kt2118-unreadable",
+        "u.txt",
+        "u\n",
+        vec![],
+    )
+    .await;
+    let main_before = git_rev(repo.path(), "main");
+    db.with_conn(|conn| {
+        conn.execute_batch("DROP TABLE task_worker_processes")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(held, IntegrationOutcome::Refused { .. }),
+        "{held:?}"
+    );
+    assert_held_approved(
+        &db,
+        repo.path(),
+        &execution.id,
+        WORKER_PROCESS_UNVERIFIED,
+        &main_before,
+    )
+    .await;
+}
+
+/// KT-2118 item 15 — a stop that cannot verify the worker's processes are gone holds the
+/// integration like a survivor, with its own reason, and the room is told to wait and retry.
+#[tokio::test]
+async fn an_unverified_worker_stop_holds_the_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "kt2118-unverified",
+        "v.txt",
+        "v\n",
+        vec![],
+    )
+    .await;
+    let dispatch = ghost_dispatch("unverified");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &execution.id, instance, None).await;
+    let main_before = git_rev(repo.path(), "main");
+
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_unverified,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(held, IntegrationOutcome::Refused { .. }),
+        "{held:?}"
+    );
+    assert_held_approved(
+        &db,
+        repo.path(),
+        &execution.id,
+        WORKER_PROCESS_UNVERIFIED,
+        &main_before,
+    )
+    .await;
+    let notices = messages_with_prefix(
+        &db,
+        &execution.parent_discussion_id,
+        "orch-integration-refused:",
+    )
+    .await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains(&dispatch)
+            && notices[0].contains("task_exec_resume")
+            && !notices[0].contains("kill"),
+        "{}",
+        notices[0]
+    );
+}
+
+/// A queued (pending) worker dispatch `dispatch` of `exec_id` in its worker room, its launch
+/// recorded by this instance.
+async fn pending_worker_dispatch(db: &Database, exec_id: &str, dispatch: &str) {
+    let room = exec_of(db, exec_id)
+        .await
+        .sub_discussion_id
+        .expect("the worker room");
+    let (exec_id, dispatch) = (exec_id.to_string(), dispatch.to_string());
+    db.with_conn(move |conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        let trigger = format!("u-{dispatch}");
+        conn.execute(
+            "INSERT INTO messages
+             (id, discussion_id, role, content, timestamp, sort_order, received_at)
+             VALUES (?1, ?2, 'User', 'go', ?3, 9000, ?3)",
+            rusqlite::params![trigger, room, now],
+        )?;
+        crate::db::agent_dispatch::enqueue(
+            conn,
+            crate::db::agent_dispatch::NewAgentDispatchJob {
+                id: &dispatch,
+                discussion_id: &room,
+                trigger_message_id: &trigger,
+                trigger_sort_order: 9000,
+                dedupe_key: &dispatch,
+                agent_override: Some(&AgentType::ClaudeCode),
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        crate::db::worker_processes::record_launch(
+            conn,
+            &dispatch,
+            &exec_id,
+            crate::core::dispatch_reaper::instance_id(),
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// KT-2118 item 15 — a worker dispatch still pending or running (its cancel never recorded)
+/// holds the approved integration: its turn may yet write the lane.
+#[tokio::test]
+async fn a_worker_dispatch_still_pending_holds_the_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) =
+        approved_execution_with_commit(&db, repo.path(), "kt2118-active", "a.txt", "a\n", vec![])
+            .await;
+    let dispatch = ghost_dispatch("active");
+    pending_worker_dispatch(&db, &execution.id, &dispatch).await;
+    let main_before = git_rev(repo.path(), "main");
+
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(&held, IntegrationOutcome::Refused { reason }
+            if reason.contains(&dispatch) && reason.contains("still pending or running")),
+        "{held:?}"
+    );
+    assert_held_approved(
+        &db,
+        repo.path(),
+        &execution.id,
+        WORKER_PROCESS_UNVERIFIED,
+        &main_before,
+    )
+    .await;
+}
+
+/// KT-2118 item 15 — a session another backend instance launched cannot be stopped from
+/// here: it holds the integration instead of being skipped.
+#[tokio::test]
+async fn a_worker_session_of_another_instance_holds_the_integration() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) =
+        approved_execution_with_commit(&db, repo.path(), "kt2118-foreign", "f.txt", "f\n", vec![])
+            .await;
+    let dispatch = ghost_dispatch("foreign");
+    ghost_launch(&db, &dispatch, &execution.id, "pid4242", None).await;
+    let main_before = git_rev(repo.path(), "main");
+
+    let held = run_integration_stopping_with(
+        &db,
+        &execution.id,
+        &[],
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(&held, IntegrationOutcome::Refused { reason }
+            if reason.contains(&dispatch) && reason.contains("another backend instance")),
+        "{held:?}"
+    );
+    assert_held_approved(
+        &db,
+        repo.path(),
+        &execution.id,
+        WORKER_PROCESS_UNVERIFIED,
+        &main_before,
+    )
+    .await;
+}
+
+/// KT-2118 item 15 — on the recovery resume, which no cancel precedes, a worker dispatch
+/// still pending refuses the apply and the target does not move.
+#[tokio::test]
+async fn a_pending_worker_dispatch_refuses_a_recovered_apply() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _, sha) =
+        armed_apply_on_unchecked_out_target(&db, repo.path(), "kt2118-recovered-active").await;
+    let dispatch = ghost_dispatch("recovered-active");
+    pending_worker_dispatch(&db, &execution.id, &dispatch).await;
+    park_applying(&db, &execution.id, true).await;
+    classify_interrupted_execution(&db, &execution.id, &[AgentType::ClaudeCode])
+        .await
+        .unwrap();
+    let action = recovery_action_of(&db, &execution.id).await;
+    assert_eq!(action, ExecutionRecoveryAction::ApplyFastForward);
+    let before = git_rev(repo.path(), "review-target");
+
+    let held = resume_recovered_integration_stopping_with(
+        &db,
+        &execution.id,
+        action,
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await;
+
+    assert!(
+        matches!(&held, Err(ProvisionError::CheckpointRefused(reason))
+            if reason.starts_with(WORKER_PROCESS_UNVERIFIED)
+                && reason.contains("still pending or running")),
+        "{held:?}"
+    );
+    assert_eq!(git_rev(repo.path(), "review-target"), before);
+    assert_ne!(before, sha);
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+}
+
+/// KT-2118 item 15 — a recovery resume that applies the candidate passes the same gate:
+/// a surviving worker process refuses it and the target does not move; once nothing
+/// survives the resume integrates.
+#[tokio::test]
+async fn a_surviving_worker_process_holds_a_recovered_apply() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _, sha) =
+        armed_apply_on_unchecked_out_target(&db, repo.path(), "kt2118-recovered").await;
+    let dispatch = ghost_dispatch("recovered");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &execution.id, instance, None).await;
+    park_applying(&db, &execution.id, true).await;
+    classify_interrupted_execution(&db, &execution.id, &[AgentType::ClaudeCode])
+        .await
+        .unwrap();
+    let action = recovery_action_of(&db, &execution.id).await;
+    assert_eq!(action, ExecutionRecoveryAction::ApplyFastForward);
+    let before = git_rev(repo.path(), "review-target");
+
+    let held = resume_recovered_integration_stopping_with(
+        &db,
+        &execution.id,
+        action,
+        ghost_agent_gone,
+        ghost_reap_a_survivor,
+    )
+    .await;
+
+    assert!(
+        matches!(&held, Err(ProvisionError::CheckpointRefused(reason))
+            if reason.starts_with(WORKER_PROCESS_SURVIVED) && reason.contains("4242")),
+        "{held:?}"
+    );
+    assert_eq!(git_rev(repo.path(), "review-target"), before);
+    assert_ne!(before, sha);
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+
+    let resumed = resume_recovered_integration_stopping_with(
+        &db,
+        &execution.id,
+        action,
+        ghost_agent_gone,
+        ghost_reap_nothing,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(resumed, IntegrationOutcome::Integrated { .. }),
+        "{resumed:?}"
+    );
+    assert_eq!(git_rev(repo.path(), "review-target"), sha);
 }

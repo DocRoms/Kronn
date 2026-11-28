@@ -176,6 +176,33 @@ pub fn mark_stopped_launch(
     Ok(changed > 0)
 }
 
+/// How long a settled launch is kept (KT-2118): the record of a stop that found nothing left.
+pub const SETTLED_RETENTION_DAYS: i64 = 30;
+
+/// Delete the launches settled more than [`SETTLED_RETENTION_DAYS`] before `now` whose
+/// execution ended or no longer names that dispatch. A launch still unsettled (live, or a
+/// stop that could not prove it gone) is never deleted, nor one its live execution still
+/// names: a later stop of that dispatch reads it.
+pub fn prune_settled(conn: &Connection, now: chrono::DateTime<Utc>) -> Result<usize> {
+    use crate::models::TaskExecutionStatus::{Cancelled, Done, Failed};
+    let cutoff = now - chrono::Duration::days(SETTLED_RETENTION_DAYS);
+    Ok(conn.execute(
+        "DELETE FROM task_worker_processes
+          WHERE stopped_at IS NOT NULL AND julianday(stopped_at) < julianday(?1)
+            AND NOT EXISTS (
+                SELECT 1 FROM task_executions e
+                 WHERE e.id = task_worker_processes.execution_id
+                   AND e.dispatch_job_id = task_worker_processes.dispatch_job_id
+                   AND e.status NOT IN (?2, ?3, ?4))",
+        params![
+            cutoff.to_rfc3339(),
+            Done.as_str(),
+            Failed.as_str(),
+            Cancelled.as_str()
+        ],
+    )?)
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
@@ -325,5 +352,62 @@ mod tests {
         assert!(get(&conn, "d-1").unwrap().unwrap().stopped_at.is_none());
         let second = get(&conn, "d-1").unwrap().unwrap().recorded_at;
         assert!(mark_stopped_launch(&conn, "d-1", &second).unwrap());
+    }
+
+    /// KT-2118 item 13 — settled launches older than the retention go; a recent settled one
+    /// and an unsettled one, however old, stay.
+    #[test]
+    fn only_settled_launches_past_the_retention_are_deleted() {
+        let conn = connection();
+        let now = Utc::now();
+        let ago = |days: i64| (now - chrono::Duration::days(days)).to_rfc3339();
+        // Executions without their parents: only their status and dispatch matter here.
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        for (exec, status, dispatch) in [
+            ("exec-live", "Working", "old-named"),
+            ("exec-moved", "Working", "another-dispatch"),
+            ("exec-done", "Done", "old-ended"),
+        ] {
+            conn.execute(
+                "INSERT INTO task_executions (id, orchestration_run_id, task_id,
+                     parent_discussion_id, dispatch_job_id, status, created_at, updated_at)
+                 VALUES (?1, 'run', ?1, 'room', ?3, ?2, ?4, ?4)",
+                params![exec, status, dispatch, ago(50)],
+            )
+            .unwrap();
+        }
+        let rows = [
+            ("old-settled", "exec-gone", ago(31)),
+            ("old-named", "exec-live", ago(31)),
+            ("old-moved", "exec-moved", ago(31)),
+            ("old-ended", "exec-done", ago(31)),
+            ("new-settled", "exec-gone", ago(1)),
+        ];
+        for (id, exec, stopped) in &rows {
+            record_launch(&conn, id, exec, "inst-a").unwrap();
+            conn.execute(
+                "UPDATE task_worker_processes SET recorded_at = ?2, stopped_at = ?3
+                  WHERE dispatch_job_id = ?1",
+                params![id, ago(40), stopped],
+            )
+            .unwrap();
+        }
+        record_launch(&conn, "old-unsettled", "exec-gone", "inst-a").unwrap();
+        conn.execute(
+            "UPDATE task_worker_processes SET recorded_at = ?1 WHERE dispatch_job_id = 'old-unsettled'",
+            params![ago(400)],
+        )
+        .unwrap();
+
+        assert_eq!(prune_settled(&conn, now).unwrap(), 3);
+
+        for gone in ["old-settled", "old-moved", "old-ended"] {
+            assert!(get(&conn, gone).unwrap().is_none(), "{gone} kept");
+        }
+        // Still named by a live execution, too recent, or never settled: kept.
+        for kept in ["old-named", "new-settled", "old-unsettled"] {
+            assert!(get(&conn, kept).unwrap().is_some(), "{kept} deleted");
+        }
+        assert_eq!(prune_settled(&conn, now).unwrap(), 0);
     }
 }
