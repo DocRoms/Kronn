@@ -893,7 +893,9 @@ fn resolve_page_reference(
             )
             .optional()?;
         let Some((kind, current_json)) = row else {
-            anyhow::bail!("dynamic_binding dataset `{dataset_name}` does not exist on this Page");
+            anyhow::bail!(
+                "dynamic_binding dataset `{dataset_name}` does not exist on this Artifact"
+            );
         };
         if kind == "time_series" {
             anyhow::bail!(
@@ -966,7 +968,7 @@ pub fn prefill_values(
                 values.insert(value.name.clone(), json_value_as_string(&resolved));
             }
             Err(error) => {
-                tracing::debug!(action = %id, field = %value.name, %error, "Page prefill skipped");
+                tracing::debug!(action = %id, field = %value.name, %error, "Artifact prefill skipped");
             }
         }
     }
@@ -1072,7 +1074,7 @@ fn claim(
     }
     if action.stale_source {
         anyhow::bail!(
-            "this action is no longer present in the current Page revision; reload the Page and use a current CTA"
+            "this action is no longer present in the current Artifact revision; reload the Artifact and use a current CTA"
         );
     }
     for (name, selector) in bindings {

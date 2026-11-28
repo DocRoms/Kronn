@@ -9,14 +9,14 @@ For each step, take the first line that fits.
 1. A fixed list of items used as data → `JsonData`.
 2. One dataset built from several independent sources → `CollectApiData`; saved Quick APIs (`qa_list`) and Quick Execs (`qe_list`) first, inline `quick_exec` only for a one-off.
 3. Selecting, renaming, aggregating or coercing typed JSON → `TransformData`, never an Agent or an Exec.
-4. The result feeds a Live Page → `PublishPageData` (`page_list` first; reuse a Page).
+4. The result feeds an Artifact → `PublishPageData` (`page_list` first; reuse an Artifact).
 5. Sending something to a webhook URL → `Notify`.
 6. An HTTP call to a service that has a plugin (`mcp_list`) → `ApiCall`; the same call on N items → `BatchApiCall`; several calls forming one dataset → `CollectApiData`. A saved Quick API first (`quick_api_id`). No plugin yet: propose a Custom API plugin to the user before anything else.
 7. Deterministic logic on data already in the run (parse, compare, compute, filter, build, test, git) → `Exec`.
 8. A human must approve before the run continues → `Gate`.
 9. The step must read, judge or write in natural language → `Agent`, after the cheaper types have collected and shaped its input. The same Agent task on N items → `BatchQuickPrompt`.
 10. A chunk reused by several workflows → `SubWorkflow` (the parent waits for the result) or `TriggerWorkflow` (fire and continue).
-11. Already-planned subtasks to implement and review → `DelegateSubtasks`; a board of tagged tasks behind a Page → `TaskBoard`.
+11. Already-planned subtasks to implement and review → `DelegateSubtasks`; a board of tagged tasks behind an Artifact → `TaskBoard`.
 12. A closed judgement on a prior output (continue or not, which branch) → `Decide`.
 
 ### At equal token cost, choose for maintainability
@@ -38,5 +38,5 @@ An Exec that runs `gh api` costs zero tokens, like an ApiCall. Cost does not tel
 ### Size and shape
 
 - A workflow holds 1 to 20 steps, and `on_failure` 0 to 20. There is no ideal count: one step, one responsibility. Past 20, move a coherent chunk into a `SubWorkflow`.
-- The last step is whichever delivers the result: `PublishPageData` for a Page pipeline, `Notify` for a webhook, an Agent in FreeText for a human-readable report. Structured output is for handing data to a later step.
+- The last step is whichever delivers the result: `PublishPageData` for an Artifact pipeline, `Notify` for a webhook, an Agent in FreeText for a human-readable report. Structured output is for handing data to a later step.
 - Exec accepts `bash -c`, `python3 -c` and `node -e` when the binary is allowlisted: run values travel as later arguments, never inside the code (see Exec). An Exec line you write that takes run values waits for a human's approval; tell the user which steps. Reach for an Agent plus a shell only when the step needs reasoning.

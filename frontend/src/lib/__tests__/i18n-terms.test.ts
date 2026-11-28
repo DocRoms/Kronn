@@ -95,6 +95,17 @@ describe('findViolations', () => {
     expect(violations('fr', "Désactiver l'agent principal")).toEqual([]);
   });
 
+  it('reports « Live Page » and its forms as a synonym of Artifact (KT-2143)', () => {
+    expect(violations('en', 'Open the Live Page')).toEqual(['term:artifact:live pages?']);
+    expect(violations('en', 'Two live pages')).toEqual(['term:artifact:live pages?']);
+    expect(violations('fr', 'Ouvrir la Page Live')).toEqual(['term:artifact:pages? live']);
+    expect(violations('fr', 'Une page vivante')).toEqual(['term:artifact:pages? vivantes?']);
+    expect(violations('es', 'Abrir la Live Page')).toEqual(['term:artifact:live pages?']);
+    expect(violations('zh', '打开 Live Page')).toEqual(['term:artifact:live pages?']);
+    expect(violations('en', 'Open the Artifact')).toEqual([]);
+    expect(violations('en', 'The live-page sandbox and live_page rows')).toEqual([]);
+  });
+
   it('ignores paths, identifiers, hyphenated words, code and templates', () => {
     expect(violations('fr', 'Chemin : /Users/vous/Repos/mon-projet')).toEqual([]);
     expect(violations('fr', 'Contexte cross-repo et repo-map')).toEqual([]);
@@ -276,6 +287,14 @@ describe('the shipped locales', () => {
   it('keep the baseline in step: no recorded label has been fixed without refreshing it', () => {
     const report = terms.checkTerms({ dictionaries: dictionaries as Dicts, glossary, baseline: baselineJson as Baseline });
     expect(report.resolved, 'run node frontend/scripts/i18n-terms.mjs --update-baseline').toEqual([]);
+  });
+
+  it('fail once « Live Pages » is put back in a label', () => {
+    const en = { ...(dictionaries.en as Record<string, string>), 'pages.title': 'Live Pages' };
+    const report = terms.checkTerms({ dictionaries: { ...(dictionaries as Dicts), en }, glossary, baseline: baselineJson as Baseline });
+    expect(report.failures).toEqual([
+      { locale: 'en', key: 'pages.title', reason: 'new', violations: ['term:artifact:live pages?'] },
+    ]);
   });
 
   it('records the count per cluster that the baseline holds', () => {

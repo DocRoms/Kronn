@@ -4980,7 +4980,7 @@ pub fn remap_workflow_step_dependencies(
     }
     if let Some(config) = &mut step.page_publish {
         if !config.page_id.contains("{{") {
-            remap_required("la Page", &step.name, &mut config.page_id, pages)?;
+            remap_required("l’Artifact", &step.name, &mut config.page_id, pages)?;
         }
     }
     Ok(())
@@ -5069,7 +5069,7 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String
     // A bundled Page obeys the rule a Page created by hand does (#252).
     for page in &envelope.referenced_pages {
         crate::api::live_pages::validate_page_html(&page.html)
-            .map_err(|message| format!("Page `{}`: {message}", page.slug))?;
+            .map_err(|message| format!("Artifact `{}`: {message}", page.slug))?;
     }
     Ok(envelope)
 }

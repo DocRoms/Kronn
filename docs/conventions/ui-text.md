@@ -32,6 +32,7 @@ and checks new labels against them. Pairs with
 | 2026-11-18 | The tabs are named « Tâches » (en/es/zh: task, tarea, 任务) and « Réglages » (settings, ajustes, 设置). |
 | 2026-11-18 | Quick API and Quick Exec are two types, API and CLI, of one family: quick actions (« actions rapides »). |
 | 2026-11-20 | The agent that owns a discussion is the « agent principal » / main agent / agente principal / 主代理. « agent de discussion », « agent de la discussion » and their en/es/zh forms are synonyms the check reports. KT-1936 rewrote every label that used them; none is left in the baseline. |
+| KT-2143 | The HTML report library is « Artifact » in all four locales (un Artifact, el Artifact, Artifact). « Live Page », « page live », « page vivante » and « página viva » are synonyms the check reports. Code identifiers (`live_page_*`, `page_*`, `/api/pages`) keep « page ». |
 
 Every other concept is marked `"decided": "proposed"`: its term is the most
 used one in the count of 2026-11-21, open to the owner. Changing one is a

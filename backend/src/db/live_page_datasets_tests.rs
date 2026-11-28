@@ -169,7 +169,7 @@ fn an_unused_dataset_is_deleted_with_its_points_and_the_page_moves_on() {
     let missing = delete_live_page_dataset(&conn, "page-1", "traffic", false).unwrap_err();
     assert!(missing.is::<DatasetNotFound>());
     let unknown_page = delete_live_page_dataset(&conn, "nope", "alerts", false).unwrap_err();
-    assert_eq!(unknown_page.to_string(), "Page not found");
+    assert_eq!(unknown_page.to_string(), "Artifact not found");
 }
 
 #[test]
@@ -256,7 +256,9 @@ fn a_dataset_the_html_names_or_a_button_binds_is_refused() {
     let usage = &refused.downcast_ref::<DatasetReferenced>().unwrap().0;
     assert_eq!(usage.action_refs, ["move"]);
     assert!(!usage.html_referenced);
-    assert!(refused.to_string().contains("bound by Page button move"));
+    assert!(refused
+        .to_string()
+        .contains("bound by Artifact button move"));
 }
 
 #[test]

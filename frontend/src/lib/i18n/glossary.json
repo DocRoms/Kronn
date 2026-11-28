@@ -188,6 +188,18 @@
       "decided": "proposed",
       "terms": { "en": "provider", "fr": "fournisseur", "es": "proveedor", "zh": "提供商" },
       "synonyms": { "en": [], "fr": ["providers?"], "es": ["providers?"], "zh": ["提供方"] }
+    },
+    {
+      "id": "artifact",
+      "meaning": "A sandboxed, versioned HTML report fed by workflow datasets (the Artifacts tab), formerly « Live Page ». Internally `live_page`, tools `page_*`, routes `/api/pages`. Workflow step artifacts and CI artifacts are other things. en has no 'pages live': « pages live in… » is a verb.",
+      "decided": "owner (KT-2143)",
+      "terms": { "en": "Artifact", "fr": "Artifact", "es": "Artifact", "zh": "Artifact" },
+      "synonyms": {
+        "en": ["live pages?"],
+        "fr": ["live pages?", "pages? live", "pages? vivantes?"],
+        "es": ["live pages?", "pages? live", "páginas? vivas?", "páginas? en vivo"],
+        "zh": ["live pages?", "pages? live"]
+      }
     }
   ],
   "homonyms": [

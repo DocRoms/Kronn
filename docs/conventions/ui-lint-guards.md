@@ -211,7 +211,7 @@ the colours is a design decision, outside this lot.
 
 `frontend/e2e/specs/a11y-axe.spec.ts` opens one dialog and one form on each of
 the seven routes and scans only the surface that opened (baseline key
-`<Page> › <state>` in `e2e/fixtures/a11y-baseline.json`). On Pages, the import
+`<Page> › <state>` in `e2e/fixtures/a11y-baseline.json`). On Artifacts, the import
 dialog holds the route's only data-independent form, so it covers both. On
 Planning and Settings, the dialog is the `?` help popover (`ContextHelp`,
 `role="dialog"`).

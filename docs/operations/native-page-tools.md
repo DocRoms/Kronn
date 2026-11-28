@@ -1,7 +1,7 @@
-# Native Page tools (KT-705)
+# Native Artifact tools (KT-705)
 
 HTTP discussion agents expose `page_list`, `page_get`, `page_create`,
-`page_update_html` and `page_add_dataset`. They call the same Page handlers as
+`page_update_html` and `page_add_dataset`. They call the same Artifact handlers as
 the MCP bridge, including transactional dataset validation, immutable HTML
 revisions and inert action ingestion. Dataset deletion (`page_delete_dataset`, KT-1104)
 exists on the MCP bridge only; native discussion agents do not get it. See
@@ -13,28 +13,28 @@ objects, not an HTML preview.
 
 Native and bridge access are two policies, not one:
 
-- **Native executor:** lists, reads and writes project-less Pages and its own
-  project's Pages, never another project's. Writes on project-less Pages are
+- **Native executor:** lists, reads and writes project-less Artifacts and its own
+  project's Artifacts, never another project's. Writes on project-less Artifacts are
   allowed today; that rule awaits Romu's decision and is unchanged here.
-- **MCP bridge token (0.14.3 layer B):** reads project-less Pages and its own
-  project's Pages, but writes (`PATCH`, HTML, datasets) only Pages that sit in
-  its bound project or that it created. A project-less Page is read-only to a
+- **MCP bridge token (0.14.3 layer B):** reads project-less Artifacts and its own
+  project's Artifacts, but writes (`PATCH`, HTML, datasets) only Artifacts that sit in
+  its bound project or that it created. A project-less Artifact is read-only to a
   token.
 
 Both resolve a selector the same way, through
 `db::live_pages::resolve_live_page_id`: id, then live slug, then a slug the
-Page was renamed from. A renamed Page is therefore in scope under its old slug,
+Artifact was renamed from. A renamed Artifact is therefore in scope under its old slug,
 and another project's executor or token is refused under any of its slugs.
 `page_update_html` takes `slug` alone or with `html`, like the MCP tool: every
 argument (slug type, non-blank HTML, 1,000,000-byte UTF-8 limit) is checked
 before the first write, the rename runs first, and if the HTML revision then
-fails the error names the Page id and the slug it was already renamed to.
+fails the error names the Artifact id and the slug it was already renamed to.
 `page_get` hides workflow and discussion links outside that scope.
 Creation inherits missing bindings from the current executor, refuses a
 project or origin discussion outside its scope, and derives revision
-authorship from the executor instead of model arguments. Standalone Pages accept an empty dataset array.
+authorship from the executor instead of model arguments. Standalone Artifacts accept an empty dataset array.
 An unknown project or discussion fails through the shared foreign-key checks;
-a failed creation does not leave a partial Page.
+a failed creation does not leave a partial Artifact.
 [src: file: backend/src/api/agent_page_tools.rs:84-116#page_in_scope]
 [src: file: backend/src/api/agent_page_tools.rs:118-169#scoped_links]
 [src: file: backend/src/api/agent_tools.rs:4834-4836#project_is_in_scope]
@@ -48,12 +48,12 @@ The default catalogue remains complete. `KRONN_TIERED_TOOLS=1` moves these five
 declarations into the `pages` family; `tools_load({family:"pages"})` returns
 their real declarations to the runner. Both discussion paths execute the same
 handlers. By Romu's decision on 2026-09-27, workflow Agent steps expose all five
-Page operations and `tool_manual`, within the run's project scope as above.
+Artifact operations and `tool_manual`, within the run's project scope as above.
 Planning mutations remain forbidden in workflow Agent steps. The bounded
 catalogue permits only `page_create`, `page_update_html` and `page_add_dataset`
 among tools whose names contain `create`, `update`, `remove` or `link`.
 Workflows also publish data through the `PublishPageData` step.
-Rendering still uses the existing Page viewer and its network-denying CSP;
+Rendering still uses the existing Artifact viewer and its network-denying CSP;
 persisting an action block never launches its automation.
 [src: file: backend/src/api/agent_tools.rs:429-434#TOOL_FAMILIES]
 [src: file: backend/src/api/agent_tools.rs:2724-2733#declarations_for_family]
@@ -81,16 +81,16 @@ and writes with and without a project, progressive loading and the serialized
 catalogue cost. The pipeline fixture saves a disabled workflow through the
 native dispatcher and executes
 `JsonData` followed by `PublishPageData` through the real workflow runner, then
-checks the Page and publication ledger.
+checks the Artifact and publication ledger.
 [src: file: backend/src/api/agent_page_tests.rs:18-99#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
 [src: file: backend/src/api/agent_page_tests.rs:345-378#native_page_family_loads_and_dispatches_all_five_operations]
 [src: file: backend/src/api/agent_page_bench.rs:83-132#native_page_pipeline_publishes_through_the_real_workflow_runner]
 
 The ignored local-model trial uses an in-memory database and a seeded
-`mon-suivi` Page. It retains the prompt, all attempted calls and outcomes,
+`mon-suivi` Artifact. It retains the prompt, all attempted calls and outcomes,
 catalogue size, provider token telemetry, saved workflow, execution outcome
-and final Page in `KRONN_BENCH_REPORT`, including failed attempts. It exposes
-the actual catalogue but only executes Page tools and disabled workflow
+and final Artifact in `KRONN_BENCH_REPORT`, including failed attempts. It exposes
+the actual catalogue but only executes Artifact tools and disabled workflow
 authoring against this fixture. The harness validates the authored data
 pipeline before executing it; it does not add a workflow-launch tool.
 [src: file: backend/src/api/agent_page_bench.rs:6-25#fixture]
@@ -124,12 +124,12 @@ quality or satisfy the real-model acceptance criterion.
 
 The native surface measures 2,786 additional serialized bytes: the full
 discussion catalogue is 64 tools / 48,141 bytes, versus 45,355 bytes with the
-five Page declarations removed. The opt-in core is 15,968 bytes; the
-separately serialized Page family is 2,787 bytes (including its array
+five Artifact declarations removed. The opt-in core is 15,968 bytes; the
+separately serialized Artifact family is 2,787 bytes (including its array
 envelope), of which KT-1098's optional `slug` on `page_update_html` costs
 25 bytes. The test prints these figures (`--nocapture`) and only asserts the
-Page family stays at or under 4,000 bytes; the absolute sizes move whenever any
-other declaration changes, the Page delta does not. These are byte counts, not
+Artifact family stays at or under 4,000 bytes; the absolute sizes move whenever any
+other declaration changes, the Artifact delta does not. These are byte counts, not
 provider token measurements. The bridge
 declarations keep their own byte ceiling (84,396 bytes, `mcp_surface_budget.py`).
 [src: file: backend/src/api/agent_page_tests.rs:380-405#native_page_surface_has_a_bounded_measured_cost]

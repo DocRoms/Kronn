@@ -227,7 +227,7 @@ for every project the run tree executes in, and pinned with the run
 (`workflow_run_pins`, kind `project_profile`); a child in another project
 records its read on the root run, first writer wins. Resumes and children
 never read the repository again, and the pinned fingerprint covers the
-values (`revision_fingerprint_with_profiles`). A trusted Page action's
+values (`revision_fingerprint_with_profiles`). A trusted Artifact action's
 approval (KT-1029) covers them too: the approval and the admission read the
 profiles fresh, and the admitted run pins the snapshot its admission
 compared.
@@ -352,7 +352,7 @@ the step by name. A discussion still reads the checkout as it is.
     graph validation needs literal ids. Importing a workflow whose target is
     not imported yet is refused with the reference; import the target first
     [src: file: backend/src/core/resource_refs.rs:188-236#resolve_structured_references].
-    A literal Page id is published as `{{ref:artifact:<slug>}}`.
+    A literal Artifact id is published as `{{ref:artifact:<slug>}}`.
   - Scripts resolve one reference with
     `GET /api/resources/resolve?ref=<kind>:<slug>&project=<id>`
     [src: file: backend/src/api/resource_refs.rs:1-2]

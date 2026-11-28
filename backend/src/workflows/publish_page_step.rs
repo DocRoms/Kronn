@@ -34,7 +34,7 @@ pub async fn execute_publish_page_data_step(
     let page_id = match step.page_publish.as_ref() {
         Some(config) => match context.render_strict(&config.page_id) {
             Ok(value) if !value.trim().is_empty() => value,
-            Ok(_) => return fail(step, started, "Page id/slug cannot be empty"),
+            Ok(_) => return fail(step, started, "Artifact id/slug cannot be empty"),
             Err(error) => return fail(step, started, error),
         },
         None => return fail(step, started, "PublishPageData step missing `page_publish`"),
@@ -57,19 +57,25 @@ pub async fn execute_publish_page_data_step(
                     literal,
                 )
             }) {
-                anyhow::bail!("Page '{page_for_db}' is outside this run's project");
+                anyhow::bail!("Artifact '{page_for_db}' is outside this run's project");
             }
             crate::db::live_pages::publish_live_page(conn, &page_for_db, &request)
         })
         .await
     {
         Ok(result) => result,
-        Err(error) => return fail(step, started, format!("Page publication failed: {error}")),
+        Err(error) => {
+            return fail(
+                step,
+                started,
+                format!("Artifact publication failed: {error}"),
+            )
+        }
     };
     crate::api::live_pages::announce_page_data_changed(state, &result);
 
     let summary = format!(
-        "Page '{}' published at data revision {} ({} changed, {} unchanged, {} point(s) added)",
+        "Artifact '{}' published at data revision {} ({} changed, {} unchanged, {} point(s) added)",
         page_id,
         result.data_revision,
         result.changed_datasets.len(),
@@ -100,7 +106,7 @@ fn build_request(
     let mut writes = Vec::with_capacity(config.writes.len());
     for (index, write) in config.writes.iter().enumerate() {
         if write.dataset.trim().is_empty() {
-            bail!("Page dataset name cannot be empty");
+            bail!("Artifact dataset name cannot be empty");
         }
         let value = if write.operation == LivePageWriteOperation::Clear {
             serde_json::Value::Null
@@ -108,7 +114,7 @@ fn build_request(
             let key = typed_source_key(&write.value_from)?;
             let value = context
                 .resolve_value(key)
-                .ok_or_else(|| anyhow!("Unknown typed Page data source '{key}'"))?;
+                .ok_or_else(|| anyhow!("Unknown typed Artifact data source '{key}'"))?;
             if from_exec(key, &value, context) {
                 exec_value(write.dataset.trim(), key, value, context)?
             } else {
@@ -122,7 +128,7 @@ fn build_request(
                 let rendered = context.render_strict(template)?;
                 DateTime::parse_from_rfc3339(&rendered)
                     .map(|value| value.with_timezone(&Utc))
-                    .with_context(|| format!("Invalid Page observed_at '{rendered}'"))
+                    .with_context(|| format!("Invalid Artifact observed_at '{rendered}'"))
             })
             .transpose()?;
         let dedupe_key = match write.dedupe_key.as_deref() {
@@ -233,12 +239,12 @@ pub fn typed_source_key(source: &str) -> Result<&str> {
     {
         let key = inner.trim();
         if key.is_empty() || key.contains("{{") || key.contains("}}") {
-            bail!("Invalid typed Page data source '{source}'");
+            bail!("Invalid typed Artifact data source '{source}'");
         }
         return Ok(key);
     }
     if source.is_empty() || source.contains("{{") || source.contains("}}") {
-        bail!("Page `value_from` must be one typed context path, not mixed text");
+        bail!("Artifact `value_from` must be one typed context path, not mixed text");
     }
     Ok(source)
 }
@@ -1314,7 +1320,7 @@ mod tests {
                 outcome
                     .result
                     .output
-                    .contains("Unknown typed Page data source"),
+                    .contains("Unknown typed Artifact data source"),
                 "{label}: {}",
                 outcome.result.output
             );
@@ -1336,7 +1342,9 @@ mod tests {
         let error = build_request(&publish_from("steps.shape.data"), "wf", "run", &context)
             .expect_err("no stale data is published");
         assert!(
-            error.to_string().contains("Unknown typed Page data source"),
+            error
+                .to_string()
+                .contains("Unknown typed Artifact data source"),
             "{error}"
         );
     }

@@ -212,7 +212,7 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
         bail!("Artifact title must contain 1–200 characters");
     }
     if let Err(message) = crate::api::live_pages::validate_page_html(&page.html) {
-        bail!("Artifact {}", message.trim_start_matches("Page "));
+        bail!("Artifact {}", message.trim_start_matches("Artifact "));
     }
     if page.slug.is_empty()
         || page.slug.len() > 120

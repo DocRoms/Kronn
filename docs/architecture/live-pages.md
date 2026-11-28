@@ -6,8 +6,8 @@ The UI calls this library **Artifacts**. Existing `page_*` MCP tools,
 `/api/pages` endpoints, `/standalone/pages/…` and `/standalone/pages/mosaic?…` URLs, `PublishPageData`
 workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
-label does not migrate or duplicate it. Historical code and documentation use
-“Page” for that domain model.
+label does not migrate or duplicate it. Code identifiers keep
+“page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
 [src: file: frontend/src/lib/i18n/locales/en.ts:266-267#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
@@ -75,7 +75,7 @@ twice never makes a second copy. The preview lists each as reused or created
 (`bindings`); there is nothing to choose.
 What the exported content names and the file does not hold is listed in
 `not_carried` (kind, id, where it is named): a custom skill, directive or
-profile that no longer exists, and the id of a saved Page, workflow or Quick
+profile that no longer exists, and the id of a saved Artifact, workflow or Quick
 object pasted in a step text. The Workflows and Artifacts pages show that list
 before the file is downloaded.
 [src: file: backend/src/api/artifact_portability/import.rs:621-627#approved_quick_exec_ids]
@@ -87,8 +87,8 @@ its imported snapshots retain the publisher's values, including any identity a
 workflow previously collected from an API's current-user endpoint. They are
 not the recipient's identity: import copies those values as initial data,
 and the runtime delivers those stored datasets without resolving a viewer.
-When a Page uses such a dataset for a personal default, recollect using the
-recipient's configured connection and reopen the Page before checking that
+When an Artifact uses such a dataset for a personal default, recollect using the
+recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
 [src: file: backend/src/api/artifact_portability/import.rs:977#initial]
@@ -109,7 +109,7 @@ Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]
 
 `GET /api/pages/{id}/export`, `POST /api/pages/import/preview` and
-`POST /api/pages/import` retain the established Page API naming. Import requires
+`POST /api/pages/import` retain the established Artifact API naming. Import requires
 the digest from the reviewed preview, recomputes it against current local
 definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
@@ -126,18 +126,18 @@ catalogue, but they must preserve the storage and isolation boundaries below.
 
 ## Product boundary
 
-A Live Page is a readable HTML report. It may be standalone HTML, use persisted
+An Artifact is a readable HTML report. It may be standalone HTML, use persisted
 mock datasets during design, or receive production data from Kronn workflows.
 It is not a monitoring backend and it does not call third-party APIs from the
 browser. `ApiCall` and `CollectApiData` are responsible for collection,
 `TransformData` can shape their typed JSON, and `PublishPageData` is responsible
-for the durable hand-off to a Page.
+for the durable hand-off to an Artifact.
 
-A Page is a shared destination, not a child owned by one Workflow. Each
-`PublishPageData` step stores the target Page ID (or legacy slug), so several
-Workflows may publish different datasets into the same Page. The UI exposes
-that configured relationship in both directions: a selected Page can be opened
-from the step, and the Page viewer lists every saved Workflow step that targets
+An Artifact is a shared destination, not a child owned by one Workflow. Each
+`PublishPageData` step stores the target Artifact ID (or legacy slug), so several
+Workflows may publish different datasets into the same Artifact. The UI exposes
+that configured relationship in both directions: a selected Artifact can be opened
+from the step, and the Artifact viewer lists every saved Workflow step that targets
 it. This is a configuration link; the publication ledger remains the source of
 truth for actual run provenance. A compact status control in the viewer header
 opens the three newest ledger entries as a vertical timeline without
@@ -146,7 +146,7 @@ whose JSON actually changed from datasets that were checked but stayed
 identical, includes append/retention point counts, and links to the exact
 Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
-updates; the "Synced" time next to it is the Page's `last_published_at`, which
+updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
 `[src: file: frontend/src/pages/PagesPage.tsx:914-915#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
@@ -163,34 +163,34 @@ The first vertical targets small operational reports such as an Adobe analytics
 follow-up: current indicators, a bounded time series and a table that changes
 after each manual or cron run.
 
-Pages form a library with persistent `pinned` and `archived` state. Deletion is
-explicit and cascades the Page's revisions, datasets, points, publications and
+Artifacts form a library with persistent `pinned` and `archived` state. Deletion is
+explicit and cascades the Artifact's revisions, datasets, points, publications and
 links. The library deliberately reuses the Discussion sidebar interaction
 model: search, favorite shortcuts, a canonical active section, multi-selection
 actions and a collapsed archive section.
 
-A Page's slug can be renamed (`PATCH /api/pages/{id}` with `slug`, the Page
+An Artifact's slug can be renamed (`PATCH /api/pages/{id}` with `slug`, the Artifact
 header, or `page_update_html` with `slug`) under the creation rules: same ASCII
 format, unique across all projects. The former slug is kept in
 `live_page_slug_aliases`, so links, workflow steps and API calls that still
-name it reach the Page. Resolution tries the id, then a live slug, then a
-former slug, so an alias never shadows another Page. A former slug stays
-reserved for its Page (only that Page may take it back) until the Page is
-deleted, so no other Page, import included, can capture its old links.
+name it reach the Artifact. Resolution tries the id, then a live slug, then a
+former slug, so an alias never shadows another Artifact. A former slug stays
+reserved for its Artifact (only that Artifact may take it back) until the Artifact is
+deleted, so no other Artifact, import included, can capture its old links.
 
-Multi-selection can also open two or more Pages in one external mosaic route.
+Multi-selection can also open two or more Artifacts in one external mosaic route.
 Two-Page presets support columns or rows; three-Page presets place the first
-selected Page above, below, left or right of the other two; four or more Pages
+selected Artifact above, below, left or right of the other two; four or more Artifacts
 use a responsive automatic grid. Every tile independently reuses the same
 opaque `sandbox="allow-scripts"` rendering and parent-fed dataset bridge as the
-single standalone Page, so combining reports does not merge their HTML, CSS or
+single standalone Artifact, so combining reports does not merge their HTML, CSS or
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
 [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:133#standalone-live-page-mosaic-caption]
 
-A Page may also be linked to one or more Discussions. `created_from` records
-the room where an agent authored the Page; `attached` is an explicit later
+An Artifact may also be linked to one or more Discussions. `created_from` records
+the room where an agent authored the Artifact; `attached` is an explicit later
 association. These links are independent from Workflow publisher links and are
 deleted automatically if either side is removed.
 
@@ -277,45 +277,45 @@ Page
 The HTML revision and data revision are independent. A cron run normally
 changes data only. Editing the presentation creates an immutable HTML revision
 and never rewrites the historical document used by a prior publication. The
-Page editor exposes that revision list, an HTML-highlighted line-numbered
+Artifact editor exposes that revision list, an HTML-highlighted line-numbered
 editor, and a code/preview comparison against any earlier revision. Preview
 renders the selected revision and the current draft side by side on wide screens
-using the same static isolated HTML policy as Project Code; it has no Live Page
+using the same static isolated HTML policy as Project Code; it has no Artifact
 action bridge. An explicit restore-to-draft action remains separate from the
 comparison. Restoring does not mutate history: saving the restored draft creates
 another immutable revision. `[src: file: frontend/src/components/HtmlCodeEditor.tsx:91-142#HtmlRevisionDiff]`
 
 ### HTML weight
 
-Kronn sets no size limit on a Page's HTML: a Page that embeds its own assets as
+Kronn sets no size limit on an Artifact's HTML: an Artifact that embeds its own assets as
 data URIs may weigh what its author wants. Only a 24 MiB safety guard stops a
-runaway writer; create, update and import share it. Every path a Page travels
-holds a Page at the guard with its datasets: the 64 MiB body limit of
+runaway writer; create, update and import share it. Every path an Artifact travels
+holds an Artifact at the guard with its datasets: the 64 MiB body limit of
 `POST /api/pages` and `PUT /api/pages/{id}/html`, the 64 MiB artifact bundle
 (its import routes accept 160 MiB, the bundle being escaped twice), and the
 64 MiB bridge buffer of Kronn-launched agents. Two paths stay lower on
 purpose. The MCP bridge reads one JSON-RPC request of at most 8 MiB
-(KT-1139), so an MCP agent writes a Page of up to about 8 MiB of HTML in one
+(KT-1139), so an MCP agent writes an Artifact of up to about 8 MiB of HTML in one
 `page_create` or `page_update_html` call (less once quotes and newlines are
-escaped); a heavier Page comes through the UI, an import or the native tools
+escaped); a heavier Artifact comes through the UI, an import or the native tools
 of HTTP agents. The rendered export (PDF, DOCX) reads at most 16 Mi
 characters of rendered HTML. Above 4 MiB the HTML editor and the revision
 diff show plain text, without syntax highlighting.
 `[src: file: backend/src/api/live_pages.rs:18-27]`
 The weight is graded instead. `LivePage.html_size_bytes` carries the current
-revision's UTF-8 size. Above 1 MiB the Page is heavy (orange), above 4 MiB very
-heavy (red). The Page header shows the size with that grade, the list badges
-heavy Pages, and a write above 1 MiB still succeeds with an `ApiResponse.notice`
-that the MCP and the native Page tools of HTTP agents relay as `kronn_notice`.
+revision's UTF-8 size. Above 1 MiB the Artifact is heavy (orange), above 4 MiB very
+heavy (red). The Artifact header shows the size with that grade, the list badges
+heavy Artifacts, and a write above 1 MiB still succeeds with an `ApiResponse.notice`
+that the MCP and the native Artifact tools of HTTP agents relay as `kronn_notice`.
 `[src: file: frontend/src/lib/live-page-weight.ts:1-13]`
-Every revision keeps its full HTML and none is pruned, so a heavy Page saved
+Every revision keeps its full HTML and none is pruned, so a heavy Artifact saved
 often grows the database by its size on each save. The revision list
 (`GET /api/pages/{id}/revisions`) carries sizes, not HTML; the editor loads the
 one revision it compares from `GET /api/pages/{id}/revisions/{revision_id}`.
 
-The datasets a Page receives are graded the same way (KT-1525), whoever
+The datasets an Artifact receives are graded the same way (KT-1525), whoever
 publishes them (a workflow's PublishPageData step, an agent, the UI): the sum of
-`LivePageDatasetView.data_size_bytes` is flagged in the Page header, and each
+`LivePageDatasetView.data_size_bytes` is flagged in the Artifact header, and each
 dataset in the sync panel, above 256 KiB (heavy) and 1 MiB (very heavy), with
 the fix (select fields, limit or paginate in the publishing workflow). The
 workflow side is graded per step: see « Heavy step outputs » in
@@ -332,19 +332,19 @@ A dataset can be emptied, re-limited and deleted after creation:
 
 - **Clear.** `clear` is a publish write valid for every kind and needs no
   `value`. It deletes every time-series point, sets a snapshot to `null` and a
-  collection to `[]` so a Page iterating it keeps working. It is recorded in
+  collection to `[]` so an Artifact iterating it keeps working. It is recorded in
   the publication ledger like any write, from the API or a `PublishPageData`
   step. Only `clear` may omit `value` (API) or `value_from` (step); the other
   operations still require them, an explicit `null` value included.
   `[src: file: backend/src/db/live_pages.rs:1050-1073#Clear]`
 - **Limits.** `PATCH /api/pages/{id}/datasets/{name}` with `max_points` and/or
   `max_age_days` (`null` lifts the age limit) prunes the points beyond the new
-  limits in the same transaction, then moves the Page to a new data revision
+  limits in the same transaction, then moves the Artifact to a new data revision
   when anything was removed. `[src: file: backend/src/db/live_page_datasets.rs:255-293#update_live_page_dataset_limits]`
 - **Delete.** `DELETE /api/pages/{id}/datasets/{name}` removes the dataset and
   its points. It is refused (`conflict`) with the list of references while a
   saved workflow's `PublishPageData` step writes it (target matched by id, live
-  slug or retired slug), the current HTML names it as a whole word, or a Page
+  slug or retired slug), the current HTML names it as a whole word, or an Artifact
   button binds to it (`<page.dataset.NAME...>`). `?force=true` deletes anyway
   and returns the references it went past. The check and the deletion share
   one transaction: a publication lands before (and is deleted) or after (and
@@ -360,7 +360,7 @@ A dataset can be emptied, re-limited and deleted after creation:
 
 Who may do what: a human may do all four. A bridge token (MCP
 `page_delete_dataset`) may delete only a dataset nothing references, within its
-Page write scope, and never with `force` (the handler refuses it). Limits,
+Artifact write scope, and never with `force` (the handler refuses it). Limits,
 usage and publishing (hence `clear`) are absent from `BRIDGE_ROUTES`, so a
 token never reaches them; the limits and usage handlers also refuse a bridge
 caller.
@@ -383,17 +383,17 @@ keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:746-770#e
 
 ## Theme and refresh behavior
 
-The sandbox receives Kronn's `data-theme` before the Page markup is parsed.
+The sandbox receives Kronn's `data-theme` before the Artifact markup is parsed.
 Subsequent theme changes arrive through `kronn:page-theme` messages, so they
-do not reload the iframe. Pages can style explicit `light` and `dark` values
+do not reload the iframe. Artifacts can style explicit `light` and `dark` values
 on their root element. A `prefers-color-scheme` fallback should exclude an
 explicit light value, for example with `:root:not([data-theme="light"])`.
-Custom theme names can use the Page's own fallback rules.
+Custom theme names can use the Artifact's own fallback rules.
 `[src: file: frontend/src/lib/live-page-sandbox.ts:226-243#postLivePageTheme]`
 
-A publish that changes a Page (API `POST /api/pages/{id}/publish` or a
+A publish that changes an Artifact (API `POST /api/pages/{id}/publish` or a
 `PublishPageData` step) broadcasts the local WebSocket event
-`live_page_data_changed { page_id, data_revision }`. The Pages view and the
+`live_page_data_changed { page_id, data_revision }`. The Artifacts view and the
 standalone tab catch up at once and post `kronn:page-data` to the open frame
 without rebuilding it; their 30 s poll stays as a fallback. A publication that
 changes nothing broadcasts nothing.
@@ -402,13 +402,13 @@ changes nothing broadcasts nothing.
 
 ### Incremental read (KT-1819)
 
-An open view does not re-read the whole Page on each event or poll. It keeps
+An open view does not re-read the whole Artifact on each event or poll. It keeps
 its last snapshot and asks
 `GET /api/pages/{id}/data?since=<data_revision>&revision=<HTML revision id>`
-for what it misses. The answer is a `LivePageDataDelta`: `page` (the Page row,
+for what it misses. The answer is a `LivePageDataDelta`: `page` (the Artifact row,
 no HTML, no dataset), `datasets` (only the datasets changed since `since`,
 each one whole: a time series comes with all its retained points) and `full`
-(`null`, or the complete Page as `GET /api/pages/{id}` returns it).
+(`null`, or the complete Artifact as `GET /api/pages/{id}` returns it).
 `[src: file: backend/src/models/live_pages.rs:128-132#LivePageDataDelta]`
 `[src: file: backend/src/api/live_pages.rs:146-172#data]`
 
@@ -418,21 +418,21 @@ revision the answer carries no dataset value: that is what the 30 s poll
 costs. The route answers with the **full state** in `full`, and an empty
 `datasets`, whenever the ledger cannot account for every revision in between:
 
-- `since` is absent, is not a non-negative integer, or is ahead of the Page;
+- `since` is absent, is not a non-negative integer, or is ahead of the Artifact;
 - a revision after `since` has no ledger row. Only a publication that changes
   data writes one, so this covers a dataset added, a dataset deleted, points
   pruned by new retention limits, and a ledger row that is gone;
-- a ledger row names a dataset the Page no longer has;
-- `revision` is given and is not the Page's current HTML revision (the HTML
+- a ledger row names a dataset the Artifact no longer has;
+- `revision` is given and is not the Artifact's current HTML revision (the HTML
   was updated). A caller that holds no HTML omits `revision`.
 
 `[src: file: backend/src/db/live_pages.rs:740-773#read_live_page_data]`
 `[src: file: backend/src/db/live_pages.rs:779-807#datasets_changed_since]`
 
-Adding a dataset therefore moves the Page to a new data revision and tells
+Adding a dataset therefore moves the Artifact to a new data revision and tells
 open views, like deleting one; declaring an existing dataset again changes
 nothing and tells nobody. A repository re-import that replaces the datasets
-of a stored Page always moves the revision, even when the file declares no
+of a stored Artifact always moves the revision, even when the file declares no
 dataset, so a reader that sends no `revision` still gets the full state.
 `[src: file: backend/src/db/live_pages.rs:819-934#add_live_page_dataset]`
 `[src: file: backend/src/api/live_pages.rs:684-739#add_dataset]`
@@ -440,17 +440,17 @@ dataset, so a reader that sends no `revision` still gets the full state.
 
 Two things can be up to one full read late in an open view, because neither
 moves the data revision nor reaches the delta: the dataset limits (new limits
-that prune no point change no Page data) and `slug_aliases` (a renamed Page
+that prune no point change no Artifact data) and `slug_aliases` (a renamed Artifact
 keeps its `slug` in `page`, the alias list is not part of it). Both are
-correct again at the next full read: opening the Page, an explicit action in
-the Pages view, or any fallback above.
+correct again at the next full read: opening the Artifact, an explicit action in
+the Artifacts view, or any fallback above.
 
 The host merges the changed datasets into its snapshot, replaces the snapshot
-when `full` is present, and reads the whole Page again when the delta cannot
-be placed (another Page id, another HTML revision, a dataset it does not
+when `full` is present, and reads the whole Artifact again when the delta cannot
+be placed (another Artifact id, another HTML revision, a dataset it does not
 hold). It then posts the same complete `kronn:page-data` snapshot as before,
-so Page HTML needs no change. Opening a Page, and every explicit action in the
-Pages view, still reads the whole Page.
+so Artifact HTML needs no change. Opening an Artifact, and every explicit action in the
+Artifacts view, still reads the whole Artifact.
 `[src: file: frontend/src/lib/live-page-refresh.ts:14-26#mergeLivePageData]`
 `[src: file: frontend/src/lib/live-page-refresh.ts:43-48#refreshLivePageDetail]`
 
@@ -460,42 +460,42 @@ when it starts, and its answer is applied unless the answer of a read started
 after it was applied first. A read that fails applies nothing, so it never
 costs the view the answer of an older read, and during a burst every answer
 that arrives in order is shown. The error of the first read is shown only
-while no later read has brought the Page.
+while no later read has brought the Artifact.
 `[src: file: frontend/src/lib/live-page-refresh.ts:79-103#createRequestSequence]`
 
 Two reads can also be served out of order, so the ticket rule alone could put
-older data over newer. The exact rule for an answer that may replace the Page
-shown: it is for another Page, or for another HTML revision, or its data
+older data over newer. The exact rule for an answer that may replace the Artifact
+shown: it is for another Artifact, or for another HTML revision, or its data
 revision is at least the one shown, or the server itself went back. The last
 case is a full answer from the data route whose data revision is below the
 `since` the read sent (a restored database): it is shown although it is
-lower. Any other answer with a lower data revision for the same Page and the
+lower. Any other answer with a lower data revision for the same Artifact and the
 same HTML is not shown; a whole-Page read (`GET /api/pages/{id}`) carries no
 `since`, so a lower one is left to the next incremental read.
 `[src: file: frontend/src/lib/live-page-refresh.ts:43-48#refreshLivePageDetail]`
 `[src: file: frontend/src/lib/live-page-refresh.ts:56-59#replacesShown]`
 
-A read of another Page drops every read in flight, and so does a view that no
-longer shows any Page. In the Pages view a publication is followed only once
-the Page is shown, and a reload asked for a Page the user has since left is
-not made: the first load of the selected Page brings it with its panels.
-Whenever the Page shown changes, the title and HTML editors close.
+A read of another Artifact drops every read in flight, and so does a view that no
+longer shows any Artifact. In the Artifacts view a publication is followed only once
+the Artifact is shown, and a reload asked for an Artifact the user has since left is
+not made: the first load of the selected Artifact brings it with its panels.
+Whenever the Artifact shown changes, the title and HTML editors close.
 `[src: file: frontend/src/pages/PagesPage.tsx:369-394#loadDetail]`
 
-The HTML draft is taken from the Page when the editor opens and only the user
+The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
-Page under it, never the draft.
+Artifact under it, never the draft.
 
 What is guaranteed about a save: `PUT /api/pages/{id}/html` accepts an
-optional `base_revision_id`. When it is given and is not the Page's current
+optional `base_revision_id`. When it is given and is not the Artifact's current
 HTML revision, the save is refused with HTTP 409 (`error_code: "conflict"`;
 the answer carries the current revision in `current_revision_id`, `null` for
-a Page left without one) and nothing is written; the check and
+an Artifact left without one) and nothing is written; the check and
 the write share one transaction, so two saves from the same base cannot both
-succeed. The Pages editor always sends the revision its draft started from,
+succeed. The Artifacts editor always sends the revision its draft started from,
 so it never overwrites HTML saved meanwhile by an agent, a workflow import or
 another tab, whether or not this view heard of it (an HTML save announces
-nothing). On a refusal the editor keeps the draft and reads the Page's detail
+nothing). On a refusal the editor keeps the draft and reads the Artifact's detail
 alone, so a panel that fails to load cannot hold it back. Its two choices,
 taking the new HTML (the typed text is discarded) or saving over it, stay
 disabled until that read has landed; when it fails the notice says so and
@@ -511,7 +511,7 @@ wins, as before.
 
 ## « Ma Todo », the default board (KT-1030)
 
-Kronn installs one board Page and six workflows at boot, once
+Kronn installs one board Artifact and six workflows at boot, once
 (`core::default_todo::install_on_boot`, from both the standalone and the
 desktop mains). The install goes through the Artifact import machinery
 (fresh copies, ids remapped) and is recorded in `default_contents`
@@ -522,8 +522,8 @@ desktop mains). The install goes through the Artifact import machinery
   `installed`, `removed`, `kept_existing` or `not_installed`;
   `POST /api/defaults/todo/install` (human only, absent from the bridge-token
   list) installs a fresh copy, refused while Kronn's board page exists. The
-  Pages sidebar offers it when the board is absent.
-- **An own todo is never touched.** A Page titled « Ma Todo » / « My Todo » /
+  Artifacts sidebar offers it when the board is absent.
+- **An own todo is never touched.** An Artifact titled « Ma Todo » / « My Todo » /
   « Mi Todo » / « 我的待办 » or slugged `ma-todo`, `my-todo`, `mi-todo`, `todo`
   makes boot record `kept_existing` and create nothing; the sidebar proposes
   to install Kronn's board next to it.
@@ -539,7 +539,7 @@ desktop mains). The install goes through the Artifact import machinery
   it changed, which reaches open views through `live_page_data_changed`.
   `todo-refresh` is a manual button for changes made elsewhere.
 - **Drag and drop.** The drop moves the card at once and clicks the move CTA
-  inside the gesture. The Page watches that CTA's `data-kronn-action-state`:
+  inside the gesture. The Artifact watches that CTA's `data-kronn-action-state`:
   a failed launch puts the card back with the reason, a published board
   confirms it, a refused trusted launch leaves the card proposed with
   « Confirm / Cancel » while Kronn's card is open. States marked before the
@@ -547,7 +547,7 @@ desktop mains). The install goes through the Artifact import machinery
 - **First-view notice.** One dismissible notice says the page runs on
   Kronn's Tasks and Workflows and can be edited (by hand or by an agent), with
   the trust hint. Closing it is display-only and remembered by the host (see
-  Page preferences below).
+  Artifact preferences below).
 - **Editing never cuts.** Rows carry the whole description (the card derives
   its one-line preview), and `edit` writes only the fields that differ from
   the stored task, compared trimmed, so an untouched description keeps its
@@ -562,14 +562,14 @@ desktop mains). The install goes through the Artifact import machinery
   (headings, lists, emphasis, code, http(s) links only). The text is escaped
   before any tag is built; opening it launches nothing.
 
-### Page preferences
+### Artifact preferences
 
 The opaque sandbox (`allow-scripts`, no `allow-same-origin`) has no storage.
 The bridge exposes `window.KronnPagePref(key, value)`: after a live click it
 posts `kronn:page-pref { page_id, key, value }` on the private port. The host
 relay (`createLivePageOpenLinkRelay`, option `pageId`) accepts it only for an
 allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
-value and the Page the frame shows; it stores it in the host's `localStorage`
+value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
 `[src: file: frontend/src/lib/live-page-sandbox.ts:579-582#KronnPagePref]`
@@ -579,7 +579,7 @@ value and the Page the frame shows; it stores it in the host's `localStorage`
 board tag; it refuses any task without it. The order of open cards lives in
 `task_board_orders` per tag, because the planning `rank` is renumbered across
 a priority band. Its `data.rows` ends with one `__col_<column>__` marker per
-column, which the Page binds to for "end of column" moves.
+column, which the Artifact binds to for "end of column" moves.
 `[src: file: backend/src/workflows/task_board_step.rs:199-200#board_task]`
 `[src: file: backend/src/db/task_boards.rs:78#task_board_orders]`
 `[src: file: backend/src/workflows/task_board_step.rs:34-37#column_marker]`
@@ -591,22 +591,22 @@ The standalone address accepts display hints in its query:
 `/standalone/pages/<id>?tv=1&scene=standup` (a legacy `#page/<id>?…` link
 redirects there with them). The id stays percent-encoded by
 `standaloneLivePageUrl`, so a literal `?` can only start the parameters.
-They reach the Page as `KronnPageData.page.params` (and in every
+They reach the Artifact as `KronnPageData.page.params` (and in every
 `kronn:page-data` event), for example to open a wall-screen layout. Only plain
 tokens pass: keys `^[a-z][a-z0-9_]{0,31}$`, values `^[A-Za-z0-9_.-]{0,64}$`,
 at most 8, first occurrence wins; anything else is dropped. The embedded viewer
 and mosaic tiles have no URL of their own and send no `params` key. Parameters
-are hints for the Page's own rendering, never an authorization input.
+are hints for the Artifact's own rendering, never an authorization input.
 `[src: file: frontend/src/lib/live-page-navigation.ts:30-38#LIVE_PAGE_PARAM_KEY]`
 `[src: file: frontend/src/lib/live-page-navigation.ts:40-47#livePageViewParams]`
 `[src: file: frontend/src/lib/live-page-sandbox.ts:314-325#runtimeData]`
 
-The embedded viewer, standalone Page and mosaic skip automatic data
-publication when the Page id, slug, title, data revision and dataset count
+The embedded viewer, standalone Artifact and mosaic skip automatic data
+publication when the Artifact id, slug, title, data revision and dataset count
 are unchanged. This preserves local state during quiet polling cycles.
 A newly loaded iframe always receives the current data. A publication that
-changes data increments the data revision and still reaches the Page; preserving expanded
-rows or scroll position across that render is the Page's responsibility.
+changes data increments the data revision and still reaches the Artifact; preserving expanded
+rows or scroll position across that render is the Artifact's responsibility.
 `[src: file: frontend/src/hooks/useLivePageActions.ts:356-370#usePublishPageDataWhenChanged]`
 
 ## Publication contract
@@ -636,17 +636,17 @@ producer has not been re-run without an envelope. An `Exec` step that a
 `PublishPageData` write reads keeps up to 2 MiB of output (the size
 `POST /api/pages/{id}/publish` accepts) instead of 100 KB. A stdout cut at that
 limit (flagged `stdout_truncated` in the step envelope, or carrying the
-truncation marker) fails the publish step with an explicit message and the Page
+truncation marker) fails the publish step with an explicit message and the Artifact
 keeps its previous data. A stdout that starts with `{` or `[` is parsed and
 stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
-project's GitHub token before it reaches the run record or a Page.
+project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
 `[src: file: backend/src/workflows/exec_step.rs:502-507#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:152-165#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:180-226#exec_value]`
 
-Every publication that changes at least one dataset increments the Page data
+Every publication that changes at least one dataset increments the Artifact data
 revision once and writes one ledger row with its workflow run id when
 available. A publication that changes nothing succeeds, returns the current
 revision with `content_changed: false`, updates `last_published_at`, and
@@ -668,7 +668,7 @@ because their historical before-value cannot be reconstructed.
 
 ## Rendering and trust boundary
 
-The frontend renders a Page in an iframe with `sandbox="allow-scripts"` and no
+The frontend renders an Artifact in an iframe with `sandbox="allow-scripts"` and no
 `allow-same-origin`. The generated document receives a restrictive CSP and no
 credentials. It cannot fetch APIs: the authenticated parent loads datasets from
 Kronn, then posts a versioned, validated snapshot into the frame.
@@ -689,13 +689,13 @@ copy. The Docs sidecar wraps the browser-rendered pages in PDF or fixed-layout
 DOCX; static Discussion documents without these images keep the original HTML
 rendering path and selectable PDF text.
 
-The browser's local storage is never a source of truth for Page content or
+The browser's local storage is never a source of truth for Artifact content or
 datasets. This keeps refresh, export/import and transfer to another Kronn
 instance deterministic.
 
 ### Inline Kronn actions
 
-A Page revision may pair a visible CTA with one inert action data island:
+An Artifact revision may pair a visible CTA with one inert action data island:
 
 ```html
 <button data-kronn-action="frame-ticket"
@@ -728,9 +728,9 @@ fingerprint.
 a snapshot field, or a collection row selected with `find(<field>)`. The click
 supplies only the selector; Kronn rereads the current dataset value server-side.
 Project environment and Kronn context references use the common execution
-variable resolver and are never copied into Page HTML or the action row.
+variable resolver and are never copied into Artifact HTML or the action row.
 
-An action block is a template, not a single proposal: a Page instantiates it
+An action block is a template, not a single proposal: an Artifact instantiates it
 once per dataset row, so one `action_ref` can draw forty buttons. The model
 keeps the offer and the act apart. The declaration, identified by
 `(page_id, action_ref)`, holds the target and the value contract, follows every
@@ -741,7 +741,7 @@ idempotency guard applies to that binding: clicking a row whose launch is still
 running shows that run, clicking any other row launches it, and a finished
 launch never disarms the button. A launch freezes the revision, target and
 values it ran against, so it stays true history and becomes explicitly stale
-when the Page moves on. The API keeps speaking one `LivePageAction`: the
+when the Artifact moves on. The API keeps speaking one `LivePageAction`: the
 declaration before a click, the declaration joined to its launch afterwards,
 with `id` naming the launch so a card follows its own run.
 `[src: file: backend/src/db/live_page_actions.rs:23-31#live_page_action_launches] [src: file: backend/src/db/live_page_actions.rs:1089-1165#launch_id]`
@@ -758,22 +758,22 @@ payloads. A cleanup failure rolls back the associated mutation.
 [src: file: backend/src/db/live_page_actions.rs:653-719#MAX_RETAINED_TERMINAL_LAUNCHES]
 [src: file: backend/src/db/live_page_action_retention_tests.rs:192-234#retention_and_completion_roll_back_together_and_compose_with_an_outer_transaction]
 
-Pruning removes the Page launch snapshot only: shared results, result discussions,
+Pruning removes the Artifact launch snapshot only: shared results, result discussions,
 Page-to-discussion links and declarations remain. A row whose last snapshot aged
-out no longer displays that historical result in the Page; retained runs and
+out no longer displays that historical result in the Artifact; retained runs and
 discussions remain accessible through their own history. An old pruned launch
 handle returns not-found and never falls back to a new launch. Only an explicit
 click on the still-current declaration can start another execution.
 [src: file: backend/src/db/live_page_actions.rs:655-663#MAX_RETAINED_TERMINAL_LAUNCHES]
 [src: file: backend/src/db/live_page_action_retention_tests.rs:57-107#retention_is_per_block_across_bindings_and_a_pruned_handle_never_relaunches]
 
-The Page reads back how each row went. `GET /api/pages/{id}/action-launches`
+The Artifact reads back how each row went. `GET /api/pages/{id}/action-launches`
 returns the latest launch per row (declines excluded), polled every few seconds
 while any row runs. The parent posts those states to the iframe as
 `kronn:page-action-states`, and the bridge marks every matching
 `[data-kronn-action]` with `data-kronn-action-state`, `aria-busy` and
-`data-kronn-action-launch` (the launch id, so a Page tells a new attempt of a
-row from the previous one even when both succeeded), including rows a Page
+`data-kronn-action-launch` (the launch id, so an Artifact tells a new attempt of a
+row from the previous one even when both succeeded), including rows an Artifact
 script renders later. A zero-specificity default indicator is injected; the
 author's own CSS wins. Clicking a row that is still running reopens its run
 instead of a blank offer, clicking the button of the open card closes it, and
@@ -834,9 +834,9 @@ longer offered, and its old id refuses a launch.
 [src: file: backend/src/db/live_page_actions.rs:929-972#prefill_values]
 [src: file: backend/src/db/live_page_actions.rs:603-617#list_for_live_page]
 
-The periodic refresh of a Page (every 30 s, in the Pages view and in its own
-tab) keeps an open card, and what was typed in it, while the Page still offers
-its action; switching Page closes it. When new data makes the Page redraw its
+The periodic refresh of an Artifact (every 30 s, in the Artifacts view and in its own
+tab) keeps an open card, and what was typed in it, while the Artifact still offers
+its action; switching Artifact closes it. When new data makes the Artifact redraw its
 rows, the bridge reopens the collapse under the row that now carries the same
 binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
@@ -844,7 +844,7 @@ phrased it as an example or an instruction.
 [src: file: frontend/src/lib/live-page-sandbox.ts:510-517#openSlot]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:73-83#examplePlaceholder]
 
-Once launched, a card tells what the run produced, the same way on a Page and
+Once launched, a card tells what the run produced, the same way on an Artifact and
 in a Discussion. A workflow's steps are listed (name, type, status, duration)
 instead of its raw result, and `GET /api/runs/{id}/outcome` gathers the
 discussions of the run's whole tree, because a `BatchQuickPrompt` step opens
@@ -854,7 +854,7 @@ whose result is a discussion reads `GET /api/discussions/{id}/outcome`.
 `[src: file: backend/src/db/run_outcome.rs:61-70#for_run]`
 `[src: file: frontend/src/components/RunOutcomePanel.tsx:24-29#RunOutcomePanel]`
 
-Agents learn this contract where they write Page HTML: the MCP manuals of
+Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `page_create` and `page_update_html` share one text (one block per row,
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
@@ -868,7 +868,7 @@ both the action's result-discussion anchor and the existing Page-to-discussion
 relationship in one transaction, so either side remains traceable after a
 reload or backend restart.
 
-The embedded Page viewer, the standalone tab and every mosaic tile share one
+The embedded Artifact viewer, the standalone tab and every mosaic tile share one
 `useLivePageActions` hook and the same `LivePageActionCard` rendering, so the
 load → validate → activate → mutate lifecycle is identical everywhere: each
 surface loads its own action list, fails closed on an `action_ref` absent from
@@ -876,7 +876,7 @@ that list, keeps a launch on the card of the click that started it (never on
 the shared offer, and never on a later click's card if the answer arrives
 late), and (for mosaic) keeps one tile's action state fully isolated from
 its siblings — a valid or fail-closed click in one tile never affects another,
-even when two tiles share the same `action_ref` string for different Pages.
+even when two tiles share the same `action_ref` string for different Artifacts.
 `[src: file: frontend/src/hooks/useLivePageActions.ts:83-96#useLivePageActions]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:174-179#handleIntent]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:220-227#handleChanged]`
@@ -887,18 +887,18 @@ discussion's own address in a fresh same-origin tab (`noopener,noreferrer`)
 instead of switching in place; the address carries the discussion, so nothing is
 cloned across windows. `[src: file: frontend/src/lib/live-page-navigation.ts:114-120#openStandaloneDiscussion]`
 
-Workflow export bundle v2 includes each statically referenced Page's current
+Workflow export bundle v2 includes each statically referenced Artifact's current
 HTML template and dataset contract, then remaps every `PublishPageData.page_id`
 on import. Retained values and publication/run history are excluded to avoid
 silently leaking production observations through a Workflow definition file;
-the imported Page is populated by its next run.
+the imported Artifact is populated by its next run.
 
-A Workflow import commits its entire bundle in one SQLite transaction: Pages,
+A Workflow import commits its entire bundle in one SQLite transaction: Artifacts,
 revisions, datasets, capability activation, Quick Prompts and their versions,
 Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
-failure rolls everything back and preserves existing resources. The Page
+failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
-separate Page transaction inside an import would break this guarantee.
+separate Artifact transaction inside an import would break this guarantee.
 [src: file: backend/src/api/workflows.rs:5478-5480#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
@@ -908,7 +908,7 @@ and runtime limits.
 
 #### Trusted actions (KT-1029)
 
-A human may approve, from the Page's details, that one action runs on a click
+A human may approve, from the Artifact's details, that one action runs on a click
 without its card. The approval lives in `live_page_action_trusts`, never in the
 HTML, and is human only: its routes (`GET /api/pages/{id}/action-trusts`,
 `POST|DELETE /api/live-page-actions/{id}/trust`) are absent from the
@@ -916,7 +916,7 @@ bridge-token list and the handlers refuse a bridge caller.
 [src: file: backend/src/api/live_page_actions.rs:603-615#trust]
 
 - **Scope.** One declaration (`page + action_ref`), bound to a SHA-256 over the
-  block (kind, target, project, values), the Page's project and the workflow's
+  block (kind, target, project, values), the Artifact's project and the workflow's
   shared revision identity (`run_pins::revision_fingerprint`, KT-1096). The UI
   sends the fingerprint it showed; a different current one is refused. Each
   approval gets a new `approval_id`.
@@ -926,7 +926,7 @@ bridge-token list and the handlers refuse a bridge caller.
   a future one, is refused by default, as is any Quick Prompt or sub-workflow
   reference; no skill, profile or directive; no
   CollectApiData Quick Exec source (a run does not pin it); no `user_input`,
-  `project_env` or overridable value; target, block and Page in one project;
+  `project_env` or overridable value; target, block and Artifact in one project;
   workflow enabled.
   [src: file: backend/src/db/live_page_action_trusts.rs:152-165#AGENTLESS_STEP_TYPES]
 - **Invalidation.** Any fingerprint difference or lost eligibility marks the
@@ -939,7 +939,7 @@ bridge-token list and the handlers refuse a bridge caller.
 - **Launch.** The host relay forwards an action only with positive
   `navigator.userActivation.isActive`; the Kronn UI sends `trusted: true` with
   no typed value, and ignores an answer that arrives after the reader changed
-  Page or opened another card. The claim records the approval id and
+  Artifact or opened another card. The claim records the approval id and
   fingerprint. `create_manual_run_admitted` then runs `admit_run`, inserts the
   run and pins it (`run_pins::pin_within`) in one transaction, against the
   definition it read: a claim from an older approval, an edit or a revocation
@@ -956,15 +956,15 @@ affected by action trust.
 
 ### Third-party embeds
 
-A player nested inside a Page (for example `https://suno.com/embed/<id>`)
-inherits the Page's opaque-origin sandbox: it renders but never plays, and the
+A player nested inside an Artifact (for example `https://suno.com/embed/<id>`)
+inherits the Artifact's opaque-origin sandbox: it renders but never plays, and the
 CSP has no `frame-src` anyway. Relaxing either is not an option, since
-`allow-scripts` plus `allow-same-origin` on a `srcdoc` frame lets the Page
+`allow-scripts` plus `allow-same-origin` on a `srcdoc` frame lets the Artifact
 remove its own sandbox. Embeds therefore follow the action-card pattern: the
-host draws the real content over the Page, and only for sites the destination
+host draws the real content over the Artifact, and only for sites the destination
 Kronn allows.
 
-Authoring contract. The Page sizes a placeholder with CSS and gives the full
+Authoring contract. The Artifact sizes a placeholder with CSS and gives the full
 URL of what it wants to show:
 
 ```html
@@ -992,7 +992,7 @@ malformed one rejects the whole change.
 [src: file: backend/src/api/live_pages.rs:1087-1111#change_embed_origins]
 The UI is Configuration → Artifacts → External content (Allowed sites): type an
 origin, see the exact value that will be saved, add it, or remove a
-permission. Every Page view, the import dialog and that section share one
+permission. Every Artifact view, the import dialog and that section share one
 in-tab store. Every change of the list (Configuration, an import that allowed
 sites, a configuration reset) broadcasts `{type:'embed_origins_changed'}` on
 the local WebSocket, with no origin in it (never relayed to a P2P peer); every
@@ -1070,7 +1070,7 @@ the list is read again successfully, so a failed re-read never leaves players
 running under a list that may have shrunk. Additions alone keep the players.
 Not enforceable: a frame that an allowed site creates inside its own page is
 governed by that site's document, not by Kronn's CSP, so an allowed site can
-itself embed other origins; Kronn controls only what the Page frames directly,
+itself embed other origins; Kronn controls only what the Artifact frames directly,
 redirects included.
 [src: file: backend/src/core/embed_origins.rs:254#frame_src_sources]
 [src: file: backend/src/api/live_pages.rs:962-983#embed_frame_src]
@@ -1083,11 +1083,11 @@ Bridge. The injected script finds every `[data-kronn-embed]` (including ones
 page scripts render or change later, via a MutationObserver), and posts one
 `{type:'kronn:page-embeds', version:1, channel_id, embeds:[{key, url, rect,
 clip?, visible, radius}]}` message over the private link port. It re-sends on
-scroll (capture, so a scrolling container inside the Page counts), resize, DOM
+scroll (capture, so a scrolling container inside the Artifact counts), resize, DOM
 mutations and element resize, throttled to one animation frame and only when
 the list changed. `key` is `e<hash of url>:<rank>` (rank among identical
 placeholders in document order), so a redrawn placeholder keeps its player.
-`rect` is in the Page iframe's viewport coordinates. `clip` is what the
+`rect` is in the Artifact iframe's viewport coordinates. `clip` is what the
 placeholder's clipping ancestors (any `overflow` other than `visible`, up to a
 `position: fixed` one) leave visible of it, absent when none clips it;
 `visible` is false when that visible part is empty or outside the viewport.
@@ -1109,16 +1109,16 @@ allowed domains" button that opens the settings with that origin typed in,
 never added. Inside the app the current tab navigates to
 `/config/artifacts?origin=…`, an arrival consumed into `/config` so a reload
 or a Back never types it in again (the legacy `#settings/artifacts?origin=…`
-redirects there); a standalone Page or mosaic keeps running and opens the
+redirects there); a standalone Artifact or mosaic keeps running and opens the
 settings in a new tab.
 [src: file: frontend/src/lib/live-page-embeds.ts:70-116#planLivePageEmbeds]
 [src: file: frontend/src/lib/live-page-navigation.ts:139-157]
 [src: file: frontend/src/routes/SettingsRoute.tsx:16-35]
 [src: file: frontend/src/lib/legacyRoutes.ts:31-38]
 `LivePageEmbedOverlay` renders a layer sized to the iframe's content box with
-`overflow: hidden`, so content is clipped to the Page and can never cover host
+`overflow: hidden`, so content is clipped to the Artifact and can never cover host
 UI; each item is also cut with `clip-path: inset(…)` to the reported `clip`,
-which clips hit-testing too, so a Page control next to a clipped placeholder
+which clips hit-testing too, so an Artifact control next to a clipped placeholder
 still gets its clicks (`e2e/specs/live-page-embed-clipping.spec.ts`).
 [src: file: frontend/src/lib/live-page-embeds.ts:137-153#embedPlacementStyle]
 The layer sits at z-index 3, under the action card (4), and lets clicks
@@ -1139,7 +1139,7 @@ empty, so other Artifacts keep their exact bytes): the origins of the
 tokenizer exactly as a browser reads them (quoted or not, every character
 reference decoded, comments and raw-text elements skipped, linear cost), plus
 quoted ones spelled inside its scripts (decoded the same way), plus the origins
-it was itself imported with. That last part is stored with the Page
+it was itself imported with. That last part is stored with the Artifact
 (`live_pages.declared_embed_origins`), so content built by script keeps its
 declaration through a chain of imports. It is information for the importer,
 never an authorization, and the creator's allowed sites are not exported.
@@ -1166,16 +1166,16 @@ says so before opening the Artifact.
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
-script or by a later revision; the content runs outside the Page sandbox in
-its own origin; its box is clipped to the Page frame and to the Page's own
-containers. The Page's CSP is unchanged: allowing a site lets Kronn frame it,
-never lets the Page's own JavaScript reach that site or the network.
+script or by a later revision; the content runs outside the Artifact sandbox in
+its own origin; its box is clipped to the Artifact frame and to the Artifact's own
+containers. The Artifact's CSP is unchanged: allowing a site lets Kronn frame it,
+never lets the Artifact's own JavaScript reach that site or the network.
 
 ## Progressive disclosure
 
-The Pages navigation entry is hidden until the capability has been activated
-by the first successful Page creation or import. Activation is durable and is
-not reversed when the last Page is deleted: users who already know the feature
+The Artifacts navigation entry is hidden until the capability has been activated
+by the first successful Artifact creation or import. Activation is durable and is
+not reversed when the last Artifact is deleted: users who already know the feature
 must retain access to templates and creation affordances.
 
 The natural first entry point is a Workflow step. A minimal source can publish
@@ -1190,7 +1190,7 @@ CollectApiData -> TransformData -> Update a Page
 
 Creating a visualization opens a draft studio with mock data, a reused API test
 response, or an explicitly requested real API call. Agent-generated components
-are local to the Page until the user deliberately promotes them.
+are local to the Artifact until the user deliberately promotes them.
 
 ## Deterministic data pipeline
 
@@ -1250,7 +1250,7 @@ design.
 Directly below a `CollectApiData` editor, the wizard also presents the two
 normal continuations. **Add Transform** inserts a `TransformData` step directly
 after the collector and binds `input_from` to its typed output. **Add Update a
-Page** inserts a `PublishPageData` step with a replace write bound to that same
+Artifact** inserts a `PublishPageData` step with a replace write bound to that same
 output. Inline help explains when the stable business contract of a transform
 is preferable to publishing the lossless aggregate directly, and points users
 to the Automation catalog for creating reusable Quick APIs and Quick Prompts.
@@ -1263,21 +1263,21 @@ complete sources** replaces the current recipe with one copy mapping per source,
 which provides a clean reset when an operator wants the lossless aggregate.
 
 This split keeps collection lossless and debuggable while allowing a compact,
-stable Page contract. A Page can therefore change its presentation without
+stable Artifact contract. An Artifact can therefore change its presentation without
 coupling the template to every upstream provider response.
 
 ## Agent and MCP authoring contract
 
 The built-in Workflow Architect and the `kronn-internal` MCP expose the same
-thirteen-step taxonomy. HTTP agents reach the same five Page tools through their
-native catalogue ([Native Page tools](../operations/native-page-tools.md)). For a Page pipeline, an agent must discover dependencies
+thirteen-step taxonomy. HTTP agents reach the same five Artifact tools through their
+native catalogue ([Native Artifact tools](../operations/native-page-tools.md)). For an Artifact pipeline, an agent must discover dependencies
 before composing the workflow:
 
 1. `qa_list` resolves every saved Quick API used by `CollectApiData`; `qe_list`
    resolves saved Quick Execs. For a missing CLI collector, the agent calls
    `qe_create_draft`, validates it with `qe_run`, references `quick_exec_id`,
    and adds its bare command to workflow `exec_allowlist`.
-2. `page_list` resolves a shared Page destination. If none matches and the
+2. `page_list` resolves a shared Artifact destination. If none matches and the
    user authorized creation, `page_create` creates the HTML revision and named
    datasets first.
 3. `workflow_step_schema` supplies the canonical `CollectApiData`,
@@ -1287,23 +1287,23 @@ before composing the workflow:
 `page_get` returns the current HTML, datasets, retained values, saved workflow
 links and discussion links. `page_create` records the current Discussion as
 `created_from` when the MCP session has one, accepts an explicit optional
-Discussion id, and otherwise creates an unlinked Page from a host CLI. An empty
-`datasets` array creates a standalone HTML Page and `initial` values create a
+Discussion id, and otherwise creates an unlinked Artifact from a host CLI. An empty
+`datasets` array creates a standalone HTML Artifact and `initial` values create a
 mock-backed design. `page_update_html`
 replaces the complete document by creating an immutable revision; it never
 changes dataset history. One call carries about 8 MiB of HTML at most (the
 bridge's KT-1139 request limit, see HTML weight above); a write above 1 MiB
-returns a `kronn_notice` asking the agent to optimize the Page. Pages are not a
+returns a `kronn_notice` asking the agent to optimize the Artifact. Artifacts are not a
 `KRONN:BUNDLE_READY` category in this vertical, so an agent must never emit a
-placeholder Page id or claim that a workflow bundle will create one.
+placeholder Artifact id or claim that a workflow bundle will create one.
 
 ## Scope sequence
 
 1. Persistence, publication operations and provenance.
-2. Sandboxed viewer and progressively revealed Pages navigation.
+2. Sandboxed viewer and progressively revealed Artifacts navigation.
 3. `PublishPageData` workflow step and Adobe end-to-end fixture.
 4. Agent-assisted draft studio inside the Workflow wizard.
 5. Reusable templates/components, email rendition and portable sharing.
 
 Email reuses data contracts and logical components, not the same DOM: email
-rendering is static and script-free, while the Page rendition may be interactive.
+rendering is static and script-free, while the Artifact rendition may be interactive.

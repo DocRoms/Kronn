@@ -28,7 +28,7 @@ pub async fn list_for_live_page(
         Ok(actions) => Json(ApiResponse::ok(actions)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to list Page actions: {error}"),
+            format!("Unable to list Artifact actions: {error}"),
         )),
     }
 }
@@ -53,7 +53,7 @@ pub async fn latest_launches_for_live_page(
         Ok(launches) => Json(ApiResponse::ok(launches)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to list Page action launches: {error}"),
+            format!("Unable to list Artifact action launches: {error}"),
         )),
     }
 }
@@ -82,7 +82,7 @@ pub async fn prefill(
         Ok(values) => Json(ApiResponse::ok(values)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to prefill Page action: {error}"),
+            format!("Unable to prefill Artifact action: {error}"),
         )),
     }
 }
@@ -109,7 +109,7 @@ pub async fn get(
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page action: {error}"),
+            format!("Unable to load Artifact action: {error}"),
         )),
     }
 }
@@ -130,7 +130,7 @@ pub async fn cancel(
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to cancel Page action: {error}"),
+            format!("Unable to cancel Artifact action: {error}"),
         )),
     }
 }
@@ -590,7 +590,7 @@ pub async fn trusts_for_live_page(
         Ok(states) => Json(ApiResponse::ok(states)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to list Page action approvals: {error}"),
+            format!("Unable to list Artifact action approvals: {error}"),
         )),
     }
 }
@@ -612,7 +612,7 @@ pub async fn trust(
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Validation,
-            "Only a human can approve a Page action to run without confirmation",
+            "Only a human can approve an Artifact action to run without confirmation",
         ));
     }
     let profiles = match action_profiles(&state, None, Some(action_id.clone())).await {
@@ -647,7 +647,7 @@ pub async fn trust(
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to approve Page action: {error}"),
+            format!("Unable to approve Artifact action: {error}"),
         )),
     }
 }
@@ -662,7 +662,7 @@ pub async fn revoke_trust(
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Validation,
-            "Only a human can change a Page action's approval",
+            "Only a human can change an Artifact action's approval",
         ));
     }
     let result = state
@@ -673,7 +673,7 @@ pub async fn revoke_trust(
         Ok(removed) => Json(ApiResponse::ok(removed)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to withdraw Page action approval: {error}"),
+            format!("Unable to withdraw Artifact action approval: {error}"),
         )),
     }
 }

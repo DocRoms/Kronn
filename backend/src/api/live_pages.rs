@@ -13,7 +13,7 @@ use crate::models::{
 };
 use crate::AppState;
 
-const INVALID_SLUG_MESSAGE: &str = "Page slug must contain lowercase ASCII letters, digits and single '-' separators, and must not look like a page id";
+const INVALID_SLUG_MESSAGE: &str = "Artifact slug must contain lowercase ASCII letters, digits and single '-' separators, and must not look like a page id";
 
 /// Not a product limit: Kronn lets a Page weigh what its author wants. This
 /// only stops a runaway writer from buffering gigabytes before SQLite refuses
@@ -31,11 +31,11 @@ pub const PAGE_HTML_VERY_HEAVY_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn validate_page_html(html: &str) -> Result<(), String> {
     if html.trim().is_empty() {
-        return Err("Page HTML must be non-empty".into());
+        return Err("Artifact HTML must be non-empty".into());
     }
     if html.len() > PAGE_HTML_SAFETY_BYTES {
         return Err(format!(
-            "Page HTML is {}, above the {} safety bound",
+            "Artifact HTML is {}, above the {} safety bound",
             format_megabytes(html.len()),
             format_megabytes(PAGE_HTML_SAFETY_BYTES)
         ));
@@ -49,12 +49,12 @@ pub fn page_html_weight_notice(bytes: usize) -> Option<String> {
     let advice = "consider optimizing it: WebP images, data moved to datasets, minification";
     if bytes > PAGE_HTML_VERY_HEAVY_BYTES {
         Some(format!(
-            "Page HTML is {}: very heavy, {advice}.",
+            "Artifact HTML is {}: very heavy, {advice}.",
             format_megabytes(bytes)
         ))
     } else if bytes > PAGE_HTML_HEAVY_BYTES {
         Some(format!(
-            "Page HTML is {}: heavy, {advice}.",
+            "Artifact HTML is {}: heavy, {advice}.",
             format_megabytes(bytes)
         ))
     } else {
@@ -78,7 +78,7 @@ pub async fn capability(
         Ok(value) => Json(ApiResponse::ok(value)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to read Pages capability: {error}"),
+            format!("Unable to read Artifacts capability: {error}"),
         )),
     }
 }
@@ -106,7 +106,7 @@ pub async fn list(
         Ok(pages) => Json(ApiResponse::ok(pages)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to list Pages: {error}"),
+            format!("Unable to list Artifacts: {error}"),
         )),
     }
 }
@@ -123,11 +123,11 @@ pub async fn get(
         Ok(Some(page)) => Json(ApiResponse::ok(page)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page: {error}"),
+            format!("Unable to load Artifact: {error}"),
         )),
     }
 }
@@ -162,11 +162,11 @@ pub async fn data(
         Ok(Some(delta)) => Json(ApiResponse::ok(delta)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page data: {error}"),
+            format!("Unable to load Artifact data: {error}"),
         )),
     }
 }
@@ -182,12 +182,12 @@ pub async fn revisions(
     {
         Ok(revisions) if revisions.is_empty() => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Ok(revisions) => Json(ApiResponse::ok(revisions)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page revisions: {error}"),
+            format!("Unable to load Artifact revisions: {error}"),
         )),
     }
 }
@@ -208,11 +208,11 @@ pub async fn revision(
         Ok(Some(revision)) => Json(ApiResponse::ok(revision)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page revision not found",
+            "Artifact revision not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page revision: {error}"),
+            format!("Unable to load Artifact revision: {error}"),
         )),
     }
 }
@@ -229,11 +229,11 @@ pub async fn workflows(
         Ok(Some(workflows)) => Json(ApiResponse::ok(workflows)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page workflows: {error}"),
+            format!("Unable to load Artifact workflows: {error}"),
         )),
     }
 }
@@ -252,11 +252,11 @@ pub async fn resources(
         Ok(Some(resources)) => Json(ApiResponse::ok(resources)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page resources: {error}"),
+            format!("Unable to load Artifact resources: {error}"),
         )),
     }
 }
@@ -275,11 +275,11 @@ pub async fn publications(
         Ok(Some(publications)) => Json(ApiResponse::ok(publications)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page publications: {error}"),
+            format!("Unable to load Artifact publications: {error}"),
         )),
     }
 }
@@ -296,11 +296,11 @@ pub async fn discussions(
         Ok(Some(discussions)) => Json(ApiResponse::ok(discussions)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to load Page discussions: {error}"),
+            format!("Unable to load Artifact discussions: {error}"),
         )),
     }
 }
@@ -336,7 +336,7 @@ pub async fn update(
         Ok(Some(page)) => Json(ApiResponse::ok(page)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error)
             if error.is::<crate::db::live_pages::SlugUnavailable>()
@@ -349,7 +349,7 @@ pub async fn update(
         }
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to update Page: {error}"),
+            format!("Unable to update Artifact: {error}"),
         )),
     }
 }
@@ -366,11 +366,11 @@ pub async fn delete(
         Ok(true) => Json(ApiResponse::ok(())),
         Ok(false) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to delete Page: {error}"),
+            format!("Unable to delete Artifact: {error}"),
         )),
     }
 }
@@ -408,23 +408,23 @@ pub async fn link_discussion(
             Ok(Some(links)) => Json(ApiResponse::ok(links)),
             Ok(None) => Json(ApiResponse::err_coded(
                 ApiErrorCode::NotFound,
-                "Page not found",
+                "Artifact not found",
             )),
             Err(error) => Json(ApiResponse::err_coded(
                 ApiErrorCode::Internal,
-                format!("Unable to reload Page discussions: {error}"),
+                format!("Unable to reload Artifact discussions: {error}"),
             )),
         },
         Ok(false) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) if error.to_string().contains("FOREIGN KEY constraint") => Json(
             ApiResponse::err_coded(ApiErrorCode::NotFound, "Discussion not found"),
         ),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to link Page discussion: {error}"),
+            format!("Unable to link Artifact discussion: {error}"),
         )),
     }
 }
@@ -443,11 +443,11 @@ pub async fn unlink_discussion(
         Ok(true) => Json(ApiResponse::ok(())),
         Ok(false) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page discussion link not found",
+            "Artifact discussion link not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Unable to unlink Page discussion: {error}"),
+            format!("Unable to unlink Artifact discussion: {error}"),
         )),
     }
 }
@@ -494,8 +494,8 @@ async fn save_html(
         .await
     {
         Ok(revision) => (ApiResponse::ok(revision).with_notice(notice), None),
-        Err(error) if error.to_string().contains("Page not found") => (
-            ApiResponse::err_coded(ApiErrorCode::NotFound, "Page not found"),
+        Err(error) if error.to_string().contains("Artifact not found") => (
+            ApiResponse::err_coded(ApiErrorCode::NotFound, "Artifact not found"),
             None,
         ),
         Err(error) => match error.downcast_ref::<crate::db::live_pages::HtmlRevisionConflict>() {
@@ -506,7 +506,7 @@ async fn save_html(
             None => (
                 ApiResponse::err_coded(
                     ApiErrorCode::Internal,
-                    format!("Unable to update Page HTML: {error}"),
+                    format!("Unable to update Artifact HTML: {error}"),
                 ),
                 None,
             ),
@@ -649,7 +649,7 @@ pub async fn create(
         {
             return Json(ApiResponse::err_coded(
                 ApiErrorCode::Conflict,
-                "This Page slug is not available; choose another",
+                "This Artifact slug is not available; choose another",
             ));
         }
         let code = if message.starts_with("Source message") {
@@ -661,7 +661,7 @@ pub async fn create(
         };
         return Json(ApiResponse::err_coded(
             code,
-            format!("Unable to create Page: {error}"),
+            format!("Unable to create Artifact: {error}"),
         ));
     }
     match state
@@ -672,11 +672,11 @@ pub async fn create(
         Ok(Some(detail)) => Json(ApiResponse::ok(detail).with_notice(notice)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            "Page was created but could not be reloaded",
+            "Artifact was created but could not be reloaded",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
-            format!("Page was created but could not be reloaded: {error}"),
+            format!("Artifact was created but could not be reloaded: {error}"),
         )),
     }
 }
@@ -712,10 +712,9 @@ pub async fn add_dataset(
             }
             Json(ApiResponse::ok(dataset))
         }
-        Err(error) if error.to_string().contains("Page not found") => Json(ApiResponse::err_coded(
-            ApiErrorCode::NotFound,
-            "Page not found",
-        )),
+        Err(error) if error.to_string().contains("Artifact not found") => Json(
+            ApiResponse::err_coded(ApiErrorCode::NotFound, "Artifact not found"),
+        ),
         Err(error) => {
             let message = error.to_string();
             let code = if message.contains("already exists with kind")
@@ -766,7 +765,7 @@ pub async fn dataset_usage(
         Ok(Some(usage)) => Json(ApiResponse::ok(usage)),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
-            "Page not found",
+            "Artifact not found",
         )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
@@ -850,16 +849,17 @@ pub async fn update_dataset(
 
 fn dataset_error<T: serde::Serialize>(error: anyhow::Error, context: &str) -> ApiResponse<T> {
     let message = error.to_string();
-    let code =
-        if message == "Page not found" || error.is::<crate::db::live_pages::DatasetNotFound>() {
-            ApiErrorCode::NotFound
-        } else if error.is::<crate::db::live_pages::DatasetReferenced>() {
-            ApiErrorCode::Conflict
-        } else if message.contains("must be greater than zero") {
-            ApiErrorCode::Validation
-        } else {
-            return ApiResponse::err_coded(ApiErrorCode::Internal, format!("{context}: {message}"));
-        };
+    let code = if message == "Artifact not found"
+        || error.is::<crate::db::live_pages::DatasetNotFound>()
+    {
+        ApiErrorCode::NotFound
+    } else if error.is::<crate::db::live_pages::DatasetReferenced>() {
+        ApiErrorCode::Conflict
+    } else if message.contains("must be greater than zero") {
+        ApiErrorCode::Validation
+    } else {
+        return ApiResponse::err_coded(ApiErrorCode::Internal, format!("{context}: {message}"));
+    };
     ApiResponse::err_coded(code, message)
 }
 
@@ -879,7 +879,7 @@ pub async fn publish(
         }
         Err(error) => {
             let message = error.to_string();
-            let code = if message == "Page not found" {
+            let code = if message == "Artifact not found" {
                 ApiErrorCode::NotFound
             } else if message.contains("requires")
                 || message.contains("Unknown dataset")
@@ -920,7 +920,7 @@ pub fn slugify(title: &str) -> String {
 fn normalize_page_title(title: &str) -> Result<String, &'static str> {
     let title = title.trim();
     if title.is_empty() || title.chars().count() > 200 {
-        Err("Page title must contain 1-200 characters")
+        Err("Artifact title must contain 1-200 characters")
     } else {
         Ok(title.to_string())
     }

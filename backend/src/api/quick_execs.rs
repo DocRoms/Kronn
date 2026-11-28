@@ -1126,7 +1126,7 @@ fn awaiting_approval_notice(item: &QuickExec) -> Option<String> {
              programme que Kronn ne vérifie pas seul, donc elle ne tourne pas tant qu'un humain \
              ne l'a pas activée (bouton « Activer » de la carte postée dans cette room, panneau \
              « À valider », ou Automatisations → Quick Execs). Continue ton travail \
-             (Page, workflow) : référence-la normalement et dis à l'utilisateur qu'elle attend \
+             (Artifact, workflow) : référence-la normalement et dis à l'utilisateur qu'elle attend \
              son activation. Ne lui demande pas de la réécrire à la main. Un agent ne peut pas \
              l'activer.",
             item.name

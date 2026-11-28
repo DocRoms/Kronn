@@ -194,6 +194,8 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2112: `task_exec_prepare` takes `base_rev` and `task_exec_launch` no longer
 # promises a default branch, paid for by tightening four argument descriptions
 # of the two tools: ceiling lowered by 4 B (84_210 -> 84_206), not raised.
+# KT-2143: the page tools say « Artifact » (the UI name), paid for by the two
+# `page_id` schema descriptions dropping their noun: net zero, ceiling unchanged.
 CATALOGUE_MAX_BYTES = 84_206
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for

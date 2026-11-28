@@ -1,8 +1,8 @@
 # Heavy step outputs (KT-1525)
 
 A workflow step whose output grows unnoticed slows every run, the run storage
-and the Page that receives the data (a collect step once left 1.1 MB per hourly
-run: full Jira issues where the Page used a few fields). Kronn records sizes and
+and the Artifact that receives the data (a collect step once left 1.1 MB per hourly
+run: full Jira issues where the Artifact used a few fields). Kronn records sizes and
 warns; it never refuses a run.
 
 ## What is recorded
@@ -36,5 +36,5 @@ records sizes. `[src: file: backend/src/models/setup.rs:129-134]`
   CollectApiData step, each source's payload (heaviest first). Every expanded
   step shows its output size.
 - Workflow list: the card of a workflow whose last run is heavy names the step.
-- Pages: see « HTML weight » in [live-pages](../architecture/live-pages.md); the
+- Artifacts: see « HTML weight » in [live-pages](../architecture/live-pages.md); the
   dataset weight is graded there.
