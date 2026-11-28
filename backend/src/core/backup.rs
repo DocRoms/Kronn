@@ -83,33 +83,9 @@ pub fn prune_old_backups(dir: &Path, keep_n: usize) -> usize {
     removed
 }
 
-/// Serializes the operations that copy or rebuild the whole database file
-/// (scheduled and manual backups, compaction): two at once would double the
-/// disk they need and race for the same free space.
-pub(crate) static MAINTENANCE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-pub use crate::db::migrations::required_free_bytes;
-
-/// Bytes of the pages the database actually uses: what `VACUUM INTO` writes.
-pub fn live_bytes(conn: &rusqlite::Connection) -> anyhow::Result<u64> {
-    let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
-    let page_count: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
-    let free_pages: i64 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
-    Ok((page_count - free_pages).max(0) as u64 * page_size.max(0) as u64)
-}
-
-/// Refuse a copy that would not fit, with a message the operator can act on.
-pub fn ensure_free_space(dir: &Path, required: u64, available: u64) -> anyhow::Result<()> {
-    if available < required {
-        anyhow::bail!(
-            "not enough free space in {}: the copy needs about {} MB, {} MB are free",
-            dir.display(),
-            required / (1024 * 1024),
-            available / (1024 * 1024)
-        );
-    }
-    Ok(())
-}
+pub use crate::core::db_reclaim::{
+    ensure_free_space, live_bytes, required_free_bytes, MAINTENANCE_LOCK,
+};
 
 /// Write a consistent, compact copy of the database at `source` to `dest`.
 ///
@@ -174,62 +150,9 @@ pub fn snapshot_database(
     copied
 }
 
-/// The `.db` file and its WAL, in bytes.
-fn file_sizes(path: &Path) -> (u64, u64) {
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    (
-        size(path),
-        size(Path::new(&format!("{}-wal", path.display()))),
-    )
-}
-
-/// KT-984 — give the free pages back to the filesystem: `VACUUM`, then a
-/// truncating checkpoint. Deleting or trimming rows only grows the free list,
-/// so this is the step that makes the file smaller. It rewrites the live data
-/// while holding the write connection, so it is an explicit user action, never
-/// automatic, refused while a workflow run is active or when the disk lacks
-/// room for the rebuilt copy (temporary file plus WAL).
-pub async fn compact_database(db: &Database) -> anyhow::Result<crate::models::DbCompaction> {
-    compact_database_with(db, |path| fs2::available_space(path)).await
-}
-
-async fn compact_database_with(
-    db: &Database,
-    available_space: fn(&Path) -> std::io::Result<u64>,
-) -> anyhow::Result<crate::models::DbCompaction> {
-    if db.path().to_string_lossy() == ":memory:" {
-        anyhow::bail!("the database is in memory; there is nothing to compact");
-    }
-    let Ok(_maintenance) = MAINTENANCE_LOCK.try_lock() else {
-        anyhow::bail!("a backup or a compaction is already running; try again when it ends");
-    };
-    let path = db.path().clone();
-    db.with_conn(move |conn| {
-        if crate::db::workflows::has_running_run(conn)? {
-            anyhow::bail!("workflow runs are in progress; compact the database once they finish");
-        }
-        let live = live_bytes(conn)?;
-        let dir = path.parent().unwrap_or(Path::new("."));
-        // The rebuilt copy goes through the WAL beside the database.
-        ensure_free_space(dir, required_free_bytes(live), available_space(dir)?)?;
-        // SQLite builds it first in a temporary file.
-        let temp = std::env::temp_dir();
-        ensure_free_space(&temp, required_free_bytes(live), available_space(&temp)?)?;
-        let (file_bytes_before, wal_bytes_before) = file_sizes(&path);
-        let started = std::time::Instant::now();
-        conn.execute_batch("VACUUM;")?;
-        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        let (file_bytes_after, wal_bytes_after) = file_sizes(&path);
-        Ok(crate::models::DbCompaction {
-            file_bytes_before,
-            wal_bytes_before,
-            file_bytes_after,
-            wal_bytes_after,
-            duration_ms: started.elapsed().as_millis() as u64,
-        })
-    })
-    .await
-}
+pub use crate::core::db_reclaim::compact_database;
+#[cfg(all(test, feature = "full-tests"))]
+use crate::core::db_reclaim::compact_database_with;
 
 /// Run one backup now: copy the live DB into `dir`, then prune to `keep_n`.
 /// Returns the written path. Skips (Ok(None)) for an in-memory DB.

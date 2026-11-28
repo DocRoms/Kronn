@@ -3074,6 +3074,11 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/maintenance/disk/purge",
             post(api::disk::post_disk_purge),
         )
+        // KT-2142 — compact the base now, and its progress.
+        .route(
+            "/api/maintenance/disk/compact",
+            get(api::disk::get_compact_progress).post(api::disk::post_compact_now),
+        )
         // ── Orchestration (KT-328) — reachable launch + CLI-worker accept surface.
         // Without these the control offer names a tool that resolves to nothing.
         .route(

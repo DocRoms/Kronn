@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, act, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -851,7 +851,8 @@ describe('SettingsPage', () => {
     const select = screen.getByLabelText('Conservation des valeurs d’exécution') as HTMLSelectElement;
     expect(select.value).toBe('30');
     expect(document.getElementById('settings-database')).toContainElement(select);
-    expect(screen.getByRole('option', { name: /suggéré|suggested/i })).toHaveValue('30');
+    const runPayload = screen.getByLabelText('Sorties des étapes des runs terminés');
+    expect(within(runPayload).getByRole('option', { name: /suggéré|suggested/i })).toHaveValue('30');
 
     await act(async () => { fireEvent.change(select, { target: { value: '0' } }); });
     await waitFor(() => expect(configApi.setServerConfig).toHaveBeenCalledWith({

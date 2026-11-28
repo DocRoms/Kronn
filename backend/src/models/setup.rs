@@ -1026,6 +1026,19 @@ pub struct ServerConfig {
     /// suggests 30). See `db::run_retention` for what is never touched.
     #[serde(default)]
     pub run_payload_retention_days: u32,
+    /// KT-2142 — keep the step outputs of the last N runs of each scheduled
+    /// workflow; older ones are compacted. On for every install, fresh or
+    /// upgraded, so a base nobody tuned stays bounded. `0` turns the rule off.
+    #[serde(default = "default_run_payload_keep_last_runs")]
+    pub run_payload_keep_last_runs: u32,
+    /// KT-2142 — compact the outputs of scheduled runs finished more than N
+    /// days ago, whichever of this and the count rule comes first. `0` = off.
+    #[serde(default = "default_run_payload_scheduled_days")]
+    pub run_payload_scheduled_days: u32,
+    /// KT-2142 — most KiB of one step output a finished run stores: the head
+    /// and the tail are kept around a note of the full size. `0` = no cap.
+    #[serde(default = "default_run_step_output_max_kib")]
+    pub run_step_output_max_kib: u32,
     /// Encrypted execution-variable snapshot retention. `0` keeps metadata
     /// but disables value retention. Product default: 30 days.
     #[serde(default = "default_execution_variable_retention_days")]
@@ -1272,6 +1285,20 @@ fn default_disk_critical_gib() -> u64 {
 
 fn default_execution_variable_retention_days() -> u32 {
     30
+}
+/// KT-2142 — an hourly workflow storing 2-6 MB a run filled 22 GB in 90 days.
+pub const DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS: u32 = 50;
+pub const DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS: u32 = 30;
+/// Enough for the run view to read a long report; a 4 MB API dump is not.
+pub const DEFAULT_RUN_STEP_OUTPUT_MAX_KIB: u32 = 256;
+fn default_run_payload_keep_last_runs() -> u32 {
+    DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS
+}
+fn default_run_payload_scheduled_days() -> u32 {
+    DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS
+}
+fn default_run_step_output_max_kib() -> u32 {
+    DEFAULT_RUN_STEP_OUTPUT_MAX_KIB
 }
 pub const DEFAULT_INTERRUPTED_WORKTREE_TTL_DAYS: u32 = 7;
 fn default_interrupted_worktree_ttl_days() -> u32 {
@@ -2484,6 +2511,12 @@ pub struct ServerConfigPublic {
     pub execution_variable_retention_days: u32,
     /// Days a finished workflow run keeps its step outputs. Zero keeps them.
     pub run_payload_retention_days: u32,
+    /// KT-2142 - last runs of a scheduled workflow that keep their outputs (`0` = off).
+    pub run_payload_keep_last_runs: u32,
+    /// KT-2142 - days a scheduled run keeps its outputs (`0` = off).
+    pub run_payload_scheduled_days: u32,
+    /// KT-2142 - KiB of one step output a finished run stores (`0` = no cap).
+    pub run_step_output_max_kib: u32,
     /// KT-1318 - free GiB a worker launch / full audit needs (`0` = guard off).
     pub disk_launch_min_free_gib: u64,
     /// KT-1318 - hours a lane build dir must be idle before a sweep may take it.
@@ -2547,6 +2580,15 @@ pub struct UpdateServerConfigRequest {
     /// Days a finished workflow run keeps its step outputs; zero keeps them.
     #[serde(default)]
     pub run_payload_retention_days: Option<u32>,
+    /// KT-2142 - `server.run_payload_keep_last_runs`.
+    #[serde(default)]
+    pub run_payload_keep_last_runs: Option<u32>,
+    /// KT-2142 - `server.run_payload_scheduled_days`.
+    #[serde(default)]
+    pub run_payload_scheduled_days: Option<u32>,
+    /// KT-2142 - `server.run_step_output_max_kib`.
+    #[serde(default)]
+    pub run_step_output_max_kib: Option<u32>,
     /// KT-1318 - `server.disk_launch_min_free_gib`; zero turns the guard off.
     #[serde(default)]
     pub disk_launch_min_free_gib: Option<u64>,

@@ -96,6 +96,7 @@ import { DiskSection } from '../components/settings/DiskSection';
 import { WorktreesSection } from '../components/settings/WorktreesSection';
 import { WorkersSection } from '../components/settings/WorkersSection';
 import { RunRetentionBanner, RETENTION_FOCUS_TARGET } from '../components/settings/RunRetentionBanner';
+import { RunStorageLimits, type RunStorageLimitValues } from '../components/settings/RunStorageLimits';
 import { AppLink } from '../components/AppLink';
 import { revealWhenSettled } from '../lib/revealWhenSettled';
 import { designSystemPath, settingsSectionPath } from '../lib/routes';
@@ -484,6 +485,7 @@ export function SettingsPage({
   const [executionVariableRetentionDays, setExecutionVariableRetentionDays] = useState(30);
   // null until the server answered: the select never shows a guessed value.
   const [runPayloadRetentionDays, setRunPayloadRetentionDays] = useState<number | null>(null);
+  const [runStorageLimits, setRunStorageLimits] = useState<RunStorageLimitValues | null>(null);
   const [serverDebugMode, setServerDebugMode] = useState(false);
   const [discussionNotesEnabled, setDiscussionNotesEnabled] = useState(true);
   // True after the user just toggled debug_mode. Shows a "restart required"
@@ -535,6 +537,11 @@ export function SettingsPage({
       setDiscussionNotesEnabled(cfg.discussion_notes_enabled ?? true);
       setExecutionVariableRetentionDays(cfg.execution_variable_retention_days ?? 30);
       setRunPayloadRetentionDays(cfg.run_payload_retention_days ?? 0);
+      setRunStorageLimits({
+        keepLastRuns: cfg.run_payload_keep_last_runs ?? 50,
+        scheduledDays: cfg.run_payload_scheduled_days ?? 30,
+        stepOutputMaxKib: cfg.run_step_output_max_kib ?? 256,
+      });
     }
     return cfg;
   }), []);
@@ -2050,6 +2057,7 @@ export function SettingsPage({
             )}
             <small>{t('config.runPayloadRetentionHint')}</small>
           </label>
+          <RunStorageLimits values={runStorageLimits} onChange={setRunStorageLimits} t={t} onError={toastActionFailed} />
 
           <div className="set-export-warning">
             <AlertTriangle size={14} />

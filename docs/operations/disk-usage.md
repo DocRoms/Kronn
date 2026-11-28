@@ -244,7 +244,7 @@ dir no managed workspace names, one that belongs to an unmanaged workspace, or a
 derive in common is attributed to nobody and stays `foreign`.
 [src: file: backend/src/core/worktree.rs:1030-1085#process_lane_target_idle]
 [src: file: backend/src/core/worktree.rs:976-1012#lane_target_last_write]
-[src: file: backend/src/api/disk.rs:151-162#lane_entry_state]
+[src: file: backend/src/api/disk.rs:239-250#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
 [src: file: backend/src/api/disk.rs:1320-1342#spawn_periodic_sweep]
@@ -265,8 +265,8 @@ a live execution is ever offered.
 A checkout a row names stays the business of the flow that owns it (integration, cancel, terminal release):
 asking for its purge is refused. A `Working`, `AwaitingReview`... execution's lane is `active` whatever its age.
 The removal of a stalled lane is recorded on its execution (`lane_target_reclaimed`).
-[src: file: backend/src/api/disk.rs:158-215#lane_entry_state]
-[src: file: backend/src/api/disk.rs:242-270#ownerless_entry_state]
+[src: file: backend/src/api/disk.rs:239-296#lane_entry_state]
+[src: file: backend/src/api/disk.rs:326-354#ownerless_entry_state]
 [src: file: backend/src/db/orchestration.rs:554-597#stalled_execution_blocker]
 [src: file: backend/src/db/orchestration.rs:620-637#workspace_row_names_path]
 [src: file: backend/src/core/worktree.rs:514-561#remove_ownerless_worktree]
@@ -287,7 +287,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
-[src: file: backend/src/core/disk_usage.rs:106-115#set_disk_policy]
+[src: file: backend/src/core/disk_usage.rs:125-134#set_disk_policy]
 
 The older hard floor still applies underneath: `server.disk_critical_gib` (default 5) refuses worktree
 provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifacts.md#thresholds).
@@ -309,6 +309,11 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
   an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1394-1406#run_purge]
+- KT-2142 — the operator's report also carries `database` (the base's size, the workflows storing the
+  most, what run retention cannot reach and why, the retention policy and the progress of a pass). A
+  bridge token's view does not. *Compact now* is human only; see
+  [db-backup.md](db-backup.md#run-retention-and-compaction).
+  [src: file: backend/src/api/disk.rs:198-199#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
   is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7870-7902#call_disk_usage]

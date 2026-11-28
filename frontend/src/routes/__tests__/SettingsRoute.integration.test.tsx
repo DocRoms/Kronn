@@ -25,7 +25,7 @@ const serverConfig = vi.hoisted((): ServerConfigPublic => ({
   default_summary_strategy: 'Off', agent_handoffs_enabled: false, agent_handoff_paid_limit: 1,
   agent_handoff_paid_unlimited: false, agent_handoff_blocked_agents: [],
   discussion_weight: { enabled: true, amber_bytes: 512 * 1024, red_bytes: 2 * 1024 * 1024 },
-  execution_variable_retention_days: 30, run_payload_retention_days: 0, p2p_enabled: false, frontend_origins: [],
+  execution_variable_retention_days: 30, run_payload_retention_days: 0, run_payload_keep_last_runs: 50, run_payload_scheduled_days: 30, run_step_output_max_kib: 256, p2p_enabled: false, frontend_origins: [],
   disk_launch_min_free_gib: 30, disk_sweep_idle_hours: 6, disk_stalled_build_days: 3,
   lane_seeds_copy_enabled: true, lane_seeds_adopt_suggested: false, lane_seeds_strong_confirm: true,
 }));

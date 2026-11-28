@@ -116,7 +116,7 @@ export function DbUsageChart() {
         ))}
       </div>
 
-      <table className="set-db-usage-table">
+      <table className="set-db-usage-table set-db-usage-chart">
         <tbody>
           {slices.map((slice, index) => (
             <tr key={slice.name}>

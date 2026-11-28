@@ -2723,6 +2723,50 @@ pub fn heaviest_output(results: &[StepResult]) -> (u64, Option<String>) {
         })
 }
 
+const CAP_NOTE_SLACK: usize = 512;
+
+/// KT-2142 — `output` cut to its first and last `max_bytes / 2` around a note
+/// of what was left out, or `None` when it already fits. Char boundaries hold.
+pub fn cap_step_output(output: &str, max_bytes: usize) -> Option<String> {
+    // The note fits in the slack, so a capped output is never cut again.
+    if max_bytes == 0 || output.len() <= max_bytes + CAP_NOTE_SLACK {
+        return None;
+    }
+    let half = max_bytes / 2;
+    let mut head_end = half.min(output.len());
+    while head_end > 0 && !output.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = output.len().saturating_sub(half).max(head_end);
+    while tail_start < output.len() && !output.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    Some(format!(
+        "{}\n\n[... {} of {} bytes left out by Kronn: a stored step output keeps its first and last {} KiB (server.run_step_output_max_kib) ...]\n\n{}",
+        &output[..head_end],
+        tail_start - head_end,
+        output.len(),
+        half / 1024,
+        &output[tail_start..]
+    ))
+}
+
+/// Cap every output of `results` at `max_bytes`, stamping `output_bytes` first
+/// so the run view keeps the real size. Returns how many were cut.
+pub fn cap_step_outputs(results: &mut [StepResult], max_bytes: usize) -> usize {
+    let mut cut = 0;
+    for result in results.iter_mut() {
+        if let Some(capped) = cap_step_output(&result.output, max_bytes) {
+            result
+                .output_bytes
+                .get_or_insert(result.output.len() as u64);
+            result.output = capped;
+            cut += 1;
+        }
+    }
+    cut
+}
+
 fn is_empty_tool_call_log(value: &[NativeToolCallLog]) -> bool {
     value.is_empty()
 }

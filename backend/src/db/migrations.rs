@@ -1365,9 +1365,10 @@ pub fn run_with_backup(conn: &Connection, db_path: Option<&Path>) -> Result<()> 
 }
 
 /// Every migration on a fresh database, with no backup and no schema check: the
-/// reference the boot check diffs a live database against.
+/// reference the boot check diffs a live database against. KT-2142: silent,
+/// or every boot logs "Running migration" for all of them.
 pub fn build_reference_schema(conn: &Connection) -> Result<()> {
-    run_with_backup_checked(conn, None, |dir| fs2::available_space(dir))
+    apply_pending(conn, None, |dir| fs2::available_space(dir), false)
 }
 
 fn backup_disabled() -> bool {
@@ -1548,6 +1549,16 @@ fn run_with_backup_checked(
     db_path: Option<&Path>,
     available_space: impl Fn(&Path) -> std::io::Result<u64>,
 ) -> Result<()> {
+    apply_pending(conn, db_path, available_space, true)
+}
+
+/// `announce`: log each migration applied; off for the in-memory reference.
+fn apply_pending(
+    conn: &Connection,
+    db_path: Option<&Path>,
+    available_space: impl Fn(&Path) -> std::io::Result<u64>,
+    announce: bool,
+) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS _migrations (
             id INTEGER PRIMARY KEY,
@@ -1612,7 +1623,11 @@ fn run_with_backup_checked(
         )?;
 
         if !already_applied {
-            tracing::info!("Running migration: {}", name);
+            if announce {
+                tracing::info!("Running migration: {}", name);
+                #[cfg(all(test, feature = "full-tests"))]
+                tests::ANNOUNCED.with(|names| names.borrow_mut().push(name.to_string()));
+            }
             // Apply the migration SQL and its bookkeeping row ATOMICALLY. A crash
             // (or an error) mid-migration must not leave the schema changed
             // without the `_migrations` row — that would re-run non-idempotent
@@ -1706,6 +1721,12 @@ pub fn run_through(conn: &Connection, stop_after: &str) -> Result<()> {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The migrations announced on this thread ("Running migration").
+        pub(super) static ANNOUNCED: std::cell::RefCell<Vec<String>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
 
     fn receipts_per_migration(conn: &Connection) -> Vec<(String, i64)> {
         MIGRATIONS
@@ -2245,6 +2266,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!(receipt, 1);
+    }
+
+    /// KT-2142 — "Running migration: 221_run_retention_reference_indexes" at
+    /// every boot came from the in-memory reference schema the boot check
+    /// builds, not from the base: a migration runs, and is announced, once.
+    #[test]
+    fn a_migration_runs_and_is_announced_once() {
+        // What this thread announced, read on the thread: a log capture races
+        // with the tracing callsite cache of the tests running beside it.
+        let logged = |work: &dyn Fn()| {
+            ANNOUNCED.with(|names| names.borrow_mut().clear());
+            work();
+            ANNOUNCED.with(|names| {
+                names
+                    .borrow()
+                    .iter()
+                    .filter(|name| *name == "221_run_retention_reference_indexes")
+                    .count()
+            })
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("kronn.db");
+        let receipts = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM _migrations WHERE name = '221_run_retention_reference_indexes'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+
+        let first = logged(&|| {
+            let conn = Connection::open(&db_path).unwrap();
+            run_with_backup(&conn, Some(&db_path)).unwrap();
+        });
+        assert_eq!(first, 1, "the first boot applies it");
+        let again = logged(&|| {
+            let conn = Connection::open(&db_path).unwrap();
+            run_with_backup(&conn, Some(&db_path)).unwrap();
+        });
+        assert_eq!(again, 0, "a second boot applies and announces nothing");
+        assert_eq!(receipts(&Connection::open(&db_path).unwrap()), 1);
+        let reference = logged(&|| {
+            build_reference_schema(&Connection::open_in_memory().unwrap()).unwrap();
+        });
+        assert_eq!(reference, 0, "the boot check's reference build is silent");
     }
 
     #[test]

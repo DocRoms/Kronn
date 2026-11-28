@@ -578,6 +578,9 @@ mod tests {
             failure_notify_url: None,
             run_retention_days: 0,
             run_payload_retention_days: 30,
+            run_payload_keep_last_runs: crate::models::setup::DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS,
+            run_payload_scheduled_days: crate::models::setup::DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS,
+            run_step_output_max_kib: crate::models::setup::DEFAULT_RUN_STEP_OUTPUT_MAX_KIB,
             execution_variable_retention_days: 30,
             interrupted_worktree_ttl_days:
                 crate::models::setup::DEFAULT_INTERRUPTED_WORKTREE_TTL_DAYS,

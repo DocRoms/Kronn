@@ -148,6 +148,7 @@ fn report_of_two_projects() -> DiskReport {
         orphan_count: 1,
         entries,
         scoped: false,
+        database: None,
     }
 }
 

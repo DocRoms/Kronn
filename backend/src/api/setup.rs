@@ -1028,6 +1028,9 @@ pub async fn get_server_config(
         discussion_weight: config.server.discussion_weight,
         execution_variable_retention_days: config.server.execution_variable_retention_days,
         run_payload_retention_days: config.server.run_payload_retention_days,
+        run_payload_keep_last_runs: config.server.run_payload_keep_last_runs,
+        run_payload_scheduled_days: config.server.run_payload_scheduled_days,
+        run_step_output_max_kib: config.server.run_step_output_max_kib,
         disk_launch_min_free_gib: config.server.disk_launch_min_free_gib,
         disk_sweep_idle_hours: config.server.disk_sweep_idle_hours,
         disk_stalled_build_days: config.server.disk_stalled_build_days,
@@ -1107,6 +1110,15 @@ pub async fn set_server_config(
     }
     if let Some(days) = req.run_payload_retention_days {
         config.server.run_payload_retention_days = days;
+    }
+    if let Some(runs) = req.run_payload_keep_last_runs {
+        config.server.run_payload_keep_last_runs = runs;
+    }
+    if let Some(days) = req.run_payload_scheduled_days {
+        config.server.run_payload_scheduled_days = days;
+    }
+    if let Some(kib) = req.run_step_output_max_kib {
+        config.server.run_step_output_max_kib = kib;
     }
     // KT-1318 - saved with the config, which republishes the live policy.
     if let Some(gib) = req.disk_launch_min_free_gib {

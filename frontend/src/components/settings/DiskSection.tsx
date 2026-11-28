@@ -11,6 +11,7 @@ import { config as configApi, diskApi } from '../../lib/api';
 import type { DiskEntry, DiskReport, DiskState } from '../../lib/api';
 import { formatBytes } from '../../lib/weightFormat';
 import type { ToastFn } from '../../hooks/useToast';
+import { DiskDatabase } from './DiskDatabase';
 import '../../pages/SettingsPage.css';
 
 interface DiskSectionProps {
@@ -196,49 +197,51 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
               <small className="text-dim">{t('settings.disk.orphanRule', report.policy.sweep_idle_hours)}</small>
             </div>
 
-            <table className="set-db-usage-table" data-testid="disk-entries">
-              <thead>
-                <tr>
-                  <th align="left">{t('settings.disk.col.entry')}</th>
-                  <th align="left">{t('settings.disk.col.owner')}</th>
-                  <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
-                  <th className="set-db-usage-num">{t('settings.disk.col.idle')}</th>
-                  <th align="left">{t('settings.disk.col.state')}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {report.entries.map(entry => (
-                  <tr key={entry.path} data-testid="disk-entry" data-state={entry.state}>
-                    <td title={entry.path}>
-                      <span className="text-sm text-dim">{t(`settings.disk.kind.${entry.kind}`)}</span>{' '}
-                      {entry.name}
-                    </td>
-                    <td>{entry.owner ? `${entry.owner.task_ref ?? entry.owner.execution_id.slice(0, 8)} · ${entry.owner.status}` : '—'}</td>
-                    <td className="set-db-usage-num" title={t('settings.disk.apparent', formatBytes(entry.bytes))} data-testid="disk-entry-size">
-                      {entry.unique_bytes !== null
-                        ? t('settings.disk.real', sizeLabel(entry.unique_bytes, entry.bytes_are_partial))
-                        : t('settings.disk.apparent', sizeLabel(entry.bytes, entry.bytes_are_partial))}
-                    </td>
-                    <td className="set-db-usage-num">{idleLabel(entry.idle_seconds, t)}</td>
-                    <td title={entry.reason ?? undefined}>{stateLabel(entry.state)}</td>
-                    <td>
-                      {entry.purgeable && (
-                        <button
-                          className="set-action-btn"
-                          onClick={() => purgeEntry(entry)}
-                          disabled={busy}
-                          aria-label={t('settings.disk.deleteEntry', entry.name)}
-                          data-testid="disk-delete-entry"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      )}
-                    </td>
+            <div className="set-db-usage-scroll">
+              <table className="set-db-usage-table" data-testid="disk-entries">
+                <thead>
+                  <tr>
+                    <th align="left">{t('settings.disk.col.entry')}</th>
+                    <th align="left">{t('settings.disk.col.owner')}</th>
+                    <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
+                    <th className="set-db-usage-num">{t('settings.disk.col.idle')}</th>
+                    <th align="left">{t('settings.disk.col.state')}</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {report.entries.map(entry => (
+                    <tr key={entry.path} data-testid="disk-entry" data-state={entry.state}>
+                      <td title={entry.path}>
+                        <span className="text-sm text-dim">{t(`settings.disk.kind.${entry.kind}`)}</span>{' '}
+                        {entry.name}
+                      </td>
+                      <td>{entry.owner ? `${entry.owner.task_ref ?? entry.owner.execution_id.slice(0, 8)} · ${entry.owner.status}` : '—'}</td>
+                      <td className="set-db-usage-num" title={t('settings.disk.apparent', formatBytes(entry.bytes))} data-testid="disk-entry-size">
+                        {entry.unique_bytes !== null
+                          ? t('settings.disk.real', sizeLabel(entry.unique_bytes, entry.bytes_are_partial))
+                          : t('settings.disk.apparent', sizeLabel(entry.bytes, entry.bytes_are_partial))}
+                      </td>
+                      <td className="set-db-usage-num">{idleLabel(entry.idle_seconds, t)}</td>
+                      <td title={entry.reason ?? undefined}>{stateLabel(entry.state)}</td>
+                      <td className="set-db-usage-action">
+                        {entry.purgeable && (
+                          <button
+                            className="set-action-btn"
+                            onClick={() => purgeEntry(entry)}
+                            disabled={busy}
+                            aria-label={t('settings.disk.deleteEntry', entry.name)}
+                            data-testid="disk-delete-entry"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
             <div className="flex-row gap-4 mt-8" data-testid="disk-policy">
               <label className="text-sm">
@@ -278,6 +281,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
           </>
         )}
       </div>
+      {report?.database && <DiskDatabase database={report.database} busy={busy} reload={load} toast={toast} t={t} />}
     </div>
   );
 }

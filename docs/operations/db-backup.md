@@ -18,8 +18,8 @@ loss = **lost forever** without a copy.
 ## Built-in backups
 
 Kronn writes three kinds of copies. The scheduled one is built from the
-environment by `[src: file: backend/src/core/backup.rs:309-323#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2006-2017#db_backup]`;
+environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
+the manual one is `[src: file: backend/src/api/setup.rs:2018-2029#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |
@@ -46,26 +46,48 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1375-1438#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1535-1566#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1536-1577#has_pending]`
 
 ## Run retention and compaction
 
 Step outputs are almost all of a workflow run's weight, and `workflow_runs`
 was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
-`[src: file: backend/src/db/run_retention.rs:139-165#compact_run_payloads_chunk]`
-`[src: file: backend/src/db/run_retention.rs:237-255#delete_runs_chunk]`
-`[src: file: backend/src/core/run_retention.rs:27-28#FIRST_PASS_DELAY]`
+`[src: file: backend/src/db/run_retention.rs:180-206#compact_run_payloads_chunk]`
+`[src: file: backend/src/db/run_retention.rs:555-573#delete_runs_chunk]`
+`[src: file: backend/src/core/run_retention.rs:39-40#FIRST_PASS_DELAY]`
 
-- **Payload retention, opt-in on every install.** Once enabled, every 6 h (first pass 10 min after
-  boot, never during boot), Kronn replaces the step outputs of finished runs
-  older than `server.run_payload_retention_days` (default `0`, which keeps
-  them; Settings → Database suggests 30 days, one click) with `[Output removed by run retention]`. The run row,
-  its steps, statuses, timings, tokens, branches and links stay, so no foreign
-  key cascade fires. It works 25 runs per transaction and releases the write
-  connection between chunks. `payload_compacted_at` marks a trimmed run.
-  While it is off, the Automations page and Settings → Database show a banner
-  with the database size; dismissing it is synced (`kronn:runRetentionBannerDismissed`)
-  and it returns once the file passes 2 GB.
+- **Payload retention.** Every 6 h (first pass 10 min after boot, never
+  during boot), Kronn replaces step outputs with `[Output removed by run
+  retention]`, under three rules, whichever comes first:
+  - `server.run_payload_retention_days` (default `0`, off): every plain run
+    finished before it. Settings → Database suggests 30 days, one click.
+  - KT-2142, on by default: a **scheduled** workflow (trigger `Cron`, `Tracker`
+    or `Watch`) keeps the outputs of its last `server.run_payload_keep_last_runs`
+    runs (default 50) and of `server.run_payload_scheduled_days` (default 30).
+    These keys are new, so an existing config gets the defaults on upgrade and
+    an explicit `run_payload_retention_days` is never rewritten; `0` turns a
+    rule off. `[src: file: backend/src/core/run_retention.rs:244-245#run_pass]`
+
+  The run row, its steps, statuses, timings, sizes (`output_bytes`), tokens,
+  branches and links stay, so no foreign key cascade fires. It works 25 runs per
+  transaction and releases the write connection between chunks.
+  `payload_compacted_at` marks a trimmed run. While the user's window is off,
+  the Automations page and Settings → Database show a banner with the database
+  size; dismissing it is synced (`kronn:runRetentionBannerDismissed`) and it
+  returns once the file passes 2 GB.
+- **Abandoned runs settled (KT-2142).** Before trimming, an `Interrupted` run
+  older than 7 days that nothing can resume is closed as `Failed`, the reason on
+  its last step, the way an orphaned quota wait is: a batch, a child whose
+  parent ended, a run whose worktree is gone, or a run without a worktree past
+  `server.interrupted_worktree_ttl_days`. One whose worktree is still on disk is
+  left to the worktree reclaim. It is then trimmed like any finished run.
+  `[src: file: backend/src/db/run_retention.rs:298-303#abandoned_interrupted_runs]`
+- **Step output cap (KT-2142).** When a run reaches a final status other than
+  `Interrupted`, each step output over `server.run_step_output_max_kib` (default
+  256, `0` = whole) is stored as its first and last halves around a note of what
+  was left out; `output_bytes` keeps the real size. A run in progress, paused or
+  interrupted keeps its outputs whole for its resume. New runs only.
+  `[src: file: backend/src/models/workflows.rs:2654-2656#cap_step_output]`
 - **Row deletion, opt-in.** `server.run_retention_days > 0` deletes old runs
   with the same rules and chunking. `0` (default) never deletes history.
 - **Runs without changes (KT-1100), on by default.** A top-level run that
@@ -76,7 +98,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   2 000 characters as soon as it is classified (every step succeeded, so no
   error is cut). See [Runs without changes](#runs-without-changes-kt-1100).
   `[src: file: backend/src/workflows/run_effect.rs:26-27#NO_OP_OUTPUT_CHARS]`
-  `[src: file: backend/src/core/run_retention.rs:25#DEFAULT_NO_OP_RETENTION_HOURS]`
+  `[src: file: backend/src/core/run_retention.rs:32-34#DEFAULT_NO_OP_RETENTION_HOURS]`
 - **Per-workflow retention (KT-1100).** `Workflow.retention`
   (`{no_op_hours, success_days, failure_days}`, editor card "Run retention",
   `workflow_update`) overrides each global window for its class: no-op runs,
@@ -90,31 +112,59 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   stored value in the UPDATE itself (no stale read), a `kronn/` re-import keeps
   the stored value, and an agent may set it only on a new draft, which runs
   nothing until a human enables it.
-  `[src: file: backend/src/core/run_retention.rs:50-68#window_hours]`
-  `[src: file: backend/src/core/run_retention.rs:91-131#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:3076-3087#retention_from_column]`
+  `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
+  `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
+  `[src: file: backend/src/db/workflows.rs:3084-3095#retention_from_column]`
 
-Never touched, whatever their age: runs that are not `Success`, `Partial`,
+Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
 `WaitingApproval` or `Interrupted`); batch and compare runs; runs that still
 own a worktree (`workspace_path` set; cleared by the runner as soon as the
-checkout is removed, by the boot janitor otherwise); children of a parent that can still resume; and every run named by a
-column of `REFERENCING_COLUMNS`: `workflow_runs.parent_run_id`,
-`workflow_runs.triggered_by_run_id`, `discussions.workflow_run_id`,
-`compare_run_scopes`, `batch_compare_judge_runs`,
-`batch_compare_evaluations`, `live_page_dataset_points`,
-`live_page_publications`, `discussion_questions.resume_run_id` and
-`workflow_step_room_activities`. A test fails when a new foreign key to
-`workflow_runs` is not listed. `shared_runs.id` is deliberately absent: every
-run has that card, which links to the run instead of reading its outputs. Deleting a workflow is refused while one of its
-runs is live, paused or interrupted with a worktree.
+checkout is removed, by the boot janitor otherwise); children of a parent that
+can still resume; and every run named by a column of `REFERENCING_COLUMNS`:
+`discussions.workflow_run_id`, `compare_run_scopes`, `batch_compare_judge_runs`,
+`batch_compare_evaluations`, `discussion_questions.resume_run_id`,
+`workflow_step_room_activities` and `step_execution_artifacts`. A test fails
+when a new foreign key to `workflow_runs` is not listed. `shared_runs.id` is
+deliberately absent: every run has that card, which links to the run instead of
+reading its outputs.
 
-Trimming only grows SQLite's free list: the file keeps its size. Settings →
-Database → *Compact the database* (`POST /api/db/compact`) runs `VACUUM` then a
-truncating checkpoint and reports the size before and after. It holds the
-write connection for the whole rewrite, so it is never automatic, it is
-refused while a workflow run is in progress, and it needs free space for the
-rebuilt copy both in the temporary directory and beside the database.
+KT-2142 — four of those columns are `LINK_ONLY_COLUMNS`: they hold a run
+against **deletion** only, and its outputs are trimmed. A parent or a run that
+triggered another (`workflow_runs.parent_run_id`, `triggered_by_run_id`) keeps
+the link; a Live Page renders from its publication (`datasets_json`, counts,
+changed datasets) and its dataset points (`payload_json`), which keep every
+value they published, so nothing is copied before trimming.
+`[src: file: backend/src/db/run_retention.rs:59-63#LINK_ONLY_COLUMNS]`
+Deleting a workflow is refused while one of its runs is live, paused or
+interrupted with a worktree.
+
+Trimming only grows SQLite's free list. Since KT-2142 a new base is created in
+`auto_vacuum = INCREMENTAL`, and each pass then gives the free pages back with
+`PRAGMA incremental_vacuum`, 10 MB per step, releasing the write connection in
+between. An existing base needs one `VACUUM` to switch: the pass runs it on its
+own when at least 1 GiB and a quarter of the file are free, no run is active
+and the disk has room (live data + 10 % + 512 MB, in the temporary directory
+and beside the base); otherwise the reason stays in the disk report.
+Settings → Disk → *Compact now* (`POST /api/maintenance/disk/compact`) runs a
+pass and the reclaim right away in the background, with the expected duration
+(100 MB/s of live data for the `VACUUM`, measured low); `GET` on the same path
+returns the progress. Settings → Database → *Compact the database*
+(`POST /api/db/compact`) still runs the `VACUUM` alone.
+`[src: file: backend/src/core/run_retention.rs:337-340#reclaim]`
+`[src: file: backend/src/core/db_reclaim.rs:166-168#incremental_reclaim]`
+
+The disk report (`GET /api/maintenance/disk`, `database`) gives the file, live
+and free sizes, the ten workflows storing the most (`octet_length` reads record
+headers, no payload), the uncompacted runs grouped by what holds them
+(`not_finished`, `rated`, `worktree`, `parent_resumable`,
+`referenced:<table>.<column>`, `scheduled_window`, `manual_window`), the policy
+and the progress. `[src: file: backend/src/db/run_retention.rs:453-455#retention_holds]`
+
+Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
+The "Running migration" lines repeated at each boot came from the schema check,
+which builds an in-memory reference base; that build no longer logs them.
+`[src: file: backend/src/db/migrations.rs:1367-1370#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

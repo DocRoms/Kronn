@@ -6945,17 +6945,40 @@
 .set-db-usage-table {
   width: 100%;
   border-collapse: collapse;
+  font-size: var(--kr-fs-base);
 }
 
+.set-db-usage-table th,
 .set-db-usage-table td {
-  padding: var(--kr-sp-1) 0;
+  padding: var(--kr-sp-1) var(--kr-sp-3);
   vertical-align: middle;
 }
 
-.set-db-usage-table td:first-child {
+.set-db-usage-table th {
+  font-size: var(--kr-fs-sm);
+  font-weight: 600;
+  color: var(--kr-text-secondary);
+  white-space: nowrap;
+}
+
+.set-db-usage-table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.set-db-usage-chart td:first-child {
   display: flex;
   align-items: center;
   gap: var(--kr-sp-2);
+}
+
+.set-db-usage-table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+/* A table wider than a phone scrolls inside its card instead of being cut. */
+.set-db-usage-scroll {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 /* Tabular figures so sizes line up on the decimal point and can be compared
@@ -6964,7 +6987,22 @@
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  padding-left: var(--kr-sp-3);
+}
+
+.set-db-usage-nowrap {
+  white-space: nowrap;
+}
+
+/* The row action stays in view while the rest of a wide row scrolls. */
+.set-db-usage-action {
+  position: sticky;
+  right: 0;
+  background: var(--kr-bg-surface);
+}
+
+.set-db-list {
+  padding-left: var(--kr-sp-6);
+  list-style: disc;
 }
 
 .set-db-usage-footer {

@@ -482,7 +482,7 @@ A new section, a moved one or a new setting starts there.
   width); no card carries its own margin. The targets of the guided tour
   share the rule (`[data-tour-id]`), and the tour counts a target's scroll
   margin as covered, so its spotlight never sits on the band.
-  `[src: file: frontend/src/pages/SettingsPage.tsx:158#focusSectionHeading]`
+  `[src: file: frontend/src/pages/SettingsPage.tsx:155-159#focusSectionHeading]`
   `[src: file: frontend/src/components/tour/useTourPositioning.ts:95]`
 - **A sub-page is drawn on its first visit and kept**, hidden while another
   is shown, so an edit in progress survives a visit elsewhere.

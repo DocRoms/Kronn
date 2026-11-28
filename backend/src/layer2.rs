@@ -71,6 +71,7 @@ pub mod core {
     pub mod connection_fallback;
     pub mod cross_audit;
     pub mod cross_audit_decision;
+    pub mod db_reclaim;
     pub mod export_report;
     pub mod inline_code;
     pub mod project_profile;
