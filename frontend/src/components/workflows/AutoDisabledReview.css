@@ -101,3 +101,85 @@
   border-radius: var(--kr-r-sm);
   white-space: nowrap;
 }
+
+/* KT-2127 — the Exec lines awaiting approval, shown before they are approved. */
+.wf-auto-disabled-row {
+  flex-wrap: wrap;
+}
+
+.wf-pending-count {
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-warning);
+}
+
+.wf-pending-lines,
+.wf-pending-footer {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+}
+
+.wf-pending-group-title {
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-text-muted);
+  padding: var(--kr-sp-1) 0;
+}
+
+.wf-pending-line {
+  display: grid;
+  grid-template-columns: minmax(80px, 120px) minmax(60px, 70px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-1) var(--kr-sp-2);
+  border-bottom: 1px solid var(--kr-border-light);
+  font-size: var(--kr-fs-xs);
+}
+
+.wf-pending-phase {
+  color: var(--kr-text-muted);
+}
+
+.wf-pending-code {
+  background: var(--kr-bg-hover);
+  padding: var(--kr-sp-1) var(--kr-sp-2);
+  border-radius: var(--kr-r-sm);
+  font-family: var(--kr-font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wf-pending-code-hidden {
+  color: var(--kr-text-muted);
+}
+
+.wf-pending-seen {
+  color: var(--kr-success);
+}
+
+.wf-pending-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--kr-sp-2);
+}
+
+.wf-pending-hint {
+  flex: 1;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
+}
+
+.wf-pending-approve:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wf-auto-disabled-row[data-focused='true'] {
+  outline: 1px solid var(--kr-accent);
+}
+
+.wf-auto-disabled-actions {
+  align-items: center;
+  gap: var(--kr-sp-2);
+}

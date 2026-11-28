@@ -44,7 +44,7 @@ Views that take the whole window, outside the dashboard shell:
 
 A mosaic's members and layout are its query string; changing the layout
 rewrites the address in place. An invalid mosaic (fewer than two members)
-redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts:588-599#STANDALONE_ROOT]`
+redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts:599-610#STANDALONE_ROOT]`
 `[src: file: frontend/src/lib/discussion-mosaic-navigation.ts:7-17#discussionMosaicRoute]`
 `[src: file: frontend/src/routes/StandaloneDiscussionsMosaicRoute.tsx:7-19]`
 
@@ -83,7 +83,7 @@ entry is an arrival like any other.
 - **Paths** — spelled out once, in `lib/routes.ts`. Components navigate with
   `useKronnNavigate()`, never with a literal path.
   `[src: file: frontend/src/lib/routes.ts:1-8]`
-  `[src: file: frontend/src/hooks/useKronnNavigate.ts:55-65#useKronnNavigate]`
+  `[src: file: frontend/src/hooks/useKronnNavigate.ts:58-68#useKronnNavigate]`
 - **Route components** — one per page under `routes/`, each its own lazy chunk.
   It reads the shell's outlet context and maps it to the page's props; the
   pages themselves do not know the router.
@@ -258,7 +258,7 @@ named in `unavailable_sources` and the panel says the list may be incomplete; th
 sources are unaffected. The route is operator-only: it is not on the bridge-token route
 table.
 [src: file: backend/src/api/activity.rs:166-235#AgentTurnSource]
-[src: file: backend/src/api/activity.rs:438-456#overview]
+[src: file: backend/src/api/activity.rs:492-510#overview]
 
 **Stalled** means a running row whose last sign of life is older than 15 minutes
 (`STALL_AFTER_SECS`): « No activity for 21m 00s », a hint to look, not a verdict (the
@@ -333,9 +333,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header is the single visible content header.
 `[src: file: frontend/src/components/CollectionShell.css:2-5#collection-detail-header]`
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1948#collection-detail-header]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3373#selectedQuickPromptId]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3853#selectedQuickApiId]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4276#selectedQuickExecId]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3425#selectedQuickPromptId]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3905#selectedQuickApiId]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4328#selectedQuickExecId]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. Its indicators render inside the sidebar and detail slots rather than
@@ -361,7 +361,7 @@ categories only temporarily.
 `[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:271-281#readCollapsedAutomationSections]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:172-181#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:2708-2713#isGroupCollapsed]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:2747-2752#isGroupCollapsed]`
 Pages follows the same contract for its active Page and sidebar categories, including a safe
 fallback when a saved Page was removed.
 `[src: file: frontend/src/pages/PagesPage.tsx:86#PAGE_NAVIGATION_STORAGE_KEY]`
@@ -597,8 +597,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:5880-5912#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:6522-6536#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:5910-5942#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:6554-6568#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1644-1680#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

@@ -130,8 +130,8 @@ model (KT-1994).
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:361#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1745-1776#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3403-3404#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3455-3456#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -288,8 +288,8 @@ same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:332-361#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1241-1273#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1744-1775#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1283-1315#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model

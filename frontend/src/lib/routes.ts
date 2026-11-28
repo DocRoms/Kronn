@@ -516,6 +516,17 @@ export function workflowShadowSettingsPath(workflowId: string): string {
   return `${automationPath({ tab: 'workflows', resourceId: workflowId, editor: 'edit' })}#${SHADOW_SECTION_HASH}`;
 }
 
+/** The Automation page with the approval review open on one workflow (KT-2127). */
+export const REVIEW_HASH_PREFIX = '#review=';
+export function workflowReviewPath(workflowId: string): string {
+  return `${PAGE_PATHS.workflows}${REVIEW_HASH_PREFIX}${encodeURIComponent(workflowId)}`;
+}
+
+/** The workflow a review address names, or null. */
+export function reviewTargetFromHash(hash: string): string | null {
+  return hash.startsWith(REVIEW_HASH_PREFIX) ? decodeURIComponent(hash.slice(REVIEW_HASH_PREFIX.length)) || null : null;
+}
+
 /** The address of one workflow, optionally with one of its runs revealed. */
 export function workflowPath(workflowId: string, runId?: string | null): string {
   return automationPath({ tab: 'workflows', resourceId: workflowId, runId });

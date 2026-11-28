@@ -29,7 +29,7 @@ by script.
 What the code does today:
 
 - Workflows, QP, QA, QE and pages are SQLite rows with instance UUIDs and one
-  optional `project_id` [src: file: backend/src/models/workflows.rs:76-81#Workflow].
+  optional `project_id` [src: file: backend/src/models/workflows.rs:113-118#Workflow].
 - Skills, directives and profiles are Markdown files under the config
   directory, with an id derived from the name when they are created
   (`custom-<slug>`). Updating one rewrites the same file in place and
@@ -150,7 +150,7 @@ isolates the run in that project's worktree (KT-851):
 - `project_scope` declares it: `{"type":"All"}` or
   `{"type":"Projects","project_ids":[…]}`; the home project (`project_id`)
   is always served. Without it, nothing changes
-  [src: file: backend/src/models/workflows.rs:466-487#WorkflowProjectScope].
+  [src: file: backend/src/models/workflows.rs:496-517#WorkflowProjectScope].
 - Manual launch: the request's `project_id`, refused when not served; else
   the launching discussion's or page's project when served; else the home
   project. Cron: one run per served project. Tracker: the served project
@@ -331,7 +331,7 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:4798-4825#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:4835-4862#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
   already does [src: file: backend/src/api/artifact_portability/import.rs:378-417#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,

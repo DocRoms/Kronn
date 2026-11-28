@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Clock, Loader2, Square, TriangleAlert, RotateCcw, X, XCircle } from 'lucide-react';
+import { Clock, Loader2, ShieldAlert, Square, TriangleAlert, RotateCcw, X, XCircle } from 'lucide-react';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { useActivityPopover } from '../../hooks/useActivityPopover';
 import { useT } from '../../lib/I18nContext';
@@ -285,15 +285,21 @@ interface RowItemProps {
 }
 
 function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpenLink, onPerform }: RowItemProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const started = new Date(row.started_at).getTime();
   const elapsed = formatDuration(now - started);
   const typeLabel = translateOr(t, `activity.type.${row.type}`, humanizeType(row.type));
   const stateLabel = translateOr(t, `activity.state.${row.state}`, humanizeType(row.state));
   const link = row.link ?? null;
+  // A workflow awaiting approval carries its line count as data (KT-2127).
+  const detail = row.type === 'workflow_approval' && row.detail
+    ? (Number(row.detail) > 0 ? tp('activity.detail.workflowApproval', Number(row.detail)) : t('activity.detail.workflowApprovalNone'))
+    : row.detail;
   const silentFor = row.last_activity_at ? formatDuration(now - new Date(row.last_activity_at).getTime()) : null;
 
-  const wake = row.state === 'paused'
+  // A workflow awaiting approval waits for a person: no generic pause wording.
+  const awaitingApproval = row.type === 'workflow_approval';
+  const wake = row.state === 'paused' && !awaitingApproval
     ? (row.wake_at
       ? t('activity.resumesAt', new Date(row.wake_at).toLocaleString())
       : t('activity.pausedParked'))
@@ -301,7 +307,9 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
 
   const body = (
     <>
-      {row.state === 'paused'
+      {awaitingApproval
+        ? <ShieldAlert size={12} className="text-warning" aria-hidden="true" />
+        : row.state === 'paused'
         ? <Clock size={12} className="text-warning" aria-hidden="true" />
         : <Loader2 size={12} className={row.state === 'running' ? 'spin text-accent' : 'text-accent'} aria-hidden="true" />}
       <span className="activity-row-text">
@@ -316,18 +324,22 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
             </>
           )}
           <span>{typeLabel}</span>
-          <span className="activity-row-sep" aria-hidden="true">·</span>
-          <span data-testid="activity-row-state">{stateLabel}</span>
+          {!awaitingApproval && (
+            <>
+              <span className="activity-row-sep" aria-hidden="true">·</span>
+              <span data-testid="activity-row-state">{stateLabel}</span>
+            </>
+          )}
           {row.project_name && (
             <>
               <span className="activity-row-sep" aria-hidden="true">·</span>
               <span>{row.project_name}</span>
             </>
           )}
-          {row.detail && (
+          {detail && (
             <>
               <span className="activity-row-sep" aria-hidden="true">·</span>
-              <span>{row.detail}</span>
+              <span>{detail}</span>
             </>
           )}
         </span>

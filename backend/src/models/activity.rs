@@ -49,6 +49,8 @@ pub enum ActivityLinkTarget {
     Discussion,
     /// `id` is the workflow, `run_id` the run to reveal.
     Workflow,
+    /// `id` is the workflow whose lines awaiting approval the review opens on.
+    WorkflowReview,
     Project,
     PlanningTask,
 }

@@ -3103,15 +3103,18 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     mockWorkflowsApi.list.mockResolvedValueOnce([{
       id: 'wf-agent', name: 'Agent made', project_id: null, project_name: null, trigger_type: 'Cron',
       step_count: 1, enabled: false, pinned: false, last_run: null, created_at: '2026-01-01T00:00:00Z',
+      human_approval_count: 2,
     }]);
     mockWorkflowsApi.autoDisabled.mockResolvedValueOnce([{
       id: 'wf-agent', name: 'Agent made', project_id: null, trigger: { type: 'Cron', schedule: '* * * * *' },
       reason: 'created_by_agent', disabled_at: '2026-10-07T09:00:00Z', disabled_by: 'Codex',
-      summary: 'created by Codex',
+      summary: 'created by Codex', enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [],
     }]);
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
     expect(await screen.findByTestId('auto-disabled-banner')).toHaveTextContent('1 workflow(s)');
     expect(screen.getByTestId('auto-disabled-badge')).toHaveTextContent('Créé par un agent');
+    // KT-2127 — lines awaiting approval show on the card, enabled or not.
+    expect(screen.getByTestId('pending-approval-badge')).toHaveTextContent("2 lignes en attente d'approbation");
   });
 
   it('hides the auto-disabled banner when there is none', async () => {

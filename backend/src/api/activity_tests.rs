@@ -437,3 +437,117 @@ fn the_row_model_serializes_the_type_under_its_own_name() {
     assert_eq!(first["state"], "running");
     assert_eq!(first["actions"][0]["kind"], "stop");
 }
+
+/// A workflow whose Exec stdin line was written by an agent, disabled by its edit.
+fn seed_agent_edited_workflow(conn: &Connection, id: &str, approved: bool) {
+    let workflow: crate::models::Workflow = serde_json::from_value(serde_json::json!({
+        "id": id, "name": "Nightly sanitize", "project_id": "p1",
+        "trigger": {"type": "Manual"},
+        "steps": [{
+            "name": "sanitize", "step_type": {"type": "Exec"},
+            "exec_command": "python3",
+            "exec_args": ["-c", "import json, sys; print(json.load(sys.stdin))", "{{run.id}}"],
+            "exec_stdin": "{\"config\":{{review_config}}}",
+            "exec_agent_written": true, "exec_agent_lines": ["stdin"],
+            "exec_unmodelled_args_approved": approved.then_some(true)
+        }],
+        "exec_allowlist": ["python3"],
+        "actions": [], "safety": {}, "workspace_config": null, "concurrency_limit": null,
+        "enabled": false, "created_at": at(5), "updated_at": at(5)
+    }))
+    .unwrap();
+    crate::db::workflows::insert_workflow(conn, &workflow).unwrap();
+    crate::db::workflows::mark_auto_disabled(
+        conn,
+        id,
+        crate::models::AutoDisableReason::AgentEdit,
+        "Codex",
+        "steps changed",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_workflow_an_agent_edited_is_a_decision_row_until_approved_and_enabled() {
+    let conn = db();
+    seed_agent_edited_workflow(&conn, "wf-edit", false);
+    let overview_now = overview(&conn, &[]);
+    let found = row(&overview_now, "workflow_approvals:wf-edit");
+    assert_eq!(found.compartment, ActivityCompartment::NeedsDecision);
+    assert_eq!(found.row_type, "workflow_approval");
+    assert_eq!(found.title, "Nightly sanitize");
+    assert_eq!(found.detail.as_deref(), Some("1"));
+    assert_eq!(found.project_name.as_deref(), Some("Kronn"));
+    let target = found.link.as_ref().unwrap();
+    assert_eq!(
+        (target.target, target.id.as_str()),
+        (ActivityLinkTarget::WorkflowReview, "wf-edit")
+    );
+
+    // A human approves the line, then enables: the row is gone.
+    let mut workflow = crate::db::workflows::get_workflow(&conn, "wf-edit")
+        .unwrap()
+        .unwrap();
+    workflow.steps[0].exec_unmodelled_args_approved = Some(true);
+    workflow.enabled = true;
+    crate::db::workflows::update_workflow(&conn, &workflow).unwrap();
+    crate::db::workflows::clear_auto_disabled(&conn, "wf-edit").unwrap();
+    assert!(overview(&conn, &[])
+        .rows
+        .iter()
+        .all(|r| r.source != "workflow_approvals"));
+}
+
+#[test]
+fn an_enabled_workflow_with_a_pending_line_stays_listed_and_a_disabled_clean_one_edited_by_an_agent_too(
+) {
+    let conn = db();
+    seed_agent_edited_workflow(&conn, "wf-edit", true);
+    // Disabled by an agent edit with every line approved: still asks for a decision.
+    assert_eq!(
+        row(&overview(&conn, &[]), "workflow_approvals:wf-edit")
+            .detail
+            .as_deref(),
+        Some("0")
+    );
+    let mut workflow = crate::db::workflows::get_workflow(&conn, "wf-edit")
+        .unwrap()
+        .unwrap();
+    workflow.steps[0].exec_unmodelled_args_approved = None;
+    workflow.enabled = true;
+    crate::db::workflows::update_workflow(&conn, &workflow).unwrap();
+    crate::db::workflows::clear_auto_disabled(&conn, "wf-edit").unwrap();
+    assert_eq!(
+        row(&overview(&conn, &[]), "workflow_approvals:wf-edit")
+            .detail
+            .as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn a_sub_workflow_of_a_listed_workflow_is_reviewed_inside_it_not_as_a_second_row() {
+    let conn = db();
+    seed_agent_edited_workflow(&conn, "wf-child", false);
+    let parent: crate::models::Workflow = serde_json::from_value(serde_json::json!({
+        "id": "wf-parent", "name": "Parent", "project_id": "p1",
+        "trigger": {"type": "Manual"},
+        "steps": [{"name": "run_child", "step_type": {"type": "SubWorkflow"}, "sub_workflow_id": "wf-child"}],
+        "actions": [], "safety": {}, "workspace_config": null, "concurrency_limit": null,
+        "enabled": false, "created_at": at(5), "updated_at": at(5)
+    }))
+    .unwrap();
+    crate::db::workflows::insert_workflow(&conn, &parent).unwrap();
+    crate::db::workflows::mark_auto_disabled(
+        &conn,
+        "wf-parent",
+        crate::models::AutoDisableReason::AgentEdit,
+        "Codex",
+        "steps changed by Codex",
+    )
+    .unwrap();
+    let rows = overview(&conn, &[]).rows;
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec!["workflow_approvals:wf-parent"]);
+    assert_eq!(rows[0].detail.as_deref(), Some("1"));
+}

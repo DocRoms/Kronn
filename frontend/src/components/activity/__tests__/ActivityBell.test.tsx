@@ -133,6 +133,35 @@ describe('ActivityBell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('lists a workflow awaiting approval as a decision, names its lines and opens the review', async () => {
+    serve([row({
+      id: 'workflow_approvals:wf-1', type: 'workflow_approval', compartment: 'needs_decision', state: 'paused',
+      title: 'PR Review v3.4', detail: '4', link: { target: 'workflow_review', id: 'wf-1' },
+    })]);
+    const onOpenLink = vi.fn();
+    const bell = await renderBell({ onOpenLink });
+    expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
+    await act(async () => { fireEvent.click(bell); });
+    const entry = screen.getByRole('dialog');
+    expect(entry).toHaveTextContent('PR Review v3.4');
+    expect(entry).toHaveTextContent('4 lignes');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir PR Review v3.4' })); });
+    expect(onOpenLink).toHaveBeenCalledWith({ target: 'workflow_review', id: 'wf-1' });
+  });
+
+  it('drops the entry once the workflow is approved and enabled', async () => {
+    serve([row({
+      id: 'workflow_approvals:wf-1', type: 'workflow_approval', compartment: 'needs_decision', state: 'paused',
+      title: 'PR Review v3.4', detail: '1',
+    })]);
+    const bell = await renderBell();
+    expect(screen.getByTestId('activity-bell-badge')).toBeInTheDocument();
+    serve([]);
+    await act(async () => { fireEvent.click(bell); });
+    expect(screen.queryByTestId('activity-bell-badge')).toBeNull();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('PR Review v3.4');
+  });
+
   it('refreshes itself and its host after an action settles', async () => {
     serve([row({
       id: 'a', type: 'agent_turn', title: 'Fix the login',

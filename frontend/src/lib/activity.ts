@@ -13,7 +13,7 @@ import {
   projects as projectsApi,
   workflows as workflowsApi,
 } from './api';
-import { discussionPath, planningTaskPath, projectPath, workflowPath } from './routes';
+import { discussionPath, planningTaskPath, projectPath, workflowPath, workflowReviewPath } from './routes';
 import type { KronnNavigate } from '../hooks/useKronnNavigate';
 import type {
   ActivityAction,
@@ -118,6 +118,7 @@ export function activityLinkPath(link: ActivityLink): string {
   switch (link.target) {
     case 'discussion': return discussionPath(link.id);
     case 'workflow': return workflowPath(link.id, link.run_id);
+    case 'workflow_review': return workflowReviewPath(link.id);
     case 'project': return projectPath(link.id);
     case 'planning_task': return planningTaskPath(link.id);
   }
@@ -128,6 +129,7 @@ export function openActivityLink(nav: KronnNavigate, link: ActivityLink): void {
   switch (link.target) {
     case 'discussion': nav.toDiscussion(link.id); return;
     case 'workflow': nav.toWorkflow(link.id, link.run_id); return;
+    case 'workflow_review': nav.toWorkflowReview(link.id); return;
     case 'project': nav.toProject(link.id); return;
     case 'planning_task': nav.toPlanningTask(link.id); return;
   }

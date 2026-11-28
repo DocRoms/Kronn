@@ -16,7 +16,7 @@ fails when that provider is rate-limited, unavailable, or unhealthy. A quota or
 session-limit refusal is not retried: the run waits for the announced reset on
 the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
-[src: file: backend/src/models/workflows.rs:2037-2043#RetryConfig]
+[src: file: backend/src/models/workflows.rs:2070-2076#RetryConfig]
 [src: file: backend/src/workflows/steps.rs:234-240#retry_backoff_unit]
 [src: file: backend/src/workflows/steps.rs:1037-1044#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
@@ -290,7 +290,7 @@ resolved model, success, duration and `cost_usd`), and `step_agent`/`step_model`
 are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
-[src: file: backend/src/models/workflows.rs:2356-2435#WorkflowAgentProvenance]
+[src: file: backend/src/models/workflows.rs:2390-2469#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1590-1614#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:5432-5454#selected_attempt]
 

@@ -16,13 +16,15 @@ export const ACTIVITY_CATEGORIES: readonly NotificationCategory[] = ['discussion
 export function categoryOfRow(row: ActivityRow): NotificationCategory {
   switch (row.type) {
     case 'agent_turn': return 'discussions';
-    case 'workflow_run': return 'automations';
+    case 'workflow_run':
+    case 'workflow_approval': return 'automations';
     case 'audit':
     case 'task_worker': return 'kronn';
   }
   switch (row.link?.target) {
     case 'discussion': return 'discussions';
-    case 'workflow': return 'automations';
+    case 'workflow':
+    case 'workflow_review': return 'automations';
     default: return 'kronn';
   }
 }

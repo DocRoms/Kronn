@@ -162,7 +162,7 @@ classic batch, which runs the Quick Prompt's own agent, still inherits it.
 A connection Kronn cannot route to yet — no endpoint, or no model on any tier —
 is shown in the target list with that reason instead of being dropped from it
 in silence.
-[src: file: backend/src/db/workflows.rs:497-512#connection_for_batch_item]
+[src: file: backend/src/db/workflows.rs:503-518#connection_for_batch_item]
 [src: file: frontend/src/lib/externalAgentIdentity.ts:44-58#unusableExternalAgentTargets]
 
 `AgentSwitchPicker` remains the common selector on discussion, QP/compare and
