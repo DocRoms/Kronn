@@ -22,10 +22,11 @@
   resize: horizontal;
 }
 
+/* KT-1888 — drawer layer, like the shell's mobile list: its dialogs show above it. */
 .disc-sidebar[data-mobile="true"] {
   position: fixed;
   inset: 0;
-  z-index: var(--kr-z-modal);
+  z-index: var(--kr-z-drawer);
   width: 100%;
   min-width: 0;
   max-width: none;

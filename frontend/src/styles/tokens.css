@@ -244,7 +244,8 @@
      src/styles/__tests__/zIndexScale.test.ts): pick a layer here, or `calc(layer + n)`
      for a sibling that must sit just above it.
        sticky       in-page sticky bars and small local floaters (<= sticky + 40)
-       drawer       slide-in panels and their backdrops
+       drawer       slide-in panels and their backdrops; the mobile collection
+                    list, so a dialog its actions open shows above it
        modal        dialogs, backdrop and surface in one element
        modal-nested a dialog or full-screen viewer opened from inside a modal
        popover      dropdowns / pickers / tooltips, portaled or not. ABOVE every
