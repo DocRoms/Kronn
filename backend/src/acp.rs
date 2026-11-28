@@ -2301,7 +2301,7 @@ mod tests {
 
         // KT-1634 — the build and test parallelism budget rides every route,
         // for an agent on a worktree (`.git` is a file there) and no other.
-        let jobs = crate::core::task_worker_lane_warm::worker_build_jobs().to_string();
+        let jobs = crate::core::task_worker_lane_settings::worker_build_jobs().to_string();
         let on_worktree = tempfile::tempdir().unwrap();
         std::fs::write(
             on_worktree.path().join(".git"),

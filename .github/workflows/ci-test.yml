@@ -561,14 +561,14 @@ jobs:
         run: |
           python3 scripts/ci/crate_size.py
       # `test-support` and `full-tests` belong to test builds: the server links
-      # the layer crates without either.
+      # the layer and feature crates without either.
       - name: Server build — no test feature on the layer crates
         if: github.event_name != 'push'
         run: |
-          LEAKED=$(cargo tree -p kronn -e normal,build -f '{p} {f}' --locked | grep -E 'kronn-l[0-9]+ .*(test-support|full-tests)' || true)
+          LEAKED=$(cargo tree -p kronn -e normal,build -f '{p} {f}' --locked | grep -E 'kronn-(l[0-9]+|lanes) .*(test-support|full-tests)' || true)
           test -z "$LEAKED" || { echo "$LEAKED"; exit 1; }
           # A build that names no package takes every crate: still no test-support.
-          LEAKED=$(cargo tree -e normal,build -f '{p} {f}' --locked | grep -E 'kronn(-l[0-9]+)? .*test-support' || true)
+          LEAKED=$(cargo tree -e normal,build -f '{p} {f}' --locked | grep -E 'kronn(-l[0-9]+|-lanes)? .*test-support' || true)
           test -z "$LEAKED" || { echo "$LEAKED"; exit 1; }
       - name: Tech-debt registry — index rows match open detail files
         if: github.event_name != 'push'

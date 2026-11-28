@@ -18,7 +18,7 @@ Three Docker services behind nginx gateway:
 ## Key patterns (facts)
 
 ### Backend crates
-- The backend is a workspace of five layered crates sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
+- The backend is a workspace of layered crates and feature crates (`kronn-lanes`) sharing `backend/src/`; a module belongs to the crate whose root declares it, and paths (`crate::core::…`) are the same in every crate. Rules, hooks between layers and size limits: `docs/architecture/backend-crates.md`.
 
 ### API pattern
 - All endpoints return `ApiResponse<T>` wrapper: `{ success: bool, data: T|null, error: string|null }`.

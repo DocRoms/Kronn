@@ -649,6 +649,56 @@ pub mod test_guard {
     }
 }
 
+// ─── Build jobs ───────────────────────────────────────────────────────────
+// Here, below the warm lane (`kronn-lanes`), because the launch of every worker
+// process injects them, warm or not.
+
+/// Overrides the `CARGO_BUILD_JOBS` a worker gets.
+pub const BUILD_JOBS_OVERRIDE_ENV: &str = "KRONN_WORKER_CARGO_JOBS";
+
+/// The `CARGO_BUILD_JOBS` a worker of this host gets.
+pub fn worker_build_jobs() -> u32 {
+    let jobs = crate::core::child_env::var_os(BUILD_JOBS_OVERRIDE_ENV)
+        .and_then(|value| value.into_string().ok());
+    resolve_build_jobs(jobs.as_deref(), performance_cores())
+}
+
+/// Pure resolution. Default: half of the performance cores, so two compiling
+/// workers use what the host can really run in parallel. An override that is
+/// not a positive integer is ignored.
+pub fn resolve_build_jobs(jobs: Option<&str>, performance_cores: usize) -> u32 {
+    jobs.and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|jobs| *jobs > 0)
+        .map(|jobs| jobs.min(u32::MAX as u64) as u32)
+        .unwrap_or_else(|| (performance_cores / 2).max(1) as u32)
+}
+
+/// Performance cores of the host: Apple silicon's `perflevel0`, else every
+/// logical CPU the process may use.
+pub fn performance_cores() -> usize {
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            let perf =
+                crate::core::cmd::sync_cmd("sysctl", crate::core::child_env::ChildRoute::Tool)
+                    .args(["-n", "hw.perflevel0.physicalcpu"])
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+                    .and_then(|output| String::from_utf8(output.stdout).ok())
+                    .and_then(|text| text.trim().parse::<usize>().ok())
+                    .filter(|cores| *cores > 0);
+            if let Some(perf) = perf {
+                return perf;
+            }
+        }
+        std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(2)
+    })
+}
+
 #[cfg(test)]
 #[path = "task_worker_lane_settings_test.rs"]
 mod tests;

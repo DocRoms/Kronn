@@ -156,7 +156,7 @@ pub fn build_budget_env(jobs: u32) -> Vec<(&'static str, OsString)> {
 /// seeded from the project's main-checkout `target/debug` reuses the seed's
 /// `aws-lc-sys`, `libsqlite3-sys` and their dependents only if that seed was
 /// built with the same value; Kronn builds the seed that way before cloning it
-/// ([`crate::core::task_worker_seed_align`]). With a plain `CFLAGS` set by the
+/// (`core::task_worker_seed_align`, kronn-lanes). With a plain `CFLAGS` set by the
 /// lane alone, every `cc` crate of an unflagged seed was rebuilt, the warm-up ran
 /// into its bound and left no marker. This is the DEFAULT of a project that
 /// builds C through `cc`; the owner's settings can replace it
@@ -173,9 +173,9 @@ pub fn compiler_temp_env_for(macos: bool) -> Vec<(&'static str, OsString)> {
 }
 
 /// [`build_budget_env`] with the host's budget
-/// ([`crate::core::task_worker_lane_warm::worker_build_jobs`]).
+/// ([`crate::core::task_worker_lane_settings::worker_build_jobs`]).
 pub fn host_build_budget_env() -> Vec<(&'static str, OsString)> {
-    build_budget_env(crate::core::task_worker_lane_warm::worker_build_jobs())
+    build_budget_env(crate::core::task_worker_lane_settings::worker_build_jobs())
 }
 
 /// Whether `dir` is a linked Git worktree: its `.git` is a file whose `gitdir:`

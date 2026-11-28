@@ -57,6 +57,10 @@ pub mod api {
 }
 pub mod core {
     pub use kronn_l1::core::*;
+    pub use kronn_lanes::core::{
+        integration_seed, task_worker_lane_warm, task_worker_seed_align, task_worker_seed_portable,
+        task_worker_warm_plan,
+    };
     pub mod agent_fallback;
     pub mod approved_scripts;
     pub mod argv_roles;

@@ -1027,6 +1027,10 @@ impl ProbeRunner for SandboxedProbeRunner {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "task_worker_sandbox_support.rs"]
+pub mod test_support;
+
 #[cfg(test)]
 #[path = "task_worker_sandbox_test.rs"]
 mod task_worker_sandbox_test;

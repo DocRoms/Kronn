@@ -1563,6 +1563,7 @@ dependencies = [
  "kronn-l1",
  "kronn-l2",
  "kronn-l3",
+ "kronn-lanes",
  "libc",
  "open",
  "pdf-extract",
@@ -1767,6 +1768,7 @@ dependencies = [
  "keyring",
  "kronn-l0",
  "kronn-l1",
+ "kronn-lanes",
  "libc",
  "open",
  "pdf-extract",
@@ -1837,6 +1839,7 @@ dependencies = [
  "kronn-l0",
  "kronn-l1",
  "kronn-l2",
+ "kronn-lanes",
  "libc",
  "open",
  "pdf-extract",
@@ -1875,6 +1878,23 @@ dependencies = [
  "wiremock",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "kronn-lanes"
+version = "0.15.3"
+dependencies = [
+ "fs2",
+ "inventory",
+ "kronn-l0",
+ "kronn-l1",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
