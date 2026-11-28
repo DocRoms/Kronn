@@ -434,6 +434,78 @@ pub fn is_registered_managed_checkout(conn: &Connection, path: &std::path::Path)
     ) || known("SELECT 1 FROM workflow_runs WHERE workspace_path = ?1 LIMIT 1")
 }
 
+/// What Kronn's records say of the checkout at `path` (KT-2100), matched on canonical paths
+/// (a link or another case of the same folder is the same checkout).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CheckoutRecord {
+    /// The branch Kronn created it on: the active managed workspace's, else the live
+    /// discussion's whose worktree it is.
+    pub branch: Option<String>,
+    /// Kronn made it: a task's, a discussion's or a workflow run's worktree.
+    pub kronn_made: bool,
+}
+
+pub fn checkout_record(conn: &Connection, path: &std::path::Path) -> CheckoutRecord {
+    let canonical = |path: &std::path::Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    let wanted = canonical(path);
+    let Some(name) = wanted.file_name().and_then(|name| name.to_str()) else {
+        return CheckoutRecord::default();
+    };
+    // Candidates by folder name, then compared whole: the stored spelling may differ.
+    let pattern = format!(
+        "%{}",
+        name.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let same = |stored: &str| canonical(std::path::Path::new(stored)) == wanted;
+    let rows = |sql: &str| -> Vec<(String, Option<String>)> {
+        let Ok(mut statement) = conn.prepare(sql) else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![pattern], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    };
+    // The owner's main checkout is never a lane, whatever a run or a row recorded of it.
+    let main = conn
+        .prepare("SELECT path FROM projects WHERE path LIKE ?1 ESCAPE '\\'")
+        .and_then(|mut statement| {
+            let paths = statement.query_map(params![pattern], |row| row.get::<_, String>(0))?;
+            Ok(paths.flatten().any(|stored| same(&stored)))
+        })
+        .unwrap_or(false);
+    let mut record = CheckoutRecord::default();
+    if main {
+        return record;
+    }
+    // Every record makes it Kronn's; only a live one names its branch, the latest first.
+    let sources = [
+        "SELECT COALESCE(canonical_path, workspace_path), \
+                CASE WHEN state = 'attached' THEN branch END FROM discussion_workspaces \
+         WHERE ownership = 'managed' \
+         AND COALESCE(canonical_path, workspace_path) LIKE ?1 ESCAPE '\\' \
+         ORDER BY state = 'attached' DESC, updated_at DESC, id",
+        "SELECT workspace_path, CASE WHEN archived = 0 THEN worktree_branch END FROM discussions \
+         WHERE workspace_mode <> 'Direct' AND workspace_path LIKE ?1 ESCAPE '\\' \
+         ORDER BY archived, updated_at DESC, id",
+        "SELECT workspace_path, NULL FROM workflow_runs WHERE workspace_path LIKE ?1 ESCAPE '\\'",
+    ];
+    for sql in sources {
+        for (stored, branch) in rows(sql) {
+            if !same(&stored) {
+                continue;
+            }
+            record.kronn_made = true;
+            if record.branch.is_none() {
+                record.branch = branch.filter(|branch| !branch.is_empty());
+            }
+        }
+    }
+    record
+}
+
 /// Who is using the checkout at `path` right now (KT-1748), as a phrase naming
 /// the run, or `None` when nothing recorded holds it. A holder is: a workflow run
 /// that has not finished, a task execution (other than `own_execution_id`, the

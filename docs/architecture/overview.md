@@ -501,7 +501,10 @@ pass (a frequent schedule adds no fire during the repeated hour).
   of the submodule's own, only `core.filemode` and `core.symlinks` as it
   declares them, so a submodule on a file system without executable bits or
   links (Windows) is judged as git reads it there, and a mode-only change
-  git does not show in that repository is not counted as work. Whenever that judgement finds something (work written after the
+  git does not show in that repository is not counted as work. A filter the
+  owner's global git configuration defines (git-lfs, say) still runs during the
+  judgement when the worktree's `.gitattributes` assigns it: it is the owner's
+  program, which a sandboxed agent cannot define (KT-2100). Whenever that judgement finds something (work written after the
   inspection, a lock) the set is kept and the run says why. A removal that
   stops part way is left to finish by hand: the run says what is left and that
   `git worktree prune` clears the registration.
@@ -643,7 +646,15 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/workspace.rs:956-974#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
-  on the commit that was checked. No workspace hook runs. The run keeps its
+  on the commit that was checked, or when still at the commit its creation
+  put it on and another branch or tag holds that commit. A remote-tracking ref counts as integration
+  only when the remote itself (`git ls-remote`) holds that commit there; a
+  local branch set as upstream never does (KT-2100). An unreachable remote
+  keeps the branch. That check reads only the remote's URL from the
+  repository and runs outside it, over https, http, ssh, git or file only, so
+  per-repository remote auth (`core.sshCommand`, `http.extraHeader`,
+  `credential.helper` set in the repository) is not used and such a branch is
+  kept. No workspace hook runs. The run keeps its
   `workspace_path`, so a later resume is refused ("worktree no longer exists")
   instead of running in the main checkout, and names the preserved branch.
   The boot purge of terminal runs likewise skips a worktree still shared with a

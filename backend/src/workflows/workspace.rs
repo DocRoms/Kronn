@@ -489,8 +489,17 @@ async fn check_branch_for_preservation(checkout: &Path, branch: &str) -> Option<
         ],
     )
     .await
-    .filter(|name| name.starts_with("refs/"));
+    // Only a remote-tracking ref is an upstream (KT-2100): a local branch, the lane's own
+    // under another case, proves no push.
+    .filter(|name| name.starts_with("refs/remotes/"));
     let pushed_upstream = upstream.is_some();
+    // Still where its creation put it, and held by another ref: the run made nothing of its
+    // own (KT-2100). A branch deleted and made again at its work has the same reflog.
+    if created_at(checkout, &tip).await.as_deref() == Some(head_sha.as_str())
+        && held_elsewhere(checkout, &tip, &head_sha).await
+    {
+        return None;
+    }
 
     // Walk through plausible bases in order of relevance, as full ref names. The first one
     // that resolves wins — count commits ahead.
@@ -522,6 +531,12 @@ async fn check_branch_for_preservation(checkout: &Path, branch: &str) -> Option<
                 continue;
             };
             if ahead == 0 {
+                // The agent can write a remote-tracking ref: only the remote proves it (KT-2100).
+                if base.starts_with("refs/remotes/")
+                    && !remote_confirms(checkout, base, &head_sha).await
+                {
+                    continue;
+                }
                 // Synced — drop the branch.
                 return None;
             }
@@ -541,6 +556,149 @@ async fn check_branch_for_preservation(checkout: &Path, branch: &str) -> Option<
         ahead: 0,
         pushed_upstream,
     })
+}
+
+/// The commit git's branch creation (Kronn's `worktree add -b`) put `tip` at: the oldest entry
+/// of its reflog, when that entry is the creation.
+async fn created_at(checkout: &Path, tip: &str) -> Option<String> {
+    let log = git_text_output(
+        checkout,
+        &[
+            "reflog",
+            "show",
+            "--format=%H%x09%gs",
+            "--end-of-options",
+            tip,
+        ],
+    )
+    .await?;
+    let (sha, subject) = log.lines().last()?.split_once('\t')?;
+    subject
+        .starts_with("branch: Created from ")
+        .then(|| sha.to_string())
+}
+
+/// Whether a branch or tag other than `tip` holds `commit`, so deleting `tip` loses none of it.
+/// A stash, a backup or a remote-tracking ref an agent can write is no lasting holder.
+async fn held_elsewhere(checkout: &Path, tip: &str, commit: &str) -> bool {
+    let contains = format!("--contains={commit}");
+    git_text_output(
+        checkout,
+        &[
+            "for-each-ref",
+            "--count=2",
+            "--format=%(refname)",
+            &contains,
+            "refs/heads/",
+            "refs/tags/",
+        ],
+    )
+    .await
+    .is_some_and(|refs| refs.lines().any(|name| name != tip))
+}
+
+/// `git ls-remote` of `wanted` at `url`, outside any repository: only the owner's global
+/// configuration applies, over the usual transports only (no `ext::`, `fd::` or a helper the
+/// URL names).
+fn remote_listing(url: &str, wanted: &str) -> std::process::Command {
+    // lane-git-allow: outside any repository, so only the owner's global config applies.
+    let mut command = crate::core::cmd::git_cmd();
+    command.args(["-c", "protocol.allow=never"]);
+    for transport in ["https", "http", "ssh", "git", "file"] {
+        command.args(["-c", &format!("protocol.{transport}.allow=always")]);
+    }
+    command
+        .args([
+            "ls-remote",
+            "--upload-pack=git-upload-pack",
+            "--refs",
+            "--end-of-options",
+        ])
+        .args([url, wanted])
+        .current_dir(std::path::MAIN_SEPARATOR_STR)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    ] {
+        command.env_remove(var);
+    }
+    command
+}
+
+/// Upper bound on asking the remote: boot judges interrupted runs with it.
+const REMOTE_CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether the remote's branch holds `tip` where the remote-tracking ref `tracking` says it
+/// does: the same commit, or one known here that `tip` is part of (merged since).
+/// Unreachable, absent or elsewhere: `false`, so the branch is kept.
+async fn remote_confirms(checkout: &Path, tracking: &str, tip: &str) -> bool {
+    let local = git_text_output(
+        checkout,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            tracking,
+        ],
+    )
+    .await;
+    let (Some(local), Some((remote, branch))) = (local, remote_branch_of(checkout, tracking).await)
+    else {
+        return false;
+    };
+    // Only the URL is taken from the repository; the transport reads none of its settings.
+    let Some(url) = git_text_output(
+        checkout,
+        &["ls-remote", "--get-url", "--end-of-options", &remote],
+    )
+    .await
+    .filter(|url| !url.is_empty() && !url.starts_with('-')) else {
+        return false;
+    };
+    let wanted = format!("refs/heads/{branch}");
+    let (url, branch_ref) = (url.clone(), wanted.clone());
+    let listed = tokio::task::spawn_blocking(move || {
+        let mut command = remote_listing(&url, &branch_ref);
+        let timeout = REMOTE_CONFIRM_TIMEOUT.min(crate::core::lane_git::snapshot::judge_timeout());
+        match crate::core::cmd::run_bounded_output(&mut command, &[], timeout) {
+            Ok(crate::core::cmd::BoundedOutput::Exited(output)) => Some(output),
+            _ => None,
+        }
+    })
+    .await;
+    let Ok(Some(output)) = listed else {
+        return false;
+    };
+    let held = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| {
+            line.split_once('\t')
+                .filter(|(_, name)| *name == wanted)
+                .map(|(sha, _)| sha.to_string())
+        });
+    let Some(held) = held.filter(|_| output.status.success()) else {
+        return false;
+    };
+    if held == local {
+        return true;
+    }
+    // Moved on since the fetch: it still holds `tip` if `tip` is part of its history here.
+    bounded_git(
+        checkout,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            "--end-of-options",
+            tip,
+            &held,
+        ],
+    )
+    .await
+    .is_ok_and(|output| output.status.success())
 }
 
 enum BranchTip {
@@ -1045,17 +1203,33 @@ impl Workspace {
 
         // Create the worktree with a new branch. A SHA start point sets up no
         // tracking, so `@{u}` keeps meaning "the agent pushed".
-        let mut add = crate::core::cmd::async_git_cmd();
+        let mut add = crate::core::cmd::git_cmd();
         add.args(["worktree", "add", "-b", &branch])
             .arg(&worktree_path)
             .current_dir(repo_path);
         if let Some(sha) = &start_point {
             add.arg(sha);
         }
-        let output = add
-            .output()
-            .await
-            .context("Failed to execute git worktree add")?;
+        // Bounded and off the runtime (KT-2100): a FIFO in another registration never ends.
+        let (repo, path, made) = (
+            repo_path.to_path_buf(),
+            worktree_path.clone(),
+            branch.clone(),
+        );
+        let start = start_point.clone().unwrap_or_else(|| "HEAD".to_string());
+        let output = tokio::task::spawn_blocking(move || {
+            crate::core::worktree::bounded_worktree_add(
+                &repo,
+                add,
+                &path,
+                Some((&made, &start)),
+                || crate::core::worktree::remove_owned_worktree(&repo, &path),
+            )
+        })
+        .await
+        .context("git worktree add task failed")?
+        .map_err(anyhow::Error::msg)
+        .context("Failed to execute git worktree add")?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1705,6 +1879,203 @@ mod tests {
         assert!(!preserved.head_sha.is_empty(), "head_sha should be filled");
         assert_eq!(preserved.ahead, 1, "exactly one commit beyond main");
         assert!(!preserved.pushed_upstream, "no remote → upstream_set=false");
+    }
+
+    /// KT-2100 — a local branch as upstream (the lane's own, under another case, or a mirror
+    /// of it) never makes the lane's commits read as synced: they are preserved.
+    #[tokio::test]
+    async fn preserve_ignores_an_upstream_that_is_a_local_branch() {
+        let (_dir, repo) = make_test_repo().await;
+        git_ok(&repo, &["checkout", "-q", "-b", "kronn/self"]).await;
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "work"]).await;
+        git_ok(&repo, &["branch", "kronn/mirror"]).await;
+        git_ok(&repo, &["config", "branch.kronn/self.remote", "."]).await;
+        for merge in [
+            "refs/heads/kronn/self",
+            "refs/heads/KRONN/self",
+            "refs/heads/kronn/mirror",
+        ] {
+            git_ok(&repo, &["config", "branch.kronn/self.merge", merge]).await;
+            let preserved = check_branch_for_preservation(&repo, "kronn/self")
+                .await
+                .unwrap_or_else(|| panic!("upstream {merge}: the commits were dropped as synced"));
+            assert_eq!(preserved.ahead, 1, "{merge}");
+            assert!(!preserved.pushed_upstream, "{merge}");
+        }
+    }
+
+    /// KT-2100 — a remote-tracking ref the agent wrote itself is no proof of a push: the
+    /// branch is kept until the remote holds it, then dropped.
+    #[tokio::test]
+    async fn preserve_trusts_a_remote_tracking_ref_only_when_the_remote_holds_it() {
+        let (_upstream_dir, _clone_dir, clone, _tip) = clone_behind_its_remote().await;
+        git_ok(&clone, &["checkout", "-q", "-b", "kronn/run"]).await;
+        git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "work"]).await;
+        git_ok(
+            &clone,
+            &["update-ref", "refs/remotes/origin/kronn/run", "HEAD"],
+        )
+        .await;
+        git_ok(&clone, &["config", "branch.kronn/run.remote", "origin"]).await;
+        git_ok(
+            &clone,
+            &["config", "branch.kronn/run.merge", "refs/heads/kronn/run"],
+        )
+        .await;
+
+        let forged = check_branch_for_preservation(&clone, "kronn/run").await;
+        assert!(
+            forged.as_ref().is_some_and(|kept| kept.ahead > 0),
+            "a forged remote-tracking ref dropped the work: {forged:?}"
+        );
+
+        git_ok(&clone, &["push", "-q", "origin", "kronn/run"]).await;
+        let pushed = check_branch_for_preservation(&clone, "kronn/run").await;
+        assert!(pushed.is_none(), "the remote holds it: {pushed:?}");
+    }
+
+    /// KT-2100 — asking the remote runs nothing the repository's settings name: an
+    /// `upload-pack` program, an `ext::` transport, an ssh command or a credential helper.
+    #[tokio::test]
+    async fn asking_the_remote_runs_nothing_the_repository_configures() {
+        let (_upstream_dir, clone_dir, clone, _tip) = clone_behind_its_remote().await;
+        git_ok(&clone, &["checkout", "-q", "-b", "kronn/run"]).await;
+        git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "work"]).await;
+        git_ok(&clone, &["push", "-q", "-u", "origin", "kronn/run"]).await;
+        let marker = |name: &str| clone_dir.path().join(name);
+        let run = |name: &str| format!("touch '{}'", marker(name).display());
+        for (key, value) in [
+            (
+                "remote.origin.uploadpack",
+                format!("{}; git-upload-pack", run("upload-pack")),
+            ),
+            ("core.sshCommand", format!("{}; false", run("ssh"))),
+            ("credential.helper", format!("!{}", run("credential"))),
+            ("protocol.ext.allow", "always".to_string()),
+            (
+                "remote.evil.url",
+                format!("ext::sh -c {}", run("ext").replace(' ', "% ")),
+            ),
+        ] {
+            git_ok(&clone, &["config", key, &value]).await;
+        }
+
+        let pushed = check_branch_for_preservation(&clone, "kronn/run").await;
+        assert!(pushed.is_none(), "the remote holds it: {pushed:?}");
+
+        git_ok(
+            &clone,
+            &["update-ref", "refs/remotes/evil/kronn/run", "HEAD"],
+        )
+        .await;
+        git_ok(&clone, &["config", "branch.kronn/run.remote", "evil"]).await;
+        let evil = check_branch_for_preservation(&clone, "kronn/run").await;
+        assert!(evil.is_some(), "an ext:: remote confirmed it");
+        // A helper the URL names (`zz::` runs `git-remote-zz`) is refused too.
+        let helper = clone_dir.path().join("bin");
+        std::fs::create_dir_all(&helper).unwrap();
+        let program = helper.join("git-remote-zz");
+        std::fs::write(&program, format!("#!/bin/sh\n{}\n", run("helper"))).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!(
+            "{}:{}",
+            helper.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut listing = remote_listing("zz::anything", "refs/heads/kronn/run");
+        let refused = listing.env("PATH", path).output().unwrap();
+        assert!(!refused.status.success(), "a zz:: remote answered");
+        // The owner's own transports still answer.
+        let origin = git_ok(&clone, &["remote", "get-url", "origin"]).await;
+        let listed = remote_listing(&origin, "refs/heads/kronn/run")
+            .output()
+            .unwrap();
+        assert!(listed.status.success() && !listed.stdout.is_empty());
+        for name in ["upload-pack", "ssh", "credential", "ext", "helper"] {
+            assert!(
+                !marker(name).exists(),
+                "the repository's {name} setting ran"
+            );
+        }
+    }
+
+    /// KT-2100 — a branch deleted and made again at its own work has a creation reflog at that
+    /// work: it is kept, as no other ref holds the work.
+    #[tokio::test]
+    async fn preserve_keeps_a_branch_made_again_at_its_own_work() {
+        let (_dir, repo) = make_test_repo().await;
+        git_ok(&repo, &["checkout", "-q", "-b", "kronn/run"]).await;
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "work1"]).await;
+        git_ok(&repo, &["checkout", "-q", "--detach"]).await;
+        git_ok(&repo, &["branch", "-q", "-D", "kronn/run"]).await;
+        git_ok(&repo, &["switch", "-q", "-c", "kronn/run"]).await;
+        // A stash made on it holds the work too, but is no lasting holder.
+        std::fs::write(repo.join("scratch.txt"), "x\n").unwrap();
+        git_ok(&repo, &["stash", "push", "-q", "-u"]).await;
+        let kept = check_branch_for_preservation(&repo, "kronn/run").await;
+        assert!(
+            kept.as_ref().is_some_and(|kept| kept.ahead == 1),
+            "the work was dropped: {kept:?}"
+        );
+    }
+
+    /// KT-2100 — a branch still where its creation put it is dropped though no remote answers,
+    /// and one the remote merged since the fetch is dropped once its new tip is known here.
+    #[tokio::test]
+    async fn preserve_drops_an_unmoved_branch_and_one_the_remote_merged_since() {
+        let (_upstream_dir, _clone_dir, clone, _tip) = clone_behind_its_remote().await;
+        git_ok(&clone, &["fetch", "-q", "origin"]).await;
+        // Started from a local branch's tip: a remote-tracking ref is no lasting holder.
+        git_ok(&clone, &["branch", "feature", "origin/main"]).await;
+        git_ok(&clone, &["branch", "kronn/idle", "feature"]).await;
+        let url = git_ok(&clone, &["remote", "get-url", "origin"]).await;
+        git_ok(
+            &clone,
+            &["remote", "set-url", "origin", "/nonexistent/kronn-remote"],
+        )
+        .await;
+        let idle = check_branch_for_preservation(&clone, "kronn/idle").await;
+        assert!(idle.is_none(), "the run made nothing: {idle:?}");
+        git_ok(&clone, &["remote", "set-url", "origin", &url]).await;
+        let upstream = PathBuf::from(&url);
+        git_ok(
+            &upstream,
+            &["config", "receive.denyCurrentBranch", "updateInstead"],
+        )
+        .await;
+
+        let (_other_dir, other) = {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("other");
+            git_ok(dir.path(), &["clone", "-q", &url, "other"]).await;
+            git_ok(&path, &["config", "user.email", "test@kronn.local"]).await;
+            git_ok(&path, &["config", "user.name", "test"]).await;
+            (dir, path)
+        };
+        git_ok(
+            &clone,
+            &["checkout", "-q", "-b", "kronn/merged", "origin/main"],
+        )
+        .await;
+        git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "work"]).await;
+        git_ok(&clone, &["push", "-q", "origin", "kronn/merged:main"]).await;
+        git_ok(&clone, &["fetch", "-q", "origin"]).await;
+        // Someone lands more on `main`; its tip reaches here without moving `origin/main`.
+        git_ok(&other, &["fetch", "-q", "origin", "main"]).await;
+        git_ok(&other, &["reset", "-q", "--hard", "FETCH_HEAD"]).await;
+        git_ok(&other, &["commit", "-q", "--allow-empty", "-m", "later"]).await;
+        git_ok(&other, &["push", "-q", "origin", "HEAD:main"]).await;
+        // By URL: fetching through `origin` would move `origin/main` too.
+        git_ok(&clone, &["fetch", "-q", &url, "main:refs/kronn-test/seen"]).await;
+        let tracking = git_ok(&clone, &["rev-parse", "refs/remotes/origin/main"]).await;
+        let seen = git_ok(&clone, &["rev-parse", "refs/kronn-test/seen"]).await;
+        assert_ne!(tracking, seen, "the fixture must leave origin/main behind");
+        let merged = check_branch_for_preservation(&clone, "kronn/merged").await;
+        assert!(merged.is_none(), "the remote holds it: {merged:?}");
     }
 
     #[tokio::test]

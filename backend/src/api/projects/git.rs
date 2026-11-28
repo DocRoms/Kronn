@@ -733,7 +733,7 @@ pub async fn create_pr(
     let base = req.base.clone();
     let github_env = crate::core::github_connection::env_for_launch(Some(&id)).await;
     let result = tokio::task::spawn_blocking(move || {
-        crate::api::git_ops::run_create_pr(&repo_path, &title, &body, &base, &github_env)
+        crate::api::git_ops::run_create_pr(&repo_path, &title, &body, &base, &github_env, None)
     })
     .await
     .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));

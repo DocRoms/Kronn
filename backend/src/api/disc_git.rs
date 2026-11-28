@@ -203,6 +203,115 @@ async fn resolve_discussion_work_dir(
     }
 }
 
+/// The only branch a push or PR from this discussion's checkout may carry (KT-2100): its
+/// worktree's own. `None` is the owner's checkout or a declared one; `Err` is a worktree with
+/// no branch to push (a detached review).
+async fn discussion_push_branch(
+    state: &AppState,
+    discussion_id: &str,
+    workspace_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let did = discussion_id.to_string();
+    let wid = workspace_id.map(str::to_string);
+    let rule = state
+        .db
+        .with_read_conn(move |conn| {
+            if let Some(wid) = wid {
+                let workspace =
+                    crate::db::discussion_workspaces::get_visible_for_discussion(conn, &did, &wid)?
+                        .ok_or_else(|| anyhow::anyhow!("Workspace not found in this discussion"))?;
+                let paths = [&workspace.canonical_path, &workspace.workspace_path];
+                return Ok(PushBranchRule::Workspace {
+                    managed: workspace.ownership == "managed",
+                    branch: workspace.branch,
+                    checkout: read_checkout(conn, paths.into_iter().flatten()),
+                });
+            }
+            let disc = crate::db::discussions::get_discussion(conn, &did)?
+                .ok_or_else(|| anyhow::anyhow!("Discussion not found"))?;
+            Ok(PushBranchRule::Primary {
+                review: disc.workspace_mode == crate::core::worktree::REVIEW_WORKSPACE_MODE,
+                checkout: read_checkout(conn, disc.workspace_path.iter()),
+                workspace_path: disc.workspace_path,
+                branch: disc.worktree_branch,
+            })
+        })
+        .await
+        .map_err(|error| format!("DB error: {error}"))?;
+    rule.own_branch()
+}
+
+use crate::db::discussion_workspaces::CheckoutRecord;
+
+/// Kronn's record of the first of `paths` it has one of.
+fn read_checkout<'a>(
+    conn: &rusqlite::Connection,
+    paths: impl Iterator<Item = &'a String>,
+) -> CheckoutRecord {
+    let mut record = CheckoutRecord::default();
+    for path in paths {
+        let found =
+            crate::db::discussion_workspaces::checkout_record(conn, std::path::Path::new(path));
+        record.kronn_made |= found.kronn_made;
+        record.branch = record.branch.or(found.branch);
+    }
+    record
+}
+
+/// What Kronn's records say about the checkout a push leaves from.
+#[derive(Debug)]
+enum PushBranchRule {
+    Workspace {
+        managed: bool,
+        branch: String,
+        checkout: CheckoutRecord,
+    },
+    Primary {
+        review: bool,
+        workspace_path: Option<String>,
+        branch: Option<String>,
+        checkout: CheckoutRecord,
+    },
+}
+
+impl PushBranchRule {
+    fn own_branch(self) -> Result<Option<String>, String> {
+        const NONE: &str = "This worktree has no branch of its own to push";
+        let non_empty = |branch: Option<String>| branch.filter(|branch| !branch.is_empty());
+        match self {
+            Self::Workspace {
+                managed: true,
+                branch,
+                ..
+            } => non_empty(Some(branch)).map(Some).ok_or_else(|| NONE.into()),
+            // A declared row's branch was read from the checkout's `HEAD`: Kronn's own record
+            // of a checkout it made wins, and a Kronn checkout with none pushes nothing.
+            Self::Workspace { checkout, .. } => match checkout {
+                CheckoutRecord {
+                    branch: Some(branch),
+                    ..
+                } => Ok(Some(branch)),
+                CheckoutRecord {
+                    kronn_made: true, ..
+                } => Err(NONE.into()),
+                CheckoutRecord { .. } => Ok(None),
+            },
+            Self::Primary {
+                workspace_path: None,
+                ..
+            } => Ok(None),
+            Self::Primary { review: true, .. } => Err(NONE.into()),
+            Self::Primary {
+                branch, checkout, ..
+            } => match non_empty(branch).or(checkout.branch) {
+                Some(branch) => Ok(Some(branch)),
+                None if checkout.kronn_made => Err(NONE.into()),
+                None => Ok(None),
+            },
+        }
+    }
+}
+
 async fn selected_workspace_context(
     state: &AppState,
     discussion_id: &str,
@@ -633,11 +742,16 @@ pub async fn disc_git_push(
             Err(e) => return Json(ApiResponse::err(e)),
         };
 
+    let own_branch = match discussion_push_branch(&state, &id, req.workspace_id.as_deref()).await {
+        Ok(v) => v,
+        Err(e) => return Json(ApiResponse::err(e)),
+    };
     let github_env = discussion_github_env(&state, &id).await;
-    let result =
-        tokio::task::spawn_blocking(move || super::git_ops::run_git_push(&work_dir, &github_env))
-            .await
-            .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
+    let result = tokio::task::spawn_blocking(move || {
+        super::git_ops::run_git_push_own_branch(&work_dir, &github_env, own_branch.as_deref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
@@ -1364,12 +1478,23 @@ pub async fn disc_create_pr(
             Err(e) => return Json(ApiResponse::err(e)),
         };
 
+    let own_branch = match discussion_push_branch(&state, &id, req.workspace_id.as_deref()).await {
+        Ok(v) => v,
+        Err(e) => return Json(ApiResponse::err(e)),
+    };
     let title = req.title;
     let body = req.body;
     let base = req.base;
     let github_env = discussion_github_env(&state, &id).await;
     let result = tokio::task::spawn_blocking(move || {
-        super::git_ops::run_create_pr(&work_dir, &title, &body, &base, &github_env)
+        super::git_ops::run_create_pr(
+            &work_dir,
+            &title,
+            &body,
+            &base,
+            &github_env,
+            own_branch.as_deref(),
+        )
     })
     .await
     .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
@@ -1694,7 +1819,40 @@ mod tests {
     /// runtime: each such call sits inside `off_runtime` or `spawn_blocking`.
     #[test]
     fn every_git_of_these_routes_runs_off_the_runtime() {
-        let path = std::path::Path::new(crate::BACKEND_DIR).join("src/api/disc_git.rs");
+        let on_runtime = calls_on_runtime(
+            "api/disc_git.rs",
+            &["crate::core::worktree::", "super::git_ops::"],
+            None,
+        );
+        assert!(
+            on_runtime.is_empty(),
+            "on the async runtime: {on_runtime:#?}"
+        );
+    }
+
+    /// KT-2100 — the build-artifact cleanup of the maintenance and disk routes walks a whole
+    /// tree: it never runs on a thread of the async runtime.
+    #[test]
+    fn the_build_artifact_cleanup_runs_off_the_runtime() {
+        for file in ["api/maintenance.rs", "api/disk.rs"] {
+            let on_runtime = calls_on_runtime(
+                file,
+                &["worktree::"],
+                Some(&["clean_worktree_build_artifacts"]),
+            );
+            assert!(
+                on_runtime.is_empty(),
+                "{file}, on the async runtime: {on_runtime:#?}"
+            );
+        }
+    }
+
+    /// The calls into `modules` (only the names in `only`, when given) of the production part
+    /// of `relative` made in an `async fn` outside `off_runtime` / `spawn_blocking`.
+    fn calls_on_runtime(relative: &str, modules: &[&str], only: Option<&[&str]>) -> Vec<String> {
+        let path = std::path::Path::new(crate::BACKEND_DIR)
+            .join("src")
+            .join(relative);
         let text = std::fs::read_to_string(path).unwrap();
         let lines: Vec<&str> = text
             .lines()
@@ -1706,16 +1864,25 @@ mod tests {
         let pure = ["validate_exec_command", "default_pr_template"];
         let mut on_runtime = Vec::new();
         for (at, line) in lines.iter().enumerate() {
-            let called = ["crate::core::worktree::", "super::git_ops::"]
+            // A name asked for by itself is found unqualified too (an imported function).
+            let bare = only.into_iter().flatten().find_map(|name| {
+                let at = line.find(&format!("{name}("))?;
+                let before = line[..at].chars().next_back();
+                (!before.is_some_and(|c| c.is_alphanumeric() || c == '_')).then(|| &line[at..])
+            });
+            let called = modules
                 .iter()
-                .find_map(|module| line.split_once(module).map(|(_, rest)| rest));
+                .find_map(|module| line.split_once(module).map(|(_, rest)| rest))
+                .or(bare);
             let Some(called) = called else { continue };
             let name: String = called
                 .chars()
                 .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
                 .collect();
             let is_call = called[name.len()..].starts_with('(');
-            if !is_call || line.trim_start().starts_with("//") || pure.contains(&name.as_str()) {
+            let skipped = pure.contains(&name.as_str())
+                || only.is_some_and(|only| !only.contains(&name.as_str()));
+            if !is_call || line.trim_start().starts_with("//") || skipped {
                 continue;
             }
             // What the call is nested in, read from rustfmt's indentation, up to its function.
@@ -1737,9 +1904,135 @@ mod tests {
                 on_runtime.push(format!("{}: {}", at + 1, line.trim()));
             }
         }
-        assert!(
-            on_runtime.is_empty(),
-            "on the async runtime: {on_runtime:#?}"
+        on_runtime
+    }
+
+    /// KT-2100 — a discussion's own lane declared again as an external workspace (its row's
+    /// branch read from a `HEAD` the agent moved to `main`), through any spelling of its path,
+    /// pushes only the lane's branch; the owner's main checkout and a worktree Kronn did not
+    /// make push what their `HEAD` names.
+    #[tokio::test]
+    async fn a_declared_row_on_a_lane_pushes_only_the_branch_kronn_recorded() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().canonicalize().unwrap().join("p");
+        let lane = main.join(".kronn/worktrees/p--d");
+        let manual = main.join(".kronn/worktrees/mine");
+        for dir in [&lane, &manual] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let link = root.path().join("lane-link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&lane, &link).unwrap();
+        let text = |path: &std::path::Path| path.to_string_lossy().to_string();
+        let (main_s, lane_s, manual_s, link_s) =
+            (text(&main), text(&lane), text(&manual), text(&link));
+        let state = AppState::new_defaults(
+            Arc::new(RwLock::new(default_config())),
+            Arc::new(Database::open_in_memory().expect("in-memory DB")),
+            DEFAULT_MAX_CONCURRENT_AGENTS,
         );
+        state
+            .db
+            .with_conn(move |connection| {
+                connection.execute(
+                    "INSERT INTO projects (id, name, path, ai_config_json, created_at, updated_at)
+                     VALUES ('p', 'Project', ?1, '{}', 'now', 'now')",
+                    [&main_s],
+                )?;
+                for (id, mode, path, branch) in [
+                    ("d", "Isolated", lane_s.as_str(), Some("kronn/d")),
+                    ("direct", "Direct", main_s.as_str(), None),
+                ] {
+                    connection.execute(
+                        "INSERT INTO discussions (id, project_id, title, agent, language,
+                          created_at, updated_at, workspace_mode, workspace_path, worktree_branch)
+                         VALUES (?1, 'p', 'D', 'Codex', 'en', 'now', 'now', ?2, ?3, ?4)",
+                        rusqlite::params![id, mode, path, branch],
+                    )?;
+                }
+                for (id, path) in [
+                    ("on-lane", lane_s.as_str()),
+                    ("through-link", link_s.as_str()),
+                    ("manual", manual_s.as_str()),
+                    ("main", main_s.as_str()),
+                ] {
+                    connection.execute(
+                        "INSERT INTO discussion_workspaces
+                         (id, disc_id, project_id, workspace_path, canonical_path, branch,
+                          ownership, state, created_at, updated_at)
+                         VALUES (?1, 'd', 'p', ?2, ?2, 'main', 'external', 'attached',
+                                 'now', 'now')",
+                        rusqlite::params![id, path],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let branch = |id: &'static str| discussion_push_branch(&state, "d", Some(id));
+        let recorded = Ok(Some("kronn/d".to_string()));
+        assert_eq!(branch("on-lane").await, recorded);
+        #[cfg(unix)]
+        assert_eq!(branch("through-link").await, recorded);
+        assert_eq!(branch("manual").await, Ok(None));
+        assert_eq!(branch("main").await, Ok(None));
+        // The Direct discussion pushes from the owner's checkout as before.
+        assert_eq!(
+            discussion_push_branch(&state, "direct", None).await,
+            Ok(None)
+        );
+    }
+
+    /// KT-2100 — which branch a discussion's push may carry, from Kronn's records only.
+    #[test]
+    fn a_worktree_push_may_carry_only_the_branch_kronn_recorded() {
+        let record = |branch: Option<&str>, kronn_made| CheckoutRecord {
+            branch: branch.map(str::to_string),
+            kronn_made,
+        };
+        let lane_path = "/p/.kronn/worktrees/proj--lane";
+        let primary = |review, path: Option<&str>, branch: Option<&str>| PushBranchRule::Primary {
+            review,
+            workspace_path: path.map(str::to_string),
+            branch: branch.map(str::to_string),
+            checkout: record(
+                None,
+                path.is_some_and(|path| path.contains(".kronn/worktrees")),
+            ),
+        };
+        let lane = Some(lane_path);
+        assert_eq!(
+            primary(false, lane, Some("kronn/lane")).own_branch(),
+            Ok(Some("kronn/lane".to_string()))
+        );
+        assert!(primary(true, lane, None).own_branch().is_err());
+        assert!(primary(false, lane, Some("")).own_branch().is_err());
+        assert_eq!(primary(false, None, None).own_branch(), Ok(None));
+        assert_eq!(primary(false, Some("/p"), None).own_branch(), Ok(None));
+        let workspace = |managed, branch: &str, checkout| PushBranchRule::Workspace {
+            managed,
+            branch: branch.to_string(),
+            checkout,
+        };
+        assert_eq!(
+            workspace(true, "kronn/w", record(None, true)).own_branch(),
+            Ok(Some("kronn/w".to_string()))
+        );
+        assert!(workspace(true, "", record(None, true))
+            .own_branch()
+            .is_err());
+        assert_eq!(
+            workspace(false, "anything", record(None, false)).own_branch(),
+            Ok(None)
+        );
+        // A declared row on a Kronn checkout: the recorded branch, never the row's.
+        assert_eq!(
+            workspace(false, "main", record(Some("kronn/d"), true)).own_branch(),
+            Ok(Some("kronn/d".to_string()))
+        );
+        assert!(workspace(false, "main", record(None, true))
+            .own_branch()
+            .is_err());
     }
 }

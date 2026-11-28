@@ -120,6 +120,33 @@ fn git_value(cwd: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The commit `backup_ref` names, read as a revision only (KT-2100), and only when that very
+/// ref exists: git would also take a branch the agent named `refs/kronn-backup/…`.
+fn backup_ref_commit(cwd: &Path, backup_ref: &str) -> Result<String, String> {
+    let full = git_value(
+        cwd,
+        &[
+            "rev-parse",
+            "--verify",
+            "--symbolic-full-name",
+            "--end-of-options",
+            backup_ref,
+        ],
+    )?;
+    if full != backup_ref {
+        return Err(format!("{backup_ref} is not a ref of its own"));
+    }
+    git_value(
+        cwd,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{backup_ref}^{{commit}}"),
+        ],
+    )
+}
+
 fn git_common_dir(cwd: &Path) -> Result<PathBuf, String> {
     let value = git_value(cwd, &["rev-parse", "--git-common-dir"])?;
     let path = PathBuf::from(value);
@@ -595,10 +622,8 @@ pub async fn disc_workspace_history_lease(
     let backup_ref_for_git = backup_ref.clone();
     let verified = tokio::task::spawn_blocking(move || {
         let workspace = validate_workspace(&project_id, repo_roots, &workspace_path)?;
-        let backup_sha = git_value(
-            Path::new(&workspace.canonical_path),
-            &["rev-parse", "--verify", &format!("{backup_ref_for_git}^{{commit}}")],
-        )?;
+        let backup_sha =
+            backup_ref_commit(Path::new(&workspace.canonical_path), &backup_ref_for_git)?;
         if backup_sha != workspace.head_sha {
             return Err(format!(
                 "backup_ref points to {backup_sha}, not the current HEAD {}; create or refresh it before acquiring the lease",
@@ -712,6 +737,21 @@ mod tests {
             ],
         );
         (temp, repo, worktree)
+    }
+
+    #[test]
+    fn a_backup_ref_is_read_as_a_revision_only() {
+        let (_temp, _repo, worktree) = repository_with_worktree();
+        git(&worktree, &["update-ref", "refs/kronn-backup/one", "HEAD"]);
+        let head = git_value(&worktree, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            backup_ref_commit(&worktree, "refs/kronn-backup/one").unwrap(),
+            head
+        );
+        assert!(backup_ref_commit(&worktree, "--git-dir").is_err());
+        // A branch named after a backup is not one.
+        git(&worktree, &["branch", "refs/kronn-backup/two"]);
+        assert!(backup_ref_commit(&worktree, "refs/kronn-backup/two").is_err());
     }
 
     #[test]

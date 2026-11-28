@@ -237,8 +237,15 @@ pub async fn reclaim_build_artifacts(
                 continue;
             }
         };
-        let outcome =
-            worktree::clean_worktree_build_artifacts(&repo_path, &worktree_path, liveness);
+        // Off the runtime (KT-2100): the removal walks a whole build tree.
+        let outcome = {
+            let (repo, target) = (repo_path.to_path_buf(), worktree_path.to_path_buf());
+            tokio::task::spawn_blocking(move || {
+                worktree::clean_worktree_build_artifacts(&repo, &target, liveness)
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("cleanup task failed: {error}")))
+        };
         // Audited before the result is assembled, so an operator-driven reclaim
         // leaves the same durable trace as the automatic one. A deletion that
         // took gigabytes off the disk must stay answerable after the logs go.

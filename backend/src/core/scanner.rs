@@ -239,12 +239,13 @@ async fn run_git_command(path: &Path, args: &[&str]) -> Result<std::process::Out
         if is_wsl_unc_path(path) {
             // Run git inside WSL for WSL filesystem paths
             if let Some(linux_path) = unc_to_wsl_linux_path(path) {
-                let git_cmd = format!("git -C '{}' {}", linux_path, args.join(" "));
-                // git runs the repository's hooks: git's own environment.
+                // git runs the repository's hooks: git's own environment. Started by `-e`, no
+                // shell (KT-2100): a quote in the path or an argument stays a character.
                 let mut command =
                     super::cmd::async_cmd("wsl.exe", crate::core::child_env::ChildRoute::Git);
                 return command
-                    .args(["-e", "bash", "-lc", &git_cmd])
+                    .args(["-e", "git", "-C", linux_path.as_str()])
+                    .args(args)
                     .output()
                     .await
                     .context("Failed to run git via wsl.exe");
