@@ -311,6 +311,18 @@ pub async fn execute_step(
         }
     }
 
+    // Fail-fast on broken inter-step contracts, checked on the AUTHORED
+    // template only: a value a step receives is data, even when it contains
+    // `{{...}}` (a PR documenting Kronn templates), and is never re-read.
+    if let Some(outcome) = fail_fast_on_unresolved_authored(
+        &step.name,
+        &step.prompt_template,
+        ctx,
+        start.elapsed().as_millis() as u64,
+    ) {
+        return outcome;
+    }
+
     // Build prompt (template render + output-format addendum + triage
     // addendum). Errors map to a Failed StepOutcome.
     let mut prompt = match build_step_prompt(step, ctx) {
@@ -347,17 +359,6 @@ pub async fn execute_step(
         }
     };
 
-    // Fail-fast on broken inter-step contracts: if the rendered prompt still
-    // contains `{{steps.X.data|summary|status}}` or `{{previous_step.*}}`
-    // placeholders, the upstream step either ran as FreeText or failed to
-    // produce a `---STEP_OUTPUT---` envelope. Sending the literal `{{...}}`
-    // to the agent wastes tokens and surfaces as a cryptic agent error —
-    // better to abort here with a message the user can act on.
-    if let Some(outcome) =
-        fail_fast_on_unresolved(&step.name, &prompt, start.elapsed().as_millis() as u64)
-    {
-        return outcome;
-    }
     let artifact_dirs = artifacts_read_only_dirs(step, ctx, &prompt);
 
     // Auto-inject on_result signal instructions into the prompt
@@ -2243,13 +2244,37 @@ pub fn evaluate_conditions(rules: &[StepConditionRule], output: &str) -> Option<
     None
 }
 
-/// Build a `StepOutcome::Failed` when a rendered prompt still contains
+/// Same check on an authored template: only references `ctx` cannot resolve count.
+fn fail_fast_on_unresolved_authored(
+    step_name: &str,
+    template: &str,
+    ctx: &TemplateContext,
+    elapsed_ms: u64,
+) -> Option<StepOutcome> {
+    let unresolved: Vec<String> =
+        crate::workflows::template::find_unresolved_critical_refs(template)
+            .into_iter()
+            .filter(|r| ctx.render_strict(&format!("{{{{{r}}}}}")).is_err())
+            .collect();
+    fail_fast_on_refs(step_name, unresolved, elapsed_ms)
+}
+
+#[cfg(test)]
+fn fail_fast_on_unresolved(step_name: &str, prompt: &str, elapsed_ms: u64) -> Option<StepOutcome> {
+    let unresolved = crate::workflows::template::find_unresolved_critical_refs(prompt);
+    fail_fast_on_refs(step_name, unresolved, elapsed_ms)
+}
+
+/// Build a `StepOutcome::Failed` when a prompt still contains
 /// unresolved step-output references. Returns `None` if the prompt is safe
 /// to send to the agent, `Some(outcome)` otherwise. Pulled out as a pure
 /// function so the fail-fast logic can be unit-tested without spinning up
 /// an agent.
-fn fail_fast_on_unresolved(step_name: &str, prompt: &str, elapsed_ms: u64) -> Option<StepOutcome> {
-    let unresolved = crate::workflows::template::find_unresolved_critical_refs(prompt);
+fn fail_fast_on_refs(
+    step_name: &str,
+    unresolved: Vec<String>,
+    elapsed_ms: u64,
+) -> Option<StepOutcome> {
     if unresolved.is_empty() {
         return None;
     }
@@ -4206,6 +4231,129 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
         assert_eq!(outcome.result.native_tool_calls.len(), 1);
         assert_eq!(outcome.result.native_tool_calls[0].name, "task_list");
         assert!(outcome.result.native_tool_calls[0].ok);
+    }
+
+    const KT2134_LITERAL: &str =
+        "Docs say {{steps.plan.data.subtasks.0.title}} and {{ previous_step.summary }}";
+
+    async fn run_kt2134_step(
+        template: &str,
+        ctx: &TemplateContext,
+        server: &MockServer,
+    ) -> StepOutcome {
+        let step = WorkflowStep {
+            name: "reason".into(),
+            step_type: StepType::Agent,
+            agent: AgentType::LiteLlm,
+            prompt_template: template.into(),
+            agent_settings: Some(AgentSettings {
+                fallback: None,
+                tools: None,
+                model: Some("test-model".into()),
+                tier: None,
+                reasoning_effort: None,
+                max_tokens: None,
+                connection_id: None,
+            }),
+            ..WorkflowStep::default()
+        };
+        let dir = tempfile::tempdir().expect("temporary project");
+        let project = dir.path().to_string_lossy();
+        execute_step(
+            &step,
+            &project,
+            None,
+            &project,
+            &empty_tokens(),
+            false,
+            ctx,
+            None,
+            None,
+            None,
+            Some(&crate::models::setup::HttpEndpoints {
+                tools: Default::default(),
+                lite_llm: Some(server.uri()),
+                nvidia: None,
+            }),
+            None,
+            None,
+            None,
+            None,
+            Some("test-run"),
+        )
+        .await
+    }
+
+    async fn kt2134_server() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sse(&[
+                r#"{"choices":[{"index":0,"delta":{"content":"done"}}]}"#,
+            ])))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn kt2134_ctx() -> TemplateContext {
+        let mut ctx = TemplateContext::new();
+        let envelope = serde_json::json!({"data": KT2134_LITERAL, "status": "OK", "summary": "s"});
+        ctx.set_step_output(
+            "fetch",
+            &format!("---STEP_OUTPUT---\n{envelope}\n---END_STEP_OUTPUT---"),
+        );
+        ctx
+    }
+
+    #[tokio::test]
+    async fn kt2134_template_syntax_inside_a_step_output_does_not_fail_the_step() {
+        let server = kt2134_server().await;
+        let outcome = run_kt2134_step("Review: {{steps.fetch.data}}", &kt2134_ctx(), &server).await;
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Success,
+            "{}",
+            outcome.result.output
+        );
+    }
+
+    #[tokio::test]
+    async fn kt2134_a_value_reaches_the_agent_byte_for_byte() {
+        let server = kt2134_server().await;
+        run_kt2134_step("Review: {{steps.fetch.data}}", &kt2134_ctx(), &server).await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1, "the agent must have been called");
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let sent = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            sent.contains(&format!("Review: {KT2134_LITERAL}")),
+            "{sent}"
+        );
+    }
+
+    #[tokio::test]
+    async fn kt2134_an_unresolved_reference_in_the_authored_template_still_fails() {
+        let server = kt2134_server().await;
+        let outcome = run_kt2134_step(
+            "Review: {{steps.ghost.data}}",
+            &TemplateContext::new(),
+            &server,
+        )
+        .await;
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        assert!(
+            outcome.result.output.contains("steps.ghost.data"),
+            "{}",
+            outcome.result.output
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
