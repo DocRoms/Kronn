@@ -121,6 +121,25 @@ pub(super) fn interrupt_undelivered_with_notice(
     discussion_id: &str,
     cause: UndeliveredCause,
 ) -> anyhow::Result<()> {
+    // KT-1777 — whichever path settles a run Kronn stopped for a confirmed outage
+    // parks it for the network; the outage monitor tells the principal.
+    if !matches!(cause, UndeliveredCause::Completed)
+        && crate::db::orchestration::network_outage_stop_of_dispatch(transaction, job_id)?.is_some()
+    {
+        crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+            transaction,
+            job_id,
+            crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON,
+            &crate::models::PlanningActor {
+                kind: crate::models::PlanningActorKind::Backend,
+                id: Some("orchestrator".into()),
+                session_id: None,
+                source_message_id: None,
+                token_declared: false,
+            },
+        )?;
+        return Ok(());
+    }
     // KT-2037 — a failure that follows a limit stop of this very run is Kronn's
     // stop, not the worker's failure. An unreadable journal keeps the failure.
     let limit_stop = match cause {
@@ -379,6 +398,10 @@ pub fn interrupt_undelivered_after_failure(
     Ok(())
 }
 
+#[path = "runtime_network_outage.rs"]
+mod network_outage;
+pub(crate) use network_outage::confirm_provider_outage;
+
 /// Persist a dispatch terminal state and its parent batch progress as one
 /// atomic unit. If either write fails, the job remains runnable and recovery
 /// can retry without leaving a batch permanently stuck at n-1/N.
@@ -509,11 +532,37 @@ fn persist_dispatch_settlement_with(
     Ok(DispatchSettlement { changed, batch_run })
 }
 
+/// The dispatcher's scan. KT-1777 — the worker dispatches of an unreachable
+/// provider are first moved out of the due window, so the claim's
+/// oldest-worker-first rule never waits on them; every other job keeps running.
+/// The monitor probes, never this scan.
+async fn runnable_dispatch_ids(state: &AppState) -> anyhow::Result<Vec<String>> {
+    let held_agents = state.network_outage.held_agents();
+    state
+        .db
+        .with_conn(move |conn| {
+            use crate::core::network_outage::{HELD_DISPATCH_DEFERRAL, HELD_DISPATCH_REDEFER};
+            let now = chrono::Utc::now();
+            // Best effort: a failed deferral still lists (the listing holds them).
+            if let Err(error) = crate::db::agent_dispatch::defer_held_task_worker_dispatches(
+                conn,
+                &held_agents,
+                now + HELD_DISPATCH_REDEFER,
+                now + HELD_DISPATCH_DEFERRAL,
+            ) {
+                tracing::warn!("could not defer the held worker dispatches: {error:#}");
+            }
+            crate::db::agent_dispatch::list_runnable_ids_holding(conn, 64, &held_agents)
+        })
+        .await
+}
+
 /// Start the process-wide durable dispatch worker.
 ///
 /// The periodic scan is a crash-safe fallback; normal producers also notify
 /// the worker immediately through `agent_dispatch_notify`.
 pub fn start_agent_dispatcher(state: AppState) {
+    network_outage::spawn_network_outage_monitor(state.clone());
     tokio::spawn(async move {
         loop {
             let exhausted = state
@@ -541,10 +590,7 @@ pub fn start_agent_dispatcher(state: AppState) {
                 }
             }
 
-            let runnable = state
-                .db
-                .with_conn(|conn| crate::db::agent_dispatch::list_runnable_ids(conn, 64))
-                .await;
+            let runnable = runnable_dispatch_ids(&state).await;
             let ids = match runnable {
                 Ok(ids) => ids,
                 Err(error) => {
@@ -1243,6 +1289,23 @@ async fn finish_dispatch_turn(
                 &crate::api::worker_time_limit::stop_diagnostic(&stop),
             )
             .await;
+            return;
+        }
+    }
+    // KT-1777 — a worker Kronn stopped for a confirmed outage is parked for the
+    // network, not failed nor moved to a fallback (as unreachable). Only the
+    // durable stop record counts, never the reply.
+    if !execution_succeeded {
+        let dispatch_id = job.id.clone();
+        let outage_stop = state
+            .db
+            .with_read_conn(move |conn| {
+                crate::db::orchestration::network_outage_stop_of_dispatch(conn, &dispatch_id)
+            })
+            .await
+            .ok()
+            .flatten();
+        if outage_stop.is_some() && network_outage::park_network_outage(state, &job).await {
             return;
         }
     }
@@ -4063,6 +4126,50 @@ mod chain_render_tests {
         .unwrap();
     }
 
+    /// KT-1777 — a worker whose provider is unreachable is parked as a network
+    /// outage: `Interrupted` with that reason, a pending resume, and listed as
+    /// parked. A genuine failure of a worker is parked for its own reason and is
+    /// never listed as an outage.
+    #[tokio::test]
+    async fn a_worker_whose_provider_is_unreachable_is_parked_for_the_network() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let execution_id = working_execution(conn, "j-net")?;
+            let actor = crate::models::PlanningActor {
+                kind: crate::models::PlanningActorKind::Backend,
+                id: Some("orchestrator".into()),
+                session_id: None,
+                source_message_id: None,
+                token_declared: false,
+            };
+            let parked = crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+                conn,
+                "j-net",
+                crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON,
+                &actor,
+            )?;
+            anyhow::ensure!(parked.is_some(), "the working execution is parked");
+
+            let execution = crate::db::orchestration::get_task_execution(conn, &execution_id)?
+                .expect("execution must remain queryable");
+            assert_eq!(
+                execution.status,
+                crate::models::TaskExecutionStatus::Interrupted
+            );
+            let recovery = crate::db::orchestration::get_execution_recovery(conn, &execution_id)?
+                .expect("an outage leaves a pending resume");
+            assert_eq!(recovery.recovery_reason, "network_outage");
+            assert!(recovery.pending);
+            let parked = crate::db::orchestration::list_network_outage_parked(conn)?;
+            assert_eq!(parked.len(), 1);
+            assert_eq!(parked[0].execution_id, execution_id);
+            assert_eq!(parked[0].parent_discussion_id, "d-limit-parent");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
     /// KT-2107 — a worker Kronn stopped for lack of output is parked with that
     /// cause, and the principal is told the inactivity limit, not "worker failed".
     #[tokio::test]
@@ -5545,6 +5652,10 @@ mod quota_turn_tests;
 #[cfg(test)]
 #[path = "runtime_transient_upstream_tests.rs"]
 mod transient_upstream_tests;
+
+#[cfg(test)]
+#[path = "runtime_network_outage_tests.rs"]
+mod network_outage_tests;
 
 #[cfg(test)]
 #[path = "runtime_time_limit_tests.rs"]

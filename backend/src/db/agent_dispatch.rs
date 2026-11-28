@@ -578,8 +578,21 @@ fn older_runnable_in_discussion(alias: &str) -> String {
 /// so one shared window would let a long queue of them hide the reviews and
 /// ordinary turns created after it — which the cap must never hold back.
 pub fn list_runnable_ids(conn: &Connection, limit: usize) -> Result<Vec<String>> {
+    list_runnable_ids_holding(conn, limit, &[])
+}
+
+/// [`list_runnable_ids`], leaving out the worker dispatch of each live execution
+/// whose agent is in `held_agents` (KT-1777: its provider is unreachable). Room
+/// turns, workflow steps, other agents' workers and the resume of an execution
+/// parked for an outage stay runnable.
+pub fn list_runnable_ids_holding(
+    conn: &Connection,
+    limit: usize,
+    held_agents: &[String],
+) -> Result<Vec<String>> {
     let older = older_runnable_in_discussion("candidate");
     let task_worker = local_task_worker_job("candidate");
+    let held = held_task_worker_dispatch("candidate", "?4");
     let mut statement = conn.prepare(&format!(
         "SELECT id FROM (
              SELECT candidate.id AS id, candidate.created_at AS created_at,
@@ -601,6 +614,7 @@ pub fn list_runnable_ids(conn: &Connection, limit: usize) -> Result<Vec<String>>
                    )
                )
                AND NOT {older}
+               AND NOT {held}
          )
          WHERE place <= ?3
          ORDER BY created_at, id",
@@ -609,11 +623,64 @@ pub fn list_runnable_ids(conn: &Connection, limit: usize) -> Result<Vec<String>>
         params![
             Utc::now().to_rfc3339(),
             i64::from(MAX_DISPATCH_ATTEMPTS),
-            limit.max(1) as i64
+            limit.max(1) as i64,
+            serde_json::to_string(held_agents)?
         ],
         |row| row.get::<_, String>(0),
     )?;
     Ok(rows.filter_map(|row| row.ok()).collect())
+}
+
+/// SQL predicate: the job at `alias` is the worker dispatch of a live execution
+/// whose agent is in the JSON array `agents` (KT-1777: its provider is
+/// unreachable). The resume of an execution parked for an outage is never held.
+fn held_task_worker_dispatch(alias: &str, agents: &str) -> String {
+    format!(
+        "EXISTS (
+             SELECT 1 FROM task_executions AS held_owner
+             WHERE held_owner.dispatch_job_id = {alias}.id
+               AND held_owner.sub_discussion_id = {alias}.discussion_id
+               AND held_owner.worker_target_kind IS NOT 'cli'
+               AND held_owner.status IN ('Provisioning', 'Working')
+               AND held_owner.worker_agent_type IN (SELECT value FROM json_each({agents}))
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_execution_recovery AS held_recovery
+                   WHERE held_recovery.task_execution_id = held_owner.id
+                     AND held_recovery.recovery_reason LIKE 'network_outage%'
+               )
+         )"
+    )
+}
+
+/// KT-1777 — moves the held worker dispatches of `held_agents` that are due
+/// before `due_before` out of the due window until `until`. The claim then
+/// neither takes them nor counts them as older task workers waiting, which
+/// would refuse every younger worker behind them (other agents, the resumes of
+/// parked executions). Returns how many moved.
+pub fn defer_held_task_worker_dispatches(
+    conn: &Connection,
+    held_agents: &[String],
+    due_before: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Result<usize> {
+    if held_agents.is_empty() {
+        return Ok(0);
+    }
+    let held = held_task_worker_dispatch("candidate", "?3");
+    Ok(conn.execute(
+        &format!(
+            "UPDATE agent_dispatch_jobs AS candidate
+             SET available_at = ?2
+             WHERE candidate.status = 'Pending'
+               AND candidate.available_at < ?1
+               AND {held}"
+        ),
+        params![
+            due_before.to_rfc3339(),
+            until.to_rfc3339(),
+            serde_json::to_string(held_agents)?
+        ],
+    )?)
 }
 
 pub fn list_exhausted_ids(conn: &Connection, limit: usize) -> Result<Vec<String>> {

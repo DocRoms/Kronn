@@ -329,6 +329,8 @@ pub struct AppState {
     pub data_dir_lock: Option<Arc<std::fs::File>>,
     /// Workflow Agent steps running with a room capability (KT-793).
     pub workflow_step_rooms: Arc<crate::workflows::step_room::WorkflowStepRooms>,
+    /// KT-1777 — task workers parked for a network outage and their endpoints.
+    pub network_outage: Arc<crate::core::network_outage::OutageMemory>,
 }
 
 impl AppState {
@@ -381,6 +383,7 @@ impl AppState {
             workflow_step_rooms: Arc::new(
                 crate::workflows::step_room::WorkflowStepRooms::publishing(ws_broadcast, live_runs),
             ),
+            network_outage: Arc::default(),
         }
     }
 
