@@ -67,6 +67,18 @@ function registerRegex(source) {
   return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
+// « Vérifie » is a « tu » imperative only where a sentence, a list item or a
+// clause after « : » or « — » starts; mid-sentence, « Kronn vérifie » is the third person.
+function imperativeRegex(source) {
+  const lower = source[0].toLowerCase() + source.slice(1);
+  return new RegExp(
+    `(?:(?<=(?:^|[.!?…•«("*>\\n:;—–]|(?:^|\\s)-)\\s*)(?:${source})|(?<=[:;—–]\\s*)(?:${lower}))(?![\\p{L}\\p{N}_])`,
+    'gu',
+  );
+}
+
+const isRegisterRule = id => id.startsWith('register:');
+
 function allowedRanges(text, allow) {
   const ranges = [];
   for (const phrase of allow ?? []) {
@@ -120,6 +132,15 @@ export function compileGlossary(glossary) {
         allow: register.allow ?? [],
       });
     }
+    for (const source of register.imperatives ?? []) {
+      rules[locale]?.push({
+        id: `register:${locale}:${source}`,
+        cluster: `register:${locale}`,
+        source,
+        re: imperativeRegex(source),
+        allow: register.allow ?? [],
+      });
+    }
   }
   return rules;
 }
@@ -164,6 +185,12 @@ export function validateGlossary(glossary) {
     if (!register.use) errors.push(`register ${locale}: no 'use'`);
     for (const source of register.forbidden ?? []) {
       compile(`register ${locale}: '${source}'`, () => registerRegex(source));
+    }
+    for (const source of register.imperatives ?? []) {
+      compile(`register ${locale}: imperative '${source}'`, () => imperativeRegex(source));
+    }
+    for (const [key, reason] of Object.entries(register.allowKeys ?? {})) {
+      if (typeof reason !== 'string' || !reason.trim()) errors.push(`register ${locale}: allowKeys '${key}' has no reason`);
     }
   }
   // A glossary term must never be reported, in its own concept or another.
@@ -222,7 +249,8 @@ export function buildBaseline({ dictionaries, glossary, previous, acceptNew = fa
     const entries = {};
     for (const [key, text] of Object.entries(dictionaries[locale] ?? {})) {
       const hash = hashLabel(text);
-      let found = findViolations(compiled, locale, text);
+      // The register has no baseline: « vous » everywhere is an owner decision.
+      let found = findViolations(compiled, locale, text).filter(id => !isRegisterRule(id));
       if (!acceptNew) {
         const before = previous?.labels?.[locale]?.[key];
         found = before && before[0] === hash ? found.filter(id => before.includes(id)) : [];
@@ -246,11 +274,15 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
   for (const locale of LOCALES) {
     const dict = dictionaries[locale] ?? {};
     const recorded = baseline?.labels?.[locale] ?? {};
+    const allowKeys = glossary.register?.[locale]?.allowKeys ?? {};
     for (const [key, text] of Object.entries(dict)) {
-      const found = findViolations(compiled, locale, text);
+      const found = findViolations(compiled, locale, text)
+        .filter(id => !(isRegisterRule(id) && key in allowKeys));
       if (!found.length) continue;
       const before = recorded[key];
-      if (!before) {
+      if (found.some(isRegisterRule)) {
+        failures.push({ locale, key, reason: 'register', violations: found });
+      } else if (!before) {
         failures.push({ locale, key, reason: 'new', violations: found });
       } else if (before[0] !== hashLabel(text)) {
         failures.push({ locale, key, reason: 'touched', violations: found });
@@ -298,7 +330,7 @@ export function formatReport({ failures, resolved }) {
       '',
       `${failures.length} label(s) use a synonym of a term of ${GLOSSARY_PATH} or « tu » in French.`,
       'Use the glossary term (or « vous »). If the word means something else in this label, add the exact phrase',
-      `to the concept's "allow" list. Rules: ${DOC_PATH}`,
+      `to the concept's "allow" list, or the key and its reason to register.<locale>.allowKeys. Rules: ${DOC_PATH}`,
     );
   }
   if (resolved.length) {

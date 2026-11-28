@@ -1265,7 +1265,7 @@ describe('McpPage', () => {
       fireEvent.click(screen.getByTitle('Désactiver pour les discussions sans projet'));
     });
     expect(mcpsApi.updateConfig).not.toHaveBeenCalled();
-    expect(screen.getByText('Choisis au moins une portée avant de retirer la dernière.')).toBeInTheDocument();
+    expect(screen.getByText('Choisissez au moins une portée avant de retirer la dernière.')).toBeInTheDocument();
   });
 
   it('"Add MCP" button opens the add form', () => {

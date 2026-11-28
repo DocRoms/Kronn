@@ -6,8 +6,15 @@
     "fr": {
       "use": "vous",
       "decided": "owner 2026-11-18",
-      "forbidden": ["tu", "te", "toi", "t(?=['’])", "ton", "ta", "tes", "tiens?", "tiennes?"],
-      "allow": ["le ton", "Le ton", "un ton", "du ton", "ce ton", "même ton"]
+      "forbidden": ["tu", "te", "toi", "t(?=['’])", "ton", "ta", "tes", "tiens?", "tiennes?", "\\p{L}+(?<!ez|es)-(?:le|la|les|en|lui|leur|moi)"],
+      "allow": ["le ton", "Le ton", "un ton", "du ton", "ce ton", "même ton"],
+      "imperatives": ["Vérifie", "Choisis", "Sélectionne", "Clique", "Saisis", "Attends", "Réessaie", "Essaie", "Configure", "Renseigne", "Désactive", "Supprime", "Va", "Fais", "Mets", "Colle", "Consulte", "Regarde", "Donne", "Garde", "Décris", "Remplis", "Définis", "Lis", "Relis", "Écris", "Dis", "Réponds", "Tape", "Laisse", "Coche", "Décoche", "Reviens", "Sois", "Tiens", "Sors", "Pars", "Prends", "Fournis", "Élargis", "Interagis", "Produis", "Extrais", "Émets", "Nomme", "Teste", "Corrige", "Change", "Arrête", "Recharge", "Attache", "Cherche", "Pose", "Édite", "Approuve", "Propose", "Identifie", "Sépare", "Explore", "Suis", "Recrée", "Refais", "Parle", "Enrôle", "Désigne", "Actualise", "Redémarre", "Démarre", "Envoie"],
+      "allowKeys": {
+        "ollama.canirunHint": "« que ça tienne » is the verb tenir, not the possessive « tienne »",
+        "audit.revalidate.buttonHint": "describes the button: Kronn « vérifie chaque citation »",
+        "wiz.preset.shared.completenessCheckDesc": "describes the step: it « vérifie (0 token) » each marker",
+        "wiz.transformDataHint": "describes the step: it « sélectionne, renomme et agrège » the data"
+      }
     }
   },
   "plural": {
