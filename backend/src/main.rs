@@ -662,6 +662,16 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         tracing::info!(swept, "Run artifacts directories removed");
     }
 
+    // KT-2100 — registrations made before Kronn locked its own are locked now,
+    // before the prune below runs git on them.
+    let registrations = kronn::workflows::workspace::sweep_kronn_registrations(&state.db).await;
+    if registrations.locked > 0 || !registrations.findings.is_empty() {
+        tracing::warn!(
+            locked = registrations.locked,
+            findings = ?registrations.findings,
+            "Kronn worktree registrations swept"
+        );
+    }
     // Checkouts deleted without git (or nested inside a removed run worktree)
     // leave admin entries that slow every `git worktree` call.
     let pruned = kronn::workflows::workspace::prune_orphan_worktrees(&state.db).await;

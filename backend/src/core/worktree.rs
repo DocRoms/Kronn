@@ -2191,7 +2191,7 @@ pub fn create_discussion_worktree(
             return Err(format!(
                 "Branch {branch} is checked out at {}, which is not the worktree Kronn gives this \
                  discussion ({}): Kronn does not use it. Switch that worktree to another branch, \
-                 or remove it with `git worktree remove`, then retry.",
+                 or remove it (`git worktree unlock`, then `git worktree remove`), then retry.",
                 existing.path.display(),
                 worktree_path.display()
             ));
@@ -2646,7 +2646,8 @@ pub fn confirm_registration_id(
     Err(format!(
         "git registered {} as `{given}`, not under its folder's name, because {holder} already \
          holds that name: Kronn creates no worktree whose registration it could take for that \
-         one. Remove that worktree (`git worktree remove`) or rename it, then retry.{left}",
+         one. Remove that worktree (`git worktree unlock`, then `git worktree remove`) or \
+         rename it, then retry.{left}",
         checkout.display()
     ))
 }
@@ -2810,6 +2811,105 @@ pub fn prune_kronn_worktrees(repo_path: &Path) -> Result<usize, String> {
         .count())
 }
 
+/// What the boot sweep of Kronn's registrations did in one repository (KT-2100).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RegistrationSweep {
+    /// Registrations of Kronn's checkouts found unlocked, now locked.
+    pub locked: usize,
+    /// Registrations whose `gitdir` no longer names the checkout Kronn gave them, and locks
+    /// that failed, worded. Reported only: nothing is repaired.
+    pub findings: Vec<String>,
+}
+
+/// Most checkouts one folder of the sweep looks at.
+const SWEEP_CAP: usize = 10_000;
+
+/// Locks every registration of Kronn's checkouts (`.kronn/worktrees/<id>`,
+/// `.kronn/test-runs/<id>`) still unlocked, and reports one whose `gitdir` names another place
+/// than its checkout (KT-2100). Kronn's registration of a checkout carries its folder's name,
+/// which the checkout's own `.git` names. Each git is bounded; a failed lock is a finding and
+/// the sweep goes on, unless git cannot run in this repository. A foreign lock is left as it is.
+pub fn sweep_kronn_registrations(repo_path: &Path) -> Result<RegistrationSweep, String> {
+    let repo = repo_path
+        .canonicalize()
+        .map_err(|error| format!("{} cannot be resolved: {error}", repo_path.display()))?;
+    let repo = crate::core::lane_git::without_verbatim_prefix(repo);
+    let mut sweep = RegistrationSweep::default();
+    let mut locking = true;
+    for root in [
+        repo.join(".kronn").join("worktrees"),
+        repo.join(".kronn").join("test-runs"),
+    ] {
+        let names = crate::core::fs_guard::guarded_list(&repo, &root)
+            .map_err(|error| format!("{} cannot be listed: {error}", root.display()))?
+            .unwrap_or_default();
+        if names.len() > SWEEP_CAP {
+            return Err(format!(
+                "{} holds more than {SWEEP_CAP} entries: Kronn does not sweep them",
+                root.display()
+            ));
+        }
+        for name in names {
+            let checkout = root.join(&name);
+            if !std::fs::symlink_metadata(&checkout).is_ok_and(|meta| meta.is_dir())
+                || crate::core::lane_git::pointer_registration_id(&checkout).as_deref()
+                    != name.to_str()
+            {
+                continue;
+            }
+            let (admin, named) = match crate::core::lane_git::registration_by_id(&repo, &name) {
+                Ok(Some(found)) => found,
+                Ok(None) => continue,
+                Err(error) => {
+                    sweep.findings.push(error);
+                    continue;
+                }
+            };
+            if !named
+                .as_deref()
+                .is_some_and(|named| same_path(named, &checkout))
+            {
+                sweep.findings.push(format!(
+                    "the registration {} of {} names {} in its `gitdir`: left as it is",
+                    admin.display(),
+                    checkout.display(),
+                    named.as_deref().map_or_else(
+                        || "no readable path".to_string(),
+                        crate::core::lane_git::path_as_data
+                    )
+                ));
+                continue;
+            }
+            if !locking || std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+                continue;
+            }
+            match lock_registration(&repo, &checkout) {
+                Ok(()) if crate::core::lane_git::kronn_lock(&admin) => sweep.locked += 1,
+                Ok(()) => sweep.findings.push(format!(
+                    "locking {} did not lock its registration {}",
+                    checkout.display(),
+                    admin.display()
+                )),
+                Err(LockFailure::Entry(error)) => sweep
+                    .findings
+                    .push(format!("{} is not locked: {error}", checkout.display())),
+                // Every later lock would fail, or wait its bound, the same way.
+                Err(LockFailure::Repository(error)) => {
+                    locking = false;
+                    sweep.findings.push(format!(
+                        "{} is not locked, nor any checkout after it: {error}",
+                        checkout.display()
+                    ));
+                }
+            }
+        }
+    }
+    for finding in &sweep.findings {
+        tracing::warn!(repo = %repo.display(), "worktree registrations: {finding}");
+    }
+    Ok(sweep)
+}
+
 /// The agent configs [`copy_agent_configs`] puts into a new worktree.
 const AGENT_CONFIG_FILES: [&[&str]; 4] = [
     &[".mcp.json"],
@@ -2922,11 +3022,11 @@ fn reattach_holder_advice(repo_path: &Path, worktree_path: &Path, branch: &str) 
     let quoted = quoted_for_command(repo_path).zip(quoted_for_command(&entry.path));
     let removal = match quoted {
         Some((repo, path)) if entry.readable => format!(
-            "run `git -C {repo} worktree remove {path}` (with `--force` when it holds changes \
-             you do not need)"
+            "run `git -C {repo} worktree unlock {path}`, then `git -C {repo} worktree remove \
+             {path}` (with `--force` when it holds changes you do not need)"
         ),
-        _ => "remove it with git's own worktree removal, from the project's folder, giving it \
-              that path exactly as written above"
+        _ => "unlock it with git's own worktree unlock, then remove it with git's own worktree \
+              removal, from the project's folder, giving both that path exactly as written above"
             .to_string(),
     };
     format!(
@@ -2966,6 +3066,26 @@ pub fn bounded_worktree_add(
     made_branch: Option<(&str, &str)>,
     remove: impl FnOnce() -> Result<(), String>,
 ) -> Result<std::process::Output, String> {
+    add_and_lock(
+        repo_path,
+        add,
+        worktree_path,
+        made_branch,
+        remove,
+        lock_new_registration,
+    )
+}
+
+/// [`bounded_worktree_add`] with the lock of the new registration injected. A checkout Kronn
+/// cannot lock is taken back like a stopped add; a branch goes only with its checkout.
+fn add_and_lock(
+    repo_path: &Path,
+    add: std::process::Command,
+    worktree_path: &Path,
+    made_branch: Option<(&str, &str)>,
+    remove: impl FnOnce() -> Result<(), String>,
+    lock: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<std::process::Output, String> {
     let mut add = add;
     // git's own messages and its `locked` reason untranslated (KT-2100).
     add.env("LC_ALL", "C");
@@ -2974,33 +3094,116 @@ pub fn bounded_worktree_add(
     let start = made_branch
         .filter(|(branch, _)| resolve_commit(repo_path, &format!("refs/heads/{branch}")).is_err())
         .and_then(|(_, start)| resolve_commit(repo_path, start).ok());
-    let error = match bounded_change(add, "worktree add") {
-        Ok(output) => return Ok(output),
-        Err(error) => error,
+    let (error, added) = match bounded_change(add, "worktree add") {
+        Ok(output) if !output.status.success() => return Ok(output),
+        Ok(output) => match lock(repo_path, worktree_path) {
+            Ok(()) => return Ok(output),
+            Err(error) => (error, true),
+        },
+        Err(error) => (error, false),
     };
-    if !existed {
-        if let Err(left) = remove() {
-            tracing::warn!(path = %worktree_path.display(), "a stopped worktree add left: {left}");
-        }
+    let removed = (!existed).then(remove);
+    if let Some(Err(left)) = &removed {
+        tracing::warn!(path = %worktree_path.display(), "an undone worktree add left: {left}");
     }
-    if let (Some((branch, _)), Some(start)) = (made_branch, start) {
+    // A kept checkout may stand on the branch: it stays with it.
+    let checkout_gone = matches!(removed, Some(Ok(())));
+    if let (true, Some((branch, _)), Some(start)) = (checkout_gone, made_branch, start) {
         let deleted = crate::core::lane_git::git(repo_path).and_then(|mut command| {
             let full = format!("refs/heads/{branch}");
             command.args(["update-ref", "-d", "--end-of-options", &full, &start]);
             bounded(command, "update-ref")
         });
         if !deleted.is_ok_and(|output| output.status.success()) {
-            tracing::warn!(branch, "the branch a stopped worktree add made is kept");
+            tracing::warn!(branch, "the branch an undone worktree add made is kept");
         }
     }
-    Err(error)
+    Err(match (added, removed) {
+        (false, _) => error,
+        (true, None) => format!(
+            "the new worktree could not be locked; its folder was there before the add, so \
+             Kronn left the checkout and its branch as they are: {error}"
+        ),
+        (true, Some(Ok(()))) => {
+            format!("the new worktree could not be locked, so Kronn removed it: {error}")
+        }
+        (true, Some(Err(left))) => format!(
+            "the new worktree could not be locked, and removing it failed ({left}): {error}"
+        ),
+    })
 }
 
 /// Whether git's `worktree add` that made the registration `admin` may never have ended: it
-/// locks the registration until the checkout is complete, under a reason git may translate,
-/// and Kronn locks none of its own (KT-2100).
+/// locks the registration until the checkout is complete, under a reason git may translate.
+/// Kronn's own lock, taken once the add ended, is not that one (KT-2100).
 fn add_never_ended(admin: &Path) -> bool {
+    foreign_lock(admin)
+}
+
+/// A lock in the registration `admin` that is not Kronn's own: a user's, or an unfinished add's.
+fn foreign_lock(admin: &Path) -> bool {
     std::fs::symlink_metadata(admin.join("locked")).is_ok()
+        && !crate::core::lane_git::kronn_lock(admin)
+}
+
+/// Lock the registration of the checkout `worktree_path` that git just added, with Kronn's
+/// reason, and check it is that registration's lock (KT-2100): git's own prune and gc then
+/// never drop it, whatever another registration's `gitdir` names.
+fn lock_new_registration(repo_path: &Path, worktree_path: &Path) -> Result<(), String> {
+    let checkout = std::fs::canonicalize(worktree_path)
+        .map(crate::core::lane_git::without_verbatim_prefix)
+        .map_err(|error| format!("{} cannot be resolved: {error}", worktree_path.display()))?;
+    lock_registration(repo_path, &checkout).map_err(LockFailure::into_message)?;
+    let admin = crate::core::lane_git::registration_of(repo_path, &checkout)?
+        .ok_or_else(|| format!("no registration names {}", checkout.display()))?;
+    if !crate::core::lane_git::kronn_lock(&admin) {
+        return Err(format!("{} holds no Kronn lock", admin.display()));
+    }
+    // The checkout must point back at the registration locked: one pruned and made again
+    // between the add and the lock is not the add's.
+    match crate::core::lane_git::pointer_problem(&checkout, &admin) {
+        None => Ok(()),
+        Some(problem) => Err(format!(
+            "{} is not the registration of {}: {problem}",
+            admin.display(),
+            checkout.display()
+        )),
+    }
+}
+
+/// Why `git worktree lock` failed: git cannot run in the repository, or it refused that one
+/// registration.
+#[derive(Debug)]
+enum LockFailure {
+    Repository(String),
+    Entry(String),
+}
+
+impl LockFailure {
+    fn into_message(self) -> String {
+        match self {
+            Self::Repository(message) | Self::Entry(message) => message,
+        }
+    }
+}
+
+/// `git worktree lock` of `checkout` with Kronn's reason, bounded.
+fn lock_registration(repo_path: &Path, checkout: &Path) -> Result<(), LockFailure> {
+    let mut command = delete_git(repo_path).map_err(LockFailure::Repository)?;
+    command
+        .args(["worktree", "lock", "--reason"])
+        .arg(crate::core::lane_git::KRONN_LOCK_REASON)
+        .arg("--end-of-options")
+        .arg(checkout);
+    let output = bounded(command, "worktree lock").map_err(LockFailure::Repository)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(LockFailure::Entry(format!(
+            "git worktree lock failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
 }
 
 /// Re-attach an existing branch to a new worktree path.
@@ -3451,7 +3654,7 @@ fn kept_by_git(
         ));
     }
     let admin = judged.worktree.source();
-    if std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+    if foreign_lock(admin) {
         kept.other.push(format!(
             "{shown} is locked (`git worktree unlock` releases it)"
         ));
@@ -15211,6 +15414,8 @@ mod tests {
                 own.canonicalize().unwrap().display()
             );
             assert!(refused.contains(&removal), "{refused}");
+            // Kronn's lock is lifted first: git's removal refuses a locked worktree.
+            assert!(refused.contains("worktree unlock '"), "{refused}");
         } else {
             // A Windows path is never quoted for a shell: it is shown as data.
             assert!(!refused.contains("worktree remove"), "{refused}");
@@ -15420,5 +15625,238 @@ mod tests {
                 .is_err_and(|error| error.contains("timeout")),
             "{owner_state:?}"
         );
+    }
+
+    // ── KT-2100 item 9 — every registration Kronn makes is locked ────────────
+
+    fn admin_of_checkout(path: &str) -> PathBuf {
+        git_dir_of(Path::new(path))
+    }
+
+    /// KT-2100 — an agent rewrites its own `gitdir` to name another checkout, and drops its
+    /// lock: the user's plain prune and gc keep the other registration, which Kronn locked.
+    #[test]
+    fn a_rewritten_gitdir_never_makes_git_prune_another_registration() {
+        let repo = make_test_repo("lock-rewritten");
+        let agent = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+        let other = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let (agent_admin, other_admin) = (
+            admin_of_checkout(&agent.path),
+            admin_of_checkout(&other.path),
+        );
+        fs::copy(other_admin.join("gitdir"), agent_admin.join("gitdir")).unwrap();
+        let _ = fs::remove_file(agent_admin.join("locked"));
+
+        git(repo.path(), &["worktree", "prune"]);
+        git(repo.path(), &["gc", "--prune=now", "--quiet"]);
+
+        assert!(
+            other_admin.join("gitdir").is_file(),
+            "git pruned the other registration {}",
+            other_admin.display()
+        );
+        git(Path::new(&other.path), &["status", "--short"]);
+    }
+
+    /// KT-2100 — each creation path locks with Kronn's reason, and Kronn's own removal, a
+    /// reattach after it and the removal of the reattached checkout still work.
+    #[test]
+    fn every_creation_locks_and_kronn_still_removes_and_reattaches() {
+        let repo = make_test_repo("lock-paths");
+        let lane = create_discussion_worktree(repo.path(), "proj", "lane", "main").unwrap();
+        let review = create_review_worktree(repo.path(), "proj", "abcd1234", "main", None).unwrap();
+        for path in [&lane.path, &review.path] {
+            assert!(
+                crate::core::lane_git::kronn_lock(&admin_of_checkout(path)),
+                "{path} not locked by Kronn"
+            );
+        }
+        assert_eq!(
+            release_review_worktree(repo.path(), &review.path),
+            Ok(ReviewRelease::Removed)
+        );
+
+        remove_discussion_worktree(repo.path(), &lane.path, None).unwrap();
+        assert!(!Path::new(&lane.path).exists());
+        let back = reattach_worktree(repo.path(), "proj", "lane", "kronn/lane").unwrap();
+        let admin = admin_of_checkout(&back.path);
+        assert!(crate::core::lane_git::kronn_lock(&admin));
+        remove_discussion_worktree(repo.path(), &back.path, Some("kronn/lane")).unwrap();
+        assert!(!admin.exists(), "the registration is left");
+        assert!(resolve_commit(repo.path(), "refs/heads/kronn/lane").is_err());
+    }
+
+    /// KT-2100 — the boot sweep locks a registration Kronn made unlocked, reports one whose
+    /// `gitdir` names another place, and leaves a lock that is not Kronn's.
+    #[test]
+    fn the_sweep_locks_unlocked_registrations_and_reports_a_rewritten_gitdir() {
+        let repo = make_test_repo("lock-sweep");
+        let paths: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                create_discussion_worktree(repo.path(), "proj", name, "main")
+                    .unwrap()
+                    .path
+            })
+            .collect();
+        for path in &paths {
+            git(repo.path(), &["worktree", "unlock", path]);
+        }
+        let admins: Vec<PathBuf> = paths.iter().map(|p| admin_of_checkout(p)).collect();
+        fs::write(admins[1].join("gitdir"), "/nowhere/proj--b/.git\n").unwrap();
+        fs::write(admins[2].join("locked"), "mine\n").unwrap();
+
+        let sweep = sweep_kronn_registrations(repo.path()).unwrap();
+
+        assert_eq!(sweep.locked, 1, "{sweep:?}");
+        assert!(crate::core::lane_git::kronn_lock(&admins[0]));
+        assert!(!admins[1].join("locked").exists());
+        assert_eq!(
+            fs::read_to_string(admins[2].join("locked")).unwrap(),
+            "mine\n"
+        );
+        assert_eq!(sweep.findings.len(), 1, "{sweep:?}");
+        assert!(
+            sweep.findings[0].contains("proj--b") && sweep.findings[0].contains("/nowhere"),
+            "{sweep:?}"
+        );
+        assert_eq!(
+            sweep_kronn_registrations(repo.path()).unwrap().locked,
+            0,
+            "idempotent"
+        );
+    }
+
+    /// KT-2100 — one registration git cannot lock is a finding: the sweep goes on and locks
+    /// the checkouts listed after it.
+    #[cfg(unix)] // the registration is made read-only through std::os::unix permissions
+    #[test]
+    fn the_sweep_locks_past_a_registration_it_cannot_lock() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = make_test_repo("lock-sweep-partial");
+        let paths: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                create_discussion_worktree(repo.path(), "proj", name, "main")
+                    .unwrap()
+                    .path
+            })
+            .collect();
+        for path in &paths {
+            git(repo.path(), &["worktree", "unlock", path]);
+        }
+        // The first one the sweep lists is the one git cannot lock.
+        let root = repo.path().join(".kronn").join("worktrees");
+        let first = crate::core::fs_guard::guarded_list(repo.path(), &root)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .find(|name| {
+                paths
+                    .iter()
+                    .any(|p| Path::new(p).file_name() == Some(name.as_os_str()))
+            })
+            .unwrap();
+        let stuck = admin_of_checkout(root.join(&first).to_str().unwrap());
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let sweep = sweep_kronn_registrations(repo.path());
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755)).unwrap();
+        let sweep = sweep.unwrap();
+
+        assert_eq!(sweep.locked, 2, "{sweep:?}");
+        assert!(!stuck.join("locked").exists());
+        for path in paths
+            .iter()
+            .filter(|p| Path::new(p).file_name() != Some(first.as_os_str()))
+        {
+            assert!(
+                crate::core::lane_git::kronn_lock(&admin_of_checkout(path)),
+                "{path} not locked: {sweep:?}"
+            );
+        }
+        assert_eq!(sweep.findings.len(), 1, "{sweep:?}");
+        assert!(
+            sweep.findings[0].contains(first.to_str().unwrap())
+                && !sweep.findings[0].contains("nor any checkout after it"),
+            "{sweep:?}"
+        );
+    }
+
+    /// KT-2100 — a locked registration the checkout's `.git` does not point back at is not
+    /// the new checkout's: the lock is refused.
+    #[test]
+    fn a_lock_on_a_registration_the_checkout_does_not_name_is_refused() {
+        let repo = make_test_repo("lock-pointer");
+        let lane = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+        let other = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        git(repo.path(), &["worktree", "unlock", &lane.path]);
+        fs::write(
+            Path::new(&lane.path).join(".git"),
+            format!("gitdir: {}\n", admin_of_checkout(&other.path).display()),
+        )
+        .unwrap();
+
+        let locked = lock_new_registration(repo.path(), Path::new(&lane.path));
+
+        assert!(
+            locked
+                .as_ref()
+                .is_err_and(|error| error.contains("is not the registration of")),
+            "{locked:?}"
+        );
+    }
+
+    /// KT-2100 — a checkout Kronn cannot lock is removed with the branch its add made; one
+    /// whose folder was there before is kept with its branch, and the error says which.
+    #[test]
+    fn a_worktree_kronn_cannot_lock_is_removed_unless_its_folder_was_there() {
+        let repo = make_test_repo("add-unlocked");
+        let base = repo.path().join(".kronn").join("worktrees");
+        fs::create_dir_all(&base).unwrap();
+        let add = |path: &Path, branch: &str| {
+            let mut add = crate::core::cmd::project_git_cmd();
+            add.args(["worktree", "add", "-b", branch])
+                .arg(path)
+                .arg("main")
+                .current_dir(repo.path());
+            add
+        };
+        let refuse = |_: &Path, _: &Path| Err("refused by the test".to_string());
+
+        let fresh = base.join("proj--fresh");
+        let error = add_and_lock(
+            repo.path(),
+            add(&fresh, "kronn/fresh"),
+            &fresh,
+            Some(("kronn/fresh", "main")),
+            || remove_owned_worktree(repo.path(), &fresh),
+            refuse,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("so Kronn removed it") && error.contains("refused by the test"),
+            "{error}"
+        );
+        assert!(!fresh.exists());
+        assert!(resolve_commit(repo.path(), "refs/heads/kronn/fresh").is_err());
+
+        let kept = base.join("proj--kept");
+        fs::create_dir_all(&kept).unwrap();
+        let error = add_and_lock(
+            repo.path(),
+            add(&kept, "kronn/kept"),
+            &kept,
+            Some(("kronn/kept", "main")),
+            || -> Result<(), String> { panic!("the folder was there before the add") },
+            refuse,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("left the checkout and its branch") && !error.contains("removed"),
+            "{error}"
+        );
+        assert!(kept.join(".git").exists());
+        assert!(resolve_commit(repo.path(), "refs/heads/kronn/kept").is_ok());
     }
 }

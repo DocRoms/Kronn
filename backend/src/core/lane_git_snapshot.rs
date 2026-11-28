@@ -61,8 +61,8 @@ pub const REFTABLE_FORMAT: &str = "reftable format";
 pub fn reftable_refusal(work_dir: &Path) -> String {
     format!(
         "{} belongs to a repository that keeps its refs in the {REFTABLE_FORMAT}, which Kronn \
-         cannot judge yet: Kronn leaves it in place; delete it by hand (`git worktree remove`) \
-         once nothing in it is needed",
+         cannot judge yet: Kronn leaves it in place; delete it by hand (`git worktree unlock`, then \
+         `git worktree remove`) once nothing in it is needed",
         work_dir.display()
     )
 }
@@ -72,8 +72,8 @@ pub fn reftable_refusal(work_dir: &Path) -> String {
 pub fn partial_clone_refusal(declared: &str) -> String {
     format!(
         "is a partial clone ({declared}), whose objects git fetches on demand: Kronn does not \
-         judge it; delete the worktree by hand (`git worktree remove --force`) once nothing in \
-         it is needed"
+         judge it; delete the worktree by hand (`git worktree unlock`, then `git worktree remove \
+         --force`) once nothing in it is needed"
     )
 }
 
@@ -83,8 +83,8 @@ pub fn partial_clone_refusal(declared: &str) -> String {
 pub fn reftable_repository_refusal(main: &Path) -> String {
     format!(
         "{} keeps its refs in the {REFTABLE_FORMAT}, which Kronn cannot judge yet: Kronn \
-         creates no worktree in it and removes none; remove one by hand (`git worktree remove`) \
-         once nothing in it is needed",
+         creates no worktree in it and removes none; remove one by hand (`git worktree unlock`, \
+         then `git worktree remove`) once nothing in it is needed",
         main.display()
     )
 }
@@ -359,8 +359,8 @@ impl Snapshot {
                     "{NESTED_PREFIX}: {} shares another repository's objects (its \
                      `objects/info/alternates`, from `--reference`, `--shared` or \
                      `submodule.alternateLocation`): Kronn does not judge such a submodule; \
-                     delete the worktree by hand (`git worktree remove --force`) once nothing \
-                     in it is needed",
+                     delete the worktree by hand (`git worktree unlock`, then `git worktree \
+                     remove --force`) once nothing in it is needed",
                     git_dir.display()
                 ))
             }

@@ -26766,7 +26766,8 @@ async fn a_worktree_removed_outside_kronn_is_marked_gone() {
     assert_eq!(reconcile_missing_managed_checkouts(&db).await.unwrap(), 0);
 
     for path in [&live_path, &done_path] {
-        let removed = git(repo.path(), &["worktree", "remove", "--force", path]);
+        // Kronn locks its registrations (KT-2100): git's removal needs its double force.
+        let removed = git(repo.path(), &["worktree", "remove", "-f", "-f", path]);
         assert!(removed.status.success(), "{removed:?}");
     }
     assert_eq!(reconcile_missing_managed_checkouts(&db).await.unwrap(), 2);
