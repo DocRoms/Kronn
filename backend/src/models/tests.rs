@@ -1099,3 +1099,42 @@ fn probe_endpoint_recognises_documented_identity_paths() {
         assert_eq!(spec.probe_endpoint(), Some("/list"), "{path} must not win");
     }
 }
+
+/// KT-2142 — the cap keeps the head and the tail on character boundaries and
+/// says what it left out; `0` turns it off.
+#[test]
+fn a_step_output_is_capped_to_its_head_and_tail() {
+    let output = format!("{}{}", "é".repeat(3_000), "🚀".repeat(2_000));
+    assert_eq!(cap_step_output(&output, 0), None, "0 = no cap");
+    assert_eq!(cap_step_output(&output, output.len()), None, "fits");
+    let capped = cap_step_output(&output, 4_097).unwrap();
+    let (head, rest) = capped.split_once("\n\n[... ").unwrap();
+    let (note, tail) = rest.split_once(" ...]\n\n").unwrap();
+    assert!(
+        head.len() <= 2_048 && head.chars().all(|c| c == 'é'),
+        "{}",
+        head.len()
+    );
+    assert!(
+        tail.len() <= 2_048 && tail.chars().all(|c| c == '🚀'),
+        "{}",
+        tail.len()
+    );
+    let left_out = output.len() - head.len() - tail.len();
+    assert!(
+        note.starts_with(&format!("{left_out} of {} bytes left out", output.len())),
+        "{note}"
+    );
+
+    let mut results = vec![StepResult {
+        output: output.clone(),
+        output_bytes: None,
+        ..serde_json::from_value(serde_json::json!({
+            "step_name": "s", "status": "Success", "output": "", "duration_ms": 1
+        }))
+        .unwrap()
+    }];
+    assert_eq!(cap_step_outputs(&mut results, 4_097), 1);
+    assert_eq!(results[0].output_bytes, Some(output.len() as u64));
+    assert_eq!(cap_step_outputs(&mut results, 4_097), 0, "capped once");
+}

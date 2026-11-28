@@ -8,7 +8,7 @@
 //! workflow's own retention.
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::models::WorkflowRetention;
 
@@ -21,7 +21,8 @@ const TERMINAL_STATUSES: &str = "'Success','Partial','Failed','Cancelled','Stopp
 const PLAIN_RUN_TYPES: &str = "'linear','subworkflow'";
 
 /// Every column that points at a workflow run and makes it "referenced": a run
-/// named here is never trimmed, whatever its age.
+/// named here is never deleted, and never trimmed unless the column is one of
+/// [`LINK_ONLY_COLUMNS`].
 ///
 /// Columns that point at a run but are not listed here are logs with their own
 /// lifetime and read no step output: `agent_decisions.run_id`,
@@ -55,6 +56,17 @@ pub const REFERENCING_COLUMNS: &[(&str, &str)] = &[
     ("step_execution_artifacts", "run_id"),
 ];
 
+/// KT-2142 — columns whose rows keep what they show and only link to the run:
+/// a child run its own steps, a Live Page point its payload, a publication its
+/// dataset names and counts. They hold the run's row against deletion, never
+/// its step outputs.
+pub const LINK_ONLY_COLUMNS: &[(&str, &str)] = &[
+    ("workflow_runs", "parent_run_id"),
+    ("workflow_runs", "triggered_by_run_id"),
+    ("live_page_dataset_points", "workflow_run_id"),
+    ("live_page_publications", "workflow_run_id"),
+];
+
 /// Columns whose rows belong to the run itself and go with it (ON DELETE
 /// CASCADE). Every run has some, so listing them as references would protect
 /// every run.
@@ -74,9 +86,18 @@ pub const REMOVED_OUTPUT: &str = "[Output removed by run retention]";
 /// write connection is shared with every request.
 pub const CHUNK_ROWS: usize = 25;
 
-fn not_referenced(alias: &str, class: Option<RunClass>) -> String {
+/// The referencing columns that keep a run's step outputs: every one for a
+/// deletion (`Some(class)`), all but [`LINK_ONLY_COLUMNS`] for a compaction.
+fn holding_columns(
+    class: Option<RunClass>,
+) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     REFERENCING_COLUMNS
         .iter()
+        .filter(move |column| class.is_some() || !LINK_ONLY_COLUMNS.contains(column))
+}
+
+fn not_referenced(alias: &str, class: Option<RunClass>) -> String {
+    holding_columns(class)
         .map(|(table, column)| {
             // A no-op run's own publication changed nothing: it does not hold it.
             let unchanged = if class == Some(RunClass::NoOp) && *table == "live_page_publications" {
@@ -130,6 +151,22 @@ pub fn payload_candidates_sql() -> String {
     )
 }
 
+/// KT-2142 — the same candidates restricted to the runs of workflow `?3`
+/// started before `?4`; the workflow's runs come from the summary index, so
+/// no payload is read either.
+pub fn workflow_payload_candidates_sql() -> String {
+    format!(
+        "SELECT run.id FROM workflow_runs run INDEXED BY idx_workflow_runs_payload_retention
+          WHERE run.payload_compacted_at IS NULL AND {}
+            AND run.id IN (SELECT mine.id FROM workflow_runs mine
+                             INDEXED BY idx_workflow_runs_summary
+                            WHERE mine.workflow_id = ?3 AND mine.started_at < ?4)
+          ORDER BY run.finished_at
+          LIMIT ?2",
+        eligible_runs("run")
+    )
+}
+
 /// The cutoff for a retention of `days`.
 pub fn cutoff(now: DateTime<Utc>, days: u32) -> String {
     cutoff_hours(now, days.saturating_mul(24))
@@ -144,46 +181,324 @@ pub fn cutoff_hours(now: DateTime<Utc>, hours: u32) -> String {
 /// `cutoff`, keeping every other field of each step. Returns the rows changed;
 /// fewer than `limit` means nothing is left to do.
 pub fn compact_run_payloads_chunk(conn: &Connection, cutoff: &str, limit: usize) -> Result<usize> {
+    let ids = select_ids(
+        conn,
+        &payload_candidates_sql(),
+        params![cutoff, limit as i64],
+    )?;
+    compact_runs(conn, &ids)
+}
+
+/// [`compact_run_payloads_chunk`] over the runs of `workflow_id` started
+/// before `started_before` (the count rule passes the K-th newest start).
+pub fn compact_workflow_payloads_chunk(
+    conn: &Connection,
+    workflow_id: &str,
+    cutoff: &str,
+    started_before: &str,
+    limit: usize,
+) -> Result<usize> {
+    let ids = select_ids(
+        conn,
+        &workflow_payload_candidates_sql(),
+        params![cutoff, limit as i64, workflow_id, started_before],
+    )?;
+    compact_runs(conn, &ids)
+}
+
+fn select_ids(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(sql)?
+        .query_map(args, |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Blank the outputs of `ids` in one transaction. A step keeps its size in
+/// `output_bytes`, so the run view still grades what it weighed.
+fn compact_runs(conn: &Connection, ids: &[String]) -> Result<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let ids = serde_json::to_string(ids)?;
+    let tx = conn.unchecked_transaction()?;
     // What the shadows of those runs' steps answered goes with the outputs it
-    // was compared to (KT-1459); read before the runs are marked trimmed.
-    conn.execute(
-        &format!(
-            "UPDATE step_shadow_runs SET output = ?3
-              WHERE output <> '' AND output <> ?3 AND run_id IN ({})",
-            payload_candidates_sql()
-        ),
-        params![cutoff, limit as i64, REMOVED_OUTPUT],
+    // was compared to (KT-1459).
+    tx.execute(
+        "UPDATE step_shadow_runs SET output = ?2
+          WHERE output <> '' AND output <> ?2 AND run_id IN (SELECT value FROM json_each(?1))",
+        params![ids, REMOVED_OUTPUT],
     )?;
-    conn.execute(
-        &format!(
-            "UPDATE step_shadow_merges SET merged_output = ?3
-              WHERE merged_output <> '' AND merged_output <> ?3 AND run_id IN ({})",
-            payload_candidates_sql()
-        ),
-        params![cutoff, limit as i64, REMOVED_OUTPUT],
+    tx.execute(
+        "UPDATE step_shadow_merges SET merged_output = ?2
+          WHERE merged_output <> '' AND merged_output <> ?2
+            AND run_id IN (SELECT value FROM json_each(?1))",
+        params![ids, REMOVED_OUTPUT],
     )?;
-    let sql = format!(
+    let changed = tx.execute(
         "UPDATE workflow_runs
             SET step_results_json = CASE WHEN json_valid(step_results_json)
                     THEN (SELECT json_group_array(
                               CASE WHEN COALESCE(json_extract(value, '$.output'), '') = ''
                                    THEN json(value)
-                                   ELSE json_set(value, '$.output', ?3) END)
+                                   ELSE json_set(value, '$.output', ?2, '$.output_bytes',
+                                        COALESCE(json_extract(value, '$.output_bytes'),
+                                                 octet_length(json_extract(value, '$.output'))))
+                              END)
                             FROM json_each(step_results_json))
                     ELSE '[]' END,
-                payload_compacted_at = ?4
-          WHERE id IN ({})",
-        payload_candidates_sql()
+                payload_compacted_at = ?3
+          WHERE payload_compacted_at IS NULL AND id IN (SELECT value FROM json_each(?1))",
+        params![ids, REMOVED_OUTPUT, Utc::now().to_rfc3339()],
+    )?;
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// KT-2142 — the start of the `keep`-th newest run of `workflow_id`: the
+/// runs started before it are past the count rule. `None` under `keep` runs.
+pub fn keep_last_boundary(
+    conn: &Connection,
+    workflow_id: &str,
+    keep: u32,
+) -> Result<Option<String>> {
+    if keep == 0 {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT started_at FROM workflow_runs INDEXED BY idx_workflow_runs_summary
+              WHERE workflow_id = ?1 ORDER BY started_at DESC LIMIT 1 OFFSET ?2",
+            params![workflow_id, i64::from(keep) - 1],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// KT-2142 — workflows that start on their own (cron, tracker, watch): their
+/// runs repeat, so their payloads are bounded without anyone choosing it.
+pub fn scheduled_workflow_ids(conn: &Connection) -> Result<Vec<String>> {
+    select_ids(
+        conn,
+        "SELECT id FROM workflows
+          WHERE json_valid(trigger_json)
+            AND json_extract(trigger_json, '$.type') IN ('Cron', 'Tracker', 'Watch')
+          ORDER BY id",
+        [],
+    )
+}
+
+/// An `Interrupted` run that nothing can resume any more, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbandonedRun {
+    pub id: String,
+    pub reason: String,
+    pub workspace_path: Option<String>,
+}
+
+/// KT-2142 — `Interrupted` runs that stopped before `cutoff` and can no longer
+/// resume: a batch, a child whose parent ended, a run whose worktree is gone.
+/// One without a worktree resumes in place, so it counts only once it stopped
+/// before `resumable_cutoff` (the worktree reclaim's lifetime; `None` = never).
+/// A run whose worktree is still on disk is left to the worktree reclaim.
+pub fn abandoned_interrupted_runs(
+    conn: &Connection,
+    cutoff: &str,
+    resumable_cutoff: Option<&str>,
+) -> Result<Vec<AbandonedRun>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT run.id, run.run_type, run.workspace_path, run.parent_run_id,
+                parent.id IS NOT NULL, COALESCE(parent.status IN ({TERMINAL_STATUSES}), 0),
+                COALESCE(run.finished_at, run.started_at)
+           FROM workflow_runs run INDEXED BY idx_workflow_runs_status
+           LEFT JOIN workflow_runs parent ON parent.id = run.parent_run_id
+          WHERE run.status = 'Interrupted' AND COALESCE(run.finished_at, run.started_at) < ?1
+          ORDER BY run.started_at"
+    ))?;
+    let rows = stmt
+        .query_map(params![cutoff], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, bool>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut abandoned = Vec::new();
+    for (id, run_type, workspace, parent, parent_exists, parent_ended, stopped) in rows {
+        let workspace_path = workspace.clone();
+        let reason = if run_type == "batch" {
+            "a batch run cannot be resumed".to_string()
+        } else if parent.is_some() {
+            if parent_exists && !parent_ended {
+                continue;
+            }
+            "its parent run ended, and only the parent resumes a child".to_string()
+        } else if let Some(path) = workspace {
+            if std::path::Path::new(&path).exists() {
+                continue;
+            }
+            format!("its worktree {path} is gone")
+        } else {
+            match resumable_cutoff {
+                Some(bound) if stopped.as_str() < bound => {
+                    "nobody resumed it within the interrupted-run lifetime \
+                     (server.interrupted_worktree_ttl_days)"
+                        .to_string()
+                }
+                _ => continue,
+            }
+        };
+        abandoned.push(AbandonedRun {
+            id,
+            reason,
+            workspace_path,
+        });
+    }
+    Ok(abandoned)
+}
+
+/// Settle an abandoned run as the code settles an orphaned wait: `Failed`, the
+/// reason on its last step, its shared card in step. `false` when it resumed.
+pub fn settle_abandoned_run(conn: &Connection, run: &AbandonedRun) -> Result<bool> {
+    let stop = format!(
+        "Settled by run retention: interrupted and never resumed; {}.",
+        run.reason
     );
-    Ok(conn.execute(
-        &sql,
-        params![
-            cutoff,
-            limit as i64,
-            REMOVED_OUTPUT,
-            Utc::now().to_rfc3339()
-        ],
-    )?)
+    let changed = conn.execute(
+        "UPDATE workflow_runs
+            SET status = 'Failed', finished_at = COALESCE(finished_at, ?3),
+                step_results_json = CASE
+                    WHEN json_valid(step_results_json) AND json_array_length(step_results_json) > 0
+                    THEN json_set(step_results_json, '$[#-1].terminal_stop', ?2)
+                    ELSE step_results_json END
+          WHERE id = ?1 AND status = 'Interrupted'",
+        params![run.id, stop, Utc::now().to_rfc3339()],
+    )?;
+    if changed == 1 {
+        // A checkout gone from disk is forgotten as the worktree reclaim does.
+        if let Some(path) = run.workspace_path.as_deref() {
+            if !std::path::Path::new(path).exists() {
+                crate::db::workflows::forget_removed_workspace(conn, path)?;
+            }
+        }
+        if let Some(stored) = crate::db::workflows::get_run(conn, &run.id)? {
+            crate::db::shared_runs::sync_workflow(conn, &stored)?;
+        }
+    }
+    Ok(changed == 1)
+}
+
+/// KT-2142 — stored bytes of one workflow's runs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct WorkflowStorage {
+    pub workflow_id: String,
+    pub workflow_name: Option<String>,
+    pub scheduled: bool,
+    pub runs: u64,
+    pub compacted_runs: u64,
+    /// Bytes of the step results the runs store.
+    pub bytes: u64,
+    pub largest_run_bytes: u64,
+}
+
+/// The `limit` workflows storing the most. `octet_length` reads the record
+/// header only, so the scan skips every payload.
+pub fn largest_workflows(conn: &Connection, limit: usize) -> Result<Vec<WorkflowStorage>> {
+    let mut stmt = conn.prepare(
+        "SELECT run.workflow_id, workflow.name,
+                COALESCE(json_valid(workflow.trigger_json)
+                         AND json_extract(workflow.trigger_json, '$.type')
+                             IN ('Cron', 'Tracker', 'Watch'), 0),
+                COUNT(*), SUM(run.payload_compacted_at IS NOT NULL),
+                SUM(octet_length(run.step_results_json)),
+                MAX(octet_length(run.step_results_json))
+           FROM workflow_runs run NOT INDEXED
+           LEFT JOIN workflows workflow ON workflow.id = run.workflow_id
+          GROUP BY run.workflow_id
+          ORDER BY 6 DESC
+          LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map(params![limit as i64], |row| {
+            Ok(WorkflowStorage {
+                workflow_id: row.get(0)?,
+                workflow_name: row.get(1)?,
+                scheduled: row.get(2)?,
+                runs: row.get::<_, i64>(3)?.max(0) as u64,
+                compacted_runs: row.get::<_, i64>(4)?.max(0) as u64,
+                bytes: row.get::<_, Option<i64>>(5)?.unwrap_or(0).max(0) as u64,
+                largest_run_bytes: row.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u64,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// KT-2142 — uncompacted runs grouped by what keeps their outputs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct RetentionHold {
+    /// `not_finished`, `rated`, `worktree`, `parent_resumable`,
+    /// `referenced:<table>.<column>`, `scheduled_window` or `manual_window`.
+    pub reason: String,
+    pub runs: u64,
+    pub bytes: u64,
+}
+
+/// What retention cannot reach yet, and why. The reasons come from the index
+/// (no payload read), the sizes from the record headers; both are joined here.
+pub fn retention_holds(conn: &Connection) -> Result<Vec<RetentionHold>> {
+    let referenced: String = holding_columns(None)
+        .map(|(table, column)| {
+            format!(
+                " WHEN run.id IN (SELECT {column} FROM {table} WHERE {column} IS NOT NULL)
+                  THEN 'referenced:{table}.{column}'"
+            )
+        })
+        .collect();
+    let sql = format!(
+        "WITH reason AS MATERIALIZED (
+             SELECT run.id, CASE
+                 WHEN run.status NOT IN ({TERMINAL_STATUSES}) THEN 'not_finished'
+                 WHEN run.run_type NOT IN ({PLAIN_RUN_TYPES}) THEN 'rated'
+                 WHEN run.workspace_path IS NOT NULL THEN 'worktree'
+                 WHEN EXISTS (SELECT 1 FROM workflow_runs parent
+                               WHERE parent.id = run.parent_run_id
+                                 AND parent.status NOT IN ({TERMINAL_STATUSES}))
+                      THEN 'parent_resumable'{referenced}
+                 ELSE 'window' END AS reason
+               FROM workflow_runs run INDEXED BY idx_workflow_runs_payload_retention
+              WHERE run.payload_compacted_at IS NULL),
+         size AS MATERIALIZED (
+             SELECT run.id, run.workflow_id, octet_length(run.step_results_json) AS bytes
+               FROM workflow_runs run NOT INDEXED)
+         SELECT CASE WHEN reason.reason <> 'window' THEN reason.reason
+                     WHEN COALESCE(json_valid(workflow.trigger_json)
+                                   AND json_extract(workflow.trigger_json, '$.type')
+                                       IN ('Cron', 'Tracker', 'Watch'), 0)
+                     THEN 'scheduled_window' ELSE 'manual_window' END AS why,
+                COUNT(*), SUM(size.bytes)
+           FROM reason JOIN size ON size.id = reason.id
+           LEFT JOIN workflows workflow ON workflow.id = size.workflow_id
+          GROUP BY why
+          ORDER BY 3 DESC"
+    );
+    let rows = conn
+        .prepare(&sql)?
+        .query_map([], |row| {
+            Ok(RetentionHold {
+                reason: row.get(0)?,
+                runs: row.get::<_, i64>(1)?.max(0) as u64,
+                bytes: row.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// The classes of finished run a retention window applies to (KT-1100).
@@ -476,13 +791,34 @@ mod tests {
 
         let trimmed = compact_all(&conn);
 
-        let expected = ["plain", "plain-failed", "sub-of-done"];
+        // KT-2142 — a finished parent and a run a link-only row names keep
+        // the link, not the outputs.
+        let link_only: Vec<String> = LINK_ONLY_COLUMNS
+            .iter()
+            .map(|(table, column)| format!("ref-{table}-{column}"))
+            .collect();
+        let referenced: Vec<String> = referenced
+            .into_iter()
+            .filter(|id| !link_only.contains(id))
+            .collect();
+        let expected: Vec<String> = ["plain", "plain-failed", "sub-of-done", "parent-done"]
+            .iter()
+            .map(|id| id.to_string())
+            .chain(link_only)
+            .collect();
         assert_eq!(trimmed, expected.len());
-        for id in expected {
+        for id in &expected {
             assert!(compacted(&conn, id), "{id} is trimmed");
         }
+        let link: Option<String> = conn
+            .query_row(
+                "SELECT parent_run_id FROM workflow_runs WHERE id = 'sub-of-done'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(link.as_deref(), Some("parent-done"), "the link stays");
         for id in [
-            "parent-done",
             "recent",
             "running",
             "interrupted",
@@ -863,6 +1199,281 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every column of the row of `table` whose `column` is `value`, as text.
+    fn row_of(conn: &Connection, table: &str, column: &str, value: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("SELECT * FROM {table} WHERE {column} = ?1"))
+            .unwrap();
+        let width = stmt.column_count();
+        stmt.query_row([value], |row| {
+            (0..width)
+                .map(|i| Ok(format!("{:?}", row.get::<_, rusqlite::types::Value>(i)?)))
+                .collect()
+        })
+        .unwrap()
+    }
+
+    /// KT-2142 — a Live Page renders from its publication and its points: the
+    /// run they name loses its outputs, they keep every value they published.
+    #[test]
+    fn a_published_run_loses_its_outputs_and_the_page_keeps_what_it_published() {
+        let conn = db();
+        run(&conn, "published", "Success", "linear", Some(OLD));
+        conn.execute_batch(
+            "INSERT INTO live_pages (id, title, slug, current_revision_id, data_revision,
+                                     created_at, updated_at, pinned, archived)
+                 VALUES ('page', 'Météo', 'meteo', 'rev', 1, ?1, ?1, 0, 0);
+             INSERT INTO live_page_datasets (id, page_id, name, kind, current_json, updated_at)
+                 VALUES ('ds', 'page', 'etat', 'time_series', '{\"temp\": 21}', '2026-01-01');
+             INSERT INTO live_page_dataset_points
+                 (id, dataset_id, observed_at, payload_json, workflow_run_id, created_at)
+                 VALUES ('point', 'ds', '2026-01-01', '{\"temp\": 21, \"ville\": \"Nantes\"}',
+                         'published', '2026-01-01');
+             INSERT INTO live_page_publications (id, page_id, data_revision, workflow_id,
+                     workflow_run_id, datasets_json, changed_datasets_json,
+                     unchanged_datasets_json, points_added, points_removed, published_at)
+                 VALUES ('publication', 'page', 1, 'wf', 'published', '[\"etat\"]',
+                         '[\"etat\"]', '[]', 1, 0, '2026-01-01T00:00:00Z');"
+                .replace("?1", "'2026-01-01'")
+                .as_str(),
+        )
+        .unwrap();
+        let publication = row_of(&conn, "live_page_publications", "id", "publication");
+        let point = row_of(&conn, "live_page_dataset_points", "id", "point");
+        let dataset = row_of(&conn, "live_page_datasets", "id", "ds");
+
+        assert_eq!(compact_all(&conn), 1);
+        assert!(compacted(&conn, "published"), "its outputs are trimmed");
+        assert_eq!(
+            row_of(&conn, "live_page_publications", "id", "publication"),
+            publication
+        );
+        assert_eq!(
+            row_of(&conn, "live_page_dataset_points", "id", "point"),
+            point
+        );
+        assert_eq!(row_of(&conn, "live_page_datasets", "id", "ds"), dataset);
+        let everywhere = WorkflowScope::Except(Vec::new());
+        let deleted: usize = RunClass::ALL
+            .iter()
+            .map(|class| delete_runs_chunk(&conn, *class, &everywhere, CUTOFF, CHUNK_ROWS).unwrap())
+            .sum();
+        assert_eq!(
+            deleted, 0,
+            "the publication still holds the row against deletion"
+        );
+    }
+
+    fn started(conn: &Connection, id: &str, workflow: &str, started_at: &str) {
+        run(conn, id, "Success", "linear", Some(started_at));
+        conn.execute(
+            "UPDATE workflow_runs SET workflow_id = ?2, started_at = ?3 WHERE id = ?1",
+            params![id, workflow, started_at],
+        )
+        .unwrap();
+    }
+
+    /// KT-2142 — the count rule: past the newest `keep` runs of a workflow,
+    /// whatever their age, and nothing of another workflow.
+    #[test]
+    fn the_count_rule_trims_the_runs_past_the_newest_of_their_workflow() {
+        let conn = db();
+        conn.execute(
+            "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+             VALUES ('other', 'other', '{\"type\":\"Cron\",\"schedule\":\"* * * * *\"}', '[]', ?1, ?1)",
+            [OLD],
+        )
+        .unwrap();
+        for day in 1..=5 {
+            started(
+                &conn,
+                &format!("wf-{day}"),
+                "wf",
+                &format!("2026-09-0{day}T00:00:00+00:00"),
+            );
+            started(
+                &conn,
+                &format!("other-{day}"),
+                "other",
+                &format!("2026-09-0{day}T00:00:00+00:00"),
+            );
+        }
+        assert_eq!(keep_last_boundary(&conn, "wf", 0).unwrap(), None, "0 = off");
+        assert_eq!(
+            keep_last_boundary(&conn, "wf", 9).unwrap(),
+            None,
+            "fewer runs"
+        );
+        let boundary = keep_last_boundary(&conn, "wf", 3).unwrap().unwrap();
+        assert_eq!(boundary, "2026-09-03T00:00:00+00:00");
+        let now = "2999-01-01T00:00:00+00:00";
+        assert_eq!(
+            compact_workflow_payloads_chunk(&conn, "wf", now, &boundary, CHUNK_ROWS).unwrap(),
+            2
+        );
+        for day in 1..=5 {
+            assert_eq!(compacted(&conn, &format!("wf-{day}")), day < 3, "wf-{day}");
+            assert!(!compacted(&conn, &format!("other-{day}")), "other-{day}");
+        }
+        assert_eq!(scheduled_workflow_ids(&conn).unwrap(), ["other"]);
+    }
+
+    #[test]
+    fn a_workflow_s_candidates_are_found_without_reading_run_payloads() {
+        let conn = db();
+        let plan = crate::db::query_plan(&conn, &workflow_payload_candidates_sql());
+        assert!(
+            crate::db::table_reads_outside_index(&plan, &["run", "mine", "workflow_runs"])
+                .is_empty(),
+            "{plan:?}"
+        );
+    }
+
+    /// KT-2142 — an Interrupted run nothing can resume is settled as Failed
+    /// with the reason; one that can still resume is left alone.
+    #[test]
+    fn an_old_interrupted_run_nothing_can_resume_is_settled() {
+        let conn = db();
+        let recent = "2026-09-01T00:00:00+00:00";
+        run(&conn, "batch", "Interrupted", "batch", Some(OLD));
+        run(&conn, "gone", "Interrupted", "linear", Some(OLD));
+        run(&conn, "kept-tree", "Interrupted", "linear", Some(OLD));
+        run(&conn, "in-place", "Interrupted", "linear", Some(OLD));
+        run(&conn, "young", "Interrupted", "batch", Some(recent));
+        run(&conn, "ended-parent", "Success", "linear", Some(OLD));
+        run(
+            &conn,
+            "orphan-child",
+            "Interrupted",
+            "subworkflow",
+            Some(OLD),
+        );
+        run(
+            &conn,
+            "waiting-parent",
+            "Interrupted",
+            "linear",
+            Some(recent),
+        );
+        run(
+            &conn,
+            "waiting-child",
+            "Interrupted",
+            "subworkflow",
+            Some(OLD),
+        );
+        let kept = tempfile::TempDir::new().unwrap();
+        for (id, path) in [
+            ("gone", "/nowhere/.kronn/worktrees/gone".to_string()),
+            ("kept-tree", kept.path().display().to_string()),
+        ] {
+            conn.execute(
+                "UPDATE workflow_runs SET workspace_path = ?2 WHERE id = ?1",
+                params![id, path],
+            )
+            .unwrap();
+        }
+        for (child, parent) in [
+            ("orphan-child", "ended-parent"),
+            ("waiting-child", "waiting-parent"),
+        ] {
+            conn.execute(
+                "UPDATE workflow_runs SET parent_run_id = ?2 WHERE id = ?1",
+                params![child, parent],
+            )
+            .unwrap();
+        }
+
+        let ids =
+            |found: Vec<AbandonedRun>| -> Vec<String> { found.into_iter().map(|r| r.id).collect() };
+        assert_eq!(
+            ids(abandoned_interrupted_runs(&conn, CUTOFF, None).unwrap()),
+            ["batch", "gone", "orphan-child"],
+            "kept-tree, in-place, young and waiting-child can still resume"
+        );
+        let found = abandoned_interrupted_runs(&conn, CUTOFF, Some(CUTOFF)).unwrap();
+        assert_eq!(
+            ids(found.clone()),
+            ["batch", "gone", "in-place", "orphan-child"]
+        );
+
+        for run in &found {
+            assert!(settle_abandoned_run(&conn, run).unwrap());
+            assert!(!settle_abandoned_run(&conn, run).unwrap(), "settled once");
+        }
+        let (status, steps): (String, String) = conn
+            .query_row(
+                "SELECT status, step_results_json FROM workflow_runs WHERE id = 'gone'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "Failed");
+        let steps: Vec<crate::models::StepResult> = serde_json::from_str(&steps).unwrap();
+        let stop = steps
+            .last()
+            .unwrap()
+            .terminal_stop
+            .clone()
+            .unwrap_or_default();
+        assert!(
+            stop.contains("worktree /nowhere/.kronn/worktrees/gone is gone"),
+            "{stop}"
+        );
+        assert_eq!(
+            compact_all(&conn),
+            4,
+            "the settled plain runs and the ended parent are trimmed"
+        );
+        for id in ["gone", "in-place", "orphan-child", "ended-parent"] {
+            assert!(compacted(&conn, id), "{id}");
+        }
+        assert!(!compacted(&conn, "kept-tree"));
+        assert!(
+            !compacted(&conn, "batch"),
+            "a batch keeps its rated outputs"
+        );
+    }
+
+    /// KT-2142 — the disk report names who fills the base and what retention
+    /// cannot reach.
+    #[test]
+    fn the_report_names_the_heaviest_workflows_and_what_holds_runs() {
+        let conn = db();
+        run(&conn, "plain", "Success", "linear", Some(OLD));
+        run(&conn, "running", "Running", "linear", None);
+        run(&conn, "rated", "Success", "batch", Some(OLD));
+        run(&conn, "discussed", "Success", "linear", Some(OLD));
+        reference(&conn, "discussions", "workflow_run_id", "discussed");
+        compact_all(&conn);
+        let largest = largest_workflows(&conn, 5).unwrap();
+        assert_eq!(largest.len(), 1);
+        assert_eq!(
+            (
+                largest[0].workflow_id.as_str(),
+                largest[0].runs,
+                largest[0].compacted_runs
+            ),
+            ("wf", 4, 1)
+        );
+        assert_eq!(largest[0].workflow_name.as_deref(), Some("Revue é"));
+        assert!(largest[0].bytes > 150_000, "{largest:?}");
+        let mut holds: Vec<(String, u64)> = retention_holds(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|hold| (hold.reason, hold.runs))
+            .collect();
+        holds.sort();
+        assert_eq!(
+            holds,
+            [
+                ("not_finished".to_string(), 1),
+                ("rated".to_string(), 1),
+                ("referenced:discussions.workflow_run_id".to_string(), 1),
+            ]
+        );
     }
 
     #[test]

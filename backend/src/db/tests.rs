@@ -2102,6 +2102,64 @@ fn result_with_output(name: &str, bytes: usize) -> StepResult {
     }
 }
 
+/// KT-2142 — a run that can no longer resume stores each step output cut to
+/// its head and tail (`server.run_step_output_max_kib`, 256 KiB by default);
+/// a running or interrupted one keeps it whole for its resume.
+#[test]
+fn a_finished_run_stores_bounded_step_outputs() {
+    let conn = test_db();
+    crate::db::workflows::insert_workflow(&conn, &sample_workflow("w1")).unwrap();
+    let mut run = sample_run("r1", "w1");
+    let mut heavy = result_with_output("collect", 0);
+    heavy.output = format!("START{}END", "x".repeat(2_000_000));
+    heavy.output_bytes = None;
+    let full = heavy.output.clone();
+    run.step_results = vec![result_with_output("light", 10), heavy];
+    let write = |run: &crate::models::WorkflowRun| {
+        assert!(crate::db::workflows::update_run_progress(
+            &conn,
+            crate::db::workflows::RunProgressSnapshot::from_run(run)
+        )
+        .unwrap());
+        crate::db::workflows::get_run(&conn, &run.id)
+            .unwrap()
+            .unwrap()
+            .step_results
+    };
+    crate::db::workflows::insert_run(&conn, &run).unwrap();
+    assert_eq!(write(&run)[1].output, full, "a running run keeps it whole");
+    let mut interrupted = run.clone();
+    interrupted.id = "r2".into();
+    crate::db::workflows::insert_run(&conn, &interrupted).unwrap();
+    interrupted.status = RunStatus::Interrupted;
+    assert_eq!(write(&interrupted)[1].output, full, "its resume replays it");
+
+    run.status = RunStatus::Success;
+    let steps = write(&run);
+    assert_eq!(
+        steps[0].output,
+        "x".repeat(10),
+        "a light output is untouched"
+    );
+    let capped = &steps[1].output;
+    assert!(capped.len() < 270 * 1024, "{} bytes", capped.len());
+    assert!(capped.starts_with("START") && capped.ends_with("END"));
+    assert!(
+        capped.contains("bytes left out by Kronn"),
+        "the cut is noted"
+    );
+    assert_eq!(
+        steps[1].output_bytes,
+        Some(full.len() as u64),
+        "the real size stays"
+    );
+    let summaries = crate::db::workflows::get_last_run_summaries(&conn).unwrap();
+    assert_eq!(
+        summaries["w1"].heaviest_output_bytes,
+        Some(full.len() as u64)
+    );
+}
+
 /// KT-1525 — the run row keeps its heaviest step output (size and step), on
 /// insert and on every progress write, and the workflow list reads it from the
 /// last-run summary.

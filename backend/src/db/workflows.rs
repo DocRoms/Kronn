@@ -2594,7 +2594,15 @@ impl RunProgressSnapshot {
 /// `WaitingApproval` only leaves via the claim family (`claim_run_status`),
 /// never via an ordinary snapshot. Runner sites treat `false` as "the run
 /// changed hands beneath us" and stop.
-pub fn update_run_progress(conn: &Connection, snap: RunProgressSnapshot) -> Result<bool> {
+pub fn update_run_progress(conn: &Connection, mut snap: RunProgressSnapshot) -> Result<bool> {
+    // KT-2142 — a run that can no longer resume stores bounded outputs; a
+    // paused or interrupted one keeps them whole, its resume replays them.
+    if snap.status.is_terminal() && snap.status != RunStatus::Interrupted {
+        crate::models::cap_step_outputs(
+            &mut snap.step_results,
+            crate::core::disk_usage::step_output_max_bytes(),
+        );
+    }
     let new_status = run_status_str(&snap.status);
     let heaviest = crate::models::heaviest_output(&snap.step_results);
     let affected = conn.execute(

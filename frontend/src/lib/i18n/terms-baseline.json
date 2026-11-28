@@ -149,7 +149,7 @@
         "规划": 23
       },
       "worktree": {
-        "worktrees?": 43,
+        "worktrees?": 42,
         "工作区": 26
       }
     }
@@ -1959,7 +1959,6 @@
       "config.rtk.deactivateHint": ["c684fe16","term:settings:配置"],
       "config.rtk.stateAll": ["7fa4cdde","term:agent:智能体"],
       "config.rtk.statePartial": ["182394f1","term:agent:智能体"],
-      "config.runPayloadRetentionHint": ["f51fbe10","term:worktree:worktrees?"],
       "config.summary": ["6e3b353d","term:settings:配置"],
       "config.syncTokensConfirm": ["530c395f","term:settings:配置"],
       "config.workers.appliesTo": ["249c4088","term:agent:智能体"],

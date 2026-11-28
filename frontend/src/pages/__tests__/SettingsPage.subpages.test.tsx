@@ -60,8 +60,11 @@ const FOLD_BUTTONS: Record<string, number> = {
   'settings-catalogue': 1, 'settings-usage': 1, 'settings-api-audit': 1, 'settings-debug': 1,
 };
 
-/** Fields added after the base page, in the section that holds them (KT-2117: the rate-limit wait). */
-const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 1 };
+/**
+ * Fields added after the base page, in the section that holds them (KT-2117: the rate-limit wait;
+ * KT-2142: the scheduled runs' last runs and age, and the stored size of a step output).
+ */
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 1, 'settings-database': 3 };
 
 /** The sections of each sub-page, as the owner validated the grouping on 2026-11-21. */
 const GROUPING: Record<SettingsSubPage, readonly string[]> = {

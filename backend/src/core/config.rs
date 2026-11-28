@@ -754,6 +754,7 @@ pub async fn save(config: &AppConfig) -> Result<()> {
         config.server.disk_sweep_idle_hours,
     );
     crate::core::disk_usage::set_stalled_build_days(config.server.disk_stalled_build_days);
+    crate::core::disk_usage::set_step_output_max_kib(config.server.run_step_output_max_kib);
     // KT-1633 — Settings > Workers: background priority of the workers' processes.
     crate::core::background_priority::set_enabled(config.workers.background_priority);
     for applied in inventory::iter::<crate::core::uplink::ConfigApplied> {
@@ -1045,6 +1046,9 @@ pub fn default_config() -> AppConfig {
             failure_notify_url: None,
             run_retention_days: 0,
             run_payload_retention_days: 0,
+            run_payload_keep_last_runs: crate::models::setup::DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS,
+            run_payload_scheduled_days: crate::models::setup::DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS,
+            run_step_output_max_kib: crate::models::setup::DEFAULT_RUN_STEP_OUTPUT_MAX_KIB,
             execution_variable_retention_days: 30,
             interrupted_worktree_ttl_days:
                 crate::models::setup::DEFAULT_INTERRUPTED_WORKTREE_TTL_DAYS,
@@ -1662,6 +1666,65 @@ mod tests {
         );
         let kept: crate::models::AppConfig = toml::from_str(&chosen).unwrap();
         assert_eq!(kept.server.run_payload_retention_days, 30);
+    }
+
+    /// KT-2142 — the window above stays the user's; the count, age and size
+    /// bounds protect a fresh install and an upgraded one alike, and a value
+    /// the user wrote is read back as written.
+    #[test]
+    fn stored_run_outputs_are_bounded_on_fresh_and_upgraded_installs() {
+        use crate::models::setup::{
+            DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS, DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS,
+            DEFAULT_RUN_STEP_OUTPUT_MAX_KIB,
+        };
+        let bounds = |server: &crate::models::ServerConfig| {
+            (
+                server.run_payload_keep_last_runs,
+                server.run_payload_scheduled_days,
+                server.run_step_output_max_kib,
+            )
+        };
+        let protective = (
+            DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS,
+            DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS,
+            DEFAULT_RUN_STEP_OUTPUT_MAX_KIB,
+        );
+        assert_eq!(protective, (50, 30, 256));
+        let fresh = default_config();
+        assert_eq!(bounds(&fresh.server), protective);
+
+        // An upgraded config.toml has none of the new keys, and its window
+        // reads 0 whether or not the user ever chose it.
+        let toml = toml::to_string_pretty(&fresh).unwrap();
+        let legacy: String = toml
+            .lines()
+            .filter(|l| {
+                !l.starts_with("run_payload_keep_last_runs")
+                    && !l.starts_with("run_payload_scheduled_days")
+                    && !l.starts_with("run_step_output_max_kib")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let upgraded: crate::models::AppConfig = toml::from_str(&legacy).unwrap();
+        assert_eq!(upgraded.server.run_payload_retention_days, 0);
+        assert_eq!(bounds(&upgraded.server), protective);
+
+        let chosen = toml
+            .replace(
+                "run_payload_retention_days = 0",
+                "run_payload_retention_days = 90",
+            )
+            .replace(
+                "run_payload_keep_last_runs = 50",
+                "run_payload_keep_last_runs = 0",
+            )
+            .replace(
+                "run_step_output_max_kib = 256",
+                "run_step_output_max_kib = 1024",
+            );
+        let kept: crate::models::AppConfig = toml::from_str(&chosen).unwrap();
+        assert_eq!(kept.server.run_payload_retention_days, 90);
+        assert_eq!(bounds(&kept.server), (0, 30, 1024));
     }
 
     /// KT-2084 — the built-in regenerable outputs are in code; the key only adds names and

@@ -2688,6 +2688,15 @@ identity_source: string, signoff: boolean,
  */
 signoff_source: string, };
 
+/**
+ * What `POST /api/maintenance/disk/compact` answers.
+ */
+export type CompactNowResult = {
+/**
+ * `false`: a pass is already running; its progress is in the report.
+ */
+started: boolean, progress: RetentionProgress, };
+
 export type CompareImprovementAvailability = "available" | "different_prompts" | "missing_prompt" | "no_shared_quick_prompt";
 
 export type ComparePromptCompatibility = "identical" | "different" | "missing";
@@ -3156,6 +3165,31 @@ default_headers?: Array<ApiDefaultHeader>,
 test_endpoint?: string, };
 
 export type DailyUsage = { date: string, tokens: number, cost: CostAggregate, anthropic: number, openai: number, google: number, mistral: number, amazon: number, github: number, };
+
+/**
+ * KT-2142 — the database section of the disk report.
+ */
+export type DatabaseDiskReport = { path: string, file_bytes: number, wal_bytes: number,
+/**
+ * Pages the file holds but no longer uses.
+ */
+free_bytes: number, live_bytes: number,
+/**
+ * Freed pages go back in steps; until then "Compact now" runs one VACUUM.
+ */
+incremental_vacuum: boolean,
+/**
+ * Seconds "Compact now" should take once retention has run.
+ */
+compact_estimate_secs: number,
+/**
+ * Largest first.
+ */
+largest_workflows: Array<WorkflowStorage>,
+/**
+ * Uncompacted runs by what keeps their outputs, heaviest first.
+ */
+holds: Array<RetentionHold>, retention: RunRetentionView, progress: RetentionProgress, };
 
 /**
  * Result of a `POST /api/db/backup` call. The frontend surfaces the
@@ -9655,6 +9689,33 @@ retry_uncertain_effect?: boolean, };
  */
 export type ResumeRunResponse = { run_id: string, new_status: RunStatus, };
 
+/**
+ * KT-2142 — uncompacted runs grouped by what keeps their outputs.
+ */
+export type RetentionHold = {
+/**
+ * `not_finished`, `rated`, `worktree`, `parent_resumable`,
+ * `referenced:<table>.<column>`, `scheduled_window` or `manual_window`.
+ */
+reason: string, runs: number, bytes: number, };
+
+/**
+ * KT-2142 — where the retention and reclaim work stands, for the disk report.
+ */
+export type RetentionProgress = { running: boolean,
+/**
+ * `settling`, `compacting`, `deleting`, `reclaiming` or `vacuuming`.
+ */
+phase: string | null, started_at: string | null, settled: number, compacted: number, deleted: number, reclaimed_bytes: number,
+/**
+ * While `vacuuming`: how long the rewrite should take.
+ */
+estimate_secs: number | null, finished_at: string | null, error: string | null,
+/**
+ * Why the last run left free pages in the file.
+ */
+note: string | null, };
+
 export type RetryAgentDispatchRequest = {
 /**
  * Failed dispatch referenced by the durable System error card.
@@ -10074,6 +10135,27 @@ export type RunQuickExecRequest = { variables?: Record<string, string>, };
 
 export type RunQuickExecResponse = { run_id: string, success: boolean, duration_ms: number, exit_code: number | null, data: any, stdout: string | null, stderr: string | null, error: string | null, };
 
+/**
+ * KT-2142 — the retention settings the disk report explains.
+ */
+export type RunRetentionView = {
+/**
+ * `server.run_payload_retention_days`, every plain run (`0` = off).
+ */
+payload_days: number,
+/**
+ * `server.run_payload_keep_last_runs`, scheduled workflows (`0` = off).
+ */
+keep_last_runs: number,
+/**
+ * `server.run_payload_scheduled_days`, scheduled workflows (`0` = off).
+ */
+scheduled_days: number,
+/**
+ * `server.run_step_output_max_kib` (`0` = no cap).
+ */
+step_output_max_kib: number, };
+
 export type RunStatus = "Pending" | "Running" | "Success" | "Partial" | "Failed" | "Cancelled" | "WaitingApproval" | "StoppedByGuard" | "Interrupted" | "WaitingQuota";
 
 export type SafetyCheckRequest = {
@@ -10272,6 +10354,22 @@ run_retention_days: number,
  * suggests 30). See `db::run_retention` for what is never touched.
  */
 run_payload_retention_days: number,
+/**
+ * KT-2142 — keep the step outputs of the last N runs of each scheduled
+ * workflow; older ones are compacted. On for every install, fresh or
+ * upgraded, so a base nobody tuned stays bounded. `0` turns the rule off.
+ */
+run_payload_keep_last_runs: number,
+/**
+ * KT-2142 — compact the outputs of scheduled runs finished more than N
+ * days ago, whichever of this and the count rule comes first. `0` = off.
+ */
+run_payload_scheduled_days: number,
+/**
+ * KT-2142 — most KiB of one step output a finished run stores: the head
+ * and the tail are kept around a note of the full size. `0` = no cap.
+ */
+run_step_output_max_kib: number,
 /**
  * Encrypted execution-variable snapshot retention. `0` keeps metadata
  * but disables value retention. Product default: 30 days.
@@ -10510,6 +10608,18 @@ execution_variable_retention_days: number,
  * Days a finished workflow run keeps its step outputs. Zero keeps them.
  */
 run_payload_retention_days: number,
+/**
+ * KT-2142 - last runs of a scheduled workflow that keep their outputs (`0` = off).
+ */
+run_payload_keep_last_runs: number,
+/**
+ * KT-2142 - days a scheduled run keeps its outputs (`0` = off).
+ */
+run_payload_scheduled_days: number,
+/**
+ * KT-2142 - KiB of one step output a finished run stores (`0` = no cap).
+ */
+run_step_output_max_kib: number,
 /**
  * KT-1318 - free GiB a worker launch / full audit needs (`0` = guard off).
  */
@@ -14409,6 +14519,15 @@ export type WorkflowStepIdentity = { run_id: string, workflow_id: string, workfl
  * when the run recorded none, so the header keeps its unknown state.
  */
 model?: string, };
+
+/**
+ * KT-2142 — stored bytes of one workflow's runs.
+ */
+export type WorkflowStorage = { workflow_id: string, workflow_name: string | null, scheduled: boolean, runs: number, compacted_runs: number,
+/**
+ * Bytes of the step results the runs store.
+ */
+bytes: number, largest_run_bytes: number, };
 
 export type WorkflowSuggestion = { id: string, title: string, description: string, reason: string, required_mcps: Array<string>, audience: string, complexity: string, trigger: WorkflowTrigger, steps: Array<WorkflowStep>, };
 

@@ -38,7 +38,7 @@ stack, not to start a task. Content verbatim.
   launcher; preserve all other settings and encryption keys. Install a fixed
   desktop build before switching back to desktop mode.
   [src: file: backend/src/models/setup.rs:920-923#runtime_port]
-  [src: file: backend/src/models/setup.rs:1221-1224#listening_port]
+  [src: file: backend/src/models/setup.rs:1234-1237#listening_port]
   [src: file: desktop/src-tauri/src/main.rs:583-588#configure_embedded_server]
 - After changing Rust models with `#[derive(TS)]`: run `make typegen` to regenerate `frontend/src/types/generated.ts`.
 - The project Docker tab reads the machine's hosts file to flag published

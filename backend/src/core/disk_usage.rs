@@ -32,6 +32,21 @@ static SWEEP_IDLE_HOURS: AtomicU64 = AtomicU64::new(DEFAULT_DISK_SWEEP_IDLE_HOUR
 /// before it is offered for a purge.
 static STALLED_BUILD_DAYS: AtomicU64 = AtomicU64::new(DEFAULT_DISK_STALLED_BUILD_DAYS);
 
+/// KT-2142 — `server.run_step_output_max_kib` in bytes, read where a finished
+/// run is stored. The default applies until the config is published.
+static STEP_OUTPUT_MAX_BYTES: AtomicU64 =
+    AtomicU64::new(crate::models::setup::DEFAULT_RUN_STEP_OUTPUT_MAX_KIB as u64 * 1024);
+
+/// Publish `server.run_step_output_max_kib`. Called at boot and on every save.
+pub fn set_step_output_max_kib(kib: u32) {
+    STEP_OUTPUT_MAX_BYTES.store(u64::from(kib) * 1024, Ordering::Relaxed);
+}
+
+/// Most bytes of one step output a finished run stores; `0` = no cap.
+pub fn step_output_max_bytes() -> usize {
+    STEP_OUTPUT_MAX_BYTES.load(Ordering::Relaxed) as usize
+}
+
 /// The shortest idle period after which a stalled execution's build dir is
 /// offered for a purge: `0` would offer every Blocked execution's build dir at
 /// once, so it is read as one day.

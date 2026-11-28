@@ -11131,16 +11131,12 @@ mod tests {
     /// The KT-984 global windows of these tests: shorter than a human's keep-all.
     const SHORT_GLOBAL: crate::core::run_retention::RetentionDays =
         crate::core::run_retention::RetentionDays {
-            payload: 0,
             delete: 30,
             no_op_hours: 24,
+            ..crate::core::run_retention::RetentionDays::OFF
         };
     const NO_GLOBAL: crate::core::run_retention::RetentionDays =
-        crate::core::run_retention::RetentionDays {
-            payload: 0,
-            delete: 0,
-            no_op_hours: 0,
-        };
+        crate::core::run_retention::RetentionDays::OFF;
     const ONE_DAY: WorkflowRetention = WorkflowRetention {
         no_op_hours: Some(1),
         success_days: Some(1),

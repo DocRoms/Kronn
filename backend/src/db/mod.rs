@@ -201,6 +201,10 @@ impl Database {
             .unwrap_or(true);
         // busy_timeout: wait up to 5s if the DB is locked by another writer
         conn.execute_batch("PRAGMA busy_timeout=5000;")?;
+        // KT-2142 — a new base gives freed pages back in steps; an existing one
+        // switches at its next VACUUM (`core::db_reclaim`). Before the WAL
+        // switch, which writes the first page of a new file.
+        conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
 
         let mut wal_effective = false;
         if use_wal {

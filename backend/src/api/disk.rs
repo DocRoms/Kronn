@@ -146,6 +146,91 @@ pub struct DiskReport {
     /// volumes are its own project's only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scoped: bool,
+    /// KT-2142 — the base itself: its size, who fills it, what retention
+    /// cannot reach. `None` in a bridge token's view.
+    pub database: Option<DatabaseDiskReport>,
+}
+
+/// KT-2142 — the retention settings the disk report explains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct RunRetentionView {
+    /// `server.run_payload_retention_days`, every plain run (`0` = off).
+    pub payload_days: u32,
+    /// `server.run_payload_keep_last_runs`, scheduled workflows (`0` = off).
+    pub keep_last_runs: u32,
+    /// `server.run_payload_scheduled_days`, scheduled workflows (`0` = off).
+    pub scheduled_days: u32,
+    /// `server.run_step_output_max_kib` (`0` = no cap).
+    pub step_output_max_kib: u32,
+}
+
+/// KT-2142 — the database section of the disk report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct DatabaseDiskReport {
+    pub path: String,
+    pub file_bytes: u64,
+    pub wal_bytes: u64,
+    /// Pages the file holds but no longer uses.
+    pub free_bytes: u64,
+    pub live_bytes: u64,
+    /// Freed pages go back in steps; until then "Compact now" runs one VACUUM.
+    pub incremental_vacuum: bool,
+    /// Seconds "Compact now" should take once retention has run.
+    pub compact_estimate_secs: u64,
+    /// Largest first.
+    pub largest_workflows: Vec<crate::db::run_retention::WorkflowStorage>,
+    /// Uncompacted runs by what keeps their outputs, heaviest first.
+    pub holds: Vec<crate::db::run_retention::RetentionHold>,
+    pub retention: RunRetentionView,
+    pub progress: crate::core::run_retention::RetentionProgress,
+}
+
+/// How many workflows the report names.
+const LARGEST_WORKFLOWS: usize = 10;
+/// What an incremental reclaim gives back per second, measured low.
+const INCREMENTAL_BYTES_PER_SEC: u64 = 200 * 1024 * 1024;
+
+/// The database section: page counts, then one scan of the record headers.
+pub async fn database_report(
+    db: &Database,
+    server: &crate::models::ServerConfig,
+) -> Result<DatabaseDiskReport, String> {
+    let (file_bytes, wal_bytes) = crate::core::db_reclaim::file_sizes(db.path());
+    let (pages, largest_workflows, holds) = db
+        .with_dedicated_read_conn(|conn| {
+            Ok((
+                crate::core::db_reclaim::PageState::read(conn)?,
+                crate::db::run_retention::largest_workflows(conn, LARGEST_WORKFLOWS)?,
+                crate::db::run_retention::retention_holds(conn)?,
+            ))
+        })
+        .await
+        .map_err(|error| format!("database unreadable: {error}"))?;
+    let compact_estimate_secs = if pages.incremental() {
+        (pages.free_bytes() / INCREMENTAL_BYTES_PER_SEC).max(1)
+    } else {
+        pages.vacuum_estimate_secs()
+    };
+    Ok(DatabaseDiskReport {
+        path: db.path().to_string_lossy().to_string(),
+        file_bytes,
+        wal_bytes,
+        free_bytes: pages.free_bytes(),
+        live_bytes: pages.live_bytes(),
+        incremental_vacuum: pages.incremental(),
+        compact_estimate_secs,
+        largest_workflows,
+        holds,
+        retention: RunRetentionView {
+            payload_days: server.run_payload_retention_days,
+            keep_last_runs: server.run_payload_keep_last_runs,
+            scheduled_days: server.run_payload_scheduled_days,
+            step_output_max_kib: server.run_step_output_max_kib,
+        },
+        progress: crate::core::run_retention::progress(),
+    })
 }
 
 /// State, reason and purgeability of a lane build dir (pure, so the ownership
@@ -739,6 +824,7 @@ pub async fn build_disk_report(
         orphan_count: orphans.len(),
         entries,
         scoped: false,
+        database: None,
     })
 }
 
@@ -755,6 +841,7 @@ pub fn scoped_for_bridge(mut report: DiskReport, own_project: Option<&str>) -> D
         .entries
         .retain(|entry| Some(entry.project_id.as_str()) == own_project);
     report.scoped = true;
+    report.database = None;
     report
 }
 
@@ -1373,10 +1460,49 @@ pub async fn get_disk_report(
     match build_disk_report(&state.db, query.project_id.as_deref()).await {
         Ok(report) => Json(ApiResponse::ok(match bridge {
             Some(axum::Extension(caller)) => scoped_for_bridge(report, caller.project.as_deref()),
-            None => report,
+            None => with_operator_sections(&state, report).await,
         })),
         Err(error) => Json(ApiResponse::err(error)),
     }
+}
+
+/// The operator's report adds the base.
+async fn with_operator_sections(state: &AppState, mut report: DiskReport) -> DiskReport {
+    let server = state.config.read().await.server.clone();
+    match database_report(&state.db, &server).await {
+        Ok(database) => report.database = Some(database),
+        Err(error) => tracing::warn!("disk report: {error}"),
+    }
+    report
+}
+
+/// What `POST /api/maintenance/disk/compact` answers.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CompactNowResult {
+    /// `false`: a pass is already running; its progress is in the report.
+    pub started: bool,
+    pub progress: crate::core::run_retention::RetentionProgress,
+}
+
+/// `POST /api/maintenance/disk/compact` — KT-2142 "Compact now": a retention
+/// pass then the reclaim, in the background; the report shows the progress.
+/// Human / UI only (not on `BRIDGE_ROUTES`).
+pub async fn post_compact_now(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<CompactNowResult>> {
+    let started = crate::core::run_retention::spawn_now(state.db.clone(), state.config.clone());
+    Json(ApiResponse::ok(CompactNowResult {
+        started,
+        progress: crate::core::run_retention::progress(),
+    }))
+}
+
+/// `GET /api/maintenance/disk/compact` — where the retention pass stands; cheap
+/// to poll, unlike the report. Human / UI only.
+pub async fn get_compact_progress(
+) -> Json<ApiResponse<crate::core::run_retention::RetentionProgress>> {
+    Json(ApiResponse::ok(crate::core::run_retention::progress()))
 }
 
 #[derive(Debug, Deserialize)]

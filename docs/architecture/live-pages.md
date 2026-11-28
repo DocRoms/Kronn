@@ -260,7 +260,7 @@ found` and nothing is deleted.
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
-[src: file: backend/src/db/run_retention.rs:55#step_execution_artifacts]
+[src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
 
 ## Domain model
 
