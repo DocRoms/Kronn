@@ -48,4 +48,24 @@ test.describe('Plugins sidebar viewport containment', () => {
       ))).toBe(true);
     });
   }
+
+  // KT-1888 — the list covers the page at phone width: the dialog its "+" opens must show above it.
+  test('shows the add-plugin dialog above the open list at 400px', async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 860 });
+    await page.goto('/');
+    await page.locator('[data-tour-id="nav-mcps"]').click();
+
+    const list = page.locator('.mcp-page aside.collection-shell-sidebar[data-mobile="true"]');
+    await expect(list).toBeVisible();
+    await list.locator('[data-tour-id="add-plugin-btn"]').click();
+
+    const dialog = page.getByTestId('mcp-add-modal-backdrop').getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const topmostIsDialog = await dialog.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 40));
+      return hit !== null && element.contains(hit);
+    });
+    expect(topmostIsDialog).toBe(true);
+  });
 });
