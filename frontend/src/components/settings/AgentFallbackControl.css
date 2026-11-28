@@ -132,3 +132,17 @@
   font-weight: 650;
   color: var(--kr-text-primary);
 }
+
+.fb-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+  margin: var(--kr-sp-1) 0;
+}
+
+.fb-notice-skipped {
+  display: block;
+  margin-top: var(--kr-sp-1);
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-text-muted);
+}

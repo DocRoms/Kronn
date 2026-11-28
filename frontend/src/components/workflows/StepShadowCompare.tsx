@@ -18,6 +18,7 @@ import {
 } from '../../lib/shadowRuns';
 import type { ShadowExecution, ShadowMergeReport, StepShadowComparison } from '../../types/generated';
 import { useStepShadows } from './useStepShadows';
+import { StepFallbackHops } from '../FallbackNoticeLine';
 import { ExecutionArtifact, StepArtifactMosaic, type StepArtifactContext } from './StepArtifactControls';
 import '../QPHistoryDrawer.css';
 
@@ -58,25 +59,32 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
   /** KT-1990 — the execution's Artifact, when the view can make one. */
   artifact?: ReactNode;
 }) {
+  const { locale } = useT();
   const isMain = execution.shadow_id == null;
   return (
     <li className="wf-shadow-exec" data-testid={`${testId}-${step}-${isMain ? 'main' : execution.shadow_id}`} data-status={execution.status}>
       <div className="wf-shadow-exec-head">
         <strong className="wf-shadow-exec-name">{label}</strong>
-        <span className="wf-shadow-exec-status" data-status={execution.status}>{t(shadowStatusKey(execution.status))}</span>
+        <span className="wf-shadow-exec-tags">
+          {(execution.fallbacks ?? []).length > 0 && (
+            <span className="wf-shadow-exec-status" data-status="fallback" data-testid={`${testId}-${step}-main-fallback`}>{t('wf.shadow.compare.fallbackBadge')}</span>
+          )}
+          <span className="wf-shadow-exec-status" data-status={execution.status}>{t(shadowStatusKey(execution.status))}</span>
+        </span>
       </div>
+      <StepFallbackHops hops={execution.fallbacks ?? []} served={execution.model} />
       {differing.length > 0 && (
         <dl className="wf-shadow-exec-diff" data-testid={`${testId}-${step}-${isMain ? 'main' : execution.shadow_id}-differs`}>
           {differing.map(field => (
             <div key={field} className="wf-shadow-exec-field" data-field={field}>
               <dt className="text-muted">{t(`wf.shadow.compare.field.${field}`)}</dt>
-              <dd title={fieldValue(execution, field)}>{readableFieldValue(execution, field, names, t('wf.shadow.compare.promptWritten')) || '—'}</dd>
+              <dd title={fieldValue(execution, field)}>{readableFieldValue(execution, field, names, t('wf.shadow.compare.promptWritten'), t) || '—'}</dd>
             </div>
           ))}
         </dl>
       )}
       <p className="wf-shadow-exec-metrics" data-testid={`${testId}-${step}-${isMain ? 'main' : execution.shadow_id}-metrics`}>
-        <span>{t('wf.shadow.compare.tokens')} <b>{execution.tokens_used != null ? execution.tokens_used.toLocaleString() : '—'}</b>
+        <span>{t('wf.shadow.compare.tokens')} <b>{execution.tokens_used != null ? execution.tokens_used.toLocaleString(locale) : '—'}</b>
           {!isMain && <span className="text-muted">{percent(main.tokens_used, execution.tokens_used)}</span>}</span>
         <span>{t('wf.shadow.compare.cost')} <b>{formatCost(execution.cost_usd)}</b></span>
         <span>{t('wf.shadow.compare.duration')} <b>{execution.duration_ms != null ? formatDurationCompact(execution.duration_ms) : '—'}</b>
@@ -95,9 +103,10 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
  * each execution.
  */
 function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparison; merge: ShadowMergeReport; t: Translate }) {
+  const { locale } = useT();
   const { main, shadows, step_name: step } = comparison;
   const mainLabel = t('wf.shadow.compare.main');
-  const name = (token: string) => mergeExecutionLabel(token, comparison, mainLabel);
+  const name = (token: string) => mergeExecutionLabel(token, comparison, mainLabel, t);
   const merged: ShadowExecution = { ...main, shadow_id: undefined, output: merge.merged_output };
   const executions = [main, ...shadows].filter(hasOutput);
   const published = merge.status === 'merged';
@@ -173,7 +182,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
       )}
       {merge.tokens_used != null && (
         <p className="wf-shadow-exec-metrics" data-testid={`wf-shadow-merge-spent-${step}`}>
-          <span>{t('wf.shadow.merge.run.spent')} <b>{merge.tokens_used.toLocaleString()}</b> {t('wf.shadow.compare.tokens').toLowerCase()}</span>
+          <span>{t('wf.shadow.merge.run.spent')} <b>{merge.tokens_used.toLocaleString(locale)}</b> {t('wf.shadow.compare.tokens').toLowerCase()}</span>
           <span>{t('wf.shadow.compare.cost')} <b>{formatCost(merge.cost_usd)}</b></span>
           {merge.model && <span className="text-muted">{merge.model}</span>}
         </p>
@@ -186,14 +195,14 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
             return (
               <details key={executionKey(execution) || 'main'} className="wf-shadow-cmp-more" data-testid={`wf-shadow-merge-vs-${step}-${execution.shadow_id ?? 'main'}`} data-same={same}>
                 <summary>
-                  {t('wf.shadow.merge.run.mergedVs', shadowLabel(execution, mainLabel))}{' '}
+                  {t('wf.shadow.merge.run.mergedVs', shadowLabel(execution, mainLabel, t))}{' '}
                   <span className="wf-shadow-cmp-verdict" data-verdict={same ? 'same' : 'different'}>{t(`wf.shadow.compare.verdict.${same ? 'same' : 'different'}`)}</span>
                 </summary>
                 {!same && (
                   <DiffBlock
                     left={execution}
                     right={merged}
-                    leftLabel={shadowLabel(execution, mainLabel)}
+                    leftLabel={shadowLabel(execution, mainLabel, t)}
                     rightLabel={t('wf.shadow.merge.run.merged')}
                     testId={`wf-shadow-merge-diff-${step}-${execution.shadow_id ?? 'main'}`}
                   />
@@ -213,7 +222,7 @@ function StepComparison({ comparison, names, t, artifacts }: {
   const { main, shadows, step_name: step } = comparison;
   const executions = useMemo(() => [main, ...shadows], [main, shadows]);
   const mainLabel = t('wf.shadow.compare.main');
-  const labelOf = (execution: ShadowExecution) => shadowLabel(execution, mainLabel);
+  const labelOf = (execution: ShadowExecution) => shadowLabel(execution, mainLabel, t);
   const { identical, differing } = useMemo(() => compareIdentities(executions), [executions]);
   const twins = useMemo(() => determinism(comparison), [comparison]);
   const withOutput = executions.filter(hasOutput);
@@ -235,7 +244,7 @@ function StepComparison({ comparison, names, t, artifacts }: {
           ? <span className="text-muted">—</span>
           : identical.map(entry => (
             <span key={entry.field} className="wf-shadow-identical-field" data-field={entry.field}>
-              {t(`wf.shadow.compare.field.${entry.field}`)} <b title={entry.value}>{readableFieldValue(main, entry.field, names, t('wf.shadow.compare.promptWritten'))}</b>
+              {t(`wf.shadow.compare.field.${entry.field}`)} <b title={entry.value}>{readableFieldValue(main, entry.field, names, t('wf.shadow.compare.promptWritten'), t)}</b>
             </span>
           ))}
       </p>

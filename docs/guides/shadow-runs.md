@@ -143,12 +143,12 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:1354-1356#comparisons]
+[src: file: backend/src/workflows/shadow.rs:1392-1394#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
   prompt version, skill versions) and groups what is identical;
-  [src: file: frontend/src/lib/shadowRuns.ts:96-97#compareIdentities]
+  [src: file: frontend/src/lib/shadowRuns.ts:99-100#compareIdentities]
 - **tokens, cost and duration** of each, and how far a shadow is from the main
   execution;
 - **the output of each shadow against the main one**, with a line diff where
@@ -159,7 +159,7 @@ execution beside its shadows.
   [src: file: frontend/src/lib/shadowRuns.ts:120-129#withSortedKeys]
 - **a determinism summary** when some shadows are identical to the step: how many
   distinct outputs there are out of N+1.
-  [src: file: frontend/src/lib/shadowRuns.ts:184-186#determinism]
+  [src: file: frontend/src/lib/shadowRuns.ts:187-189#determinism]
 
 While a shadow is still going, the comparison refreshes and shows it as running.
 
@@ -337,7 +337,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:336-341#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts:352-357#mergeTally]
 
 ## Show the shadows on a Page
 
@@ -349,7 +349,7 @@ how each ended and what it cost, what the merge kept, and how deterministic the
 step is. A `PublishPageData` step writes it into a dataset with
 `value_from: "steps.advise.shadows"`, and the Page then shows the merged shadow
 and the identical one beside the step's own agent.
-[src: file: backend/src/workflows/shadow_summary.rs:297#summarize]
+[src: file: backend/src/workflows/shadow_summary.rs:296-298#summarize]
 [src: file: backend/src/workflows/template.rs:202-206#set_step_shadows]
 
 ```json
@@ -378,17 +378,17 @@ and the identical one beside the step's own agent.
   not, with the reason. `points` counts the points by what became of them
   (`unique` is the kept points only one execution found), `per_execution` the
   share of each execution.
-  [src: file: backend/src/workflows/shadow_summary.rs:259#merge_summary]
+  [src: file: backend/src/workflows/shadow_summary.rs:260#merge_summary]
 - **`determinism`** is `null` without an identical shadow; otherwise how many
   executions produced an output (the main one and the identical shadows) and how
   many distinct outputs they gave, timings left out, as the run view counts them.
-  [src: file: backend/src/workflows/shadow_summary.rs:221#determinism]
+  [src: file: backend/src/workflows/shadow_summary.rs:220-222#determinism]
 - **It is final when the next step renders.** The merge runs inside the
   shadowed step, so the step after it waits for the merge, up to its timeout. A
   shadow still going (not selected by the merge, or past its timeout) is
   reported `running` and the summary is not rewritten afterwards. A run resumed
   after a Gate rebuilds it from what was stored.
-  [src: file: backend/src/workflows/shadow_summary.rs:366#restore]
+  [src: file: backend/src/workflows/shadow_summary.rs:366-367#restore]
 - **No output, prompt or secret is in it**: the identity (agent, model,
   transport), the status, the measures and the merge's counts only. The outputs
   and the merge's points stay in the run view.
@@ -424,8 +424,8 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:1401#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:1401#migrate_workflow_shadows]
+[src: file: backend/src/workflows/shadow.rs:1439#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:1439#migrate_workflow_shadows]
 [src: file: backend/src/db/workflows.rs:3010-3013#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.

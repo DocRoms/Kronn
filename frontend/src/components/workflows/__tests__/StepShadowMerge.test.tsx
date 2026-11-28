@@ -294,8 +294,8 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
 describe('merge helpers', () => {
   it('names the executions of a merge, and knows when one is still going', () => {
     const comparison = merged();
-    expect(mergeExecutionLabel('main', comparison, 'Main')).toBe('Main (ClaudeCode · opus)');
-    expect(mergeExecutionLabel('shadow:local', comparison, 'Main')).toBe('Local qwen (ClaudeCode · opus)');
+    expect(mergeExecutionLabel('main', comparison, 'Main')).toBe('Main (Claude Code · opus)');
+    expect(mergeExecutionLabel('shadow:local', comparison, 'Main')).toBe('Local qwen (Claude Code · opus)');
     expect(mergeExecutionLabel('shadow:ghost', comparison, 'Main')).toBe('ghost');
     expect(mergeInProgress(report({ status: 'waiting' }))).toBe(true);
     expect(mergeInProgress(report({ status: 'condensing' }))).toBe(true);

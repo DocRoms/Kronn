@@ -388,7 +388,7 @@ describe('StepShadowCompare (KT-1459)', () => {
     expect(identical.textContent).not.toContain('Ollama');
 
     const differs = (id: string) => screen.getByTestId(`wf-shadow-exec-review-${id}-differs`).textContent ?? '';
-    expect(differs('main')).toContain('ClaudeCode');
+    expect(differs('main')).toContain('Claude Code');
     expect(differs('main')).toContain('opus');
     expect(differs('qwen')).toContain('Ollama');
     expect(differs('qwen')).toContain('qwen3:30b');

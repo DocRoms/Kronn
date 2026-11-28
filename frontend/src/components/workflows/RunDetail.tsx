@@ -20,7 +20,7 @@ import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
 import { CopyIdPill } from '../CopyIdPill';
 import { splitStepNotices } from '../../lib/fallbackNotice';
-import { FallbackNoticeLine } from '../FallbackNoticeLine';
+import { FallbackNoticeLine, StepFallbackHops } from '../FallbackNoticeLine';
 import { authRefusalSentence, runAuthRefusals } from '../../lib/authRefusal';
 import {
   runStatusTimeline,
@@ -1313,6 +1313,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       const { notices, rest } = splitStepNotices(sr.output ?? '');
                       return (
                         <>
+                          <StepFallbackHops hops={sr.agent_provenance?.fallbacks ?? []} served={sr.step_model} />
                           {notices.map((notice, at) => <FallbackNoticeLine key={at} notice={notice} />)}
                           <div className="wf-step-output-code">
                             {(notices.length > 0 ? rest : sr.output) || t('wf.noOutput')}

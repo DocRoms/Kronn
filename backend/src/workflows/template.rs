@@ -1728,6 +1728,7 @@ mod tests {
         let provenance = WorkflowAgentProvenance {
             attempts: vec![launch],
             selected_attempt: Some(1),
+            fallbacks: Vec::new(),
         };
         let mut serialized = serde_json::to_value(&provenance).unwrap();
         let restored: WorkflowAgentProvenance = serde_json::from_value(serialized.clone()).unwrap();
@@ -1760,6 +1761,7 @@ mod tests {
                 escalation,
             ],
             selected_attempt: Some(2),
+            fallbacks: Vec::new(),
         };
         let mut ctx = TemplateContext::new();
         ctx.set_step_provenance("advise", Some(&provenance));
@@ -1788,6 +1790,7 @@ mod tests {
         let provenance = WorkflowAgentProvenance {
             attempts: vec![failed],
             selected_attempt: None,
+            fallbacks: Vec::new(),
         };
         let mut ctx = TemplateContext::new();
         ctx.set_step_provenance("draft", Some(&provenance));
@@ -1821,6 +1824,7 @@ mod tests {
         let agent = WorkflowAgentProvenance {
             attempts: vec![attempt(1, Role::Initial, AgentType::Codex, Some("gpt-x"))],
             selected_attempt: Some(1),
+            fallbacks: Vec::new(),
         };
         for later in [None, Some(WorkflowAgentProvenance::default())] {
             let mut ctx = TemplateContext::new();
@@ -1854,6 +1858,7 @@ mod tests {
             Some(&WorkflowAgentProvenance {
                 attempts: vec![attempt(1, Role::Initial, AgentType::Ollama, Some("qwen"))],
                 selected_attempt: Some(1),
+                fallbacks: Vec::new(),
             }),
         );
         assert_eq!(ctx.resolve_value("steps.provenance.data.field").unwrap(), 7);

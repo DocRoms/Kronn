@@ -16,7 +16,10 @@
 use chrono::{DateTime, Utc};
 
 use crate::core::agent_fallback::{self as fallback, Selection, Trigger, TurnNeeds};
-use crate::models::{AgentType, AgentsConfig, StepAgentOverride, StepType, WorkflowStep};
+use crate::models::{
+    AgentType, AgentsConfig, StepAgentOverride, StepType, WorkflowAgentAttemptRole,
+    WorkflowAgentFallback, WorkflowAgentProvenance, WorkflowStep,
+};
 use crate::workflows::quota_wait::{AgentQuotaProbe, QuotaProbe, RECHECK_INTERVAL};
 use crate::AppState;
 
@@ -30,11 +33,11 @@ pub enum Next {
     /// Rerun on this step; `notice` is what the room says about the switch.
     Rerun {
         step: Box<WorkflowStep>,
-        notice: String,
+        hop: WorkflowAgentFallback,
     },
     /// The provider failed, a chain is configured and nothing in it can take
     /// over: the outcome stands, and `notice` says why.
-    Stopped { notice: String },
+    Stopped { hop: WorkflowAgentFallback },
 }
 
 /// What a step needs from whoever runs it.
@@ -149,7 +152,7 @@ pub async fn start_on_fallback(
     agents: &AgentsConfig,
     step: &WorkflowStep,
     project_path: &str,
-) -> Option<(WorkflowStep, String)> {
+) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
     start_on_fallback_with(state, &AgentQuotaProbe, agents, step, None, project_path).await
 }
 
@@ -161,7 +164,7 @@ pub async fn start_on_fallback_with(
     step: &WorkflowStep,
     usable: Option<Vec<AgentType>>,
     project_path: &str,
-) -> Option<(WorkflowStep, String)> {
+) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
     if step.step_type != StepType::Agent || step.agent == AgentType::Custom {
         return None;
     }
@@ -212,15 +215,8 @@ pub async fn start_on_fallback_with(
     } else {
         Some(model.as_str())
     };
-    let notice = fallback::notice(
-        &step.agent,
-        refused,
-        trigger,
-        Some(cooldown.until),
-        &link,
-        tier_of(step),
-    );
-    Some((next, notice))
+    let hop = hop_to(step, refused, trigger, Some(cooldown.until), &link, true);
+    Some((next, hop))
 }
 
 /// The instances of [`probe_cooled_start`] that asked a provider, by agent and
@@ -289,7 +285,7 @@ pub async fn start_on_fallback_among(
     agents: &AgentsConfig,
     step: &WorkflowStep,
     usable: Option<Vec<AgentType>>,
-) -> Option<(WorkflowStep, String)> {
+) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
     start_on_fallback_with(state, &AgentQuotaProbe, agents, step, usable, "").await
 }
 
@@ -349,12 +345,22 @@ pub async fn continue_after_among(
             settings.connection_id = Some(connection.id.clone());
             settings.model = Some(model);
             settings.reasoning_effort = None;
+            let notice = format!(
+                "{} could not serve this step; continued on {}",
+                owner, connection.display_name
+            );
             return Next::Rerun {
+                hop: WorkflowAgentFallback {
+                    from_agent: step.agent.clone(),
+                    from_model: model_of(step).map(str::to_string),
+                    to_agent: Some(next.agent.clone()),
+                    to_model: model_of(&next).map(str::to_string),
+                    reason: trigger.code().to_string(),
+                    until: None,
+                    skipped: false,
+                    notice,
+                },
                 step: Box::new(next),
-                notice: format!(
-                    "{} could not serve this step; continued on {}",
-                    owner, connection.display_name
-                ),
             };
         }
         return Next::Keep;
@@ -410,26 +416,19 @@ pub async fn continue_after_among(
     match selection {
         Selection::Switch(link) => match apply(step, &link) {
             Ok(next) => {
-                let notice = fallback::notice(
-                    &step.agent,
-                    model_of(step),
-                    trigger,
-                    Some(until),
-                    &link,
-                    tier_of(step),
-                );
-                tracing::info!(step = %step.name, "{notice}");
+                let hop = hop_to(step, model_of(step), trigger, Some(until), &link, false);
+                tracing::info!(step = %step.name, "{}", hop.notice);
                 Next::Rerun {
                     step: Box::new(next),
-                    notice,
+                    hop,
                 }
             }
             Err(why) => Next::Stopped {
-                notice: fallback::stop_notice(&step.agent, trigger, &why),
+                hop: hop_stop(step, trigger, &why),
             },
         },
         Selection::Stop { why } => Next::Stopped {
-            notice: fallback::stop_notice(&step.agent, trigger, &why),
+            hop: hop_stop(step, trigger, &why),
         },
     }
 }
@@ -481,14 +480,65 @@ pub async fn link_for_waiting_step_among(
     }
 }
 
-/// The notices go first in the step's output, as quoted lines the run view
-/// shows with the step's result.
-pub fn with_notices(output: String, notices: &[String]) -> String {
-    if notices.is_empty() {
-        return output;
+/// The hop that moved `step` onto `link`; `skipped` when the configured agent
+/// was never launched.
+fn hop_to(
+    step: &WorkflowStep,
+    refused: Option<&str>,
+    trigger: Trigger,
+    until: Option<DateTime<Utc>>,
+    link: &crate::models::AgentFallback,
+    skipped: bool,
+) -> WorkflowAgentFallback {
+    WorkflowAgentFallback {
+        from_agent: step.agent.clone(),
+        from_model: refused.map(str::to_string),
+        to_agent: Some(link.agent.clone()),
+        to_model: link.model.clone(),
+        reason: trigger.code().to_string(),
+        until,
+        skipped,
+        notice: fallback::notice(&step.agent, refused, trigger, until, link, tier_of(step)),
     }
-    let lines: Vec<String> = notices.iter().map(|notice| format!("> {notice}")).collect();
-    format!("{}\n\n{output}", lines.join("\n"))
+}
+
+/// The hop that ends the chain: nothing could take over.
+fn hop_stop(step: &WorkflowStep, trigger: Trigger, why: &str) -> WorkflowAgentFallback {
+    WorkflowAgentFallback {
+        from_agent: step.agent.clone(),
+        from_model: model_of(step).map(str::to_string),
+        to_agent: None,
+        to_model: None,
+        reason: trigger.code().to_string(),
+        until: None,
+        skipped: false,
+        notice: fallback::stop_notice(&step.agent, trigger, why),
+    }
+}
+
+/// KT-2124 — the hops go into the step result's provenance, and the attempt
+/// that served the step is marked as the fallback. The output stays the
+/// agent's answer alone.
+pub fn record_hops(result: &mut crate::models::StepResult, hops: Vec<WorkflowAgentFallback>) {
+    if hops.is_empty() {
+        return;
+    }
+    let served = hops.last().is_some_and(|hop| hop.to_agent.is_some());
+    let provenance = result
+        .agent_provenance
+        .get_or_insert_with(|| Box::new(WorkflowAgentProvenance::default()));
+    if served {
+        let selected = provenance.selected_attempt;
+        if let Some(attempt) = provenance
+            .attempts
+            .iter_mut()
+            .find(|attempt| Some(attempt.id) == selected)
+            .filter(|attempt| attempt.role == WorkflowAgentAttemptRole::Initial)
+        {
+            attempt.role = WorkflowAgentAttemptRole::Fallback;
+        }
+    }
+    provenance.fallbacks = hops;
 }
 
 #[cfg(all(test, feature = "full-tests"))]

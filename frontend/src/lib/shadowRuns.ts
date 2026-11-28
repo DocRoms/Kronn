@@ -3,6 +3,7 @@
  * the same input. This reads what a run recorded about them: what differs
  * between the executions of a step, what each spent, whether the outputs agree.
  */
+import { AGENT_LABELS } from './constants';
 import type {
   ExecutionIdentity, MergeStatus, RunStatus, ShadowExecution, ShadowMerge, ShadowMergeReport, ShadowStatus, StepShadow, StepShadowComparison,
   WorkflowRun, WorkflowStep,
@@ -76,14 +77,18 @@ function namedVersion(ref: string, known: readonly { id: string; name: string }[
  * KT-1946 — what an execution loaded for one field, in names: the stored value keeps
  * ids (`qp-id@8`, `custom-x@3`), which say nothing to the person comparing two runs.
  */
-export function readableFieldValue(execution: ShadowExecution, field: IdentityField, names: IdentityNames, writtenPrompt: string): string {
+export function readableFieldValue(execution: ShadowExecution, field: IdentityField, names: IdentityNames, writtenPrompt: string, t?: Translate): string {
   const identity: ExecutionIdentity = execution.identity;
   if (field === 'prompt') {
     if (!identity.prompt) return '';
     return identity.prompt.startsWith('inline:') ? writtenPrompt : namedVersion(identity.prompt, names.quickPrompts);
   }
   if (field === 'skills') return [...(identity.skills ?? [])].map(skill => namedVersion(skill, names.skills)).sort().join(', ');
-  return fieldValue(execution, field);
+  const value = fieldValue(execution, field);
+  if (field === 'agent') return agentName(value);
+  if (field !== 'model') return value;
+  // A tier is not a model name: the row says no model was resolved.
+  return t && value.startsWith('tier:') ? t('wf.shadow.compare.tierUnresolved', readableModel(value, t)) : readableModel(value, t);
 }
 
 export interface IdentityDiff {
@@ -199,12 +204,25 @@ export function shadowName(execution: ShadowExecution, mainLabel: string): strin
   return execution.shadow_id == null ? mainLabel : execution.label || execution.shadow_id;
 }
 
+type Translate = (key: string, ...args: (string | number)[]) => string;
+
+/** The agent as a person names it (« Claude Code »), never the enum (« ClaudeCode »). */
+export const agentName = (agent: string): string => AGENT_LABELS[agent] ?? agent;
+
+/** A model as shown: a tier recorded as `tier:Default` reads « niveau par défaut »
+ *  (nothing without a translator); a concrete model id stays as it is. */
+export function readableModel(model: string, t?: Translate): string {
+  const tier = /^tier:(\w+)$/.exec(model)?.[1];
+  if (!tier) return model;
+  return t ? t(`wf.shadow.compare.tier.${tier.toLowerCase()}`) : '';
+}
+
 /** `shadowName` followed by the agent and the model that answered. */
-export function shadowLabel(execution: ShadowExecution, mainLabel: string): string {
+export function shadowLabel(execution: ShadowExecution, mainLabel: string, t?: Translate): string {
   const name = shadowName(execution, mainLabel);
   // Which agent and model answered: « shadow-2 » alone says nothing in a pick list.
   // The model that answered when the run resolved one; else the one asked for (a tier).
-  const who = [execution.identity.agent, execution.model || execution.identity.model].filter(Boolean).join(' · ');
+  const who = [agentName(execution.identity.agent), readableModel(execution.model || execution.identity.model || '', t)].filter(Boolean).join(' · ');
   return who ? `${name} (${who})` : name;
 }
 
@@ -303,11 +321,11 @@ export function mergeStatusKey(status: MergeStatus): string {
 }
 
 /** The label of an execution named in a merge (`main`, `shadow:<id>`). */
-export function mergeExecutionLabel(token: string, comparison: StepShadowComparison, mainLabel: string): string {
-  if (token === MERGE_MAIN) return shadowLabel(comparison.main, mainLabel);
+export function mergeExecutionLabel(token: string, comparison: StepShadowComparison, mainLabel: string, t?: Translate): string {
+  if (token === MERGE_MAIN) return shadowLabel(comparison.main, mainLabel, t);
   const id = token.startsWith('shadow:') ? token.slice('shadow:'.length) : token;
   const shadow = comparison.shadows.find(candidate => candidate.shadow_id === id);
-  return shadow ? shadowLabel(shadow, mainLabel) : id;
+  return shadow ? shadowLabel(shadow, mainLabel, t) : id;
 }
 
 /** What one execution brought to a merge. `raised` is always `inResult + dropped`. */

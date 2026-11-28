@@ -438,6 +438,7 @@ mod tests {
                     cost_unknown_reason: None,
                 }],
                 selected_attempt: Some(1),
+                fallbacks: Vec::new(),
             }),
         );
         let request = build_request(

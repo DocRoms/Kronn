@@ -1,6 +1,7 @@
 import { ArrowRight, Shuffle } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
-import type { FallbackNotice } from '../lib/fallbackNotice';
+import { hopStopText, noticeFromHop, type FallbackNotice } from '../lib/fallbackNotice';
+import type { WorkflowAgentFallback } from '../types/generated';
 import { TransportBadge } from './settings/FallbackRow';
 import './settings/AgentFallbackControl.css';
 
@@ -20,6 +21,35 @@ export function FallbackNoticeLine({ notice }: { notice: FallbackNotice }) {
         · {notice.reason}
         {notice.until ? ` · ${t('fallback.noticeUntil', notice.until)}` : ''}
       </span>
+    </div>
+  );
+}
+
+/**
+ * KT-2124 — the hops a step result records: the configured agent, the one
+ * that served the step, why, and until when. A hop nothing took over from
+ * says so; a configured agent that never launched (its cooldown was running)
+ * says that too.
+ */
+export function StepFallbackHops({ hops, served }: { hops: readonly WorkflowAgentFallback[]; served?: string | null }) {
+  const { t } = useT();
+  if (hops.length === 0) return null;
+  return (
+    <div className="fb-notices" data-testid="fallback-hops">
+      {hops.map((hop, at) => {
+        const notice = noticeFromHop(hop, t, served);
+        return notice ? (
+          <div key={at} className="fb-notice-hop">
+            <FallbackNoticeLine notice={notice} />
+            {hop.skipped && <small className="fb-notice-skipped">{t('fallback.noticeSkipped')}</small>}
+          </div>
+        ) : (
+          <div key={at} className="fb-notice" role="note" data-testid="fallback-stopped">
+            <Shuffle size={11} aria-hidden="true" />
+            <span className="fb-notice-why">{hopStopText(hop, t)}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

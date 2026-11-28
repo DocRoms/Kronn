@@ -92,14 +92,15 @@ impl Execution {
 /// output and metrics (the step's result then holds the merged output);
 /// otherwise they are the step result's.
 fn main_execution(row: &StepShadowRow, result: &StepResult) -> Execution {
-    let identity_model = row.identity.model.clone();
+    let identity = super::shadow::served_identity(&row.identity, result);
+    let identity_model = identity.model.clone();
     if row.finished_at.is_some() {
         return Execution {
             key: MAIN_TOKEN.to_string(),
             label: MAIN_TOKEN.to_string(),
             identical: false,
             row_status: row.status,
-            agent: row.identity.agent.clone(),
+            agent: identity.agent.clone(),
             model: row.model.clone().or(identity_model),
             tokens: row.tokens_used,
             cost_usd: row.cost_usd,
@@ -117,7 +118,7 @@ fn main_execution(row: &StepShadowRow, result: &StepResult) -> Execution {
             RunStatus::Running | RunStatus::Pending => ShadowStatus::Running,
             _ => ShadowStatus::Failed,
         },
-        agent: row.identity.agent.clone(),
+        agent: identity.agent.clone(),
         model: model.or(identity_model),
         tokens: Some(tokens),
         cost_usd: cost,

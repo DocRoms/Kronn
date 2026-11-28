@@ -10810,7 +10810,11 @@ html: ExecutionHtml,
 /**
  * The Artifact a person made from this execution, when there is one.
  */
-artifact_id?: string, };
+artifact_id?: string,
+/**
+ * KT-2124 — the hops that moved this execution off its configured agent.
+ */
+fallbacks?: Array<WorkflowAgentFallback>, };
 
 /**
  * The optional merge of a step (KT-1544): the main execution and the shadows
@@ -13556,14 +13560,49 @@ cost_usd: number | null,
  */
 cost_unknown_reason?: string | null, };
 
-export type WorkflowAgentAttemptRole = "Initial" | "Repair" | "Escalation" | "Review" | "Author";
+export type WorkflowAgentAttemptRole = "Initial" | "Fallback" | "Repair" | "Escalation" | "Review" | "Author";
+
+/**
+ * KT-2124 — one hop of a step off its configured agent. The notice used to
+ * lead the step's output; it is metadata now, so downstream steps read the
+ * agent's answer alone.
+ */
+export type WorkflowAgentFallback = {
+/**
+ * The agent the step was configured with (or the one that just failed).
+ */
+from_agent: AgentType, from_model?: string,
+/**
+ * The link that took over; `None` when nothing in the chain could.
+ */
+to_agent?: AgentType, to_model?: string,
+/**
+ * `rate_limit`, `quota_exhausted`, `outage`, `not_authenticated`, ...
+ */
+reason: string,
+/**
+ * When the provider said it is back, if it did.
+ */
+until?: string,
+/**
+ * The configured agent was never launched: its cooldown was running.
+ */
+skipped: boolean,
+/**
+ * The line the room and the run log carry for this hop.
+ */
+notice: string, };
 
 export type WorkflowAgentProvenance = { attempts: Array<WorkflowAgentAttempt>,
 /**
  * One-based attempt id whose output the step retained. Absent when no
  * attempt produced a retained output, including preflight failures.
  */
-selected_attempt: number | null, };
+selected_attempt: number | null,
+/**
+ * KT-2124 — the configured attempts that did not serve the step, and why.
+ */
+fallbacks?: Array<WorkflowAgentFallback>, };
 
 /**
  * One known refusal, with where it is and what lifts it.
