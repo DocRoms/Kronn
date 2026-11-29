@@ -1820,7 +1820,7 @@ pub fn start_resilience_watchdog(state: AppState) {
                             format!("agent-dispatch-watchdog:{}", job.id),
                             match room_lang(&state.db, &discussion_id).await {
                                 RoomLang::Fr => format!(
-                                    "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifie le provider, puis relance ou réaffecte explicitement."
+                                    "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
                                 ),
                                 RoomLang::En => format!(
                                     "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."
@@ -4406,18 +4406,18 @@ fn target_checkout_fix(repo_path: &std::path::Path, target: &str) -> (BlockedRea
     match worktree::target_branch_checkouts(repo_path, target) {
         Ok((branch, checkouts)) if checkouts.is_empty() => (
             BlockedReasonCode::IntegrationTargetNotCheckedOut,
-            format!("Crée un worktree sur `{branch}` (`git worktree add <chemin> {branch}`)."),
+            format!("Créez un worktree sur `{branch}` (`git worktree add <chemin> {branch}`)."),
         ),
         Ok((branch, checkouts)) if checkouts.len() > 1 => (
             BlockedReasonCode::IntegrationTargetNotCheckedOut,
             format!(
-                "Garde `{branch}` extraite dans un seul worktree ({} actuellement).",
+                "Gardez `{branch}` extraite dans un seul worktree ({} actuellement).",
                 checkouts.len()
             ),
         ),
         _ => (
             BlockedReasonCode::IntegrationRefused,
-            format!("Fais de `{target}` une branche locale extraite dans un worktree propre."),
+            format!("Faites de `{target}` une branche locale extraite dans un worktree propre."),
         ),
     }
 }
@@ -4429,20 +4429,20 @@ fn apply_refusal_fix(repo_path: &std::path::Path, target: &str) -> (BlockedReaso
         Ok(worktree::IntegrationTarget::NotCheckedOut { branch }) => (
             BlockedReasonCode::IntegrationRefused,
             format!(
-                "Vérifie que `{branch}` n'a pas avancé ni été extraite dans un worktree pendant l'intégration, puis relance-la."
+                "Vérifiez que `{branch}` n'a pas avancé ni été extraite dans un worktree pendant l'intégration, puis relancez-la."
             ),
         ),
         Ok(worktree::IntegrationTarget::CheckedOut(checkout)) => match worktree::worktree_dirty_files(&checkout) {
             Ok(dirty) if !dirty.is_empty() => (
                 BlockedReasonCode::IntegrationRefused,
                 format!(
-                    "Committe ou retire les fichiers non commités de `{}`.",
+                    "Committez ou retirez les fichiers non commités de `{}`.",
                     checkout.display()
                 ),
             ),
             _ => (
                 BlockedReasonCode::IntegrationRefused,
-                format!("Vérifie l'état Git de `{}`.", checkout.display()),
+                format!("Vérifiez l'état Git de `{}`.", checkout.display()),
             ),
         },
     }
@@ -4452,8 +4452,8 @@ fn apply_refusal_fix(repo_path: &std::path::Path, target: &str) -> (BlockedReaso
 /// during its validations before it parks for a human.
 pub const MAX_INTEGRATION_REBUILDS: u32 = 3;
 
-pub const CHILD_WORKTREE_FIX: &str = "Restaure le worktree de la tâche ou réaffecte l'exécution.";
-const BACKUP_REF_FIX: &str = "Vérifie que le dépôt accepte l'écriture de `refs/kronn-backup/` \
+pub const CHILD_WORKTREE_FIX: &str = "Restaurez le worktree de la tâche ou réaffectez l'exécution.";
+const BACKUP_REF_FIX: &str = "Vérifiez que le dépôt accepte l'écriture de `refs/kronn-backup/` \
      (verrou `.lock` résiduel, disque plein).";
 
 pub fn backup_slug(execution: &TaskExecution) -> String {
@@ -4509,8 +4509,8 @@ pub const WORKER_PROCESS_UNVERIFIED: &str = "worker_process_unverified";
 
 /// The fix of a [`WORKER_PROCESS_SURVIVED`] or [`WORKER_PROCESS_UNVERIFIED`] hold. No raw
 /// PID to signal: a reused PID is not the worker's, and Kronn's re-stop checks for that.
-const WORKER_PROCESS_HOLD_FIX: &str = "Attends que les processus du worker se terminent, puis \
-     relance l'intégration (`task_exec_resume`, ou approuve de nouveau) : Kronn arrête de \
+const WORKER_PROCESS_HOLD_FIX: &str = "Attendez que les processus du worker se terminent, puis \
+     relancez l'intégration (`task_exec_resume`, ou approuvez de nouveau) : Kronn arrête de \
      nouveau les sessions du worker, avec ses contrôles d'heure de démarrage et d'étiquette, \
      avant d'intégrer.";
 
@@ -4738,8 +4738,8 @@ async fn integrate_approved(
             exec_id,
             generic,
             format!("the DoD has item(s) the approve did not verify: {listed}"),
-            "Relance une revue : approuve avec une entrée `dod_verifications` pour chaque \
-             item de DoD (ou déclare-le `post_integration`).",
+            "Relancez une revue : approuvez avec une entrée `dod_verifications` pour chaque \
+             item de DoD (ou déclarez-le `post_integration`).",
         )
         .await;
     }
@@ -4749,7 +4749,7 @@ async fn integrate_approved(
             exec_id,
             generic,
             "no pinned target branch".into(),
-            "Épingle une branche cible sur le run d'orchestration.",
+            "Épinglez une branche cible sur le run d'orchestration.",
         )
         .await;
     };
@@ -4759,7 +4759,7 @@ async fn integrate_approved(
             exec_id,
             generic,
             "run has no project".into(),
-            "Rattache le run d'orchestration à un projet.",
+            "Rattachez le run d'orchestration à un projet.",
         )
         .await;
     };
@@ -4786,7 +4786,7 @@ async fn integrate_approved(
             exec_id,
             generic,
             "project vanished".into(),
-            "Restaure le projet du run d'orchestration.",
+            "Restaurez le projet du run d'orchestration.",
         )
         .await;
     };
@@ -4811,7 +4811,7 @@ async fn integrate_approved(
                     generic,
                     format!("target has {} uncommitted file(s)", dirty.len()),
                     &format!(
-                        "Committe ou retire les fichiers non commités de `{}`.",
+                        "Committez ou retirez les fichiers non commités de `{}`.",
                         target_checkout.display()
                     ),
                 )
@@ -4823,7 +4823,7 @@ async fn integrate_approved(
                     exec_id,
                     generic,
                     e,
-                    &format!("Vérifie l'état Git de `{}`.", target_checkout.display()),
+                    &format!("Vérifiez l'état Git de `{}`.", target_checkout.display()),
                 )
                 .await;
             }
@@ -4850,7 +4850,7 @@ async fn integrate_approved(
                 exec_id,
                 generic,
                 e,
-                &format!("Vérifie que la branche `{target_branch}` pointe sur un commit."),
+                &format!("Vérifiez que la branche `{target_branch}` pointe sur un commit."),
             )
             .await;
         }
@@ -5053,7 +5053,8 @@ async fn validate_and_apply(
         let tip = match worktree::resolve_commit(repo, target_branch) {
             Ok(tip) => tip,
             Err(error) => {
-                let fix = format!("Vérifie que la branche `{target_branch}` pointe sur un commit.");
+                let fix =
+                    format!("Vérifiez que la branche `{target_branch}` pointe sur un commit.");
                 return hold_integration(db, exec_id, generic, error, &fix).await;
             }
         };
@@ -5064,7 +5065,7 @@ async fn validate_and_apply(
                 busy_target_refusal(db, repo, target_branch, exec_id, waiting_runs).await
             {
                 let fix = format!(
-                    "Attends que le run qui utilise le worktree de `{target_branch}` se termine, puis relance l'intégration."
+                    "Attendez que le run qui utilise le worktree de `{target_branch}` se termine, puis relancez l'intégration."
                 );
                 return hold_integration(db, exec_id, generic, reason, &fix).await;
             }
@@ -5095,7 +5096,7 @@ async fn validate_and_apply(
                 rebuilds + 1
             );
             let fix = format!(
-                "Attends que les intégrations concurrentes vers `{target_branch}` se terminent."
+                "Attendez que les intégrations concurrentes vers `{target_branch}` se terminent."
             );
             return hold_integration(
                 db,
@@ -8573,7 +8574,7 @@ pub fn environment_cause(
     if failure.exit_code.is_none() && output.trim_start().starts_with("refused:") {
         return Some(EnvironmentCause {
             fix: format!(
-                "Kronn n'a pas pu lancer la validation : {}. Corrige ce point sur cette machine, puis reprends l'intégration.",
+                "Kronn n'a pas pu lancer la validation : {}. Corrigez ce point sur cette machine, puis reprenez l'intégration.",
                 first_line(&failure.output)
             ),
             docker_elevation: false,
@@ -8602,24 +8603,24 @@ pub fn environment_cause(
         refusal.contains("permission denied") || refusal.contains("operation not permitted");
     Some(match (access, socket) {
         (ValidationsAccess::Sandbox, _) if denied => EnvironmentCause {
-            fix: "Le bac à sable des validations garde Docker fermé pour ce projet. Autorise Docker sur la carte d'élévation (pour cette discussion ou pour le projet) : l'intégration reprend seule.".to_string(),
+            fix: "Le bac à sable des validations garde Docker fermé pour ce projet. Autorisez Docker sur la carte d'élévation (pour cette discussion ou pour le projet) : l'intégration reprend seule.".to_string(),
             docker_elevation: true,
         },
         (ValidationsAccess::Docker, Some(Ok(socket))) if denied => EnvironmentCause {
             fix: format!(
-                "Docker est ouvert aux validations, mais le socket {} a refusé la connexion. Vérifie qu'il appartient à ton utilisateur (redémarre Docker au besoin), puis reprends l'intégration.",
+                "Docker est ouvert aux validations, mais le socket {} a refusé la connexion. Vérifiez qu'il appartient à votre utilisateur (redémarrez Docker au besoin), puis reprenez l'intégration.",
                 socket.display()
             ),
             docker_elevation: false,
         },
         (ValidationsAccess::Docker, Some(Err(reason))) => EnvironmentCause {
             fix: format!(
-                "Docker est ouvert aux validations, mais aucun socket n'est utilisable : {reason}. Démarre Docker, puis reprends l'intégration."
+                "Docker est ouvert aux validations, mais aucun socket n'est utilisable : {reason}. Démarrez Docker, puis reprenez l'intégration."
             ),
             docker_elevation: false,
         },
         _ => EnvironmentCause {
-            fix: "Docker ne répond pas. Démarre-le (OrbStack, Docker Desktop ou Colima), vérifie `docker info`, puis reprends l'intégration.".to_string(),
+            fix: "Docker ne répond pas. Démarrez-le (OrbStack, Docker Desktop ou Colima), vérifiez `docker info`, puis reprenez l'intégration.".to_string(),
             docker_elevation: false,
         },
     })
@@ -8712,17 +8713,17 @@ fn lane_environment_cause(
             .iter()
             .any(|line| shell_reported_not_found(line) || make_reported_127(line));
     let fix = if missing_tool {
-        "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installe l'outil (ou donne-le à la lane), puis reprends l'intégration."
+        "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration."
     } else if any(SANDBOX_REFUSALS) {
-        "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvre ce chemin au profil du projet ou lance la validation sur l'hôte, puis reprends l'intégration."
+        "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvrez ce chemin au profil du projet ou lancez la validation sur l'hôte, puis reprenez l'intégration."
     } else if any(OFFLINE_MARKERS) {
-        "La validation a besoin du réseau, que la lane n'a pas (dépendances à récupérer, hôte à résoudre). Mets les dépendances en cache ou dans le dépôt, ou lance la validation sur l'hôte, puis reprends l'intégration."
+        "La validation a besoin du réseau, que la lane n'a pas (dépendances à récupérer, hôte à résoudre). Mettez les dépendances en cache ou dans le dépôt, ou lancez la validation sur l'hôte, puis reprenez l'intégration."
     } else if any(COMPOSE_MARKERS)
         || tail
             .iter()
             .any(|line| line.contains("service \"") && line.contains("is not running"))
     {
-        "La validation exécute une commande dans un service compose qui n'est pas démarré. Démarre la pile compose du projet, puis reprends l'intégration."
+        "La validation exécute une commande dans un service compose qui n'est pas démarré. Démarrez la pile compose du projet, puis reprenez l'intégration."
     } else {
         return None;
     };
@@ -15007,7 +15008,7 @@ pub fn global_commit_identity_notice(lang: RoomLang, email: &str) -> String {
     match lang {
         RoomLang::Fr => format!(
             "**Identité de commit à régler** — Ce projet n'a pas d'identité de commit : Kronn \
-             utilise {email}. Règle-la dans la carte du projet."
+             utilise {email}. Réglez-la dans la carte du projet."
         ),
         RoomLang::En => format!(
             "**Commit identity to set** — This project has no commit identity: Kronn uses \

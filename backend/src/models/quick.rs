@@ -68,7 +68,7 @@ pub fn is_reserved_name(name: &str) -> bool {
 pub fn refuse_reserved_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
     match names.into_iter().find(|name| is_reserved_name(name)) {
         Some(name) => Err(format!(
-            "Le nom de variable `{}` est réservé à Kronn (`run.*`, `time.*`, `now*`, `project.*`, `refs.*`) ; choisis un autre nom.",
+            "Le nom de variable `{}` est réservé à Kronn (`run.*`, `time.*`, `now*`, `project.*`, `refs.*`) ; choisissez un autre nom.",
             name.trim()
         )),
         None => Ok(()),

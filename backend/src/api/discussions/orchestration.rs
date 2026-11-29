@@ -1325,11 +1325,11 @@ pub fn detect_agent_error_hint(
             })
             .filter(|s| !s.is_empty() && s.len() < 40);
         let when = retry_at
-            .map(|t| format!(" Réessaie après **{t}**."))
+            .map(|t| format!(" Réessayez après **{t}**."))
             .unwrap_or_default();
         return Some(format!(
             "⛔ **Limite du plan atteinte.** Le quota/les crédits de cet agent sont épuisés.{when}\n\
-             Recharge des crédits ou attends le reset, puis relance.",
+             Rechargez des crédits ou attendez le reset, puis relancez.",
         ));
     }
 

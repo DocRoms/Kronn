@@ -118,13 +118,13 @@ fn validate_artifact_specs(
         let p = std::path::Path::new(&spec.path);
         if p.is_absolute() {
             return Err(format!(
-                "Artifact « {} » : chemin absolu interdit ({}). Utilise un chemin relatif au workspace, ex. `.kronn/{}.md`.",
+                "Artifact « {} » : chemin absolu interdit ({}). Utilisez un chemin relatif au workspace, ex. `.kronn/{}.md`.",
                 name, spec.path, name
             ));
         }
         if p.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err(format!(
-                "Artifact « {} » : « .. » interdit dans le chemin ({}). Reste dans le workspace.",
+                "Artifact « {} » : « .. » interdit dans le chemin ({}). Restez dans le workspace.",
                 name, spec.path
             ));
         }
@@ -140,17 +140,17 @@ fn validate_artifact_specs(
 fn validate_guards(g: &WorkflowGuards) -> Result<(), String> {
     if let Some(secs) = g.timeout_seconds {
         if secs == 0 {
-            return Err("Limite « durée max » : 0 seconde n'a pas de sens — laisse vide pour le défaut, ou indique au moins 60 secondes.".into());
+            return Err("Limite « durée max » : 0 seconde n'a pas de sens — laissez vide pour le défaut, ou indiquez au moins 60 secondes.".into());
         }
     }
     if let Some(calls) = g.max_llm_calls {
         if calls == 0 {
-            return Err("Limite « appels IA max » : 0 stoppe le run avant le 1er step. Laisse vide pour le défaut, ou indique au moins 1.".into());
+            return Err("Limite « appels IA max » : 0 stoppe le run avant le 1er step. Laissez vide pour le défaut, ou indiquez au moins 1.".into());
         }
     }
     if let Some(rev) = g.loop_detection_max_revisits {
         if rev == 0 {
-            return Err("Limite « détection de boucle » : 0 stoppe au 1er Goto. Laisse vide pour le défaut, ou indique au moins 1.".into());
+            return Err("Limite « détection de boucle » : 0 stoppe au 1er Goto. Laissez vide pour le défaut, ou indiquez au moins 1.".into());
         }
     }
     Ok(())
@@ -219,7 +219,7 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
     }
     if config.worker_map.is_empty() && config.default_worker.is_none() {
         return Err(format!(
-            "Step DelegateSubtasks « {} » : déclare `worker_map` ou `default_worker`.",
+            "Step DelegateSubtasks « {} » : déclarez `worker_map` ou `default_worker`.",
             s.name
         ));
     }
@@ -280,7 +280,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         }
         if entry.contains('/') || entry.contains('\\') {
             return Err(format!(
-                "Exec allowlist « {} » : pas de séparateur de chemin (`/` ou `\\`). Utilise juste le nom du binaire (ex. `npm`, `cargo`).",
+                "Exec allowlist « {} » : pas de séparateur de chemin (`/` ou `\\`). Utilisez juste le nom du binaire (ex. `npm`, `cargo`).",
                 entry
             ));
         }
@@ -293,7 +293,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         ];
         if entry.chars().any(|c| FORBIDDEN.contains(&c)) {
             return Err(format!(
-                "Exec allowlist « {} » : caractères spéciaux interdits. Utilise un nom de binaire simple (ex. `npm`, `cargo`, `make`).",
+                "Exec allowlist « {} » : caractères spéciaux interdits. Utilisez un nom de binaire simple (ex. `npm`, `cargo`, `make`).",
                 entry
             ));
         }
@@ -334,7 +334,7 @@ fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), String> {
         })?;
         if serialized.len() > MAX_PAYLOAD_BYTES {
             return Err(format!(
-                "Step JsonData « {} » : payload de {} octets > limite {} ({} MiB). Pour des données plus volumineuses, utilise un step ApiCall qui pointe vers une vraie source.",
+                "Step JsonData « {} » : payload de {} octets > limite {} ({} MiB). Pour des données plus volumineuses, utilisez un step ApiCall qui pointe vers une vraie source.",
                 s.name,
                 serialized.len(),
                 MAX_PAYLOAD_BYTES,
@@ -554,7 +554,7 @@ pub fn validate_sub_workflow_graph(
                 .any(|s| matches!(s.step_type, StepType::Gate))
             {
                 return Err(format!(
-                    "Le sous-workflow « {target} » contient une étape Gate — interdit en sous-workflow (un gate imbriqué n'est pas encore reprenable). Retire le Gate du sous-workflow ou ne l'utilise pas comme sous-workflow.",
+                    "Le sous-workflow « {target} » contient une étape Gate — interdit en sous-workflow (un gate imbriqué n'est pas encore reprenable). Retirez le Gate du sous-workflow ou ne l'utilisez pas comme sous-workflow.",
                 ));
             }
             path.push(target.to_string());
@@ -837,7 +837,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         }
         if room.trim().is_empty() {
             return Err(format!(
-                "Step Agent « {} » : `room_id` ne peut pas être vide (retire-le ou donne un id de discussion, gabarit accepté).",
+                "Step Agent « {} » : `room_id` ne peut pas être vide (retirez-le ou donnez un id de discussion, gabarit accepté).",
                 s.name
             ));
         }
@@ -860,7 +860,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .unwrap_or(false);
             if !has_inline && !has_qp_ref {
                 return Err(format!(
-                        "Step Agent « {} » : `prompt_template` est obligatoire (ou bien lie un Quick Prompt via `quick_prompt_id`).",
+                        "Step Agent « {} » : `prompt_template` est obligatoire (ou bien liez un Quick Prompt via `quick_prompt_id`).",
                         s.name
                     ));
             }
@@ -942,7 +942,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Step SubWorkflow « {} » : `sub_workflow_id` est requis (choisis le workflow enfant à lancer).",
+                        "Step SubWorkflow « {} » : `sub_workflow_id` est requis (choisissez le workflow enfant à lancer).",
                         s.name
                     ));
             }
@@ -960,7 +960,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                    "Step TriggerWorkflow « {} » : `sub_workflow_id` est requis (choisis le workflow à lancer).",
+                    "Step TriggerWorkflow « {} » : `sub_workflow_id` est requis (choisissez le workflow à lancer).",
                     s.name
                 ));
             }
@@ -980,7 +980,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             }
             if config.writes.is_empty() {
                 return Err(format!(
-                    "Step PublishPageData « {} » : configure au moins une écriture de dataset.",
+                    "Step PublishPageData « {} » : configurez au moins une écriture de dataset.",
                     s.name
                 ));
             }
@@ -1018,7 +1018,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             };
             if config.sources.is_empty() {
                 return Err(format!(
-                    "Step CollectApiData « {} » : configure au moins une source Quick API ou Quick Exec.",
+                    "Step CollectApiData « {} » : configurez au moins une source Quick API ou Quick Exec.",
                     s.name
                 ));
             }
@@ -1137,7 +1137,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             };
             if config.input_from.trim().is_empty() || config.fields.is_empty() {
                 return Err(format!(
-                    "Step TransformData « {} » : configure une entrée et au moins un champ de sortie.",
+                    "Step TransformData « {} » : configurez une entrée et au moins un champ de sortie.",
                     s.name
                 ));
             }
@@ -1497,7 +1497,7 @@ fn validate_exec_steps_under(
                     let normalized = cmd.to_ascii_lowercase();
                     if crate::core::quick_exec::DENIED_BINARIES.contains(&normalized.as_str()) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : `{}` ne peut pas être utilisé comme Quick Exec ; sélectionne directement le binaire CLI.",
+                            "Step CollectApiData « {} », source « {} » : `{}` ne peut pas être utilisé comme Quick Exec ; sélectionnez directement le binaire CLI.",
                             s.name, source.alias, cmd
                         ));
                     }
@@ -1570,7 +1570,7 @@ fn validate_exec_steps_under(
         }
         if allowlist.is_empty() {
             return Err(format!(
-                "Step Exec « {} » : impossible — l'allowlist du workflow est vide. Configure `exec_allowlist` avec les binaires autorisés (ex. [\"npm\", \"cargo\"]).",
+                "Step Exec « {} » : impossible — l'allowlist du workflow est vide. Configurez `exec_allowlist` avec les binaires autorisés (ex. [\"npm\", \"cargo\"]).",
                 s.name
             ));
         }
@@ -1642,10 +1642,10 @@ fn validate_exec_steps_under(
                 return Err(format!(
                     "Step Exec « {step} » : commande `{shell}` avec un argument multi-mots `{arg}` — \
                      `{shell}` interprète le premier arg comme un nom de FICHIER, pas comme une commande. \
-                     Choisis l'une des deux formes :\n\
+                     Choisissez l'une des deux formes :\n\
                      - Pour un binaire simple : `exec_command=<binaire>`, `exec_args=[<args…>]` \
                      (ex. `make` + `[\"test\"]` au lieu de `bash` + `[\"make test\"]`).\n\
-                     - Pour une ligne shell : `exec_command=bash`, `exec_args=[\"-c\", \"<ta-commande>\"]` \
+                     - Pour une ligne shell : `exec_command=bash`, `exec_args=[\"-c\", \"<votre-commande>\"]` \
                      (ex. `bash` + `[\"-c\", \"make test\"]`). Une valeur de template va en argument \
                      positionnel, jamais dans le script : `[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{issue.title}}}}\"]`.",
                     step = s.name,
@@ -1697,7 +1697,7 @@ fn validate_exec_steps_under(
                     first.contains(' ') || first.contains(';') || first.contains('|');
                 if looks_like_oneliner && first != "-c" {
                     return Err(format!(
-                        "Step Exec « {} » setup : `{}` avec argument multi-mots `{}` — utilise `bash` + `[\"-c\", \"<commande>\"]`.",
+                        "Step Exec « {} » setup : `{}` avec argument multi-mots `{}` — utilisez `bash` + `[\"-c\", \"<commande>\"]`.",
                         s.name, setup_cmd, first
                     ));
                 }
@@ -4936,7 +4936,7 @@ pub fn remap_workflow_step_dependencies(
             Ok(())
         } else if require_complete_bundle {
             Err(format!(
-                "Step `{step_name}` référence {kind} `{id}` absent du bundle. Ré-exporte le workflow source avec Kronn 0.10.0 ou plus récent."
+                "Step `{step_name}` référence {kind} `{id}` absent du bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
             ))
         } else {
             Ok(())
@@ -5056,13 +5056,13 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String
         serde_json::from_str(content).map_err(|e| format!("JSON invalide : {}", e))?;
     if envelope.kind != WORKFLOW_EXPORT_KIND {
         return Err(format!(
-            "Type incorrect : attendu `{}`, reçu `{}`. Vérifie que tu importes bien un workflow exporté depuis Kronn.",
+            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un workflow exporté depuis Kronn.",
             WORKFLOW_EXPORT_KIND, envelope.kind
         ));
     }
     if envelope.version > EXPORT_VERSION {
         return Err(format!(
-            "Version d'export non supportée ({} > {} max). Mets à jour Kronn pour importer ce fichier.",
+            "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
             envelope.version, EXPORT_VERSION
         ));
     }
@@ -5409,7 +5409,7 @@ async fn import_workflow_written(
         for cid in workflow_sub_workflow_child_ids(w) {
             if !new_ids.contains(&cid) && !db_ids.contains(&cid) {
                 return Json(ApiResponse::err(format!(
-                    "Le workflow « {} » référence un sous-workflow introuvable (ni bundlé, ni présent sur cette instance). Ré-exporte le workflow source pour bundler ses enfants.",
+                    "Le workflow « {} » référence un sous-workflow introuvable (ni bundlé, ni présent sur cette instance). Ré-exportez le workflow source pour bundler ses enfants.",
                     w.name
                 )));
             }
@@ -6195,11 +6195,11 @@ pub async fn test_batch_step(
                 ctx.set("previous_step.data".to_string(), prev.clone());
             }
             warnings.push(format!(
-                "Ton template utilise `{{{{steps.{name}.data}}}}` mais le step « {name} » \
+                "Votre template utilise `{{{{steps.{name}.data}}}}` mais le step « {name} » \
                  n'est pas en mode « Structured ». En production, `.data` ne sera pas disponible — \
-                 seulement `.output`. Pour corriger : coche « Structured » sur le step « {name} » \
-                 (le step précédent), OU remplace `.data` par `.output` dans « Liste des items ». \
-                 Ce test continue avec un fallback pour te montrer le résultat.",
+                 seulement `.output`. Pour corriger : cochez « Structured » sur le step « {name} » \
+                 (le step précédent), OU remplacez `.data` par `.output` dans « Liste des items ». \
+                 Ce test continue avec un fallback pour vous montrer le résultat.",
                 name = step_name
             ));
         }
@@ -6222,8 +6222,8 @@ pub async fn test_batch_step(
     if rendered.contains("{{") && rendered.contains("}}") {
         errors.push(format!(
             "Le template contient une variable non résolue : {}. \
-             As-tu testé le step précédent pour qu'il produise un output ? \
-             Ou colle manuellement un exemple dans « Mock input » ci-dessus.",
+             Avez-vous testé le step précédent pour qu'il produise un output ? \
+             Ou collez manuellement un exemple dans « Mock input » ci-dessus.",
             rendered.trim()
         ));
         return Json(ApiResponse::ok(empty_preview(&req.step, errors)));

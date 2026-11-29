@@ -4192,7 +4192,7 @@ fn announce_integration_refusal(
                  appliquée sur la branche cible : {reason}\n\n\
                  Elle est mise en attente (`Blocked`) ; la branche cible n'a pas bougé."
             ),
-            "Puis relance avec `task_exec_resume` : Kronn revérifie la branche cible et \
+            "Puis relancez avec `task_exec_resume` : Kronn revérifie la branche cible et \
              reconstruit le candidat si elle a avancé.",
             format!("{reference} est validée mais n'est pas appliquée."),
         ),
@@ -4214,7 +4214,7 @@ fn announce_integration_refusal(
                  d'intégration : {reason}\n\n\
                  Elle est `Interrupted` ; la branche cible n'a pas bougé."
             ),
-            "Puis relance avec `task_exec_resume` : le candidat est reconstruit sur la \
+            "Puis relancez avec `task_exec_resume` : le candidat est reconstruit sur la \
              pointe réelle de la branche cible.",
             format!("{reference} est approuvée mais son intégration est interrompue."),
         ),
@@ -4235,7 +4235,7 @@ fn announce_integration_refusal(
                 "L'exécution `{exec_id}` (**{title}**) est approuvée, mais son intégration \
                  n'a pas pu démarrer : {reason}"
             ),
-            "Puis relance l'intégration (`task_exec_resume` ou nouvelle approbation) : \
+            "Puis relancez l'intégration (`task_exec_resume` ou nouvelle approbation) : \
              l'approbation reste acquise.",
             format!("{reference} est approuvée mais n'est pas intégrée."),
         ),
@@ -4382,7 +4382,7 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
             "Allow Docker for the integration validations?",
         ),
         "context": lang.pick(
-            "Une validation passe par Docker, que le bac à sable des validations garde fermé. Le socket Docker donne les droits de l'hôte : n'accorde que si tu fais confiance aux validations de ce projet. Après un accord, l'intégration reprend seule.",
+            "Une validation passe par Docker, que le bac à sable des validations garde fermé. Le socket Docker donne les droits de l'hôte : n'accordez que si vous faites confiance aux validations de ce projet. Après un accord, l'intégration reprend seule.",
             "A validation goes through Docker, which the validation sandbox keeps closed. The Docker socket carries the host's rights: grant it only if you trust this project's validations. Once granted, the integration resumes on its own.",
         ),
         "options": [

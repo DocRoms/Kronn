@@ -200,7 +200,7 @@ pub fn settle_waiting_line(
     }
     let changed = || {
         WaitingLineOutcome::Refused(
-            "La ligne de cette Quick Exec a changé depuis que tu l'as lue : relis-la avant de décider."
+            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue : relisez-la avant de décider."
                 .into(),
         )
     };

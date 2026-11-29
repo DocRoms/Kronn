@@ -1263,7 +1263,7 @@ fn check_waiting_line(
 ) -> Result<(), String> {
     if existing.command != request.command.trim() || existing.args != request.args {
         return Err(
-            "La ligne de cette Quick Exec a changé depuis que tu l'as lue : relis-la avant de l'activer."
+            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue : relisez-la avant de l'activer."
                 .into(),
         );
     }

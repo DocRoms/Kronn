@@ -50,7 +50,7 @@ fn words(language: &str) -> Words {
             unlimited: "Aucune limite d'appels pour cette discussion",
             unlimited_detail: |tools| {
                 format!(
-                    "Lève le compteur de {tools} jusqu'à la fin de la discussion. Les gardes \
+                    "Le compteur de {tools} est levé jusqu'à la fin de la discussion. Les gardes \
                      anti-boucle restent actives."
                 )
             },

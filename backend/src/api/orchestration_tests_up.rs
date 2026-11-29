@@ -5400,7 +5400,7 @@ async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announce
         .unwrap();
     assert_eq!(posted.len(), 1, "a repeated refusal must not spam the room");
     assert!(
-        posted[0].contains("Garde `feature-target` extraite dans un seul worktree"),
+        posted[0].contains("Gardez `feature-target` extraite dans un seul worktree"),
         "the notice must name the fix: {}",
         posted[0]
     );
@@ -6032,11 +6032,11 @@ async fn assert_apply_refusal_parks_and_resumes(case: ApplyRefusal) {
     let (code, fix) = match case {
         ApplyRefusal::DirtyTarget => (
             BlockedReasonCode::IntegrationRefused,
-            "Committe ou retire les fichiers non commités",
+            "Committez ou retirez les fichiers non commités",
         ),
         ApplyRefusal::TargetCheckedOutTwice => (
             BlockedReasonCode::IntegrationTargetNotCheckedOut,
-            "Garde `feature-target` extraite dans un seul worktree",
+            "Gardez `feature-target` extraite dans un seul worktree",
         ),
     };
     assert_eq!(held.blocked_reason_code, Some(code), "{case:?}");
@@ -19029,7 +19029,7 @@ async fn a_fallback_refused_at_spawn_with_no_link_left_stops_and_says_why_in_bot
             format!("orch-worker-undelivered:{}:{refused}", was.id)
         )
         .await
-        .is_some_and(|notice| notice.contains("réaffecte ou annule")),
+        .is_some_and(|notice| notice.contains("réaffectez ou annulez")),
         "no link took the work over: the principal is told, once, to decide"
     );
     assert_eq!(
@@ -22312,7 +22312,7 @@ async fn the_global_commit_identity_is_announced_once_in_both_rooms() {
         );
     }
     assert!(global_commit_identity_notice(RoomLang::Fr, "a@b.c").contains(
-            "Ce projet n'a pas d'identité de commit : Kronn utilise a@b.c. Règle-la dans la carte du projet."
+            "Ce projet n'a pas d'identité de commit : Kronn utilise a@b.c. Réglez-la dans la carte du projet."
         ));
     assert!(global_commit_identity_notice(RoomLang::En, "a@b.c")
         .contains("This project has no commit identity: Kronn uses a@b.c."));

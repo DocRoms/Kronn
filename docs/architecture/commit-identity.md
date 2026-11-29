@@ -76,7 +76,7 @@ but:
 - the worker room and the principal room each get one notice the first time a
   worker commits (`orch-commit-identity:<execution>:worker|principal`, so a resume
   cannot post it twice): *Ce projet n'a pas d'identité de commit : Kronn utilise
-  `<email>`. Règle-la dans la carte du projet.*
+  `<email>`. Réglez-la dans la carte du projet.*
   [src: file: backend/src/api/orchestration.rs:14830-14834#announce_global_commit_identity]
 - the project card shows the same warning (`global_identity`).
 

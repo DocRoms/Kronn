@@ -5961,7 +5961,7 @@ pub(super) async fn make_agent_stream_inner(
                              son budget de sortie avant d'écrire une réponse.\n\n\
                              C'est le comportement typique d'un modèle de raisonnement : il a \
                              consommé ses tokens en réfléchissant. Relancer ne changera rien. \
-                             Choisis un modèle non-raisonnant pour ce tier, ou une question plus \
+                             Choisissez un modèle non-raisonnant pour ce tier, ou une question plus \
                              étroite."
                         ),
                         Some(reason) => format!(
@@ -5975,7 +5975,7 @@ pub(super) async fn make_agent_stream_inner(
                              pourquoi il s'est arrêté. Deux causes connues : un bloc de \
                              raisonnement privé jamais refermé (supprimé volontairement, jamais \
                              affiché) ou un flux coupé avant sa fin. Relancer suffit le plus \
-                             souvent ; si cela se répète sur le même modèle, change de modèle."
+                             souvent ; si cela se répète sur le même modèle, changez de modèle."
                         ),
                     };
                 }

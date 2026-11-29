@@ -898,7 +898,7 @@ async fn an_outage_move_neither_parks_the_worker_nor_spends_the_undelivered_noti
         format!("orch-worker-undelivered:{}:{replacement}", was.id),
         "the notice is the replacement's own"
     );
-    assert!(posted[0].1.contains("réaffecte ou annule"), "{posted:?}");
+    assert!(posted[0].1.contains("réaffectez ou annulez"), "{posted:?}");
 }
 
 /// KT-1758 — the quota return took the execution while the outage chain was

@@ -244,7 +244,7 @@ fn untrusted_in(text: &str) -> Option<Option<String>> {
 /// The recipe shown with every refusal.
 pub fn safe_recipe(path: &str) -> String {
     format!(
-        "passe la valeur en argument séparé après le script, que l'interpréteur ne lit jamais \
+        "passez la valeur en argument séparé après le script, que l'interpréteur ne lit jamais \
          comme du code ni comme une option : `exec_args=[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{{path}}}}}\"]` \
          pour un shell, `[\"-c\", \"import sys; print(sys.argv[1])\", \"{{{{{path}}}}}\"]` pour Python, \
          `[\"-e\", \"console.log(process.argv[1])\", \"--\", \"{{{{{path}}}}}\"]` pour Node (le `--` est \
@@ -467,7 +467,7 @@ pub fn approval_message(subject: &str, program: &str, path: &str, agent_written:
     if agent_written {
         format!(
             "{subject} : écrite par un agent, cette ligne passe `{{{{{path}}}}}` à `{program}` ; \
-             elle est en attente d'activation et ne tourne pas avant que tu l'actives dans l'éditeur."
+             elle est en attente d'activation et ne tourne pas avant que vous l'activiez dans l'éditeur."
         )
     } else {
         unmodelled_message(subject, program, path)
@@ -554,8 +554,8 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
                             trust.agent_written,
                         ),
                         None => "correction manuelle requise : le programme lit son code sur \
-                                 stdin ; donne-lui un script ou du code inline sans valeur, et \
-                                 passe la valeur en argument séparé"
+                                 stdin ; donnez-lui un script ou du code inline sans valeur, et \
+                                 passez la valeur en argument séparé"
                             .into(),
                     };
                     found.push(UnsafeExecStep {
@@ -622,8 +622,8 @@ pub fn stdin_validation_error(
     }
     Some(format!(
         "Step Exec « {step} » : `{cmd}` lit son programme sur stdin, et `exec_stdin` y place \
-         `{path}` — la valeur serait exécutée. Donne le code au programme (script ou code inline \
-         sans valeur) et passe la valeur en argument séparé, ou fais lire stdin par un code qui \
+         `{path}` — la valeur serait exécutée. Donnez le code au programme (script ou code inline \
+         sans valeur) et passez la valeur en argument séparé, ou faites lire stdin par un code qui \
          la traite comme des données (`[\"-c\", \"import sys; print(sys.stdin.read())\"]`)."
     ))
 }
@@ -726,7 +726,7 @@ pub fn runtime_refusal(step: &WorkflowStep) -> Option<String> {
         "Exec step `{}`{phase} refusé avant exécution : `{}` reçoit {what} dans son code (inline ou \
          stdin) ou là où il lit encore ses options, qu'une valeur hostile (titre de ticket, sortie d'étape) \
          pourrait faire exécuter. \
-         Ouvre le workflow et applique la correction proposée (« Proposer une correction »), \
+         Ouvrez le workflow et appliquez la correction proposée (« Proposer une correction »), \
          ou {}.",
         step.name,
         finding.command,
@@ -1382,8 +1382,8 @@ pub fn rendered_refusal(
         .or(emptied)?;
     Some(format!(
         "Exec step `{step}` refusé avant exécution : l'argument #{index} de `{cmd}` vient d'une \
-         valeur extérieure et tombe là où `{cmd}` lit encore des options ou du code. Ouvre le \
-         workflow et applique la correction proposée, ou fais approuver l'étape par un humain \
+         valeur extérieure et tombe là où `{cmd}` lit encore des options ou du code. Ouvrez le \
+         workflow et appliquez la correction proposée, ou faites approuver l'étape par un humain \
          dans l'éditeur."
     ))
 }

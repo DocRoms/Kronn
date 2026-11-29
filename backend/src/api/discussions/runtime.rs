@@ -225,14 +225,14 @@ pub(super) fn interrupt_undelivered_with_notice(
                     if stop.kind == crate::api::worker_time_limit::StopKind::Inactivity =>
                 {
                     format!(
-                        "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Config > Serveur, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprends-la (`task_exec_resume`) ou réaffecte-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annule-la (`task_exec_cancel`).",
+                        "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Config > Serveur, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annulez-la (`task_exec_cancel`).",
                         elapsed = stop.elapsed.as_secs() / 60,
                         limit = stop.limit.as_secs() / 60,
                         kept = stop.kept(true),
                     )
                 }
                 (UndeliveredCause::TimedOut, Some(stop)) => format!(
-                    "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Config > Serveur). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprends-la (`task_exec_resume`) ou réaffecte-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indique-lui quelle commande longue ne pas relancer. Sinon annule-la (`task_exec_cancel`).",
+                    "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Config > Serveur). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indiquez-lui quelle commande longue ne pas relancer. Sinon annulez-la (`task_exec_cancel`).",
                     elapsed = stop.elapsed.as_secs() / 60,
                     limit = stop.limit.as_secs() / 60,
                     kept = stop.kept(true),
@@ -257,17 +257,17 @@ pub(super) fn interrupt_undelivered_with_notice(
                         UndeliveredCause::Failed | UndeliveredCause::TimedOut => (
                             "Worker échoué sans livraison durable",
                             "s'est terminé sans appel valide à",
-                            "Examine l'erreur du dispatch dans la sous-discussion, puis réaffecte ou annule explicitement l'exécution.",
+                            "Examinez l'erreur du dispatch dans la sous-discussion, puis réaffectez ou annulez explicitement l'exécution.",
                         ),
                         UndeliveredCause::Completed => (
                             "Worker terminé sans livraison durable",
                             "s'est terminé sans appel valide à",
-                            "Relis le bilan du worker dans la sous-discussion, puis reprends l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffecte / annule-la explicitement.",
+                            "Relisez le bilan du worker dans la sous-discussion, puis reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffectez-la / annulez-la explicitement.",
                         ),
                         UndeliveredCause::Stopped => (
                             "Worker arrêté sans livraison durable",
                             "a été arrêté avant tout appel valide à",
-                            "Reprends l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffecte-la (`task_exec_reassign`) ou annule-la (`task_exec_cancel`).",
+                            "Reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffectez-la (`task_exec_reassign`) ou annulez-la (`task_exec_cancel`).",
                         ),
                     };
                     format!(
@@ -2733,7 +2733,7 @@ async fn settle_worker_launch_refusal(
             } else if refused {
                 (
                     format!(
-                        "**Worker non démarré — `{agent}` refusé au lancement**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nCette cause ne change pas en attendant et aucun lien de repli utilisable ne reste : Kronn n'a pas relancé le dispatch et ne le fera pas seul. Réaffecte l'exécution à un worker compatible ({hint}) ou annule-la.",
+                        "**Worker non démarré — `{agent}` refusé au lancement**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nCette cause ne change pas en attendant et aucun lien de repli utilisable ne reste : Kronn n'a pas relancé le dispatch et ne le fera pas seul. Réaffectez l'exécution à un worker compatible ({hint}) ou annulez-la.",
                         hint = compatible_workers_hint(agent, true)
                     ),
                     format!(
@@ -2744,7 +2744,7 @@ async fn settle_worker_launch_refusal(
             } else {
                 (
                     format!(
-                        "**Worker non démarré — `{agent}` indisponible**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nAucun lien de repli utilisable ne reste : Kronn a cessé de relancer le dispatch et ne le fera pas seul. Réaffecte l'exécution à un autre worker ou annule-la."
+                        "**Worker non démarré — `{agent}` indisponible**\n\nLe dispatch `{dispatch}` de l'exécution `{execution}` n'a pas pu démarrer sur `{agent}` : {detail}{fr_chain}\n\nAucun lien de repli utilisable ne reste : Kronn a cessé de relancer le dispatch et ne le fera pas seul. Réaffectez l'exécution à un autre worker ou annulez-la."
                     ),
                     format!(
                         "**Worker not started — `{agent}` unavailable**\n\nDispatch `{dispatch}` of execution `{execution}` could not start on `{agent}`: {detail}{en_chain}\n\nNo usable fallback link is left: Kronn stopped retrying the dispatch and will not do it on its own. Reassign the execution to another worker or cancel it."
@@ -3840,7 +3840,7 @@ mod chain_render_tests {
                 |row| row.get(0),
             )?;
             assert!(notice.contains("Worker échoué sans livraison durable"));
-            assert!(notice.contains("Examine l'erreur du dispatch"));
+            assert!(notice.contains("Examinez l'erreur du dispatch"));
             assert_eq!(
                 crate::db::discussions::list_message_targets(conn, &notice_id)?.len(),
                 1
@@ -4878,7 +4878,7 @@ mod chain_render_tests {
                     assert!(notice.contains(said), "{room}: {said} missing in {notice}");
                 }
                 for absent in [
-                    "Réaffecte l'exécution",
+                    "Réaffectez l'exécution",
                     "Reassign the execution",
                     super::PREVIOUS_WORKER_SESSION_ALIVE,
                 ] {
@@ -4890,7 +4890,7 @@ mod chain_render_tests {
             assert_eq!(woken.len(), 1, "{woken:?}");
             assert!(woken[0].1.contains("`task_exec_resume`"), "{}", woken[0].1);
             assert!(
-                !woken[0].1.contains("réaffecte ou annule"),
+                !woken[0].1.contains("réaffectez ou annulez"),
                 "{}",
                 woken[0].1
             );

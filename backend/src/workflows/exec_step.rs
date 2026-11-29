@@ -384,7 +384,7 @@ pub fn destructive_refusal(step: &str, cmd: &str, args: &[String], setup: bool) 
         )
     } else {
         format!(
-            "Exec step `{step}`: refused `{cmd} {}` — {reason}. Reformule l'étape sans cette opération destructive.",
+            "Exec step `{step}`: refused `{cmd} {}` — {reason}. Reformulez l'étape sans cette opération destructive.",
             args.join(" ")
         )
     })
@@ -559,8 +559,8 @@ async fn execute_exec_step_under(
     if trimmed_workdir.is_empty() {
         return fail(step, start, format!(
             "Exec step `{}`: aucun répertoire de travail. Ce workflow n'est attaché à aucun projet, donc \
-             il n'y a pas de `cwd` où exécuter `{}`. Solution : édite le workflow et choisis un projet \
-             dans « Configuration → Projet », puis relance.",
+             il n'y a pas de `cwd` où exécuter `{}`. Solution : éditez le workflow et choisissez un projet \
+             dans « Configuration → Projet », puis relancez.",
             step.name, raw_command
         ));
     }
@@ -568,7 +568,7 @@ async fn execute_exec_step_under(
         return fail(step, start, format!(
             "Exec step `{}`: répertoire de travail introuvable (`{}`). Le projet attaché au workflow \
              pointe sur un chemin qui n'existe pas (renommé ? supprimé ? worktree non monté ?). \
-             Vérifie le chemin du projet dans la page Configuration.",
+             Vérifiez le chemin du projet dans la page Configuration.",
             step.name, trimmed_workdir
         ));
     }
@@ -742,7 +742,7 @@ async fn execute_exec_step_under(
             return fail(step, start, format!(
                 "Exec step `{}`: setup `{} {}` failed (exit {}). \
                  stderr (tail):\n{}\n\n— le main `{}` n'a PAS été exécuté. \
-                 Vérifie que les dépendances peuvent s'installer dans le worktree (réseau, lockfile présent, scopes d'auth).",
+                 Vérifiez que les dépendances peuvent s'installer dans le worktree (réseau, lockfile présent, scopes d'auth).",
                 step.name,
                 setup_cmd,
                 setup_args.join(" "),
@@ -2646,7 +2646,7 @@ mod tests {
                 "{output}"
             );
             assert!(
-                output.contains("applique la correction proposée"),
+                output.contains("appliquez la correction proposée"),
                 "{output}"
             );
             assert_eq!(
