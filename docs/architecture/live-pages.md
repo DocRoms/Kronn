@@ -367,8 +367,8 @@ caller.
 None of these touch what a trusted button's approval fingerprint covers (the
 block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
-`[src: file: backend/src/api/live_pages.rs:780-812#delete_dataset]`
-`[src: file: backend/src/api/live_pages.rs:816-849#update_dataset]`
+`[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
+`[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:8135-8142#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
@@ -643,8 +643,8 @@ Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
 `[src: file: backend/src/workflows/exec_step.rs:502-507#secrets]`
-`[src: file: backend/src/workflows/publish_page_step.rs:152-165#from_exec]`
-`[src: file: backend/src/workflows/publish_page_step.rs:180-226#exec_value]`
+`[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
+`[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
 Every publication that changes at least one dataset increments the Artifact data
 revision once and writes one ledger row with its workflow run id when
