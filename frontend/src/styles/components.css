@@ -359,12 +359,15 @@ select.input option {
 }
 
 /* ── Code ───────────────────────────────────────────────────────────────── */
+/* KT-2149 — an inline chip, styled like Settings' `.set-code`. Not --kr-bg-code:
+   light themes keep that block background dark, under the inherited dark text. */
 .code {
   font-family: var(--kr-font-mono);
   font-size: var(--kr-fs-sm);
-  background: var(--kr-bg-code);
-  padding: var(--kr-sp-3) var(--kr-sp-5);
-  border-radius: var(--kr-r-md);
+  color: var(--kr-text-primary);
+  background: var(--kr-bg-hover-strong);
+  padding: 2px var(--kr-sp-3);
+  border-radius: var(--kr-r-sm);
   word-break: break-all;
 }
 
