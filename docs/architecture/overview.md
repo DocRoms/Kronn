@@ -1041,5 +1041,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:79-201#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1633#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
+`[src: file: backend/src/workflows/run_preflight.rs:79-201#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1634#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
 `[src: file: backend/src/workflows/steps.rs:1331-1340#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1346-1358#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:299-312#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:897-901#select_refusing]`
