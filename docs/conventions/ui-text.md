@@ -18,7 +18,7 @@ and checks new labels against them. Pairs with
   `node frontend/scripts/i18n-terms.mjs` (or `pnpm run lint:terms` in
   `frontend/`), and the same check in vitest:
   `frontend/src/lib/__tests__/i18n-terms.test.ts`.
-  `[src: file: frontend/scripts/i18n-terms.mjs:242#checkTerms]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
 - **Plural:** `pluralForm()` in `frontend/src/lib/i18n/plural.ts`, read
   through `tPlural()` or `tp()` from `useT()`.
   `[src: file: frontend/src/lib/i18n/plural.ts:23#pluralForm]`
@@ -69,7 +69,7 @@ enforce these yet.
   « Automatisation », « Automation », « Automatización » and « serveur MCP »,
   « MCP kronn-internal »… are there, and « CLI 会话 » (a CLI session, not a
   discussion; KT-1936).
-  `[src: file: frontend/scripts/i18n-terms.mjs:128#findViolations]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:149#findViolations]`
 
 For the glossary terms, it fails only on a label that is **new**, **touched**
 (its text changed and it still breaks a rule) or that breaks a rule its
@@ -94,7 +94,7 @@ entry without a reason fails the glossary check.
 - After a glossary change (a new synonym, a new concept), record the labels it
   now reports with `--update-baseline --accept-new`, and say so in the PR: the
   baseline diff lists them one per line.
-  `[src: file: frontend/scripts/i18n-terms.mjs:218#buildBaseline]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:245#buildBaseline]`
 
 ## Plurals
 

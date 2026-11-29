@@ -148,7 +148,7 @@ execution beside its shadows.
 
 - **a header per execution** says what differs from the others (agent, model,
   prompt version, skill versions) and groups what is identical;
-  [src: file: frontend/src/lib/shadowRuns.ts:99-100#compareIdentities]
+  [src: file: frontend/src/lib/shadowRuns.ts:101-102#compareIdentities]
 - **tokens, cost and duration** of each, and how far a shadow is from the main
   execution;
 - **the output of each shadow against the main one**, with a line diff where
@@ -159,7 +159,7 @@ execution beside its shadows.
   [src: file: frontend/src/lib/shadowRuns.ts:120-129#withSortedKeys]
 - **a determinism summary** when some shadows are identical to the step: how many
   distinct outputs there are out of N+1.
-  [src: file: frontend/src/lib/shadowRuns.ts:187-189#determinism]
+  [src: file: frontend/src/lib/shadowRuns.ts:189-191#determinism]
 
 While a shadow is still going, the comparison refreshes and shows it as running.
 
@@ -337,7 +337,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:352-357#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts:354-359#mergeTally]
 
 ## Show the shadows on an Artifact
 
@@ -426,7 +426,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:1439#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:1439#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3010-3013#split_shadows]
+[src: file: backend/src/db/workflows.rs:3014-3017#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

@@ -447,7 +447,7 @@ adapted to light and dark themes in aliases, message attribution, comparisons,
 workflow summaries and the shared agent selector.
 `[src: file: frontend/src/lib/constants.ts:207-223#agentTextColor]`
 `[src: file: frontend/src/styles/tokens.css:86-88#kr-agent-nvidia-text]`
-`[src: file: frontend/src/styles/tokens.css:390-391#kr-agent-nvidia-text]`
+`[src: file: frontend/src/styles/tokens.css:391-392#kr-agent-nvidia-text]`
 
 **Quick Prompt Compare details:** a completed or live Compare opens a dedicated
 multi-column workspace whose columns can be reordered without losing their
