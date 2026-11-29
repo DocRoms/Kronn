@@ -120,7 +120,7 @@ test.describe('Routing — addresses', () => {
     ] as const) {
       await page.goto(path);
       await expect(current(page, nav)).toHaveAttribute('aria-current', 'page');
-      expect(new URL(page.url()).pathname).toBe(landed);
+      await expect.poll(() => new URL(page.url()).pathname).toBe(landed);
     }
   });
 
