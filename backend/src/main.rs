@@ -663,11 +663,12 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
     }
 
     // KT-2100 — registrations made before Kronn locked its own are locked now,
-    // before the prune below runs git on them.
+    // before the prune below runs git on them. KT-2157 — only those Kronn records.
     let registrations = kronn::workflows::workspace::sweep_kronn_registrations(&state.db).await;
     if registrations.locked > 0 || !registrations.findings.is_empty() {
         tracing::warn!(
             locked = registrations.locked,
+            released = registrations.released,
             findings = ?registrations.findings,
             "Kronn worktree registrations swept"
         );

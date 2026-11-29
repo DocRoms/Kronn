@@ -2816,8 +2816,10 @@ pub fn prune_kronn_worktrees(repo_path: &Path) -> Result<usize, String> {
 pub struct RegistrationSweep {
     /// Registrations of Kronn's checkouts found unlocked, now locked.
     pub locked: usize,
-    /// Registrations whose `gitdir` no longer names the checkout Kronn gave them, and locks
-    /// that failed, worded. Reported only: nothing is repaired.
+    /// KT-2157 — `kronn` locks released on checkouts Kronn has no record of.
+    pub released: usize,
+    /// Registrations whose `gitdir` no longer names the checkout Kronn gave them, checkouts
+    /// Kronn has no record of, and locks or unlocks that failed, worded.
     pub findings: Vec<String>,
 }
 
@@ -2829,7 +2831,13 @@ const SWEEP_CAP: usize = 10_000;
 /// than its checkout (KT-2100). Kronn's registration of a checkout carries its folder's name,
 /// which the checkout's own `.git` names. Each git is bounded; a failed lock is a finding and
 /// the sweep goes on, unless git cannot run in this repository. A foreign lock is left as it is.
-pub fn sweep_kronn_registrations(repo_path: &Path) -> Result<RegistrationSweep, String> {
+/// KT-2157 — only a checkout `recorded` says Kronn has a record of is locked: another one,
+/// made by a host session in the same folder, stays unlocked and is reported, and a `kronn`
+/// lock on it is released, so that its owner can remove it.
+pub fn sweep_kronn_registrations(
+    repo_path: &Path,
+    recorded: &dyn Fn(&Path) -> bool,
+) -> Result<RegistrationSweep, String> {
     let repo = repo_path
         .canonicalize()
         .map_err(|error| format!("{} cannot be resolved: {error}", repo_path.display()))?;
@@ -2880,7 +2888,48 @@ pub fn sweep_kronn_registrations(repo_path: &Path) -> Result<RegistrationSweep, 
                 ));
                 continue;
             }
-            if !locking || std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+            let is_locked = std::fs::symlink_metadata(admin.join("locked")).is_ok();
+            if !recorded(&checkout) {
+                if !crate::core::lane_git::kronn_lock(&admin) {
+                    if !is_locked {
+                        sweep.findings.push(format!(
+                            "{} is not a checkout Kronn has a record of: left unlocked",
+                            checkout.display()
+                        ));
+                    }
+                    continue;
+                }
+                if !locking {
+                    continue;
+                }
+                match unlock_registration(&repo, &checkout) {
+                    Ok(()) if std::fs::symlink_metadata(admin.join("locked")).is_err() => {
+                        sweep.released += 1;
+                        sweep.findings.push(format!(
+                            "{} is not a checkout Kronn has a record of: its `kronn` lock is \
+                             released",
+                            checkout.display()
+                        ));
+                    }
+                    Ok(()) => sweep.findings.push(format!(
+                        "unlocking {} did not unlock its registration {}",
+                        checkout.display(),
+                        admin.display()
+                    )),
+                    Err(LockFailure::Entry(error)) => sweep
+                        .findings
+                        .push(format!("{} is not unlocked: {error}", checkout.display())),
+                    Err(LockFailure::Repository(error)) => {
+                        locking = false;
+                        sweep.findings.push(format!(
+                            "{} is not unlocked, nor any checkout after it: {error}",
+                            checkout.display()
+                        ));
+                    }
+                }
+                continue;
+            }
+            if !locking || is_locked {
                 continue;
             }
             match lock_registration(&repo, &checkout) {
@@ -3201,6 +3250,23 @@ fn lock_registration(repo_path: &Path, checkout: &Path) -> Result<(), LockFailur
     } else {
         Err(LockFailure::Entry(format!(
             "git worktree lock failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// `git worktree unlock` of `checkout`, bounded (KT-2157).
+fn unlock_registration(repo_path: &Path, checkout: &Path) -> Result<(), LockFailure> {
+    let mut command = delete_git(repo_path).map_err(LockFailure::Repository)?;
+    command
+        .args(["worktree", "unlock", "--end-of-options"])
+        .arg(checkout);
+    let output = bounded(command, "worktree unlock").map_err(LockFailure::Repository)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(LockFailure::Entry(format!(
+            "git worktree unlock failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
@@ -15706,7 +15772,7 @@ mod tests {
         fs::write(admins[1].join("gitdir"), "/nowhere/proj--b/.git\n").unwrap();
         fs::write(admins[2].join("locked"), "mine\n").unwrap();
 
-        let sweep = sweep_kronn_registrations(repo.path()).unwrap();
+        let sweep = sweep_kronn_registrations(repo.path(), &|_| true).unwrap();
 
         assert_eq!(sweep.locked, 1, "{sweep:?}");
         assert!(crate::core::lane_git::kronn_lock(&admins[0]));
@@ -15721,7 +15787,9 @@ mod tests {
             "{sweep:?}"
         );
         assert_eq!(
-            sweep_kronn_registrations(repo.path()).unwrap().locked,
+            sweep_kronn_registrations(repo.path(), &|_| true)
+                .unwrap()
+                .locked,
             0,
             "idempotent"
         );
@@ -15760,7 +15828,7 @@ mod tests {
         let stuck = admin_of_checkout(root.join(&first).to_str().unwrap());
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555)).unwrap();
 
-        let sweep = sweep_kronn_registrations(repo.path());
+        let sweep = sweep_kronn_registrations(repo.path(), &|_| true);
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755)).unwrap();
         let sweep = sweep.unwrap();
 
@@ -15781,6 +15849,66 @@ mod tests {
                 && !sweep.findings[0].contains("nor any checkout after it"),
             "{sweep:?}"
         );
+    }
+
+    /// KT-2157 — the sweep locks a checkout Kronn records, leaves one a host session made in
+    /// `.kronn/worktrees` unlocked, releases a `kronn` lock on an unrecorded one and never
+    /// touches a foreign lock.
+    #[test]
+    fn the_sweep_locks_only_the_checkouts_kronn_records() {
+        let repo = make_test_repo("lock-recorded");
+        let tracked = create_discussion_worktree(repo.path(), "proj", "tracked", "main").unwrap();
+        let stale = create_discussion_worktree(repo.path(), "proj", "stale", "main").unwrap();
+        let foreign = create_discussion_worktree(repo.path(), "proj", "foreign", "main").unwrap();
+        git(repo.path(), &["worktree", "unlock", &tracked.path]);
+        git(repo.path(), &["worktree", "unlock", &foreign.path]);
+        git(
+            repo.path(),
+            &["worktree", "lock", "--reason", "mine", &foreign.path],
+        );
+        let host = repo.path().join(".kronn/worktrees/host-session");
+        git(
+            repo.path(),
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "host-session",
+                host.to_str().unwrap(),
+                "main",
+            ],
+        );
+        let tracked_path = PathBuf::from(&tracked.path);
+
+        let sweep =
+            sweep_kronn_registrations(repo.path(), &|checkout| same_path(checkout, &tracked_path))
+                .unwrap();
+
+        assert_eq!((sweep.locked, sweep.released), (1, 1), "{sweep:?}");
+        let tracked_admin = admin_of_checkout(&tracked.path);
+        assert!(crate::core::lane_git::kronn_lock(&tracked_admin));
+        assert!(!admin_of_checkout(&stale.path).join("locked").exists());
+        assert_eq!(
+            fs::read_to_string(admin_of_checkout(&foreign.path).join("locked")).unwrap(),
+            "mine\n"
+        );
+        let host_admin = admin_of_checkout(host.to_str().unwrap());
+        assert!(!host_admin.join("locked").exists());
+        assert!(
+            sweep
+                .findings
+                .iter()
+                .any(|finding| finding.contains("host-session") && finding.contains("unlocked")),
+            "{sweep:?}"
+        );
+        // Their owner removes the unrecorded checkouts with plain git.
+        git(repo.path(), &["worktree", "remove", host.to_str().unwrap()]);
+        git(repo.path(), &["worktree", "remove", &stale.path]);
+        assert!(!host_admin.exists() && !host.exists());
+        // A recorded checkout gone from the disk keeps its registration through a prune.
+        fs::remove_dir_all(&tracked.path).unwrap();
+        git(repo.path(), &["worktree", "prune"]);
+        assert!(tracked_admin.exists());
     }
 
     /// KT-2100 — a locked registration the checkout's `.git` does not point back at is not
