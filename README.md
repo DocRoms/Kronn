@@ -25,16 +25,17 @@
 - **Code where code is enough:** workflows run the mechanical steps without tokens and give each agent a small, bounded prompt. See [the Kronn way](docs/guides/the-kronn-way.md).
 - **Your machine, your rules:** agents run in an OS sandbox that hides Kronn's vault, at the trust level you choose; with Ollama, nothing leaves your laptop.
 
-> **Status: 0.15.3 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
+> **Status: 0.15.4 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
 > **License: AGPL-3.0.** Using Kronn locally to build *your own* product is fine; the copyleft only kicks in if you distribute a modified Kronn to others. See [License notes](#license-notes-agpl-30).
 
-## What's new in 0.15.3
+## What's new in 0.15.4
 
-- **Workflows that decide and compare:** a Decide step with its own decision model, shadows per step with an optional merged result, and one "Models and fallbacks" chain per mode on every agent card.
-- **Workers that fit your project:** lanes follow the project's own toolchains (Cargo, Node, Composer, Xcode, Make), a worker stopped by the time limit keeps its work, and an integration never touches your checkout.
-- **Safer by default, easier to share:** git on a worker's worktree runs nothing the worker wrote, a possible secret in a document is reported, and an export says what it names but does not carry.
+- **Workers that run unattended:** one warm build per integration branch, a worker parked and resumed when its provider is down, a short rate limit waited out on the same agent, and an integration held, not forced, while a worker process may still run.
+- **A database that stops growing:** stored run outputs are bounded, backups stay within a disk budget, and Settings shows what takes the space.
+- **A clearer interface, one access setting:** one access level (Standard, Confiance or Accès complet) set once and overridable per room and workflow, Settings in five pages with a search, six lists searched, filtered and selected the same way, one agent picker with exact models, a step's HTML renders opened as Artifacts side by side, every label, date, number and plural in the interface's language, and agent access hardened on every path.
+- **See what a plugin or skill hides:** a security scan of MCP servers and skills with fixed rules and no model, a pinned tool list that shows when a server changes later, and what was found shown on each plugin, each skill and every skill picker. No state says "safe", and nothing is blocked yet. See [Security status of MCP servers and skills](#security-status-of-mcp-servers-and-skills).
 
-Full list of changes in the [CHANGELOG](CHANGELOG.md#0153---2026-11-19).
+Full list of changes in the [CHANGELOG](CHANGELOG.md#0154---2026-12-04).
 
 ## One workflow, any engine
 
@@ -51,7 +52,7 @@ Import a lane: [cloud](docs/examples/design-system-first-visual.cloud.json), [10
 
 ## Contents
 
-- [What's new in 0.15.3](#whats-new-in-0153)
+- [What's new in 0.15.4](#whats-new-in-0154)
 - [One workflow, any engine](#one-workflow-any-engine)
 - [Key capabilities](#key-capabilities)
 - [The Kronn way](#the-kronn-way-engineering-not-incantation)
@@ -135,7 +136,7 @@ Download the installer for your OS from [Releases](https://github.com/DocRoms/Kr
 ### Docker: published images
 
 ```bash
-git clone --branch 0.15.3 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
+git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
 cd Kronn
 ./kronn start        # guided setup & launch (Docker) → http://localhost:3140
 ```
@@ -174,6 +175,8 @@ An MCP server or a skill is text and launch settings written by someone else, an
 - **The four states.** *Critical signal found* (tag characters or direction overrides: nothing legitimate needs them), *Signals found* (to read and judge), *No signal found — not a guarantee*, and *Not scanned completely* (too large, unreadable, or the tool list was never read).
 - **Why there is no "safe" badge.** Fixed rules only recognise what they were written for. An instruction written in plain, visible words passes them. A green badge would say more than the scan knows, so the best state says exactly what happened: no signal was found.
 - **Read-only for now.** The scan informs; it blocks nothing in this version. Details and limits: [MCP and skill scan](docs/architecture/mcp-skill-security-scan.md).
+
+<p align="center"><img src="site/screenshots/kronn-analyse-securite.png" alt="Security scan of an MCP plugin: a critical signal (invisible characters hiding an instruction to read an SSH key), base64 content decoded to a download piped into a shell, and a package not pinned to a version; the plugin list shows each plugin's scan state" /></p>
 
 ---
 
