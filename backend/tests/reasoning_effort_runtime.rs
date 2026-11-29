@@ -201,6 +201,16 @@ esac
     unresolved_qp_effort_is_an_atomic_configuration_error(db.clone()).await;
     let base = kronn::core::config::default_config();
     let resume_id = "11111111-1111-4111-8111-111111111111";
+    // The Claude adapter resumes only a conversation Claude still stores.
+    let claude_config = dir.path().join("claude-config");
+    env.set("CLAUDE_CONFIG_DIR", &claude_config);
+    for cwd in [project.clone(), project.canonicalize().unwrap()] {
+        let folder = claude_config
+            .join("projects")
+            .join(kronn::agents::runner::claude_project_slug(&cwd));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{resume_id}.jsonl")), "{}\n").unwrap();
+    }
     let mut count = 0;
     for (agent, binary, switch) in [
         (AgentType::ClaudeCode, "claude", "KRONN_ACP_ADAPTER_CLAUDE"),

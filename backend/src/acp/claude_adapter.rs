@@ -53,6 +53,8 @@ pub struct ClaudeAcpAdapter {
     project_mcp_env: Mutex<Vec<(String, String)>>,
     discussion_id: Option<String>,
     has_run_before: AtomicBool,
+    /// Claude's conversation store; `None` reads the CLI's own location.
+    claude_projects: Option<PathBuf>,
     process: AdapterProcess,
     launch: AdapterLaunchOptions,
 }
@@ -62,6 +64,13 @@ impl ClaudeAcpAdapter {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_program(mut self, program: &std::path::Path) -> Self {
         self.program = program.to_string_lossy().into_owned();
+        self
+    }
+
+    /// Probes this conversation store instead of the real one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_claude_projects_dir(mut self, projects: &std::path::Path) -> Self {
+        self.claude_projects = Some(projects.to_path_buf());
         self
     }
 
@@ -83,6 +92,7 @@ impl ClaudeAcpAdapter {
             project_mcp_env: Mutex::new(Vec::new()),
             discussion_id,
             has_run_before: AtomicBool::new(false),
+            claude_projects: None,
             process: AdapterProcess::default(),
             launch: AdapterLaunchOptions::default(),
         }
@@ -274,6 +284,22 @@ impl AcpTransport for ClaudeAcpAdapter {
     }
 
     async fn resume_session(&self, target: &AcpSessionTarget) -> Result<(), AcpError> {
+        // Claude purges transcripts after 30 days by default, and `--resume`
+        // of a purged one fails the turn: the runner then starts a fresh
+        // session with the full history. The host negotiates (sets `cwd`)
+        // before any resume.
+        if let Some(cwd) = self.cwd.lock().await.clone() {
+            let projects = self
+                .claude_projects
+                .clone()
+                .or_else(crate::agents::runner::claude_projects_dir);
+            let stored = projects.is_some_and(|projects| {
+                crate::agents::runner::claude_session_is_stored(&projects, &cwd, &target.session_id)
+            });
+            if !stored {
+                return Err(AcpError::SessionNotFound);
+            }
+        }
         // Claude has no separate "load without prompting" call: `--resume`
         // only takes effect on the next actual `prompt` turn. Marking this
         // now covers both an in-process resume and a cross-restart one (the
@@ -401,7 +427,7 @@ impl AcpTransport for ClaudeAcpAdapter {
         drop(stdin);
 
         let mut lines = crate::agents::runner::lossy_lines(stdout);
-        let mut failure: Option<String> = None;
+        let mut failure: Option<crate::agents::runner::StreamJsonFailure> = None;
         let mut tool_calls: u64 = 0;
         let mut text_blocks = crate::agents::runner::TextBlockJoiner::default();
         let mut traces = crate::agents::tool_trace::ClaudeTraceReader::default();
@@ -484,7 +510,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                             let _ = events.send(AcpSessionEvent::Activity).await;
                         }
                         StreamJsonEvent::TerminalError(terminal_failure) => {
-                            failure = Some(terminal_failure.user_message());
+                            failure = Some(terminal_failure);
                         }
                         // The adapter carries its own ACP session identity. A
                         // valid line shown to no one (thinking, keepalive) still
@@ -509,8 +535,14 @@ impl AcpTransport for ClaudeAcpAdapter {
 
         let status = self.process.wait(&cancel).await?;
 
-        if let Some(failure) = failure {
-            return Err(AcpError::Transport(failure));
+        if let Some(mut failure) = failure {
+            // A result that gave no reason: Claude's stderr usually has it.
+            if failure.text == crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT {
+                if let Some(reason) = stderr.reason("claude").await {
+                    failure.text = reason;
+                }
+            }
+            return Err(AcpError::Transport(failure.user_message()));
         }
         if !status.success() {
             return Err(stderr
@@ -724,19 +756,100 @@ mod tests {
         // then prompted — must use `--resume`, not `--session-id`, on the
         // very first subprocess invocation.
         let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
         let fixture = crate::acp::test_support::write_fixture_script(dir.path(), FIXTURE_BODY);
-        let adapter = ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false);
+        let adapter = ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false)
+            .with_claude_projects_dir(store.path());
         let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
         host.negotiate(init_request(&dir.path().to_string_lossy()))
             .await
             .unwrap();
         let target = host.create_session().await.unwrap();
+        store_transcript(store.path(), dir.path(), &target.session_id);
         host.resume_session(&target).await.unwrap();
 
         let (tx, rx) = mpsc::channel(16);
         host.prompt(&target, "hello", tx).await.unwrap();
         let events = drain(rx).await;
         assert!(events.contains(&AcpSessionEvent::TextDelta("resumed".into())));
+    }
+
+    /// Writes the transcript Claude keeps for `session_id` run from `cwd`.
+    fn store_transcript(projects: &std::path::Path, cwd: &std::path::Path, session_id: &str) {
+        let folder = projects.join(crate::agents::runner::claude_project_slug(cwd));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{session_id}.jsonl")), "{}\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn resuming_a_conversation_claude_purged_reports_session_not_found() {
+        // Claude Code deletes transcripts older than 30 days; `--resume` of
+        // one then fails the turn in a second (29/11 production failure).
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(dir.path(), FIXTURE_BODY);
+        let adapter = ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false)
+            .with_claude_projects_dir(store.path());
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target =
+            AcpSessionTarget::new(AcpAgent::ClaudeCode, "871f3267-0000-4000-8000-000000000001")
+                .unwrap();
+        assert_eq!(
+            host.resume_session(&target).await.unwrap_err(),
+            AcpError::SessionNotFound
+        );
+
+        store_transcript(store.path(), dir.path(), &target.session_id);
+        host.resume_session(&target).await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        host.prompt(&target, "hello", tx).await.unwrap();
+        assert!(drain(rx)
+            .await
+            .contains(&AcpSessionEvent::TextDelta("resumed".into())));
+    }
+
+    #[tokio::test]
+    async fn a_failed_result_without_text_reports_claudes_own_reason() {
+        // Claude Code 2.1.332's result for a purged `--resume` id; stderr is
+        // left empty so only `errors` can explain the failure.
+        let purged = r#"cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: 871f3267-aaaa"]}'
+exit 1"#;
+        // An error result with neither text nor `errors`: only stderr says why.
+        let stderr_only = r#"cat >/dev/null
+echo 'fixture stderr reason: transcript unreadable' >&2
+printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0}'
+exit 1"#;
+        for (body, reason) in [
+            (
+                purged,
+                "No conversation found with session ID: 871f3267-aaaa",
+            ),
+            (stderr_only, "fixture stderr reason: transcript unreadable"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = crate::acp::test_support::write_fixture_script(dir.path(), body);
+            let adapter =
+                ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false);
+            let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+            host.negotiate(init_request(&dir.path().to_string_lossy()))
+                .await
+                .unwrap();
+            let target = host.create_session().await.unwrap();
+            let (tx, _rx) = mpsc::channel(16);
+            let error = host.prompt(&target, "hello", tx).await.unwrap_err();
+            let AcpError::Transport(message) = error else {
+                panic!("unexpected error: {error:?}");
+            };
+            assert!(message.contains(reason), "{message}");
+            assert!(
+                !message.contains(crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT),
+                "{message}"
+            );
+        }
     }
 
     #[tokio::test]

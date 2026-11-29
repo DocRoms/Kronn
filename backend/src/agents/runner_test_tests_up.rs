@@ -250,6 +250,108 @@ async fn claude_adapted_route_reports_cache_served_model_and_activity() {
     assert_eq!(latest.category, crate::models::ActivityCategory::Read);
 }
 
+/// 29/11 production failure: a discussion idle past Claude's 30-day transcript
+/// purge failed every turn on `--resume`. It must start a fresh session that
+/// receives the whole history, and keep resuming while the transcript exists.
+#[tokio::test]
+#[serial(acp_adapter_env_toggle)]
+async fn claude_adapted_route_replaces_a_purged_session_with_a_full_history_one() {
+    let _restore = RestoreAdapterToggles::capture();
+    crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", "1");
+    let project = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let argv = project.path().join("argv.txt");
+    let stdin = project.path().join("stdin.txt");
+    let fixture = crate::acp::test_support::write_fixture_script(
+        project.path(),
+        &format!(
+            "printf '%s\\n' \"$*\" > '{}'\ncat > '{}'\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":2}}}}'",
+            argv.display(),
+            stdin.display(),
+        ),
+    );
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let purged = "871f3267-0000-4000-8000-000000000002";
+    let full_history = "FULL HISTORY: every earlier message of the discussion";
+    let run = || async {
+        let transport: Arc<dyn AcpTransport> = Arc::new(
+            crate::acp::ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false)
+                .with_claude_projects_dir(store.path()),
+        );
+        let mut process = start_agent_with_config(AgentStartConfig {
+            cli_resume_id: Some(purged),
+            native_acp_full_prompt: Some(full_history),
+            test_acp_transport: Some(transport),
+            ..AgentStartConfig::new(
+                &AgentType::ClaudeCode,
+                project.path().to_str().unwrap(),
+                "DELTA ONLY: the new message",
+                &tokens,
+            )
+        })
+        .await
+        .unwrap();
+        while process.next_line().await.is_some() {}
+        assert!(process.child.wait().await.unwrap().success());
+        (
+            process.resume_fallback(),
+            std::fs::read_to_string(&argv).unwrap(),
+            std::fs::read_to_string(&stdin).unwrap(),
+        )
+    };
+
+    let (fallback, args, prompt) = run().await;
+    assert_eq!(
+        fallback,
+        Some(crate::models::SessionContinuityReason::SessionExpired)
+    );
+    assert!(args.contains("--session-id"), "argv: {args}");
+    assert!(
+        !args.contains("--resume") && !args.contains(purged),
+        "argv: {args}"
+    );
+    assert!(prompt.contains(full_history), "prompt: {prompt}");
+    assert!(!prompt.contains("DELTA ONLY"), "prompt: {prompt}");
+
+    // Claude names the folder after its resolved cwd.
+    let folder = store
+        .path()
+        .join(claude_project_slug(&project.path().canonicalize().unwrap()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(format!("{purged}.jsonl")), "{}\n").unwrap();
+    let (fallback, args, prompt) = run().await;
+    assert_eq!(fallback, None);
+    assert!(args.contains(&format!("--resume {purged}")), "argv: {args}");
+    assert!(prompt.contains("DELTA ONLY"), "prompt: {prompt}");
+    assert!(!prompt.contains(full_history), "prompt: {prompt}");
+}
+
+#[test]
+fn the_session_probe_names_folders_as_claude_does() {
+    // Expected values computed by the CLI 2.1.332's own JavaScript (`eU`).
+    assert_eq!(
+        claude_project_slug(Path::new(
+            "/Users/priol/Repositories/front_euronews/.kronn/worktrees/autoCode - phase 2 - implémentation"
+        )),
+        "-Users-priol-Repositories-front-euronews--kronn-worktrees-autoCode---phase-2---impl-mentation"
+    );
+    assert_eq!(claude_project_slug(Path::new("/tmp/a🙂b")), "-tmp-a--b");
+    let long = format!(
+        "/Users/someone/projects/{}leaf",
+        "deeply_nested.dir/".repeat(12)
+    );
+    assert_eq!(
+        claude_project_slug(Path::new(&long)),
+        "-Users-someone-projects-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested-dir-deeply-nested--r2w6ec"
+    );
+}
+
 struct RestoreAdapterToggles([(&'static str, Option<std::ffi::OsString>); 2]);
 impl RestoreAdapterToggles {
     fn capture() -> Self {
