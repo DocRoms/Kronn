@@ -66,7 +66,7 @@ the page has already scrolled: the route is told so in memory, for that one
 move only, never in the history entry, so a reload, Back or Forward to the
 entry is an arrival like any other.
 `[src: file: frontend/src/routes/SettingsRoute.tsx:56-75]`
-`[src: file: frontend/src/lib/routes.ts:348-356#settingsRedirectPath]`
+`[src: file: frontend/src/lib/routes.ts:351-359#settingsRedirectPath]`
 `[src: file: frontend/src/lib/revealWhenSettled.ts:32-93#revealWhenSettled]`
 `[src: file: frontend/src/lib/legacyRoutes.ts:11-49]`
 `[src: file: frontend/src/App.tsx:182-185#legacyHashToPath]`
