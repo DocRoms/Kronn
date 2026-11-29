@@ -127,14 +127,14 @@ call for reflinks) it is `null`, and the report, the panel and the MCP tool labe
 apparent instead of guessing: a real total is `null` as soon as one entry of the set could not say. Real
 sizes are per entry: deleting two lanes that share blocks with each other frees more than the sum of their
 real sizes, never less. A walk that hit its budget is still a floor (`bytes_are_partial`).
-[src: file: backend/src/core/disk_usage.rs:322-380#private_size]
+[src: file: backend/src/core/disk_usage.rs:337-395#private_size]
 
 Totals by kind, the report (`apparent_bytes`, `unique_bytes`, `orphan_unique_bytes`) and every purge item carry
 both. A purge reports `freed_bytes` (apparent) and `freed_unique_bytes` (real) and the volume's free space
 before and after it: the difference is the truth. The **pressure guard** reads the volume's free space (what
 the file system says is free, never a sum of sizes) and reports what its sweep gave back in *real* bytes
 (`swept_bytes`), so "swept 190 GB and still refused" cannot happen on cloned lanes.
-[src: file: backend/src/api/disk.rs:656-688#sum_unique]
+[src: file: backend/src/api/disk.rs:744-776#sum_unique]
 
 ## When something is removed
 
@@ -247,7 +247,7 @@ derive in common is attributed to nobody and stays `foreign`.
 [src: file: backend/src/api/disk.rs:239-250#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
-[src: file: backend/src/api/disk.rs:1320-1342#spawn_periodic_sweep]
+[src: file: backend/src/api/disk.rs:1412-1434#spawn_periodic_sweep]
 
 ## Foreign, ownerless and stalled (KT-1691)
 
@@ -282,7 +282,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    gave back, **before creating anything**. A worker launch parks its execution `Blocked` (resumable once
    space is free) and posts a system message in the **principal room**.
 
-[src: file: backend/src/api/disk.rs:1245-1313#ensure_launch_headroom]
+[src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
 [src: file: backend/src/api/orchestration.rs:13093-13116#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
@@ -298,17 +298,17 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   policy, `totals` by kind, and every `entries[]` largest first: `kind`, `path`, `bytes`
   (`bytes_are_partial` = a floor: the walk is bounded in entries and time), `idle_seconds`, `owner`
   (`task_ref`, `execution_id`, `status`), `state` and `purgeable`.
-  [src: file: backend/src/api/disk.rs:691-706#build_disk_report]
+  [src: file: backend/src/api/disk.rs:779-794#build_disk_report]
   An agent's bridge token gets a **scoped view** (KT-1347): free space, `policy`, `totals` and `orphan_*`
   stay whole-instance aggregates, but `volumes` and `entries` (paths, lane names, task refs) are those of
   the token's own project only — none for a project-less launch — and the report carries `scoped: true`.
   Naming another project in `?project_id=` is refused (403). The operator and the UI keep the full report.
-  [src: file: backend/src/api/disk.rs:745-754#scoped_for_bridge]
+  [src: file: backend/src/api/disk.rs:835-844#scoped_for_bridge]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
-  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1394-1406#run_purge]
+  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1558-1570#run_purge]
 - KT-2142 / KT-2141 — the operator's report also carries `database` (the base's size, the workflows
   storing the most, what run retention cannot reach and why, the retention policy and the progress of a
   pass) and `backups` (every database copy and the leftovers of interrupted ones). A bridge token's view
@@ -328,7 +328,7 @@ once quiet), `foreign` (not Kronn's: no sweep ever touches it, a quiet one is `p
 per-entry delete) and `stalled` (an execution Blocked or Interrupted whose build dir has been idle for
 `server.disk_stalled_build_days`: confirmed per-entry delete only). `purgeable` is what the per-entry
 Purge button reads.
-[src: file: backend/src/core/disk_usage.rs:218-233#DiskState]
+[src: file: backend/src/core/disk_usage.rs:233-248#DiskState]
 
 ## Settings
 
