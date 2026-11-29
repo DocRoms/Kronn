@@ -14180,6 +14180,18 @@ async fn cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_
             count, 1,
             "duplicate acceptance cannot duplicate the handoff"
         );
+        // KT-2146 — the session gets the brief of its own kind.
+        let handoff: String = conn.query_row(
+            "SELECT content FROM messages WHERE id = ?1",
+            [format!("orch-reassign-handoff:{id}:1")],
+            |row| row.get(0),
+        )?;
+        assert!(
+            handoff.contains("Ton brief, écrit pour une session CLI"),
+            "{handoff}"
+        );
+        assert!(handoff.contains("outils natifs de ton CLI"), "{handoff}");
+        assert!(!handoff.contains("Tu n'as pas de shell"), "{handoff}");
         Ok(())
     })
     .await
@@ -15342,6 +15354,126 @@ async fn reassigning_an_execution_with_a_stale_dod_snapshot_re_adopts_it() {
         .find(|content| content.contains("added late"))
         .unwrap_or_default();
     assert!(handoff.contains("Definition of Done"), "{handoff}");
+}
+
+/// The pinned brief of a worker room and the latest native reassignment notice.
+async fn pinned_brief_and_reassign_notice(db: &Database, child: &str) -> (String, String) {
+    let child = child.to_string();
+    db.with_conn(move |conn| {
+        let brief = conn.query_row(
+            "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE 'orch-brief:%' \
+             ORDER BY sort_order ASC LIMIT 1",
+            [&child],
+            |row| row.get::<_, String>(0),
+        )?;
+        let notice = conn.query_row(
+            "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE 'orch-reassign:%' \
+             ORDER BY sort_order DESC LIMIT 1",
+            [&child],
+            |row| row.get::<_, String>(0),
+        )?;
+        Ok((brief, notice))
+    })
+    .await
+    .unwrap()
+}
+
+async fn provision_kt2146(db: &Database, repo: &Path, worker: MessageTarget) -> TaskExecution {
+    let (task_ref, parent_id, _) = seed(db, repo).await;
+    provision_single_task_execution(
+        db,
+        ProvisionInput {
+            task_reference: task_ref,
+            parent_discussion_id: parent_id,
+            worker,
+            base_rev: Some("main".into()),
+            idempotency_key: Some("kt2146".into()),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn kt2146_selection(target: MessageTarget) -> crate::models::CampaignWorkerSelection {
+    crate::models::CampaignWorkerSelection {
+        target,
+        model: None,
+        profile_id: None,
+    }
+}
+
+const HTTP_ONLY_LINES: [&str; 5] = [
+    "Tu n'as pas de shell",
+    "search_text",
+    "read_file",
+    "edit_lines",
+    "edit_file",
+];
+
+#[tokio::test]
+async fn a_worker_reassigned_from_http_to_codex_gets_the_cli_brief_and_notice() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let execution = provision_kt2146(
+        &db,
+        repo.path(),
+        MessageTarget::discussion_agent(AgentType::Ollama),
+    )
+    .await;
+    let child = execution.sub_discussion_id.clone().unwrap();
+    let launched = discussion_contents(&db, &child).await;
+    assert!(launched[0].contains("Tu n'as pas de shell"), "{launched:?}");
+
+    let state = quota_test_state(&db);
+    reassign_native_execution(
+        &state,
+        &execution.id,
+        kt2146_selection(MessageTarget::agent(AgentType::Codex)),
+        "",
+    )
+    .await
+    .unwrap();
+
+    let (brief, notice) = pinned_brief_and_reassign_notice(&db, &child).await;
+    for http_only in HTTP_ONLY_LINES {
+        assert!(!brief.contains(http_only), "{http_only}: {brief}");
+        assert!(!notice.contains(http_only), "{http_only}: {notice}");
+    }
+    assert!(brief.contains("outils natifs de ton CLI"), "{brief}");
+    assert!(notice.contains("outils natifs de ton CLI"), "{notice}");
+    assert!(notice.contains("brief épinglé"), "{notice}");
+}
+
+#[tokio::test]
+async fn a_worker_reassigned_from_codex_to_http_gets_the_http_brief_and_notice() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let execution =
+        provision_kt2146(&db, repo.path(), MessageTarget::agent(AgentType::Codex)).await;
+    let child = execution.sub_discussion_id.clone().unwrap();
+    let launched = discussion_contents(&db, &child).await;
+    assert!(
+        launched[0].contains("outils natifs de ton CLI"),
+        "{launched:?}"
+    );
+
+    let state = quota_test_state(&db);
+    reassign_native_execution(
+        &state,
+        &execution.id,
+        kt2146_selection(MessageTarget::discussion_agent(AgentType::Ollama)),
+        "",
+    )
+    .await
+    .unwrap();
+
+    let (brief, notice) = pinned_brief_and_reassign_notice(&db, &child).await;
+    assert!(brief.contains("Tu n'as pas de shell"), "{brief}");
+    assert!(brief.contains("search_text"), "{brief}");
+    assert!(!brief.contains("outils natifs de ton CLI"), "{brief}");
+    assert!(notice.contains("search_text"), "{notice}");
+    assert!(!notice.contains("outils natifs de ton CLI"), "{notice}");
+    assert!(notice.contains("brief épinglé"), "{notice}");
 }
 
 #[tokio::test]
@@ -29941,8 +30073,22 @@ async fn handoff_after_a_limit_stop_names_the_wip_checkpoint_and_the_elapsed_tim
                 Some(&checkpoint),
             )?;
             Ok((
-                handoff_notice_in(RoomLang::Fr, false, Some(2), Some(conn), Some(&exec_id)),
-                handoff_notice_in(RoomLang::En, false, Some(2), Some(conn), Some(&exec_id)),
+                handoff_notice_in(
+                    RoomLang::Fr,
+                    WorkerToolKind::Http,
+                    false,
+                    Some(2),
+                    Some(conn),
+                    Some(&exec_id),
+                ),
+                handoff_notice_in(
+                    RoomLang::En,
+                    WorkerToolKind::Http,
+                    false,
+                    Some(2),
+                    Some(conn),
+                    Some(&exec_id),
+                ),
             ))
         })
         .await
@@ -31172,11 +31318,12 @@ async fn a_resume_with_nothing_to_resume_tells_the_worker_to_start() {
         "there is no unfinished step to resume: {notice}"
     );
     // It is also told how to read a large file without drowning — the other
-    // half of what stopped the real run.
+    // half of what stopped the real run — with its own CLI's tools (KT-2146).
     assert!(
-        notice.contains("offset"),
+        notice.contains("lis seulement cette région"),
         "the slice hint must survive: {notice}"
     );
+    assert!(!notice.contains("search_text"), "{notice}");
 }
 
 #[tokio::test]

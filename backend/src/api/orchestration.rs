@@ -2379,11 +2379,39 @@ pub fn handoff_notice_with_context(
     tx: Option<&rusqlite::Connection>,
     execution_id: Option<&str>,
 ) -> String {
-    handoff_notice_in(RoomLang::Fr, has_delivered, generation, tx, execution_id)
+    handoff_notice_in(
+        RoomLang::Fr,
+        WorkerToolKind::Http,
+        has_delivered,
+        generation,
+        tx,
+        execution_id,
+    )
+}
+
+/// KT-2146 — the tools a task worker has, which its brief and its handoff
+/// notices name: a worker moved to another kind must not read the other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerToolKind {
+    /// An HTTP chat worker: Kronn's file tools, no shell.
+    Http,
+    /// A CLI worker: its own native tools and a shell.
+    Cli,
+}
+
+impl WorkerToolKind {
+    pub fn of(agent_type: Option<&str>) -> Self {
+        if worker_can_run_shell(agent_type) {
+            Self::Cli
+        } else {
+            Self::Http
+        }
+    }
 }
 
 pub fn handoff_notice_in(
     lang: RoomLang,
+    kind: WorkerToolKind,
     has_delivered: bool,
     generation: Option<u32>,
     tx: Option<&rusqlite::Connection>,
@@ -2396,7 +2424,7 @@ pub fn handoff_notice_in(
         crate::api::worker_time_limit::handoff_note(tx, exec_id, lang == RoomLang::Fr)
     });
     let Some(limit_note) = limit_note else {
-        let base = handoff_notice_base_in(lang, has_delivered, generation, tx, execution_id);
+        let base = handoff_notice_base_in(lang, kind, has_delivered, generation, tx, execution_id);
         // KT-2037 — the agent that runs now may have another limit than the brief states.
         return match tx.zip(execution_id).and_then(|(tx, exec_id)| {
             crate::api::worker_time_limit::run_budget_line(tx, exec_id, lang == RoomLang::Fr)
@@ -2406,7 +2434,7 @@ pub fn handoff_notice_in(
         };
     };
     if has_delivered {
-        let base = handoff_notice_base_in(lang, has_delivered, generation, tx, execution_id);
+        let base = handoff_notice_base_in(lang, kind, has_delivered, generation, tx, execution_id);
         return format!("{base}\n\n{limit_note}");
     }
     let suffix = generation
@@ -2418,13 +2446,14 @@ pub fn handoff_notice_in(
 
 fn handoff_notice_base_in(
     lang: RoomLang,
+    kind: WorkerToolKind,
     has_delivered: bool,
     generation: Option<u32>,
     tx: Option<&rusqlite::Connection>,
     execution_id: Option<&str>,
 ) -> String {
     if lang == RoomLang::En {
-        return handoff_notice_en(has_delivered, generation, tx, execution_id);
+        return handoff_notice_en(kind, has_delivered, generation, tx, execution_id);
     }
     let suffix = match generation {
         Some(number) => format!(" — génération {number}"),
@@ -2444,6 +2473,17 @@ fn handoff_notice_base_in(
         };
 
         match git_status {
+            Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => {
+                format!(
+                    "**Démarre la tâche{suffix}**\n\n\
+                     Du travail non commité t'attend dans ce worktree ({file_count} fichier{}).\n\
+                     Relis son diff (`git diff`), complète, puis committe comme ton brief \
+                     l'indique, avec un message qui explique le contexte — ce que la génération \
+                     précédente laissait inachevé et pourquoi tu le termines. Ensuite livre avec \
+                     `task_exec_deliver`.",
+                    if file_count == 1 { "" } else { "s" }
+                )
+            }
             Some(GitStatusForHandoff::Dirty(file_count)) => {
                 format!(
                     "**Démarre la tâche{suffix}**\n\n\
@@ -2463,6 +2503,15 @@ fn handoff_notice_base_in(
                      relire les changements, compléter si besoin, puis procéder en conséquence."
                 )
             }
+            _ if kind == WorkerToolKind::Cli => format!(
+                "**Démarre la tâche{suffix}**\n\n\
+                 Aucun travail n'a encore été enregistré pour cette exécution : \
+                 pas de livraison, rien à reprendre.\n\n\
+                 Le chemin le plus court : cherche l'endroit avec les outils natifs de ton CLI, \
+                 lis seulement cette région, édite exactement ce passage — jamais besoin de \
+                 lire ou réécrire le fichier entier —, committe comme ton brief l'indique, \
+                 puis livre avec `task_exec_deliver`."
+            ),
             _ => {
                 // Either no database context (None) or Clean status
                 format!(
@@ -2483,6 +2532,7 @@ fn handoff_notice_base_in(
 
 /// [`handoff_notice_in`] for an English room.
 fn handoff_notice_en(
+    kind: WorkerToolKind,
     has_delivered: bool,
     generation: Option<u32>,
     tx: Option<&rusqlite::Connection>,
@@ -2505,6 +2555,14 @@ fn handoff_notice_en(
         _ => None,
     };
     match git_status {
+        Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => format!(
+            "**Start the task{suffix}**\n\n\
+             Uncommitted work is waiting for you in this worktree ({file_count} file{}).\n\
+             Read its diff (`git diff`), complete it, then commit as your brief says, with a \
+             message that explains the context — what the previous generation left unfinished \
+             and why you are finishing it. Then deliver with `task_exec_deliver`.",
+            if file_count == 1 { "" } else { "s" }
+        ),
         Some(GitStatusForHandoff::Dirty(file_count)) => format!(
             "**Start the task{suffix}**\n\n\
              Uncommitted work is waiting for you in this worktree ({file_count} file{}).\n\
@@ -2519,6 +2577,14 @@ fn handoff_notice_en(
              The worktree inspection could not fully verify its state. \
              First check with `git status` and `git diff` whether work is waiting for you: \
              read the changes, complete them if needed, then proceed accordingly."
+        ),
+        _ if kind == WorkerToolKind::Cli => format!(
+            "**Start the task{suffix}**\n\n\
+             No work has been recorded yet for this execution: \
+             no delivery, nothing to resume.\n\n\
+             The shortest path: find the spot with your CLI's native tools, read that region \
+             only, edit exactly that passage — never any need to read or rewrite the whole \
+             file —, commit as your brief says, then deliver with `task_exec_deliver`."
         ),
         _ => format!(
             "**Start the task{suffix}**\n\n\
@@ -2667,7 +2733,9 @@ pub async fn wake_recovered_worker(db: &Database, exec_id: &str) -> Result<Strin
         )?;
         if !exists {
             let has_delivered = has_recorded_delivery(&tx, &id)?;
-            let mut content = handoff_notice_in(lang, has_delivered, None, Some(&tx), Some(&id));
+            let kind = WorkerToolKind::of(execution.worker_agent_type.as_deref());
+            let mut content =
+                handoff_notice_in(lang, kind, has_delivered, None, Some(&tx), Some(&id));
             content.push_str(scope_note.as_deref().unwrap_or_default());
             let message = orchestrator_message(message_id, content);
             if target.kind == MessageTargetKind::Cli {
@@ -9695,7 +9763,10 @@ pub async fn accept_worker_offer_and_attach(
             let execution = crate::db::orchestration::get_task_execution(conn, &eid)?
                 .context("execution vanished after reassignment acceptance")?;
             let recovery = crate::db::orchestration::get_execution_recovery(conn, &eid)?;
-            Ok((execution, recovery))
+            let task = crate::db::planning::get_task(conn, &execution.task_id)?;
+            let workspace =
+                crate::db::discussion_workspaces::get_managed_for_execution(conn, &eid)?;
+            Ok((execution, recovery, task.zip(workspace)))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?
@@ -9711,22 +9782,48 @@ pub async fn accept_worker_offer_and_attach(
             .map_err(|e| ProvisionError::Internal(e.to_string()))?;
         let generation = recovery.assignment_generation;
         let reason = &recovery.recovery_reason;
+        let lang = room_lang(db, &reassignment.0.parent_discussion_id).await;
+        let mut content = match lang {
+            RoomLang::Fr => format!(
+                "**Réassignation acceptée — génération {generation}**\n\n\
+                 Reprends exactement l'étape inachevée. Cette sous-discussion, son worktree, \
+                 les manifests, constats, revues et SHA existants restent la source de vérité. \
+                 Motif : {reason}"
+            ),
+            RoomLang::En => format!(
+                "**Reassignment accepted — generation {generation}**\n\n\
+                 Resume exactly the unfinished step. This sub-discussion, its worktree, \
+                 the existing manifests, findings, reviews and SHAs remain the source of \
+                 truth. Reason: {reason}"
+            ),
+        };
+        // KT-2146 — the session may take over from another kind of worker: it
+        // gets the brief of a CLI session, which replaces the pinned one.
+        if let Some((task, workspace)) = &reassignment.2 {
+            let worktree_path = workspace.workspace_path.as_deref().unwrap_or_default();
+            let brief = build_cli_worker_brief(
+                &exec_id,
+                reassignment.0.attempt_no,
+                &task.summary.reference,
+                &task.summary.title,
+                &task.description,
+                &task.definition_of_done,
+                worktree_path,
+                &workspace.branch,
+                workspace.base_sha.as_deref().unwrap_or_default(),
+                lang,
+            );
+            content.push_str(lang.pick(
+                "\n\n---\n\nTon brief, écrit pour une session CLI : il remplace le brief épinglé \
+                 de cette sous-discussion si celui-ci a été écrit pour un autre worker.\n\n",
+                "\n\n---\n\nYour brief, written for a CLI session: it replaces the pinned brief \
+                 of this sub-discussion if that one was written for another worker.\n\n",
+            ));
+            content.push_str(&brief.content);
+        }
         let handoff = orchestrator_message(
             format!("orch-reassign-handoff:{exec_id}:{generation}"),
-            match room_lang(db, &reassignment.0.parent_discussion_id).await {
-                RoomLang::Fr => format!(
-                    "**Réassignation acceptée — génération {generation}**\n\n\
-                     Reprends exactement l'étape inachevée. Cette sous-discussion, son worktree, \
-                     les manifests, constats, revues et SHA existants restent la source de vérité. \
-                     Motif : {reason}"
-                ),
-                RoomLang::En => format!(
-                    "**Reassignment accepted — generation {generation}**\n\n\
-                     Resume exactly the unfinished step. This sub-discussion, its worktree, \
-                     the existing manifests, findings, reviews and SHAs remain the source of \
-                     truth. Reason: {reason}"
-                ),
-            },
+            content,
         );
         let worker_instructions = handoff.content.clone();
         let (eid, oid, child_id) = (exec_id.clone(), offer.id.clone(), child.clone());
@@ -12829,9 +12926,8 @@ pub fn build_brief(
     toolchain: Option<&ToolchainCapabilities>,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let can_run_shell = worker_can_run_shell(prepared.execution.worker_agent_type.as_deref());
-    let mut content = worker_brief_markdown_in(
-        lang,
+    let content = native_worker_brief_content(
+        &prepared.execution,
         &prepared.task_reference,
         &prepared.task_title,
         &prepared.task_description,
@@ -12839,9 +12935,46 @@ pub fn build_brief(
         worktree_path,
         branch,
         base_sha,
+        toolchain,
+        lang,
+    );
+    orchestrator_message(
+        format!(
+            "orch-brief:{}:{}",
+            prepared.execution.id, prepared.execution.attempt_no
+        ),
+        content,
+    )
+}
+
+/// The content of [`build_brief`], for the worker `execution` names now: the
+/// launch and a reassignment (KT-2146) write the same brief for the same worker.
+#[allow(clippy::too_many_arguments)]
+fn native_worker_brief_content(
+    execution: &TaskExecution,
+    task_reference: &str,
+    task_title: &str,
+    task_description: &str,
+    dod: &[PlanningDodItem],
+    worktree_path: &str,
+    branch: &str,
+    base_sha: &str,
+    toolchain: Option<&ToolchainCapabilities>,
+    lang: RoomLang,
+) -> String {
+    let can_run_shell = worker_can_run_shell(execution.worker_agent_type.as_deref());
+    let mut content = worker_brief_markdown_in(
+        lang,
+        task_reference,
+        task_title,
+        task_description,
+        dod,
+        worktree_path,
+        branch,
+        base_sha,
         can_run_shell,
         true,
-        prepared.execution.worker_scope.as_ref(),
+        execution.worker_scope.as_ref(),
         project_signs_off(worktree_path),
     );
     if let Some(toolchain) = toolchain {
@@ -12851,8 +12984,7 @@ pub fn build_brief(
     }
     // KT-2037 — the run's budget, from the saved setting: this path holds no
     // `AppState`. An execution without a typed worker is told nothing.
-    if let Some(agent) = prepared
-        .execution
+    if let Some(agent) = execution
         .worker_agent_type
         .as_deref()
         .and_then(|agent| crate::db::orchestration::agent_type_from_db(agent).ok())
@@ -12866,18 +12998,75 @@ pub fn build_brief(
         );
         content = insert_before_tests(content, &section);
     }
-    let content = brief_for_agent(
-        content,
-        prepared.execution.worker_agent_type.as_deref(),
+    brief_for_agent(content, execution.worker_agent_type.as_deref(), lang)
+}
+
+/// KT-2146 — the pinned brief of a native worker's room, rewritten for the
+/// worker `execution` now names. A reassignment to another kind of worker left
+/// the HTTP brief ("no shell", `search_text`) pinned above a CLI worker, which
+/// believed it. The previous content is journaled. `true` when it changed.
+fn rebuild_pinned_brief(
+    conn: &rusqlite::Connection,
+    execution: &TaskExecution,
+    lang: RoomLang,
+) -> Result<bool> {
+    let Some(child) = execution.sub_discussion_id.as_deref() else {
+        return Ok(false);
+    };
+    let prefix = format!("orch-brief:{}:", execution.id);
+    let pinned: Option<(String, String)> = conn
+        .query_row(
+            "SELECT id, content FROM messages \
+             WHERE discussion_id = ?1 AND instr(id, ?2) = 1 \
+             ORDER BY sort_order ASC LIMIT 1",
+            rusqlite::params![child, prefix],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((message_id, previous)) = pinned else {
+        return Ok(false);
+    };
+    let Some(task) = crate::db::planning::get_task(conn, &execution.task_id)? else {
+        return Ok(false);
+    };
+    let Some(workspace) =
+        crate::db::discussion_workspaces::get_managed_for_execution(conn, &execution.id)?
+    else {
+        return Ok(false);
+    };
+    let toolchain = crate::db::orchestration::latest_toolchain_capabilities(conn, &execution.id)?;
+    let content = native_worker_brief_content(
+        execution,
+        &task.summary.reference,
+        &task.summary.title,
+        &task.description,
+        &task.definition_of_done,
+        workspace.workspace_path.as_deref().unwrap_or_default(),
+        &workspace.branch,
+        workspace.base_sha.as_deref().unwrap_or_default(),
+        toolchain.as_ref(),
         lang,
     );
-    orchestrator_message(
-        format!(
-            "orch-brief:{}:{}",
-            prepared.execution.id, prepared.execution.attempt_no
-        ),
-        content,
-    )
+    if content == previous {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE messages SET content = ?1 WHERE id = ?2 AND discussion_id = ?3",
+        rusqlite::params![content, message_id, child],
+    )?;
+    crate::db::orchestration::record_execution_event(
+        conn,
+        &execution.id,
+        "worker_brief_rebuilt",
+        None,
+        None,
+        &backend_actor(),
+        serde_json::json!({
+            "worker": execution.worker_agent_type,
+            "previous_brief": previous,
+        }),
+    )?;
+    Ok(true)
 }
 
 /// The brief's "what you can run" section (KT-1246), from the launch-time smoke
@@ -17887,13 +18076,23 @@ pub async fn reassign_native_execution_for_dispatch(
                     Some(&format!("reassign:{id}")),
                 )?;
             }
+            let brief_rebuilt = rebuild_pinned_brief(&transaction, &execution, lang)?;
             let mut handoff = handoff_notice_in(
                 lang,
+                WorkerToolKind::of(execution.worker_agent_type.as_deref()),
                 has_recorded_delivery(&transaction, &id)?,
                 Some(generation),
                 Some(&transaction),
                 Some(&id),
             );
+            if brief_rebuilt {
+                handoff.push_str(lang.pick(
+                    "\n\nLe brief épinglé de cette sous-discussion a été réécrit pour ce worker : \
+                     il remplace la version écrite pour le worker précédent.",
+                    "\n\nThe pinned brief of this sub-discussion was rewritten for this worker: \
+                     it replaces the version written for the previous worker.",
+                ));
+            }
             if !persisted_reason.trim().is_empty() {
                 handoff.push_str(lang.pick(
                     "\n\n## Consigne du principal pour cette réaffectation\n\n",
