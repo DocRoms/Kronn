@@ -51,7 +51,7 @@ capability they appear to have is a **tool Kronn executes server-side on their b
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
 any MCP environment is built [src: file: backend/src/agents/runner.rs:9827-9848#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:14093-14110#insert_claude_mcp_config].
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:14142-14159#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -315,7 +315,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:1543-1547#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:13521-13525#validate]
+[src: file: backend/src/agents/runner.rs:13570-13574#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -348,7 +348,7 @@ to reach every family. Window reservation counts the whole reachable catalogue,
 including JSON separators, before loading a family. A regression test checks
 exact byte counts and an unchanged window through every family load.
 [src: file: backend/src/agents/runner.rs:7435-7466#reachable_tools_bytes]
-[src: file: backend/src/agents/runner_test_tests_up.rs:1748-1786#the_window_does_not_move_when_a_run_loads_a_tool_family]
+[src: file: backend/src/agents/runner_test_tests_up.rs:1850-1888#the_window_does_not_move_when_a_run_loads_a_tool_family]
 
 ## Audits (KT-924)
 
@@ -486,8 +486,8 @@ each, with their metrics nested, the full native catalogue (51,990 B) and a
 shape is 1,071 B; the model reads the shape, sends one call with
 `$.data[*].metrics['lcp','fcp','inp','ttfb']`, and gets the 400 values in 2,127 B,
 unshortened; the conversation then stands at 21,421 estimated tokens of 36,043
-[src: file: backend/src/agents/runner_test_tests_up.rs:3135-3140#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3144-3147#a_200_kb_response_yields_the_web_vitals].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3237-3242#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs:3246-3249#a_200_kb_response_yields_the_web_vitals].
 
 **The window follows the catalogue (KT-1527).** The three shortening tests
 (`a_shortened_api_response_announces_its_shape_and_how_to_ask_for_a_part`, the one
@@ -502,14 +502,14 @@ They now size their window from the catalogue they carry
 messages get the same room whatever the catalogue weighs. With today's catalogue
 that is a ~36K window, not exactly 32K. A test inflates the catalogue by 1.5 KB and
 then 20 KB and replays all three scenarios
-[src: file: backend/src/agents/runner_test_tests_up.rs:3419-3424#a_catalogue_change_does_not_flip_the_shortening_fixtures].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3521-3526#a_catalogue_change_does_not_flip_the_shortening_fixtures].
 
 That decoupling drops the signal the old tests gave, badly, when the catalogue
 outgrew the real 32K budget. A guard test keeps it, on its own: a 32K window must
 leave at least 5,000 B for the messages beside the declared catalogue (9,450 B
 today). When it fails, the catalogue outgrew the 32K budget and has to be trimmed,
 or the default Ollama window raised
-[src: file: backend/src/agents/runner_test_tests_up.rs:3442-3448#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3544-3550#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
 
 **When the plain cut does happen, the result stays a valid envelope.** A JSON
 result that nothing smarter could shorten used to be cut as text, handing the model
@@ -520,7 +520,7 @@ excerpt that keeps the envelope inside the budget once embedded in `messages`. A
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
 [src: file: backend/src/agents/runner.rs:8185-8192#truncated_json_envelope]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3468-3471#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3570-3573#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
 writes a good one unprompted. The "model" in that test reads the shape and follows
@@ -567,7 +567,7 @@ it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
 [src: file: backend/src/agents/runner.rs:8161-8178#workflow_step_schema]
-[src: file: backend/src/agents/runner_test_tests_up.rs:2525-2592#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2627-2694#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities
 
