@@ -791,11 +791,17 @@ mod tests {
     /// which invocation shape actually ran. Every other flag the adapter
     /// passes (`--json`, `--skip-git-repo-check`, `-c ...`, `--sandbox=...`)
     /// is simply ignored, the way a real shell script would.
+    /// KT-2160: `resume` must be an argument of its own, since another
+    /// argument (the bridge script's path) may contain the word.
     const FIXTURE_BODY: &str = r#"
         # Do not report completion before the adapter finishes writing stdin.
         cat >/dev/null
-        case "$*" in
-          *resume*)
+        shape=create
+        for arg in "$@"; do
+          [ "$arg" = resume ] && shape=resume
+        done
+        case "$shape" in
+          resume)
             printf '%s\n' '{"type":"thread.started","thread_id":"th-resumed"}'
             printf '%s\n' '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"resumed"}}'
             ;;
