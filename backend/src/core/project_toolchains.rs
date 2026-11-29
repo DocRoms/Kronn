@@ -64,6 +64,41 @@ impl RustRoot {
     pub fn has_lib_target(&self) -> bool {
         has_lib_target(&self.manifest_dir)
     }
+
+    /// Why this root cannot compile in a checkout: what it reads at compile
+    /// time is absent there ([`missing_compile_input`]).
+    pub fn missing_compile_input(&self) -> Option<String> {
+        missing_compile_input(&self.manifest_dir)
+    }
+}
+
+/// KT-2034 — a file a crate's build reads at compile time and a fresh checkout
+/// lacks because it is the output of another build: a Tauri app embeds its
+/// `build.frontendDist` (`distDir` before Tauri 2) and its build panics when
+/// the path does not exist. `None` when every such input is there, or for a
+/// crate with no such input; a dev-server URL is not a path.
+pub fn missing_compile_input(manifest_dir: &Path) -> Option<String> {
+    const CONFIG: &str = "tauri.conf.json";
+    let text = std::fs::read_to_string(manifest_dir.join(CONFIG)).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let build = config.get("build")?;
+    let (key, value) = ["frontendDist", "distDir"]
+        .into_iter()
+        .find_map(|key| build.get(key).map(|value| (key, value)))?;
+    let paths: Vec<&str> = match value {
+        serde_json::Value::String(path) => vec![path.as_str()],
+        serde_json::Value::Array(items) => items.iter().filter_map(|item| item.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    let missing = paths.into_iter().find(|path| {
+        !(path.starts_with("http://") || path.starts_with("https://"))
+            && !manifest_dir.join(path).exists()
+    })?;
+    Some(format!(
+        "its {CONFIG} embeds `build.{key}` = `{missing}` at compile \
+         time, and that path does not exist in the lane (it is the output of another build, \
+         which a lane does not run)"
+    ))
 }
 
 /// Every Rust workspace root of the checkout at `repo_root`, shallowest and

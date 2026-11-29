@@ -371,6 +371,25 @@ pub enum FirstBuild {
     Skipped {
         reason: String,
     },
+    /// KT-2034 — a root that cannot compile in a lane (it reads at compile time a
+    /// build output the lane does not have): not run, and the other roots warm.
+    NotWarmable {
+        reason: String,
+    },
+}
+
+/// The reason of a root left alone because the lane already built it.
+pub const ALREADY_BUILT_REASON: &str = "already built for this Cargo.lock and compiler environment";
+
+impl WarmedCrate {
+    /// Whether the worker finds this root warm: built now or before.
+    pub fn is_warm(&self) -> bool {
+        match &self.build {
+            FirstBuild::Succeeded { .. } => true,
+            FirstBuild::Skipped { reason } => reason == ALREADY_BUILT_REASON,
+            _ => false,
+        }
+    }
 }
 
 /// What starting a lane warm did, journalled on the execution.
@@ -492,7 +511,7 @@ impl WarmStartRecord {
             | FirstBuild::Failed { duration_ms, .. }
             | FirstBuild::TimedOut { duration_ms } => Some(*duration_ms),
             FirstBuild::Cancelled { duration_ms } => Some(*duration_ms).filter(|ms| *ms > 0),
-            FirstBuild::Skipped { .. } => None,
+            FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. } => None,
         };
         // A build that was skipped after waiting for a slot (the queue did not
         // drain) still spent that wait.
@@ -1770,6 +1789,7 @@ fn warm_lane_inner(
     let mut pending: Vec<usize> = Vec::new();
     let mut command_pending = false;
     let mut failed_before = 0usize;
+    let mut not_warmable = 0usize;
     if command.is_some() {
         match marked(marker.as_ref(), &units[0], lock_hash.as_deref()) {
             None => command_pending = true,
@@ -1796,10 +1816,17 @@ fn warm_lane_inner(
                 Some(RootState::Failed { reason })
             });
             match prior {
-                None => pending.push(index),
+                // KT-2034 — never run, never marked: the input may exist next time.
+                None => match state.root.missing_compile_input() {
+                    Some(reason) => {
+                        not_warmable += 1;
+                        known[index] = Some(state.warmed(FirstBuild::NotWarmable { reason }));
+                    }
+                    None => pending.push(index),
+                },
                 Some(RootState::Built) => {
                     known[index] = Some(state.warmed(FirstBuild::Skipped {
-                        reason: "already built for this Cargo.lock and compiler environment".into(),
+                        reason: ALREADY_BUILT_REASON.into(),
                     }));
                 }
                 Some(RootState::Failed { reason }) => {
@@ -1822,13 +1849,20 @@ fn warm_lane_inner(
                 tracing::warn!(lane = %lane.name, "warm marker not written: {error}");
             }
         }
-        let reason = if failed_before == 0 {
+        let reason = if failed_before == 0 && not_warmable == 0 {
             "the lane target was already built for this Cargo.lock".to_string()
         } else {
-            format!(
-                "nothing left to build: {failed_before} root(s) failed before for this \
-                 Cargo.lock and compiler environment and are not retried"
-            )
+            let mut why = Vec::new();
+            if failed_before > 0 {
+                why.push(format!(
+                    "{failed_before} root(s) failed before for this Cargo.lock and compiler \
+                     environment and are not retried"
+                ));
+            }
+            if not_warmable > 0 {
+                why.push(format!("{not_warmable} root(s) cannot compile in a lane"));
+            }
+            format!("nothing left to build: {}", why.join("; "))
         };
         let mut crates: Vec<WarmedCrate> = known.into_iter().flatten().collect();
         if command.is_some() {
@@ -2081,7 +2115,7 @@ fn warm_lane_inner(
             | FirstBuild::Failed { duration_ms, .. }
             | FirstBuild::TimedOut { duration_ms }
             | FirstBuild::Cancelled { duration_ms } => *duration_ms,
-            FirstBuild::Skipped { .. } => 0,
+            FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. } => 0,
         })
         .sum();
     let first_build = attempted
@@ -2437,7 +2471,7 @@ fn with_total(build: FirstBuild, total_ms: &mut u64) -> FirstBuild {
         FirstBuild::Cancelled { duration_ms } => FirstBuild::Cancelled {
             duration_ms: *total_ms + duration_ms,
         },
-        skipped @ FirstBuild::Skipped { .. } => skipped,
+        skipped @ (FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. }) => skipped,
     }
 }
 

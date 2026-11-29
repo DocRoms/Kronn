@@ -192,3 +192,47 @@ fn cargo_metadata_gives_the_target_directory_the_owner_builds_into() {
         .unwrap_err()
         .contains("target_directory"));
 }
+
+/// KT-2034 — a Tauri root whose embedded frontend is a build output the
+/// checkout does not have is named, with the key and the path; a dev URL, a
+/// present directory or a crate with no Tauri config is not.
+#[test]
+fn a_compile_time_input_missing_from_the_checkout_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let conf = |dist: &str| format!("{{\"build\":{{\"frontendDist\":{dist}}}}}");
+    write(repo, "app/src-tauri/Cargo.toml", "");
+    write(
+        repo,
+        "app/src-tauri/tauri.conf.json",
+        &conf("\"../../web/dist\""),
+    );
+    let root = &rust_roots(repo)[0];
+    let reason = root.missing_compile_input().expect("the dist is missing");
+    assert!(
+        reason.contains("build.frontendDist") && reason.contains("../../web/dist"),
+        "{reason}"
+    );
+
+    std::fs::create_dir_all(repo.join("web/dist")).unwrap();
+    assert_eq!(root.missing_compile_input(), None, "present: buildable");
+
+    write(
+        repo,
+        "app/src-tauri/tauri.conf.json",
+        &conf("\"http://localhost:5173\""),
+    );
+    assert_eq!(root.missing_compile_input(), None, "a URL is not a path");
+
+    write(
+        repo,
+        "app/src-tauri/tauri.conf.json",
+        "{\"build\":{\"distDir\":\"../missing\"}}",
+    );
+    assert!(root
+        .missing_compile_input()
+        .is_some_and(|reason| reason.contains("build.distDir")));
+
+    write(repo, "plain/Cargo.toml", "");
+    assert_eq!(missing_compile_input(&repo.join("plain")), None);
+}

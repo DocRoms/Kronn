@@ -325,3 +325,53 @@ fn a_failed_seed_build_is_not_retried_for_the_same_lock_and_environment() {
     warm_with(&third, &host, &ScriptedBuild::ok(), &RecordingClone::new());
     assert_eq!(seed_build.calls().len(), 2, "a changed lock is tried again");
 }
+
+/// KT-2034 — a root that reads at compile time a build output the lane does not
+/// have (a Tauri app's `frontendDist`) is not built and not marked; the other
+/// root warms, and the record says which and why.
+#[test]
+fn a_root_missing_a_compile_time_input_is_skipped_and_the_others_warm() {
+    let fx = fixture();
+    fx.main_crate("backend", LOCK_A);
+    fx.main_crate(DESKTOP, LOCK_B);
+    let seed_build = ScriptedBuild::ok();
+    let host = plain_host(&seed_build);
+    let lane = two_root_lane(&fx, "kt-2034-dist", LOCK_B);
+    std::fs::write(
+        lane.worktree.join(DESKTOP).join("tauri.conf.json"),
+        "{\"build\":{\"frontendDist\":\"../../frontend/dist\"}}",
+    )
+    .unwrap();
+
+    let runner = ScriptedBuild::ok();
+    let record = warm_with(&lane, &host, &runner, &RecordingClone::new());
+
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1, "only the buildable root runs: {calls:?}");
+    assert_eq!(calls[0].cwd, lane.worktree.join("backend"));
+    assert!(
+        matches!(record.first_build, FirstBuild::Succeeded { .. }),
+        "{record:?}"
+    );
+    let by_path = |path: &str| record.crates.iter().find(|c| c.path == path).unwrap();
+    assert!(by_path("backend").is_warm());
+    assert!(
+        matches!(&by_path(DESKTOP).build, FirstBuild::NotWarmable { reason }
+            if reason.contains("frontendDist") && reason.contains("../../frontend/dist")),
+        "{record:?}"
+    );
+    let marker = read_marker(&lane.cargo_target_dir).expect("the backend is marked");
+    assert_eq!(mark_of(&marker, "backend").state, RootState::Built);
+    assert!(
+        !marker.roots.iter().any(|mark| mark.path == DESKTOP),
+        "a root that never ran leaves no mark: {marker:?}"
+    );
+
+    // Once the input exists, the root is built.
+    std::fs::create_dir_all(lane.worktree.join("frontend").join("dist")).unwrap();
+    let runner = ScriptedBuild::ok();
+    let record = warm_with(&lane, &host, &runner, &RecordingClone::new());
+    assert_eq!(runner.calls().len(), 1, "{:?}", runner.calls());
+    assert_eq!(runner.calls()[0].cwd, lane.worktree.join(DESKTOP));
+    assert!(record.crates.iter().all(|c| c.is_warm()), "{record:?}");
+}
