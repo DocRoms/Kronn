@@ -100,7 +100,21 @@ function pageDataPosts(post: { mock: { calls: unknown[][] } }): unknown[] {
     .map(message => message.data);
 }
 
+// happy-dom fires a srcdoc frame's `load` on the next animation frame, which a
+// loaded machine can run after the frame is found: its onLoad post would then
+// reach a spy installed for what the test does next. Capture sees every load.
+const loadedFrames = new WeakSet<EventTarget>();
+const recordLoad = (event: Event) => { if (event.target) loadedFrames.add(event.target); };
+
+/** The frame, once its own load has posted what it was built with. */
+async function loadedFrame(): Promise<HTMLIFrameElement> {
+  const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+  await waitFor(() => expect(loadedFrames.has(frame)).toBe(true));
+  return frame;
+}
+
 beforeEach(() => {
+  document.addEventListener('load', recordLoad, true);
   linkRelay.connect.mockClear();
   linkRelay.dispose.mockClear();
   linkRelay.onAction = null;
@@ -112,6 +126,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.removeEventListener('load', recordLoad, true);
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
@@ -122,7 +137,7 @@ describe('StandaloneLivePage', () => {
     const loaded = { ...detail, datasets: [dataset('summary', { count: 1 }), dataset('heavy', { blob: 'kept' })] };
     vi.mocked(pagesApi.get).mockResolvedValue(loaded);
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const documentBefore = frame.getAttribute('srcdoc');
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     vi.mocked(pagesApi.data).mockResolvedValue(delta({ data_revision: 3 }, [dataset('summary', { count: 2 })]));
@@ -143,7 +158,7 @@ describe('StandaloneLivePage', () => {
   it('takes a full answer even when its revision is lower than the snapshot shown', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     // The Page went back (restored, replaced): the server says so with the full state.
     const restored: LivePageDetail = { ...detail, data_revision: 1, datasets: [dataset('summary', { restored: true })] };
@@ -160,7 +175,7 @@ describe('StandaloneLivePage', () => {
   it('drops the answer of an older read that arrives after a newer one', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const older = deferred<LivePageDataDelta>();
     let newerAsked = false;
@@ -188,7 +203,7 @@ describe('StandaloneLivePage', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       render(<StandaloneLivePage pageId="page-1" />);
-      const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+      const frame = await loadedFrame();
       const post = vi.spyOn(frame.contentWindow!, 'postMessage');
       const poll = deferred<LivePageDataDelta>();
       let published = false;
@@ -242,7 +257,7 @@ describe('StandaloneLivePage', () => {
   it('drops a read that was following the Page when the tab moves to another', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     const view = render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const following = deferred<LivePageDataDelta>();
     vi.mocked(pagesApi.data).mockReturnValue(following.promise);
@@ -264,7 +279,7 @@ describe('StandaloneLivePage', () => {
   it('does not go back to older data when two reads are answered out of order', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const first = deferred<LivePageDataDelta>();
     const second = deferred<LivePageDataDelta>();
@@ -290,7 +305,7 @@ describe('StandaloneLivePage', () => {
   it('compares an answer with what is shown, even one shown in the same turn', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const first = deferred<LivePageDataDelta>();
     const second = deferred<LivePageDataDelta>();
@@ -318,7 +333,7 @@ describe('StandaloneLivePage', () => {
   it('shows the answer of an older read when the read started after it fails', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const older = deferred<LivePageDataDelta>();
     let newerAsked = false;
@@ -343,7 +358,7 @@ describe('StandaloneLivePage', () => {
   it('keeps updating during a burst of publishes that each start before the last one answered', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const answers = [deferred<LivePageDataDelta>(), deferred<LivePageDataDelta>(), deferred<LivePageDataDelta>()];
     let burst = 0;
@@ -405,7 +420,7 @@ describe('StandaloneLivePage', () => {
     try {
       vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, datasets: [dataset('summary', { count: 1 })] });
       render(<StandaloneLivePage pageId="page-1" />);
-      const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+      const frame = await loadedFrame();
       const post = vi.spyOn(frame.contentWindow!, 'postMessage');
 
       await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
@@ -423,7 +438,7 @@ describe('StandaloneLivePage', () => {
   it('takes the full state when the data route answers with it', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const rewritten: LivePageDetail = {
       ...detail, current_revision_id: 'rev-2', data_revision: 3,
       revision: { ...detail.revision, id: 'rev-2', revision: 2, html: '<main><h1>Rewritten</h1></main>' },
@@ -444,7 +459,7 @@ describe('StandaloneLivePage', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       render(<StandaloneLivePage pageId="page-1" />);
-      const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+      const frame = await loadedFrame();
       const documentBefore = frame.getAttribute('srcdoc');
       const post = vi.spyOn(frame.contentWindow!, 'postMessage');
       vi.mocked(pagesApi.data).mockResolvedValue(delta({ data_revision: 3 }));
@@ -468,7 +483,7 @@ describe('StandaloneLivePage', () => {
   it('follows a publish at once, without its poll and without rebuilding the frame', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const documentBefore = frame.getAttribute('srcdoc');
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     vi.mocked(pagesApi.data).mockResolvedValue(delta({ data_revision: 7 }));
@@ -492,7 +507,7 @@ describe('StandaloneLivePage', () => {
 
   it('hands the URL view parameters to the Page with its data', async () => {
     render(<StandaloneLivePage pageId="page-1" params={{ tv: '1' }} />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     fireEvent.load(frame);
     await waitFor(() => expect(post).toHaveBeenCalledWith(
@@ -506,12 +521,7 @@ describe('StandaloneLivePage', () => {
 
   it('republishes new view parameters without a reload, and identical ones not at all', async () => {
     const view = render(<StandaloneLivePage pageId="page-1" params={{ scene: 'standup' }} />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
-    // The frame's own load posts the data once (`onLoad`). The DOM fires that
-    // load on the next animation frame after the frame is inserted, which can
-    // still be ahead when the frame is found: let that frame pass, so that only
-    // what is posted from now on is counted as a republication.
-    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+    const frame = await loadedFrame();
     const documentBefore = frame.getAttribute('srcdoc');
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     const dataPosts = () => post.mock.calls.filter(([message]) => (message as { type?: string }).type === 'kronn:page-data');
@@ -541,7 +551,7 @@ describe('StandaloneLivePage', () => {
       }],
     });
     render(<StandaloneLivePage pageId="page-1" />);
-    const frame = await screen.findByTestId('standalone-live-page-frame') as HTMLIFrameElement;
+    const frame = await loadedFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
 
     fireEvent.load(frame);
