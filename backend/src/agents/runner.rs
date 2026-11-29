@@ -13152,16 +13152,36 @@ pub async fn start_ollama_http_with_idle(
 /// Whether `claude --print --resume` can still pick this conversation up.
 ///
 /// The CLI keeps each conversation as `<id>.jsonl` under a per-directory
-/// folder in `~/.claude/projects`, the folder being the working directory with
-/// `/` and `.` flattened to `-`. Reading that layout is a bet on someone
-/// else's internals, so the bet is made in the safe direction ONLY: a hit
-/// means "resume is worth trying", a miss means "send the full prompt", which
-/// is exactly today's behaviour. If the CLI ever moves its store, every probe
-/// misses and Kronn silently goes back to full prompts — slower, never broken.
+/// folder of its store (see [`claude_project_slug`]). Reading that layout is a
+/// bet on someone else's internals, so the bet is made in the safe direction
+/// ONLY: a hit means "resume is worth trying", a miss means "send the full
+/// prompt". If the CLI ever moves its store, every probe misses and Kronn
+/// silently goes back to full prompts — slower, never broken.
 ///
 /// This is what lets the caller avoid a dead `--resume`, which would fail the
-/// turn outright ("No conversation found with session ID").
+/// turn outright ("No conversation found with session ID"): Claude Code drops
+/// transcripts older than 30 days by default.
 pub fn cli_print_session_is_resumable(work_dir: &Path, conversation_id: &str) -> bool {
+    claude_projects_dir()
+        .is_some_and(|projects| claude_session_is_stored(&projects, work_dir, conversation_id))
+}
+
+/// Claude Code's conversation store: `$CLAUDE_CONFIG_DIR/projects`, else
+/// `~/.claude/projects` (read from the CLI 2.1.332 bundle). The CLI inherits
+/// `CLAUDE_*` from the backend, so both look at the same place.
+pub fn claude_projects_dir() -> Option<PathBuf> {
+    if let Some(dir) =
+        crate::core::child_env::parent_var("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty())
+    {
+        return Some(PathBuf::from(dir).join("projects"));
+    }
+    directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude").join("projects"))
+}
+
+/// Whether `projects` holds `conversation_id` for `work_dir`. The CLI names
+/// the folder after its own cwd, which is the resolved path (`/var` is
+/// `/private/var` on macOS), so both spellings are probed.
+pub fn claude_session_is_stored(projects: &Path, work_dir: &Path, conversation_id: &str) -> bool {
     // An id is used as a file name here. Anything with a separator in it is
     // refused rather than allowed to walk out of the store.
     if conversation_id.is_empty()
@@ -13171,23 +13191,52 @@ pub fn cli_print_session_is_resumable(work_dir: &Path, conversation_id: &str) ->
     {
         return false;
     }
-    let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()) else {
-        return false;
-    };
-    home.join(".claude")
-        .join("projects")
-        .join(claude_project_slug(work_dir))
-        .join(format!("{conversation_id}.jsonl"))
-        .is_file()
+    let file = format!("{conversation_id}.jsonl");
+    let resolved = work_dir.canonicalize().ok();
+    std::iter::once(work_dir)
+        .chain(resolved.as_deref())
+        .any(|dir| {
+            projects
+                .join(claude_project_slug(dir))
+                .join(&file)
+                .is_file()
+        })
 }
 
-/// The folder name `claude` gives a working directory inside its store.
+/// The folder name `claude` gives a working directory inside its store, ported
+/// from the CLI 2.1.332 bundle: every UTF-16 unit that is not an ASCII letter
+/// or digit becomes `-`; past 200 units the name is cut and suffixed with the
+/// base-36 absolute value of the path's 32-bit string hash.
 pub fn claude_project_slug(work_dir: &Path) -> String {
-    work_dir
-        .to_string_lossy()
-        .chars()
-        .map(|c| if c == '/' || c == '.' { '-' } else { c })
-        .collect()
+    const MAX_UNITS: usize = 200;
+    let path = work_dir.to_string_lossy();
+    let units: Vec<u16> = path.encode_utf16().collect();
+    let slug: String = units
+        .iter()
+        .map(|&unit| match u8::try_from(unit) {
+            Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
+            _ => '-',
+        })
+        .collect();
+    if slug.len() <= MAX_UNITS {
+        return slug;
+    }
+    let hash = units.iter().fold(0i32, |hash, &unit| {
+        hash.wrapping_shl(5)
+            .wrapping_sub(hash)
+            .wrapping_add(i32::from(unit))
+    });
+    let mut magnitude = i64::from(hash).unsigned_abs();
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit((magnitude % 36) as u32, 36).unwrap_or('0'));
+        magnitude /= 36;
+        if magnitude == 0 {
+            break;
+        }
+    }
+    let suffix: String = digits.into_iter().rev().collect();
+    format!("{}-{suffix}", &slug[..MAX_UNITS])
 }
 
 /// Working directory of a discussion without a project: one folder per
@@ -15474,6 +15523,9 @@ pub fn try_spawn_granted(
     Ok(child)
 }
 
+/// Text of a failed Claude result that gave no reason of its own.
+pub const CLAUDE_UNSUCCESSFUL_RESULT: &str = "Claude Code reported an unsuccessful result";
+
 /// Parse a single line from Claude Code's --output-format stream-json output.
 ///
 /// With `--verbose --include-partial-messages`, stream-json emits wrapped Anthropic API events:
@@ -15595,13 +15647,28 @@ pub fn parse_claude_stream_line(line: &str) -> StreamJsonEvent {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             if is_error {
+                // A run that fails before any turn (a purged `--resume` id)
+                // says why only in `errors`.
+                let errors = json
+                    .get("errors")
+                    .and_then(|v| v.as_array())
+                    .map(|errors| {
+                        errors
+                            .iter()
+                            .filter_map(|error| error.as_str().map(str::trim))
+                            .filter(|error| !error.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .filter(|errors| !errors.is_empty());
                 let text = json
                     .get("result")
                     .and_then(|v| v.as_str())
                     .or_else(|| json.get("message").and_then(|v| v.as_str()))
                     .or_else(|| json.pointer("/error/message").and_then(|v| v.as_str()))
-                    .unwrap_or("Claude Code reported an unsuccessful result")
-                    .to_string();
+                    .map(str::to_string)
+                    .or(errors)
+                    .unwrap_or_else(|| CLAUDE_UNSUCCESSFUL_RESULT.to_string());
                 return StreamJsonEvent::TerminalError(StreamJsonFailure {
                     is_error,
                     text,

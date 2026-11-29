@@ -65,6 +65,22 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/agents/runner.rs:6249-6265#acp_failure_diagnostic]
 [src: file: backend/src/agents/runner.rs:6249-6259#acp_failure_diagnostic]
 
+Claude Code deletes a conversation's transcript after 30 days by default, and
+`--resume` of a deleted one fails the turn ("No conversation found with session
+ID"). The Claude adapter therefore checks its store (`$CLAUDE_CONFIG_DIR` or
+`~/.claude`, `projects/<slug of the cwd>/<id>.jsonl`) when a session is resumed
+and reports `SessionNotFound` when the transcript is gone. The runner then opens
+a fresh session (`--session-id`) and sends it the full discussion history, not
+the delta. A Claude result that fails with no text reports its `errors` array,
+else the end of stderr.
+[src: file: backend/src/acp/claude_adapter.rs:299]
+[src: file: backend/src/agents/runner.rs:13184#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:5885]
+[src: file: backend/src/agents/runner.rs:5989]
+[src: file: backend/src/api/discussions/streaming.rs:4851]
+[src: file: backend/src/agents/runner.rs:15670]
+[src: file: backend/src/acp/claude_adapter.rs:538]
+
 ## Packaged desktop bridge
 
 The ACP host and adapters are Rust code shared with the desktop backend. Agent

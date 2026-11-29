@@ -132,13 +132,17 @@ impl StderrTail {
             return AcpError::Transport(cause);
         }
         tracing::warn!(program, "ACP adapter failed: {cause}; stderr tail:\n{tail}");
-        let skip = tail
-            .chars()
-            .count()
-            .saturating_sub(STDERR_ERROR_EXCERPT_CHARS);
-        let excerpt: String = tail.chars().skip(skip).collect();
-        let marker = if skip > 0 { "…" } else { "" };
-        AcpError::Transport(format!("{cause}; stderr: {marker}{excerpt}"))
+        AcpError::Transport(format!("{cause}; stderr: {}", stderr_excerpt(&tail)))
+    }
+
+    /// The end of the tail, for a failure whose own report gave no reason.
+    pub(super) async fn reason(self, program: &str) -> Option<String> {
+        let tail = self.finish().await;
+        if tail.is_empty() {
+            return None;
+        }
+        tracing::warn!(program, "ACP adapter failed; stderr tail:\n{tail}");
+        Some(stderr_excerpt(&tail))
     }
 
     /// Successful turns keep their stderr at debug level only.
@@ -148,6 +152,15 @@ impl StderrTail {
             tracing::debug!(program, "ACP adapter stderr tail:\n{tail}");
         }
     }
+}
+
+fn stderr_excerpt(tail: &str) -> String {
+    let skip = tail
+        .chars()
+        .count()
+        .saturating_sub(STDERR_ERROR_EXCERPT_CHARS);
+    let marker = if skip > 0 { "…" } else { "" };
+    format!("{marker}{}", tail.chars().skip(skip).collect::<String>())
 }
 
 impl Drop for StderrTail {

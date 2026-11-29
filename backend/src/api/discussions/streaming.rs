@@ -2881,13 +2881,13 @@ async fn resume_with_delta_if_possible(
     let conversation_id = completed.conversation_id;
     // Claude can probe its own `--print --resume` session before shrinking the
     // prompt: `conversation_id` there names a `<id>.jsonl` file under
-    // `~/.claude/projects/...`. That probe is meaningless once `acp_delta` is
-    // true — the id loaded above then comes from the ACP adapter runtime key
-    // (`claude_cli_adapter_v1`/`opencode_acp_v1`), never a `--print` file, so
-    // testing it against the CLI-print store would always miss and silently
-    // force a full prompt on every adapted/native turn. Native ACP exposes no
-    // side-effect-free probe either, so the runner owns the full-prompt
-    // fallback there when negotiated continuation reports a safe absence.
+    // `~/.claude/projects/...`. An ACP id (`acp_delta`) is not probed here: it
+    // comes from the runtime key (`claude_cli_adapter_v1`/`opencode_acp_v1`)
+    // and its transport answers for it at `session/resume` — the Claude
+    // adapter probes that same store, a native agent reports SessionNotFound.
+    // On that safe absence the runner starts a fresh session and sends it
+    // `native_acp_full_prompt`, the full history, instead of this delta
+    // (`run_acp_session`'s `fallback_prompt`).
     if cli_print && !acp_delta && !runner::cli_print_session_is_resumable(&scope, &conversation_id)
     {
         return (full_prompt, None, checkpoint, fresh(Reason::SessionExpired));
