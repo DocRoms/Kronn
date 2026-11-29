@@ -426,7 +426,11 @@ So the failure now explains itself the next time it happens:
   `⚠️ préchauffage échoué : <cause>` (`⚠️ warm-up failed: <cause>` in an English
   room) followed by the fact that the worker starts on a cold lane. The cause is
   the recorded reason, clipped to 900 characters. A warm, cancelled or skipped
-  first build posts nothing.
+  first build posts nothing. KT-2034: with several roots the line is per root —
+  `` `backend` : chaude `` / `` `desktop/src-tauri` : froide — <cause> `` — headed
+  `⚠️ préchauffage partiel :` when a root is warm; "cold lane" is said only when
+  no root is. A root not built because it is not warmable in a lane (below)
+  counts as cold, with its reason, even when every build that ran succeeded.
 
 **Reproducing a warm-up by hand.** Replay the same command in the lane, under the
 OS sandbox the warm-up uses
@@ -806,6 +810,13 @@ the backend's success and be paid again by every relaunch and every new lane. So
   clears its entry. A **timeout**, a **cancellation**, and a build that never started
   (`not run: …` from a host with no sandbox, `cannot start …`) are never cached: they
   say nothing about the root. To retry a cached failure sooner, delete that file;
+- **a root that cannot compile in a lane is not built** (KT-2034). A Tauri app embeds
+  its `build.frontendDist` (`distDir` before Tauri 2) at compile time, and that path
+  is a frontend build output a fresh lane never has: `tauri::generate_context!()`
+  panics after the whole dependency graph compiled. Such a root is reported
+  `build: not_warmable(<the key and the missing path>)`, takes no build slot, leaves
+  no mark (the next warm-up checks again) and does not change the aggregate; a dev
+  URL is not a path. `project_toolchains::missing_compile_input` holds the check;
 - **a seed alignment build that fails is cached too** (`.kronn-seed-env-failure.json`
   beside the stamp), for the same lock and environment — but only for 6 hours, because
   unlike a lane (a clean checkout of the base) the seed is built from the owner's live

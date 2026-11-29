@@ -1884,3 +1884,36 @@ fn the_integration_seed_fetch_never_runs_in_its_checkout() {
         );
     }
 }
+
+/// KT-2034 — the fetch covers the lock file of every Rust root the warm-up
+/// builds, wherever it is, not only one at the root or in `backend/`.
+#[test]
+fn every_rust_roots_lock_file_is_fetched() {
+    let dir = tempfile::tempdir().unwrap();
+    let worktree = dir.path().canonicalize().unwrap().join("wt");
+    let lock = cargo_lock(&[("serde", CRATES_IO)]);
+    for root in ["server", "desktop/src-tauri"] {
+        let manifest_dir = worktree.join(root);
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(manifest_dir.join("Cargo.lock"), &lock).unwrap();
+    }
+    let runner = FakeRunner::new(true, true);
+    let record = fetch_missing_dependencies(
+        &worktree,
+        &dir.path().join(SCRATCH_DIR_NAME),
+        &runner,
+        &CancellationToken::new(),
+    );
+    let lockfiles: Vec<&str> = record
+        .steps
+        .iter()
+        .filter(|step| step.ecosystem == Ecosystem::Cargo)
+        .map(|step| step.lockfile.as_str())
+        .collect();
+    assert_eq!(
+        lockfiles,
+        ["desktop/src-tauri/Cargo.lock", "server/Cargo.lock"],
+        "{record:?}"
+    );
+}

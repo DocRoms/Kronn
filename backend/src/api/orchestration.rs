@@ -3897,7 +3897,7 @@ async fn finish_native_provisioning(
         // the cause, instead of leaving it to find out.
         if let Some(record) = &warm {
             let lang = room_lang(db, &prepared.execution.parent_discussion_id).await;
-            if let Some(content) = warm_failure_notice(lang, &record.first_build) {
+            if let Some(content) = warm_failure_notice(lang, record) {
                 post_warm_failure_notice(
                     db,
                     &prepared.execution.id,
@@ -13696,38 +13696,119 @@ pub const WARM_FAILURE_CAUSE_CHARS: usize = 900;
 
 /// KT-1736 — the room line for a lane whose first build failed or timed out, or
 /// `None` when the lane is warm (or was never going to be built). The worker is
-/// still dispatched, on a cold lane; this says why, with the build's own reason.
+/// still dispatched; this says why, with the build's own reason.
+///
+/// KT-2034 — per root: a repository with several Rust roots names each one, warm
+/// or cold with its reason, and calls cold only the roots that are.
 pub fn warm_failure_notice(
     lang: RoomLang,
-    first_build: &crate::core::task_worker_lane_warm::FirstBuild,
+    record: &crate::core::task_worker_lane_warm::WarmStartRecord,
 ) -> Option<String> {
     use crate::core::task_worker_lane_warm::FirstBuild;
-    let (cause_fr, cause_en) = match first_build {
-        FirstBuild::Failed { detail, .. } => {
-            let cause = clip_warm_failure_cause(detail);
-            (cause.clone(), cause)
+    let fr = lang == RoomLang::Fr;
+    let cause = |build: &FirstBuild| -> Option<String> {
+        match build {
+            FirstBuild::Failed { detail, .. } => Some(clip_warm_failure_cause(detail)),
+            FirstBuild::NotWarmable { reason } => Some(clip_warm_failure_cause(reason)),
+            FirstBuild::TimedOut { duration_ms } => {
+                let minutes = duration_ms / 60_000;
+                Some(if fr {
+                    format!("délai dépassé après {minutes} min")
+                } else {
+                    format!("timed out after {minutes} min")
+                })
+            }
+            FirstBuild::Succeeded { .. }
+            | FirstBuild::Cancelled { .. }
+            | FirstBuild::Skipped { .. } => None,
         }
-        FirstBuild::TimedOut { duration_ms } => {
-            let minutes = duration_ms / 60_000;
-            (
-                format!("délai dépassé après {minutes} min"),
-                format!("timed out after {minutes} min"),
-            )
-        }
-        FirstBuild::Succeeded { .. }
-        | FirstBuild::Cancelled { .. }
-        | FirstBuild::Skipped { .. } => return None,
     };
-    Some(match lang {
-        RoomLang::Fr => format!(
-            "⚠️ préchauffage échoué : {cause_fr}\n\nLe worker démarre sur une lane froide : sa \
-             première compilation (plusieurs dizaines de minutes) aura lieu pendant son tour."
-        ),
-        RoomLang::En => format!(
-            "⚠️ warm-up failed: {cause_en}\n\nThe worker starts on a cold lane: its first build \
-             (tens of minutes) runs during its turn."
-        ),
-    })
+    if matches!(record.first_build, FirstBuild::Cancelled { .. }) {
+        return None;
+    }
+    // A declared command replaces the roots' builds: its own entry is the outcome.
+    let units: Vec<_> = match record.crates.iter().find(|unit| unit.path == "command") {
+        Some(command) => vec![command],
+        None => record.crates.iter().collect(),
+    };
+    let cold: Vec<(String, String)> = units
+        .iter()
+        .filter_map(|unit| cause(&unit.build).map(|why| (unit.path.clone(), why)))
+        .collect();
+    let all_cold_tail = if fr {
+        "Le worker démarre sur une lane froide : sa première compilation (plusieurs dizaines \
+         de minutes) aura lieu pendant son tour."
+    } else {
+        "The worker starts on a cold lane: its first build (tens of minutes) runs during its \
+         turn."
+    };
+    let warm: Vec<&str> = units
+        .iter()
+        .filter(|unit| unit.is_warm())
+        .map(|unit| unit.path.as_str())
+        .collect();
+    match (cold.as_slice(), warm.is_empty()) {
+        // No root entry says why: the aggregate does, as before per-root records.
+        ([], _) => {
+            let why = cause(&record.first_build)?;
+            Some(if fr {
+                format!("⚠️ préchauffage échoué : {why}\n\n{all_cold_tail}")
+            } else {
+                format!("⚠️ warm-up failed: {why}\n\n{all_cold_tail}")
+            })
+        }
+        // One unit, and it is cold: the whole lane is.
+        ([(_, why)], true) if units.len() == 1 => Some(if fr {
+            format!("⚠️ préchauffage échoué : {why}\n\n{all_cold_tail}")
+        } else {
+            format!("⚠️ warm-up failed: {why}\n\n{all_cold_tail}")
+        }),
+        _ => {
+            let mut lines = Vec::new();
+            for unit in &units {
+                let line = if let Some((_, why)) = cold.iter().find(|(path, _)| *path == unit.path)
+                {
+                    if fr {
+                        format!("- `{}` : froide — {why}", unit.path)
+                    } else {
+                        format!("- `{}`: cold — {why}", unit.path)
+                    }
+                } else if unit.is_warm() {
+                    if fr {
+                        format!("- `{}` : chaude", unit.path)
+                    } else {
+                        format!("- `{}`: warm", unit.path)
+                    }
+                } else {
+                    let why = match &unit.build {
+                        FirstBuild::Skipped { reason } => clip_warm_failure_cause(reason),
+                        _ => String::new(),
+                    };
+                    if fr {
+                        format!("- `{}` : non préchauffée — {why}", unit.path)
+                    } else {
+                        format!("- `{}`: not warmed — {why}", unit.path)
+                    }
+                };
+                lines.push(line);
+            }
+            let list = lines.join("\n");
+            Some(match (fr, warm.is_empty()) {
+                (true, true) => format!("⚠️ préchauffage échoué :\n{list}\n\n{all_cold_tail}"),
+                (false, true) => format!("⚠️ warm-up failed:\n{list}\n\n{all_cold_tail}"),
+                (true, false) => format!(
+                    "⚠️ préchauffage partiel :\n{list}\n\nLe worker démarre avec les racines \
+                     chaudes prêtes ; seule une racine froide compile depuis zéro (plusieurs \
+                     dizaines de minutes) si son tour la construit."
+                ),
+                (false, false) => format!(
+                    "⚠️ warm-up partial:\n{list}\n\nThe worker starts with the warm roots ready; \
+                     only a cold root compiles from scratch (tens of minutes) if its turn builds \
+                     it."
+                ),
+            })
+        }
+    }
 }
 
 /// `detail` clipped to [`WARM_FAILURE_CAUSE_CHARS`] characters.

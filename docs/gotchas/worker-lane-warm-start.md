@@ -26,7 +26,14 @@ Failure modes, all ending in a (cold) dispatch:
 
 - a failed or timed-out first build is journalled in `lane_warm_start` (with the
   first error lines of the build, KT-1736), announced in the worker's room
-  (`⚠️ préchauffage échoué : <cause>`) and the worker still starts;
+  (`⚠️ préchauffage échoué : <cause>`) and the worker still starts. With several
+  Rust roots the line lists each one, warm or cold with its reason
+  (`⚠️ préchauffage partiel :` when some are warm), and says the lane is cold only
+  when every root is (KT-2034);
+- a root that reads at compile time a build output the lane lacks (a Tauri app's
+  `build.frontendDist`, `distDir` before Tauri 2) is not built: its entry is
+  `not_warmable` with the path, it leaves no mark, and the other roots warm
+  (KT-2034, `project_toolchains::missing_compile_input`);
 - on macOS a `.S` source (`aws-lc-sys`) fails under the lane's sandbox with
   `unable to make temporary file: Operation not permitted` unless clang keeps its
   temp files in the lane: the lane environment sets
@@ -121,6 +128,11 @@ process, outside the worker's sandbox**, and journals a `dependency_fetch`
 event (`db::orchestration::latest_dependency_fetch`): per lock file, the
 registries the step was bounded to, its outcome (`cached`, `fetched`,
 `refused`, `failed`, `cancelled`) and its duration.
+
+The Cargo lock files fetched are those of every Rust root the warm-up finds
+(`project_toolchains::rust_roots`), wherever they are: before KT-2034 only a
+`Cargo.lock` at the worktree root or in `backend/` was, and the offline build of
+another root (`desktop/src-tauri`) failed on a crate its own lock had bumped.
 
 What bounds the network:
 

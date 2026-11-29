@@ -12904,6 +12904,38 @@ async fn warm_failure_notices(db: &Database, room: &str) -> Vec<String> {
     .unwrap()
 }
 
+/// A warm-start record with `first_build` as its aggregate and `crates` as its units.
+fn warm_record(
+    first_build: crate::core::task_worker_lane_warm::FirstBuild,
+    crates: Vec<(&str, crate::core::task_worker_lane_warm::FirstBuild)>,
+) -> crate::core::task_worker_lane_warm::WarmStartRecord {
+    use crate::core::task_worker_lane_warm::{
+        SeedAlignment, SeedOutcome, WarmStartRecord, WarmedCrate,
+    };
+    WarmStartRecord {
+        lock_hash: None,
+        seed: SeedOutcome::AlreadyPresent,
+        build_jobs: 2,
+        first_build,
+        queued_ms: 0,
+        provision_ms: None,
+        seed_ms: None,
+        crates: crates
+            .into_iter()
+            .map(|(path, build)| WarmedCrate {
+                path: path.into(),
+                seed_target: None,
+                seed_aligned: SeedAlignment::skipped("test"),
+                build,
+            })
+            .collect(),
+        skipped_by_validations: None,
+        warm_plan: None,
+        integration_seed: None,
+        seed_portability: None,
+    }
+}
+
 #[test]
 fn a_failed_or_timed_out_first_build_is_announced_a_warm_one_is_not() {
     use crate::core::task_worker_lane_warm::FirstBuild;
@@ -12911,22 +12943,29 @@ fn a_failed_or_timed_out_first_build_is_announced_a_warm_one_is_not() {
         duration_ms: 90_000,
         detail: "exited with exit status: 101: first errors: clang: error: boom".into(),
     };
-    let fr = warm_failure_notice(RoomLang::Fr, &failed).expect("announced");
-    assert!(
-        fr.contains("préchauffage échoué : exited with exit status: 101"),
-        "{fr}"
-    );
-    assert!(fr.contains("clang: error: boom"), "{fr}");
-    let en = warm_failure_notice(RoomLang::En, &failed).expect("announced");
-    assert!(
-        en.contains("warm-up failed: exited with exit status: 101"),
-        "{en}"
-    );
+    for record in [
+        warm_record(failed.clone(), Vec::new()),
+        warm_record(failed.clone(), vec![(".", failed.clone())]),
+    ] {
+        let fr = warm_failure_notice(RoomLang::Fr, &record).expect("announced");
+        assert!(
+            fr.contains("préchauffage échoué : exited with exit status: 101"),
+            "{fr}"
+        );
+        assert!(fr.contains("clang: error: boom"), "{fr}");
+        assert!(fr.contains("lane froide"), "{fr}");
+        let en = warm_failure_notice(RoomLang::En, &record).expect("announced");
+        assert!(
+            en.contains("warm-up failed: exited with exit status: 101"),
+            "{en}"
+        );
+    }
 
     let timed_out = FirstBuild::TimedOut {
         duration_ms: 1_800_000,
     };
-    let fr = warm_failure_notice(RoomLang::Fr, &timed_out).expect("announced");
+    let fr =
+        warm_failure_notice(RoomLang::Fr, &warm_record(timed_out, Vec::new())).expect("announced");
     assert!(
         fr.contains("préchauffage échoué : délai dépassé après 30 min"),
         "{fr}"
@@ -12939,8 +12978,111 @@ fn a_failed_or_timed_out_first_build_is_announced_a_warm_one_is_not() {
             reason: "no Cargo.lock".into(),
         },
     ] {
-        assert_eq!(warm_failure_notice(RoomLang::En, &quiet), None, "{quiet:?}");
+        assert_eq!(
+            warm_failure_notice(RoomLang::En, &warm_record(quiet.clone(), Vec::new())),
+            None,
+            "{quiet:?}"
+        );
     }
+}
+
+/// KT-2034 — two roots, one fails: the notice names the failed root with its
+/// reason, says the other is warm, and never calls the whole lane cold.
+#[test]
+fn one_failed_root_of_two_is_the_only_one_called_cold() {
+    use crate::core::task_worker_lane_warm::FirstBuild;
+    let failed = FirstBuild::Failed {
+        duration_ms: 60_000,
+        detail: "exited with exit status: 101: frontendDist panic".into(),
+    };
+    let record = warm_record(
+        FirstBuild::Failed {
+            duration_ms: 60_000,
+            detail: "desktop/src-tauri: exited with exit status: 101: frontendDist panic".into(),
+        },
+        vec![
+            (
+                "backend",
+                FirstBuild::Succeeded {
+                    duration_ms: 900_000,
+                },
+            ),
+            ("desktop/src-tauri", failed),
+        ],
+    );
+    let fr = warm_failure_notice(RoomLang::Fr, &record).expect("announced");
+    assert!(fr.contains("- `backend` : chaude"), "{fr}");
+    assert!(
+        fr.contains(
+            "- `desktop/src-tauri` : froide — exited with exit status: 101: frontendDist panic"
+        ),
+        "{fr}"
+    );
+    assert!(
+        !fr.contains("lane froide"),
+        "the lane is not cold as a whole: {fr}"
+    );
+    let en = warm_failure_notice(RoomLang::En, &record).expect("announced");
+    assert!(en.contains("- `backend`: warm"), "{en}");
+    assert!(en.contains("- `desktop/src-tauri`: cold — "), "{en}");
+    assert!(!en.contains("cold lane"), "{en}");
+
+    // A root that cannot compile in a lane is named with its reason, though
+    // the aggregate build succeeded.
+    let record = warm_record(
+        FirstBuild::Succeeded {
+            duration_ms: 900_000,
+        },
+        vec![
+            (
+                "backend",
+                FirstBuild::Skipped {
+                    reason: crate::core::task_worker_lane_warm::ALREADY_BUILT_REASON.into(),
+                },
+            ),
+            (
+                "desktop/src-tauri",
+                FirstBuild::NotWarmable {
+                    reason: "its tauri.conf.json embeds `build.frontendDist`".into(),
+                },
+            ),
+        ],
+    );
+    let en = warm_failure_notice(RoomLang::En, &record).expect("announced");
+    assert!(en.contains("- `backend`: warm"), "{en}");
+    assert!(
+        en.contains("- `desktop/src-tauri`: cold — its tauri.conf.json embeds"),
+        "{en}"
+    );
+
+    // Every root cold: the lane is.
+    let record = warm_record(
+        FirstBuild::Failed {
+            duration_ms: 1,
+            detail: "a: boom".into(),
+        },
+        vec![
+            (
+                "a",
+                FirstBuild::Failed {
+                    duration_ms: 1,
+                    detail: "boom".into(),
+                },
+            ),
+            (
+                "b",
+                FirstBuild::NotWarmable {
+                    reason: "no dist".into(),
+                },
+            ),
+        ],
+    );
+    let fr = warm_failure_notice(RoomLang::Fr, &record).expect("announced");
+    assert!(
+        fr.contains("- `a` : froide — boom") && fr.contains("- `b` : froide — no dist"),
+        "{fr}"
+    );
+    assert!(fr.contains("lane froide"), "{fr}");
 }
 
 #[test]

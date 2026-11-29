@@ -1332,13 +1332,15 @@ pub fn fetch_missing_dependencies(
         cancel,
     };
     let mut record = DepFetchRecord::default();
-    if let Some(manifest_dir) = [worktree.clone(), worktree.join("backend")]
-        .into_iter()
-        .find(|dir| dir.join("Cargo.toml").is_file())
-    {
+    // KT-2034 — every Rust root the warm-up may build, found as it finds them,
+    // so no root's offline build lacks a crate its own lock references.
+    for root in crate::core::project_toolchains::rust_roots(&worktree) {
+        if record.cancelled() {
+            break;
+        }
         record.steps.extend(fetch_cargo(
             &worktree,
-            &manifest_dir,
+            &root.manifest_dir,
             caches.cargo_home.as_deref(),
             &host,
         ));
