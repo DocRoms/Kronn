@@ -272,6 +272,8 @@ mod crate_layout_tests {
 
 #[cfg(all(test, feature = "full-tests"))]
 mod api_tests;
+#[cfg(all(test, feature = "full-tests"))]
+mod french_register_tests;
 
 use axum::{
     extract::State,

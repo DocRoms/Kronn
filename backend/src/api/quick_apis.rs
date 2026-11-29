@@ -377,13 +377,13 @@ pub async fn import_qa(
 
     if envelope.kind != QA_EXPORT_KIND {
         return Json(ApiResponse::err(format!(
-            "Type incorrect : attendu `{}`, reçu `{}`. Vérifie que tu importes bien un Quick API exporté depuis Kronn.",
+            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un Quick API exporté depuis Kronn.",
             QA_EXPORT_KIND, envelope.kind
         )));
     }
     if envelope.version > QA_EXPORT_VERSION {
         return Json(ApiResponse::err(format!(
-            "Version d'export non supportée ({} > {} max). Mets à jour Kronn pour importer ce fichier.",
+            "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
             envelope.version, QA_EXPORT_VERSION
         )));
     }

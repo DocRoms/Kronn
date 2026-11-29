@@ -908,7 +908,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     && caps.get(3).map(|m| !m.as_str().is_empty()).unwrap_or(false)
                 {
                     errors.push(format!(
-                        "Étape '{}' référence {{{{steps.{}.output{}}}}} — `.output` est du texte brut, il n'a pas de sous-chemin. Utilise {{{{steps.{}.output}}}} tel quel, ou passe par .data pour du JSON structuré.",
+                        "Étape '{}' référence {{{{steps.{}.output{}}}}} — `.output` est du texte brut, il n'a pas de sous-chemin. Utilisez {{{{steps.{}.output}}}} tel quel, ou passez par .data pour du JSON structuré.",
                         step.name, target_name, caps.get(3).map(|m| m.as_str()).unwrap_or(""), target_name
                     ));
                     continue;
@@ -927,7 +927,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     Some(_) if target_field == "output" => {}
                     Some(target) if produces_structured(target) => {}
                     Some(target) => errors.push(format!(
-                        "Étape '{}' référence {{{{steps.{}.{}}}}}, mais l'étape '{}' est en output_format: FreeText. Passe-la en Structured pour qu'elle expose .data / .summary / .status.",
+                        "Étape '{}' référence {{{{steps.{}.{}}}}}, mais l'étape '{}' est en output_format: FreeText. Passez-la en Structured pour qu'elle expose .data / .summary / .status.",
                         step.name, target_name, target_field, target.name
                     )),
                     None => {
@@ -968,7 +968,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     let prev = &steps[idx - 1];
                     if target_field != "output" && !produces_structured(prev) {
                         errors.push(format!(
-                            "Étape '{}' utilise {{{{previous_step.{}}}}}, mais l'étape précédente '{}' est en output_format: FreeText. Passe-la en Structured.",
+                            "Étape '{}' utilise {{{{previous_step.{}}}}}, mais l'étape précédente '{}' est en output_format: FreeText. Passez-la en Structured.",
                             step.name, target_field, prev.name
                         ));
                     }

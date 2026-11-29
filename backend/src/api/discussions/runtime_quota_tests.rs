@@ -136,7 +136,7 @@ fn shapes() -> Vec<(&'static str, String, &'static str)> {
         (
             "Codex CLI usage limit, folded behind the hint",
             format!(
-                "⛔ **Limite du plan atteinte.** Le quota/les crédits de cet agent sont épuisés.\nRecharge des crédits ou attends le reset, puis relance.\n\n<!-- kronn:context title=\"détails techniques\" -->\nOpenAI Codex v0.1\nuser\nReview the diff and publish findings\n{CODEX_CLI}\n<!-- /kronn:context -->"
+                "⛔ **Limite du plan atteinte.** Le quota/les crédits de cet agent sont épuisés.\nRechargez des crédits ou attendez le reset, puis relancez.\n\n<!-- kronn:context title=\"détails techniques\" -->\nOpenAI Codex v0.1\nuser\nReview the diff and publish findings\n{CODEX_CLI}\n<!-- /kronn:context -->"
             ),
             CODEX_CLI,
         ),
