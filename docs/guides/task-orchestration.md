@@ -223,10 +223,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:14005#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:14045-14069#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:11887-11911#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:23419-23529#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:14276#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:14316-14340#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:11985-12009#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:23693-23803#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -303,9 +303,9 @@ delivery manifest and diff, then choose one of:
   worktree, these checks followed by `git merge --ff-only` are not an atomic
   compare-and-swap transaction; a target no worktree has checked out advances
   by a `git update-ref` compare-and-swap instead.
-  [src: file: backend/src/core/worktree.rs:5000-5028#write_backup_ref]
-  [src: file: backend/src/core/worktree.rs:5804-5824#fast_forward_target_to]
-  [src: file: backend/src/core/worktree.rs:5771-5824#update_ref_target_to]
+  [src: file: backend/src/core/worktree.rs:5066-5094#write_backup_ref]
+  [src: file: backend/src/core/worktree.rs:5870-5890#fast_forward_target_to]
+  [src: file: backend/src/core/worktree.rs:5837-5890#update_ref_target_to]
 - **Request changes** — enter concrete feedback. The same worker, discussion,
   branch and worktree resume for the next bounded review round.
 
@@ -319,7 +319,7 @@ files in the one checkout stop the operation without switching or overwriting
 another checkout. Unrelated changes in the registered project's
 main checkout do not block a clean target in another worktree. See
 [`pinned-target-worktree.md`](../testing/pinned-target-worktree.md).
-[src: file: backend/src/core/worktree.rs:5421-5428#integration_target]
+[src: file: backend/src/core/worktree.rs:5487-5494#integration_target]
 
 Worker-written DoD claims, a checked box in the live Planning task and a
 principal approval without attempt-scoped evidence are all insufficient. This
@@ -368,8 +368,8 @@ integration branch stays green on the strict `docs_citations_resolve_in_the_repo
 test without a release-time sweep. A citation the lane breaks for good (symbol
 removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
-[src: file: backend/src/core/worktree.rs:5043-5147#build_candidate_detailed]
-[src: file: backend/src/core/worktree.rs:5064-5127#settle_branch_docs]
+[src: file: backend/src/core/worktree.rs:5109-5213#build_candidate_detailed]
+[src: file: backend/src/core/worktree.rs:5130-5193#settle_branch_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:318-334#resolve_anchor_only_conflicts]
 [src: file: backend/src/core/docs_citations/merge.rs:766-826#newly_unresolved]
 [src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
@@ -692,7 +692,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:17709#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:17980#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

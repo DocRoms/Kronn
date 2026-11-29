@@ -196,7 +196,7 @@ At startup, Kronn backfills the former single LiteLLM and NVIDIA settings into
 stable named connections. The insertion is idempotent and preserves a
 connection already created or edited through the new workflow. The canonical
 NVIDIA legacy row also receives the hosted default endpoint when its former
-configuration did not contain one. [src: file: backend/src/lib.rs:444-467#bootstrap_external_api_connections]
+configuration did not contain one. [src: file: backend/src/lib.rs:446-469#bootstrap_external_api_connections]
 [src: file: backend/src/db/external_api_connections.rs:433-464#backfill_legacy_config]
 
 The canonical LiteLLM and NVIDIA named cards are now the source of truth for
@@ -317,7 +317,7 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:19637-19646#task_worker_catalogue]
+  [src: file: backend/src/api/orchestration.rs:19918-19927#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py:6221-6236#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
