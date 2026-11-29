@@ -7,7 +7,32 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - **[AGENTS.md](AGENTS.md)** — Tiered context loader read by Claude Code, Codex, Gemini, Vibe, Copilot, Kiro and any agent that follows the `AGENTS.md` convention. Start here if you're an LLM.
 - **This file (`index.md`)** — Plain landing page for humans browsing the folder. Extend it with whatever helps onboarding.
 
-## Current release: 0.15.3
+## Current release: 0.15.4
+
+- Task workers run unattended: one warm build per integration branch, a worker
+  parked and resumed when its provider is unreachable, a short rate limit
+  waited out on the same agent, validations allowed past 30 minutes up to the
+  owner's ceiling, and an integration held instead of forced while a worker
+  process may still run. See [task orchestration](guides/task-orchestration.md),
+  the [worktree build artifacts](operations/worktree-build-artifacts.md) and
+  the [agent fallback chain](operations/agent-fallback-chain.md).
+- The database stops growing: stored run outputs are bounded, backups stay
+  within a disk budget, and Settings › System shows what takes the space. See
+  [disk usage](operations/disk-usage.md) and
+  [database backups](operations/db-backup.md).
+- Settings is split into five sub-pages with a search, one agent picker serves
+  every screen with exact models, and a step's HTML renders open side by side
+  as Artifacts. See [UI components](conventions/ui-components.md) and
+  [Artifacts](architecture/live-pages.md).
+- MCP servers and skills are scanned by fixed rules (hidden Unicode, HTML
+  comments, encoded payloads, risky launch settings, tool shadowing), the
+  `tools/list` answer is pinned by hash, and each plugin, skill and skill picker
+  shows what was found. No state says "safe", and nothing is blocked yet. See
+  [MCP and skill scan](architecture/mcp-skill-security-scan.md).
+- Agent access is hardened on every path. See the
+  [0.15.4 release notes](../CHANGELOG.md).
+
+## Earlier releases
 
 - Workflows decide and compare: a Decide step picks its decision model, a step
   runs shadows whose results can be merged, and each agent card carries one
@@ -21,10 +46,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   See the [workflow document audit](operations/workflow-docs-audit.md).
 - The backend builds as five layered crates, with size and memory gates in CI.
   See [backend crates](architecture/backend-crates.md) and the
-  [0.15.3 release notes](../CHANGELOG.md).
-
-## Earlier releases
-
+  [0.15.3 release notes](../CHANGELOG.md#0153---2026-11-19).
 - Trust levels (Standard, Trusted, Full access) approve what you trust your
   agents to do at the scope you choose; what a level grants runs under an OS
   sandbox that hides Kronn's data directory, and raising a level or reading a
@@ -32,11 +54,6 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [trust levels](architecture/trust-levels.md),
   [agent vault protection](architecture/agent-vault-protection.md) and
   [strong confirmation routes](architecture/strong-confirmation-routes.md).
-- MCP servers and skills are scanned by fixed rules (hidden Unicode, HTML
-  comments, encoded payloads, risky launch settings, tool shadowing), the
-  `tools/list` answer is pinned by hash, and each plugin and skill shows what
-  was found. No state says "safe", and nothing is blocked yet. See
-  [MCP and skill scan](architecture/mcp-skill-security-scan.md).
 - A provider quota no longer costs work: the work waits, then returns to its
   original provider, with no silent fallback. See
   [provider quota rearm](operations/provider-quota-rearm.md).

@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "kronn"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-audit"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "chrono",
  "inventory",
@@ -1649,7 +1649,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l0"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l1"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l2"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l3"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-lanes"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "fs2",
  "inventory",
@@ -1948,7 +1948,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-plugins"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-portability"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "inventory",
@@ -1995,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-redact"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "chrono",
  "kronn-l0",
