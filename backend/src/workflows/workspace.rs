@@ -1132,6 +1132,79 @@ pub async fn prune_orphan_worktrees(db: &crate::db::Database) -> usize {
     pruned
 }
 
+/// KT-2157 — the checkouts Kronn has a record of: managed workspaces (a session's external one
+/// is its own), discussion worktrees, workflow run worktrees, and the test checkouts
+/// `.kronn/test-runs/<run id>` of a recorded run.
+#[derive(Debug, Default)]
+pub struct CheckoutRecords {
+    paths: Vec<String>,
+    run_ids: std::collections::HashSet<String>,
+}
+
+/// [`CheckoutRecords`] with each path resolved as the sweep spells a checkout.
+pub struct RecordedCheckouts {
+    paths: std::collections::HashSet<PathBuf>,
+    run_ids: std::collections::HashSet<String>,
+}
+
+impl CheckoutRecords {
+    pub fn resolved(&self) -> RecordedCheckouts {
+        let paths = self
+            .paths
+            .iter()
+            .filter_map(|path| {
+                crate::core::scanner::resolve_host_path(path)
+                    .canonicalize()
+                    .ok()
+                    .map(crate::core::lane_git::without_verbatim_prefix)
+            })
+            .collect();
+        RecordedCheckouts {
+            paths,
+            run_ids: self.run_ids.clone(),
+        }
+    }
+}
+
+impl RecordedCheckouts {
+    pub fn contains(&self, checkout: &Path) -> bool {
+        self.paths.contains(checkout)
+            || (checkout
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|folder| folder == "test-runs")
+                && checkout
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| self.run_ids.contains(name)))
+    }
+}
+
+/// Every checkout path and run id Kronn records (KT-2157).
+pub fn recorded_checkouts(conn: &rusqlite::Connection) -> anyhow::Result<CheckoutRecords> {
+    let mut records = CheckoutRecords::default();
+    for sql in [
+        "SELECT workspace_path FROM discussion_workspaces \
+         WHERE ownership = 'managed' AND workspace_path IS NOT NULL",
+        "SELECT canonical_path FROM discussion_workspaces \
+         WHERE ownership = 'managed' AND canonical_path IS NOT NULL",
+        "SELECT workspace_path FROM discussions WHERE workspace_path IS NOT NULL",
+        "SELECT workspace_path FROM workflow_runs WHERE workspace_path IS NOT NULL",
+    ] {
+        let mut statement = conn.prepare(sql)?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for path in rows {
+            records.paths.push(path?);
+        }
+    }
+    let mut statement = conn.prepare("SELECT id FROM workflow_runs")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for id in rows {
+        records.run_ids.insert(id?);
+    }
+    Ok(records)
+}
+
 /// Boot pass (KT-2100): locks the registrations of Kronn's checkouts still unlocked, in every
 /// project repository, and collects what [`crate::core::worktree::sweep_kronn_registrations`]
 /// reports. A repository it cannot sweep is one finding.
@@ -1148,6 +1221,17 @@ pub async fn sweep_kronn_registrations(
             return total;
         }
     };
+    // KT-2157 — without Kronn's records no lock is changed: a checkout cannot be told apart
+    // from one a host session made in the same folder.
+    let records = match db.with_conn(recorded_checkouts).await {
+        Ok(records) => std::sync::Arc::new(records),
+        Err(error) => {
+            total.findings.push(format!(
+                "Kronn's checkout records could not be read, no lock changed: {error}"
+            ));
+            return total;
+        }
+    };
     for project in projects {
         let repo = crate::core::scanner::resolve_host_path(&project.path);
         if !(repo.join(".kronn").is_dir() && repo.join(".git").exists()) {
@@ -1155,13 +1239,20 @@ pub async fn sweep_kronn_registrations(
         }
         let swept = tokio::task::spawn_blocking({
             let repo = repo.clone();
-            move || crate::core::worktree::sweep_kronn_registrations(&repo)
+            let records = records.clone();
+            move || {
+                let recorded = records.resolved();
+                crate::core::worktree::sweep_kronn_registrations(&repo, &|checkout| {
+                    recorded.contains(checkout)
+                })
+            }
         })
         .await
         .unwrap_or_else(|error| Err(format!("the sweep stopped: {error}")));
         match swept {
             Ok(swept) => {
                 total.locked += swept.locked;
+                total.released += swept.released;
                 total.findings.extend(swept.findings);
             }
             Err(error) => total
@@ -3884,6 +3975,109 @@ mod tests {
         assert_eq!(listed.matches("prunable").count(), 1, "{listed}");
         assert!(listed.contains("user-branch"), "{listed}");
         assert_eq!(prune_orphan_worktrees(&db).await, 0, "idempotent");
+    }
+
+    /// KT-2157 — the boot sweep reads Kronn's records: a managed workspace is locked, a `kronn`
+    /// lock on a checkout no record names is released, a session's external workspace stays
+    /// unlocked; with the records unreadable, no lock changes.
+    #[tokio::test]
+    async fn the_boot_sweep_locks_what_kronn_records_and_fails_safe_without_records() {
+        let (_dir, repo) = make_test_repo().await;
+        let git = |args: Vec<String>| {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let ws = Workspace::create(&repo, "recorded", "abcdef01-run", None, None)
+            .await
+            .expect("create worktree");
+        let managed = ws.path.to_string_lossy().to_string();
+        git(vec!["worktree".into(), "unlock".into(), managed.clone()]);
+        let host = repo.join(".kronn/worktrees/host-x");
+        let external = repo.join(".kronn/worktrees/ext-y");
+        for (path, branch) in [(&host, "host-x"), (&external, "ext-y")] {
+            git(vec![
+                "worktree".into(),
+                "add".into(),
+                "-q".into(),
+                "-b".into(),
+                branch.into(),
+                path.to_string_lossy().to_string(),
+            ]);
+        }
+        git(vec![
+            "worktree".into(),
+            "lock".into(),
+            "--reason".into(),
+            "kronn".into(),
+            host.to_string_lossy().to_string(),
+        ]);
+        let admin = |checkout: &Path| {
+            repo.join(".git/worktrees")
+                .join(checkout.file_name().unwrap())
+        };
+        let open = |records_readable: bool| {
+            let db = crate::db::Database::open_in_memory().unwrap();
+            let (managed, external) = (managed.clone(), external.to_string_lossy().to_string());
+            let now = chrono::Utc::now();
+            let project: crate::models::Project = serde_json::from_value(serde_json::json!({
+                "id": "p", "name": "Recorded",
+                "path": repo.to_string_lossy(),
+                "repo_url": null, "token_override": null,
+                "ai_config": {"detected": false, "configs": []},
+                "created_at": now.to_rfc3339(), "updated_at": now.to_rfc3339(),
+            }))
+            .unwrap();
+            async move {
+                db.with_conn(move |conn| {
+                    crate::db::projects::insert_project(conn, &project)?;
+                    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+                    for (id, path, ownership) in
+                        [("m", &managed, "managed"), ("e", &external, "external")]
+                    {
+                        conn.execute(
+                            "INSERT INTO discussion_workspaces (id, disc_id, project_id, \
+                             workspace_path, canonical_path, branch, ownership, state, \
+                             created_at, updated_at) \
+                             VALUES (?1, 'd', 'p', ?2, ?2, 'b', ?3, 'attached', \
+                             '2026-01-01', '2026-01-01')",
+                            rusqlite::params![id, path, ownership],
+                        )?;
+                    }
+                    if !records_readable {
+                        conn.execute_batch(
+                            "ALTER TABLE discussion_workspaces RENAME TO unreadable;",
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+                db
+            }
+        };
+
+        let unreadable = sweep_kronn_registrations(&open(false).await).await;
+        assert_eq!((unreadable.locked, unreadable.released), (0, 0));
+        assert!(
+            unreadable.findings[0].contains("no lock changed"),
+            "{unreadable:?}"
+        );
+        assert!(!admin(&ws.path).join("locked").exists());
+        assert!(crate::core::lane_git::kronn_lock(&admin(&host)));
+
+        let swept = sweep_kronn_registrations(&open(true).await).await;
+        assert_eq!((swept.locked, swept.released), (1, 1), "{swept:?}");
+        assert!(crate::core::lane_git::kronn_lock(&admin(&ws.path)));
+        assert!(!admin(&host).join("locked").exists());
+        assert!(!admin(&external).join("locked").exists());
     }
 
     #[tokio::test]

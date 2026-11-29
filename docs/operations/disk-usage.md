@@ -146,7 +146,7 @@ the file system says is free, never a sum of sizes) and reports what its sweep g
 | Boot and **every 30 min**: a **Done, Failed or Cancelled** execution whose managed checkout is still on disk | the checkout (branch kept) and its lane build dir | the terminal-checkout release below |
 | Boot and **every 30 min**, and **before a Claude launch is refused for the worktree cap**: a finished execution whose checkout is **clean** | the checkout (branch kept) and its lane build dir, with no idle window | `reclaim_clean_finished_checkout` (KT-1646) |
 | A task is set to **done or archived** (by hand, or any update), and at boot / every 30 min: an execution of a closed task that never finished, or one kept by a `Preserve` cancel, whose checkout is **clean** and unused | the checkout (branch kept) and its lane build dir; the execution is not rewritten | `release_closed_task_checkouts`, `release_closed_task_executions` (KT-1676) |
-| A managed checkout **removed outside Kronn** (`git worktree remove`, `rm -rf`) | nothing on disk: the workspace record stops being `attached` (`missing` for a worker's, retired for a finished one), the dead Git entry is pruned | `reconcile_missing_managed_checkouts` (KT-1676) |
+| A managed checkout **removed outside Kronn** (`git worktree unlock` then `git worktree remove`, or `rm -rf`) | nothing on disk: the workspace record stops being `attached` (`missing` for a worker's, retired for a finished one), the dead Git entry is pruned | `reconcile_missing_managed_checkouts` (KT-1676) |
 | Boot: an orphaned managed checkout removed | its lane build dir, with it | `reconcile_at_boot` |
 | Worktree **kept** (diverged, over the evidence cap, written recently) | nothing: the lane is kept with it | same policy as the worktree |
 | Boot, **every 30 min**, and under pressure | **orphan** lane build dirs | the sweeper rules below |
@@ -185,9 +185,28 @@ executions of closed tasks** (KT-1676), branch kept, measures again, and refuses
 refusal then names every worktree that blocks, by directory name only, each with its reason, and the action that
 frees it: `finished task, not clean` (uncommitted changes, another branch or unreadable), `task still running`,
 `attached by a CLI session, not managed by Kronn`, `not created by Kronn`. Close the task, or review the
-worktree and run `git worktree remove <name>` (commit or discard uncommitted changes first). Worktrees that
-belong to no finished execution (older lanes, discussion worktrees) are never touched. The catalogue listing
-(`task_worker_catalogue`) is advisory and does not reclaim.
+worktree and remove it as *Removing a checkout by hand* below says (commit or discard uncommitted changes
+first). Worktrees that belong to no finished execution (older lanes, discussion worktrees) are never touched.
+The catalogue listing (`task_worker_catalogue`) is advisory and does not reclaim.
+
+### Removing a checkout by hand (KT-2157)
+
+Kronn locks the Git registration of every checkout it records, with the reason `kronn` (KT-2100): managed
+workspaces, discussion worktrees, workflow run worktrees and the test checkouts of a recorded run. A plain
+`git worktree remove` or `git worktree prune` therefore refuses it ("cannot remove a locked working tree, lock
+reason: kronn").
+
+- **A checkout Kronn records:** let Kronn remove it (close or cancel the task, or delete the entry in
+  Settings → Disk). To remove it by hand, run `git worktree unlock <path>` first, then
+  `git worktree remove <path>`; Kronn then records the checkout as gone (see the table above).
+- **A checkout Kronn does not record**, such as one a host CLI session made under `.kronn/worktrees`: the boot
+  sweep leaves it unlocked and reports it. If an earlier sweep locked it with the reason `kronn`, the next boot
+  releases that lock and reports it. A plain `git worktree remove <path>` works. A lock with any other reason is
+  never touched.
+
+If the records cannot be read at boot, the sweep changes no lock and reports the error.
+[src: file: backend/src/core/worktree.rs:2837#sweep_kronn_registrations]
+[src: file: backend/src/workflows/workspace.rs:1184#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
 
