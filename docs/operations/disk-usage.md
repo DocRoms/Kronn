@@ -202,7 +202,7 @@ reason: kronn").
 - **A checkout Kronn does not record**, such as one a host CLI session made under `.kronn/worktrees`: the boot
   sweep leaves it unlocked and reports it. If an earlier sweep locked it with the reason `kronn`, the next boot
   releases that lock and reports it. A plain `git worktree remove <path>` works. A lock with any other reason is
-  never touched.
+  never touched; the checkout is still reported.
 
 If the records cannot be read at boot, the sweep changes no lock and reports the error.
 [src: file: backend/src/core/worktree.rs:2837#sweep_kronn_registrations]
