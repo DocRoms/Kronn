@@ -2259,8 +2259,23 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
         ),
         (
             "POST",
+            "/api/disc/create",
+            Some(merge(&bound, json!({"title": "t", "agent": "Codex"}))),
+        ),
+        (
+            "POST",
+            "/api/disc/create",
+            Some(merge(&joined, json!({"title": "t", "agent": "Codex"}))),
+        ),
+        (
+            "POST",
             "/api/disc/link",
             Some(merge(&bound, json!({"disc_id": "room-a"}))),
+        ),
+        (
+            "POST",
+            "/api/disc/link",
+            Some(merge(&joined, json!({"disc_id": "room-a"}))),
         ),
         (
             "POST",
@@ -2300,14 +2315,62 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
         ),
     ];
     let mut covered = std::collections::HashSet::new();
-    for (method, path, body) in cases {
+    for (method, path, body) in &cases {
         let (status, response) = call(&app, method, path, Some(&token), body.clone()).await;
         assert_eq!(status, 403, "{method} {path} {body:?}: {response}");
         assert!(
             !response.to_string().contains("room-b"),
             "{path} names the other room: {response}"
         );
-        covered.insert((method, path.split('?').next().unwrap()));
+        covered.insert((*method, path.split('?').next().unwrap()));
+    }
+    // The handlers drop whitespace around a named session: a padded
+    // name reaches the same session, so the gate resolves it the same way.
+    for (pad, encoded) in [
+        (" ", "%20"),
+        (" ", "+"),
+        ("\t", "%09"),
+        ("\n", "%0A"),
+        ("\u{a0}", "%C2%A0"),
+    ] {
+        fn padded(value: &Value, pad: &str) -> Value {
+            match value {
+                Value::String(text)
+                    if ["Codex", "sess-b", "sess-b-bind"].contains(&text.as_str()) =>
+                {
+                    Value::String(format!("{pad}{text}{pad}"))
+                }
+                Value::Object(fields) => Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, value)| (key.clone(), padded(value, pad)))
+                        .collect(),
+                ),
+                other => other.clone(),
+            }
+        }
+        for (method, path, body) in &cases {
+            let path = match path.split_once('?') {
+                Some((route, query)) => {
+                    let query: Vec<String> = query
+                        .split('&')
+                        .map(|pair| match pair.split_once('=') {
+                            Some((key, value)) => format!("{key}={encoded}{value}{encoded}"),
+                            None => pair.to_owned(),
+                        })
+                        .collect();
+                    format!("{route}?{}", query.join("&"))
+                }
+                None => path.to_string(),
+            };
+            let body = body.as_ref().map(|body| padded(body, pad));
+            let (status, response) = call(&app, method, &path, Some(&token), body.clone()).await;
+            assert_eq!(status, 403, "{method} {path} {body:?}: {response}");
+            assert!(
+                !response.to_string().contains("room-b"),
+                "{path} names the other room: {response}"
+            );
+        }
     }
     for (method, pattern) in kronn::core::bridge_token::SESSION_KEYED_ROUTES {
         assert!(
@@ -2861,9 +2924,10 @@ async fn peer_join_cannot_evict_a_session_from_another_project() {
     assert_eq!(state.as_deref(), Some("active"));
 }
 
-/// KT-1963 — a session id is readable by the whole project: a token ends or
-/// moves a session only when that session runs in the grant's own room, so a
-/// worker never evicts its principal from the parent room.
+/// A session id is readable by the whole project: a token ends,
+/// binds or moves a session only when that session runs in the grant's own
+/// room, so a worker never evicts its principal nor redirects its reconnect,
+/// whatever whitespace the request wraps around the name.
 #[tokio::test]
 async fn a_token_cannot_end_or_move_a_session_of_another_room_of_its_project() {
     let (app, _repos, db) = fixture_with_db().await;
@@ -2875,11 +2939,14 @@ async fn a_token_cannot_end_or_move_a_session_of_another_room_of_its_project() {
                      '2026-01-01T00:00:00Z')",
             [],
         )?;
-        conn.execute(
-            "INSERT INTO discussion_invite_tokens(token_hash, disc_id, created_at, expires_at) \
-             VALUES (?1, 'room-a', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')",
-            [sha256_hex("kr-join-own-room")],
-        )?;
+        kronn::db::disc_source::bind_to_source(conn, "room-a2", "ClaudeCode", "principal-d")?;
+        for (token, room) in [("kr-join-own-room", "room-a"), ("kr-join-a2", "room-a2")] {
+            conn.execute(
+                "INSERT INTO discussion_invite_tokens(token_hash, disc_id, created_at, expires_at) \
+                 VALUES (?1, ?2, '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')",
+                rusqlite::params![sha256_hex(token), room],
+            )?;
+        }
         Ok(())
     })
     .await
@@ -2895,33 +2962,69 @@ async fn a_token_cannot_end_or_move_a_session_of_another_room_of_its_project() {
             .await
         }
     };
+    let bound_to = |session: &'static str| {
+        let db = db.clone();
+        async move {
+            query_one(
+                &db,
+                "SELECT group_concat(disc_id) FROM disc_source_history \
+                 WHERE source_session_id = ?1 AND unlinked_at IS NULL",
+                session.into(),
+            )
+            .await
+        }
+    };
     let worker = bridge_for("room-a");
-    let named = json!({"agent_type": "ClaudeCode", "session_id": "principal-s"});
-    let (status, response) = call(
-        &app,
-        "POST",
-        "/api/discussions/peer-leave",
-        Some(worker.value()),
-        Some(named.clone()),
-    )
-    .await;
-    assert_eq!(status, 403, "{response}");
-    let (status, response) = call(
-        &app,
-        "POST",
-        "/api/discussions/peer-join",
-        Some(worker.value()),
-        Some(json!({
-            "token": "kr-join-own-room", "agent_type": "ClaudeCode", "session_id": "principal-s"
-        })),
-    )
-    .await;
-    assert_eq!(status, 403, "{response}");
-    assert_eq!(status_of().await.as_deref(), Some("active"));
+    for pad in ["", " ", "\t", "\n", "\u{a0}"] {
+        let agent = format!("ClaudeCode{pad}");
+        let joined = format!("{pad}principal-s{pad}");
+        let bound = format!("{pad}principal-d{pad}");
+        let cases = [
+            (
+                "/api/discussions/peer-leave",
+                json!({"agent_type": agent, "session_id": joined}),
+            ),
+            (
+                "/api/discussions/peer-join",
+                json!({"token": "kr-join-own-room", "agent_type": agent, "session_id": joined}),
+            ),
+            (
+                "/api/disc/link",
+                json!({"disc_id": "room-a", "source_agent": agent, "source_session_id": joined}),
+            ),
+            (
+                "/api/disc/link",
+                json!({"disc_id": "room-a", "source_agent": agent, "source_session_id": bound}),
+            ),
+            (
+                "/api/disc/create",
+                json!({"title": "t", "agent": "ClaudeCode",
+                       "source_agent": agent, "source_session_id": joined}),
+            ),
+            (
+                "/api/disc/create",
+                json!({"title": "t", "agent": "ClaudeCode",
+                       "source_agent": agent, "source_session_id": bound}),
+            ),
+        ];
+        for (path, body) in cases {
+            let (status, response) =
+                call(&app, "POST", path, Some(worker.value()), Some(body.clone())).await;
+            assert_eq!(status, 403, "{path} {body}: {response}");
+            assert!(
+                !response.to_string().contains("room-a2"),
+                "{path} names the principal's room: {response}"
+            );
+        }
+        assert_eq!(status_of().await.as_deref(), Some("active"), "{pad:?}");
+        assert_eq!(bound_to("principal-s").await, None, "{pad:?}");
+        assert_eq!(bound_to("principal-d").await.as_deref(), Some("room-a2"));
+    }
 
-    // The grant of the session's own room still leaves for it.
+    // The grant of the session's own room ends only a session it holds.
     let own = bridge_for("room-a2");
-    let (status, response) = call(
+    let named = json!({"agent_type": "ClaudeCode", "session_id": "principal-s"});
+    let (_, response) = call(
         &app,
         "POST",
         "/api/discussions/peer-leave",
@@ -2929,8 +3032,28 @@ async fn a_token_cannot_end_or_move_a_session_of_another_room_of_its_project() {
         Some(named),
     )
     .await;
+    assert_eq!(response["success"], false, "{response}");
+    assert_eq!(status_of().await.as_deref(), Some("active"));
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/discussions/peer-join",
+        Some(own.value()),
+        Some(json!({"token": "kr-join-a2", "agent_type": "Codex", "session_id": "own-s"})),
+    )
+    .await;
     assert_eq!(status, 200, "{response}");
-    assert_eq!(status_of().await.as_deref(), Some("left"));
+    assert_eq!(response["success"], true, "{response}");
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/discussions/peer-leave",
+        Some(own.value()),
+        Some(json!({"agent_type": "Codex", "session_id": " own-s "})),
+    )
+    .await;
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(response["data"]["left"], true, "{response}");
 }
 
 /// KT-1962 — an invite and a session id read in the room are no proof: a token

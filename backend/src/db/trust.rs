@@ -218,7 +218,7 @@ fn workflow_of_run(conn: &Connection, run_id: &str) -> Result<Option<String>> {
 }
 
 /// The lowest level a human gave a room up the delegation chain of `room`: a
-/// worker's room was opened from its principal's (KT-1964). A branch stops at
+/// worker's room was opened from its principal's. A branch stops at
 /// the first room that has a setting; a room several rooms delegated to is
 /// held to the lowest of them. A chain too long to follow is held to Standard.
 fn delegating_room_level(conn: &Connection, room: &str) -> Result<Option<(TrustLevel, String)>> {

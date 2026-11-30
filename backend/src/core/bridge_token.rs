@@ -415,7 +415,7 @@ pub enum Role {
     Target,
     Ref,
     /// Changed like a target, and the grant must own it whatever the route's
-    /// rule: the room of a session the caller only names (KT-1963).
+    /// rule: the room of a session the caller only names.
     Owned,
 }
 
@@ -2409,19 +2409,29 @@ pub fn credential_targets(
     } else {
         Role::Target
     };
+    // A caller-supplied session, normalised as its handler normalises it: the
+    // gate must resolve the very row the handler then acts on.
+    let named = |agent: &str, session: &str| match (field(agent), field(session)) {
+        (Some(agent), Some(session)) => {
+            crate::db::discussion_sessions::named_session(&agent, &session)
+        }
+        _ => None,
+    };
+    let source = || named("source_agent", "source_session_id");
+    let peer = || named("agent_type", "session_id");
     // The room a caller-supplied (agent, session) is joined to.
     let joined_room = || -> anyhow::Result<Option<String>> {
-        match (field("source_agent"), field("source_session_id")) {
-            (Some(agent), Some(session)) => Ok(
-                crate::db::discussion_sessions::find_active_session(conn, &agent, &session)?
-                    .map(|session| session.disc_id),
-            ),
-            _ => Ok(None),
+        match source() {
+            Some((agent, session)) => Ok(crate::db::discussion_sessions::find_active_session(
+                conn, &agent, &session,
+            )?
+            .map(|session| session.disc_id)),
+            None => Ok(None),
         }
     };
-    // Every room where a caller-supplied (agent_type, session_id) is active.
-    let session_rooms = || -> anyhow::Result<Vec<String>> {
-        let (Some(agent), Some(session)) = (field("agent_type"), field("session_id")) else {
+    // Every room where a session is active.
+    let active_rooms = |identity: Option<(String, String)>| -> anyhow::Result<Vec<String>> {
+        let Some((agent, session)) = identity else {
             return Ok(Vec::new());
         };
         let mut statement = conn.prepare(
@@ -2433,14 +2443,26 @@ pub fn credential_targets(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rooms)
     };
+    let session_rooms = || active_rooms(peer());
     // The room a caller-supplied (agent, session) is currently bound to.
     let bound_room = || -> anyhow::Result<Option<String>> {
-        match (field("source_agent"), field("source_session_id")) {
-            (Some(agent), Some(session)) => {
+        match source() {
+            Some((agent, session)) => {
                 crate::db::disc_source::find_disc_by_source_session(conn, &agent, &session)
             }
-            _ => Ok(None),
+            None => Ok(None),
         }
+    };
+    // Every room a named source session is bound to or runs in, as `role`.
+    let source_rooms = |role: Role| -> anyhow::Result<Vec<NamedId>> {
+        let mut rooms = active_rooms(source())?;
+        rooms.extend(bound_room()?);
+        rooms.sort();
+        rooms.dedup();
+        Ok(rooms
+            .into_iter()
+            .map(|disc| NamedId::new(Kind::Discussion, disc, role))
+            .collect())
     };
     let hash = |raw: &str| hex(&Sha256::digest(raw.as_bytes()));
     let unresolved = || NamedId::new(Kind::Discussion, "<unresolved credential>", Role::Target);
@@ -2504,17 +2526,19 @@ pub fn credential_targets(
             None if route.method != "GET" => out.push(unresolved()),
             None => {}
         },
-        // Moving a session's binding: the room it leaves must be writable too.
-        "/api/disc/link" | "/api/disc/unlink" | "/api/disc/transfer-session" => {
+        // Binding a session takes it from every room it is bound to or runs
+        // in: each must be the grant's own, so a worker never redirects the
+        // reconnect of a session of another room.
+        "/api/disc/link" | "/api/disc/create" => out.extend(source_rooms(Role::Owned)?),
+        // Moving a session's binding: the room it leaves must be the grant's.
+        "/api/disc/unlink" | "/api/disc/transfer-session" => {
             if let Some(disc) = bound_room()? {
-                out.push(NamedId::new(Kind::Discussion, disc, Role::Target));
+                out.push(NamedId::new(Kind::Discussion, disc, Role::Owned));
             }
         }
-        // Reads keyed by a session: the room they would reveal must be visible.
+        // Reads keyed by a session: the rooms they would reveal must be visible.
         "/api/disc/find_by_session" | "/api/disc/session-status" => {
-            if let Some(disc) = bound_room()? {
-                out.push(NamedId::new(Kind::Discussion, disc, Role::Ref));
-            }
+            out.extend(source_rooms(Role::Ref)?)
         }
         _ => {}
     }
@@ -2528,7 +2552,7 @@ pub fn credential_targets(
         if let Some(disc) = joined_room()? {
             out.push(NamedId::new(Kind::Discussion, disc, Role::Ref));
         }
-        if let (Some(agent), Some(session)) = (field("agent_type"), field("session_id")) {
+        if let Some((agent, session)) = peer() {
             if let Some(found) =
                 crate::db::discussion_sessions::find_active_session(conn, &agent, &session)?
             {
@@ -2549,6 +2573,7 @@ pub const SESSION_KEYED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/disc/workspace"),
     ("GET", "/api/disc/workspace"),
     ("POST", "/api/disc/workspace/history-lease"),
+    ("POST", "/api/disc/create"),
     ("POST", "/api/disc/link"),
     ("POST", "/api/disc/unlink"),
     ("POST", "/api/disc/transfer-session"),

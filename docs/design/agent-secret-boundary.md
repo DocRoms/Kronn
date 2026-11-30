@@ -725,13 +725,18 @@ kind, never the other project's id. Then:
   stays in that project and never approves script content (KT-918);
 - *sessions and invites do not cross projects* (deliberate rule): every route
   in `SESSION_KEYED_ROUTES` (peer-join, peer-resume, orchestrator-return-resume,
-  peer-leave, the workspace and its history lease, link, unlink,
+  peer-leave, the workspace and its history lease, disc/create, link, unlink,
   transfer-session, accept-offer, find_by_session, session-status) resolves the
   room its credential or session names first and refuses one outside the
   token's scope (peer-join also checks every room where the named session is
   active, since joining ends it there); a write whose session resolves to no
   room is refused, and a
-  token never forces a session reassignment. Any other route naming a joined
+  token never forces a session reassignment. Binding a session (link, a
+  disc/create naming one) needs every room it is bound to or runs in to be the
+  token's own, and peer-leave ends only a session the launch joined itself. The
+  gate and the handlers read a named session through one normalisation
+  (`db::discussion_sessions::named_session`: surrounding whitespace dropped), so
+  a padded name reaches the same row on both sides. Any other route naming a joined
   session needs that session's room visible. A test lists every request type
   carrying a caller-supplied session; a new one fails until reviewed. An
   invite for another instance's room is refused;

@@ -18689,10 +18689,7 @@ pub fn execution_amendment(
 }
 
 fn caller_fields(agent: &str, session_id: &str) -> Option<(String, String)> {
-    let agent = agent.trim();
-    let session_id = session_id.trim();
-    (!agent.is_empty() && !session_id.is_empty())
-        .then(|| (agent.to_string(), session_id.to_string()))
+    crate::db::discussion_sessions::named_session(agent, session_id)
 }
 
 fn principal_cli_is_authorized(
@@ -21495,20 +21492,23 @@ pub async fn accept_offer(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    let (source_agent, source_session_id, source_binding_session_id) = match (
-        clean(&request.source_agent),
-        clean(&request.source_session_id),
-        clean(&request.source_binding_session_id),
-    ) {
-        (Some(agent), Some(session), Some(binding_session)) => (agent, session, binding_session),
-        _ => {
-            return Json(ApiResponse::err_coded(
-                ApiErrorCode::Validation,
-                "source_agent, source_session_id, and source_binding_session_id are required"
-                    .to_string(),
-            ))
+    let named = match (&request.source_agent, &request.source_session_id) {
+        (Some(agent), Some(session)) => {
+            crate::db::discussion_sessions::named_session(agent, session)
         }
+        _ => None,
     };
+    let (source_agent, source_session_id, source_binding_session_id) =
+        match (named, clean(&request.source_binding_session_id)) {
+            (Some((agent, session)), Some(binding_session)) => (agent, session, binding_session),
+            _ => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Validation,
+                    "source_agent, source_session_id, and source_binding_session_id are required"
+                        .to_string(),
+                ))
+            }
+        };
     let offer_id = request.offer_id.trim().to_string();
     if offer_id.is_empty() {
         return Json(ApiResponse::err_coded(

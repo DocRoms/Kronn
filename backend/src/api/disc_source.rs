@@ -85,12 +85,16 @@ pub async fn disc_create(
     // open, return its disc rather than creating a duplicate. This is
     // what makes `disc_create` safe to call on every CLI session
     // bootstrap.
-    if let (Some(src_agent), Some(src_sess)) = (
+    let source = match (
         req.source_agent.as_deref(),
         req.source_session_id.as_deref(),
     ) {
-        let src_agent = src_agent.to_string();
-        let src_sess = src_sess.to_string();
+        (Some(agent), Some(session)) => {
+            crate::db::discussion_sessions::named_session(agent, session)
+        }
+        _ => None,
+    };
+    if let Some((src_agent, src_sess)) = source.clone() {
         let lookup = state
             .db
             .with_conn(move |conn| {
@@ -165,9 +169,7 @@ pub async fn disc_create(
     // Bind to source if requested. Failure to bind is fatal because
     // the caller is going to rely on `find_by_session` to find this
     // disc next time — silent skip would leave them orphaned.
-    if let (Some(src_agent), Some(src_sess)) =
-        (req.source_agent.clone(), req.source_session_id.clone())
-    {
+    if let Some((src_agent, src_sess)) = source {
         let disc_for_bind = disc_id.clone();
         let bind_result = state
             .db
@@ -1262,13 +1264,13 @@ pub async fn disc_link(
     State(state): State<AppState>,
     Json(req): Json<DiscLinkRequest>,
 ) -> Json<ApiResponse<bool>> {
-    let source_agent = req.source_agent.trim().to_string();
-    let source_session_id = req.source_session_id.trim().to_string();
-    if source_agent.is_empty() || source_session_id.is_empty() {
+    let Some((source_agent, source_session_id)) =
+        crate::db::discussion_sessions::named_session(&req.source_agent, &req.source_session_id)
+    else {
         return Json(ApiResponse::err(
             "source_agent and source_session_id are required",
         ));
-    }
+    };
     if source_agent.chars().count() > 80 || source_session_id.chars().count() > 512 {
         return Json(ApiResponse::err(
             "source_agent or source_session_id exceeds the supported length",
@@ -1322,8 +1324,9 @@ pub async fn disc_transfer_session(
 ) -> Json<ApiResponse<DiscTransferSessionResponse>> {
     let from_disc_id = req.from_disc_id.trim().to_string();
     let to_disc_id = req.to_disc_id.trim().to_string();
-    let source_agent = req.source_agent.trim().to_string();
-    let source_session_id = req.source_session_id.trim().to_string();
+    let (source_agent, source_session_id) =
+        crate::db::discussion_sessions::named_session(&req.source_agent, &req.source_session_id)
+            .unwrap_or_default();
     if !req.confirm_transfer {
         return Json(ApiResponse::err(
             "confirm_transfer=true is required for an explicit session handoff",
@@ -1403,13 +1406,14 @@ pub async fn disc_session_status(
     State(state): State<AppState>,
     Query(query): Query<DiscSessionStatusQuery>,
 ) -> Json<ApiResponse<DiscSessionStatusResponse>> {
-    let source_agent = query.source_agent.trim().to_string();
-    let source_session_id = query.source_session_id.trim().to_string();
-    if source_agent.is_empty() || source_session_id.is_empty() {
+    let Some((source_agent, source_session_id)) = crate::db::discussion_sessions::named_session(
+        &query.source_agent,
+        &query.source_session_id,
+    ) else {
         return Json(ApiResponse::err(
             "source_agent and source_session_id are required",
         ));
-    }
+    };
     let result = state
         .db
         .with_read_conn(move |conn| {
@@ -1466,10 +1470,17 @@ pub async fn disc_unlink(
                 req.source_agent.as_deref(),
                 req.source_session_id.as_deref(),
             ) {
-                (Some(agent), Some(session)) => Some((agent, session)),
+                (Some(agent), Some(session)) => Some(
+                    crate::db::discussion_sessions::named_session(agent, session).ok_or_else(
+                        || anyhow::anyhow!("source_agent and source_session_id are required"),
+                    )?,
+                ),
                 (None, None) => None,
                 _ => anyhow::bail!("source_agent and source_session_id must be provided together"),
             };
+            let only = only
+                .as_ref()
+                .map(|(agent, session)| (agent.as_str(), session.as_str()));
             crate::db::disc_source::unbind_from_source(conn, &req.disc_id, only)
         })
         .await;
@@ -1510,10 +1521,18 @@ pub async fn disc_find_by_session(
         .db
         .with_conn(move |conn| {
             use rusqlite::OptionalExtension;
+            let Some((source_agent, source_session_id)) =
+                crate::db::discussion_sessions::named_session(
+                    &q.source_agent,
+                    &q.source_session_id,
+                )
+            else {
+                return Ok((None, None, None));
+            };
             let disc_id = crate::db::disc_source::find_disc_by_source_session(
                 conn,
-                &q.source_agent,
-                &q.source_session_id,
+                &source_agent,
+                &source_session_id,
             )?;
             // Resolve the bound session's stable identity within the located
             // room. A miss (no active row for this durable key) leaves alias
@@ -1526,7 +1545,7 @@ pub async fn disc_find_by_session(
                                WHERE disc_id = ?1 AND agent_type = ?2 AND session_id = ?3
                                  AND status != 'left'
                                ORDER BY id DESC LIMIT 1",
-                            rusqlite::params![id, &q.source_agent, &q.source_session_id],
+                            rusqlite::params![id, &source_agent, &source_session_id],
                             |r| r.get::<_, i64>(0),
                         )
                         .optional()?;

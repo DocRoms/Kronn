@@ -90,15 +90,13 @@ fn required_identity(
     source_agent: &str,
     source_session_id: &str,
 ) -> Result<(String, String), &'static str> {
-    let source_agent = source_agent.trim();
-    let source_session_id = source_session_id.trim();
-    if source_agent.is_empty() || source_session_id.is_empty() {
-        return Err("source_agent and source_session_id are required");
-    }
+    let (source_agent, source_session_id) =
+        crate::db::discussion_sessions::named_session(source_agent, source_session_id)
+            .ok_or("source_agent and source_session_id are required")?;
     if source_agent.chars().count() > 80 || source_session_id.chars().count() > 512 {
         return Err("source_agent or source_session_id exceeds the supported length");
     }
-    Ok((source_agent.to_string(), source_session_id.to_string()))
+    Ok((source_agent, source_session_id))
 }
 
 fn git_value(cwd: &Path, args: &[&str]) -> Result<String, String> {
