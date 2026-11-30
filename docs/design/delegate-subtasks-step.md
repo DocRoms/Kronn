@@ -78,7 +78,7 @@ branch. Checked against the code:
   the discussion, or the room's native agent during its own running turn. The
   review obligation and the escalation are messages posted to the principal of
   that discussion.
-  `[src: file: backend/src/api/orchestration.rs:18766-18779#principal_is_authorized]`
+  `[src: file: backend/src/api/orchestration.rs:18763-18776#principal_is_authorized]`
   `[src: file: backend/src/api/orchestration.rs:18736-18778#room_agent_is_authorized]`
   `[src: file: backend/src/api/orchestration.rs:10003-10010#deliver_worker_manifest]`
   `[src: file: backend/src/db/orchestration.rs:5156-5163#EscalationDelivery]`
@@ -147,7 +147,7 @@ Behaviour:
    500 ms, capped at 170 s).
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:42-45#IDLE_POLL]`
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:285-295#idle]`
-   `[src: file: backend/src/api/orchestration.rs:20182-20220#wait_for_execution_status]`
+   `[src: file: backend/src/api/orchestration.rs:20179-20217#wait_for_execution_status]`
 4. On each `AwaitingReview`: start **one fresh reviewer session** with a
    compact context (task title, DoD, delivered diff against `base_sha`, the
    worker's manifest and the validation results), no room history and no MCP

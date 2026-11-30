@@ -104,7 +104,7 @@ or Quick Exec (authorization header, secret query/body value, `--token`-style
 argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
 references are kept.
-[src: file: backend/src/core/export_secrets.rs:22-23#REDACTED]
+[src: file: backend/src/core/export_secrets.rs:26-27#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
 JSON) and which identifiers are never scanned (ids, enum tags, dates, agents,
@@ -113,7 +113,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:1232-1264#redact_as]
+[src: file: backend/src/core/export_secrets.rs:3085-3117#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]
@@ -266,7 +266,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:7472-7498#delete_run]
+[src: file: backend/src/api/workflows.rs:7508-7534#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -830,7 +830,7 @@ merely to guess whether a quota is available.
 [src: file: backend/src/api/orchestration.rs:18265-18454#reassign_execution]
 [src: file: backend/src/api/orchestration.rs:19681-19723#bounded_provider_quota_details]
 [src: file: backend/src/api/orchestration.rs:19918-19960#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:19962-20032#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:19959-20029#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -909,7 +909,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:5478-5480#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:5494-5496#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -957,7 +957,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:5627-5823#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:5643-5839#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 

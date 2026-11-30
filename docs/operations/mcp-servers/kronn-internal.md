@@ -292,7 +292,7 @@ thread again: ask before renaming a room you did not open.
    second session while the 15-minute lease is active. Release it afterward
    with `{action: "release"}`. This is deliberately advisory: Kronn arbitrates
    cooperating agents but cannot intercept a CLI that runs Git without asking.
-   `[src: file: backend/src/api/disc_workspace.rs:383-522#disc_workspace_set]` `[src: file: backend/src/api/disc_workspace.rs:524-697#disc_workspace_history_lease]`
+   `[src: file: backend/src/api/disc_workspace.rs:381-520#disc_workspace_set]` `[src: file: backend/src/api/disc_workspace.rs:522-695#disc_workspace_history_lease]`
    `[src: file: backend/src/db/sql/101_discussion_workspaces.sql:8-34#discussion_workspaces]`
    `[src: file: backend/scripts/disc-introspection-mcp.py:6805-6887#call_disc_workspace_get]`
 5. **Planning** (0.9.1–0.9.3) — `plan_get`, `task_list`, `task_get` and
@@ -632,9 +632,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:20299-20393#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:20296-20390#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:16805-16913#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:20791-20835#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:20788-20832#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6338-6416#call_task_exec_status]
 
 An approved delivery the integration sends back (a red validation, a merge
@@ -815,7 +815,7 @@ event rows separately persist `actor_session_id` (the CLI session id, or
 of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:5850-5865#_task_exec_identity]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5943-5952#_task_exec_principal]`
-`[src: file: backend/src/api/orchestration.rs:18698-18708#principal_cli_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:18695-18705#principal_cli_is_authorized]`
 `[src: file: backend/src/api/orchestration.rs:18910-18948#room_agent_is_authorized]`
 `[src: file: backend/src/api/agent_tools.rs:4185-4221#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
@@ -848,7 +848,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:9599-9970#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:9744-9748#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:21425-21426#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:21422-21423#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6472-6518#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -866,7 +866,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:21425-21426#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:21422-21423#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6460-6485#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -1203,7 +1203,7 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
   an error, never a reason to select another participant or reassign a worktree.
   Restore this caller's binding before retrying; do not substitute a peer's id.
   `[src: file: backend/scripts/disc-introspection-mcp.py:6778-6803#_workspace_identity]`
-  `[src: file: backend/src/api/disc_workspace.rs:282-307#session_context]`
+  `[src: file: backend/src/api/disc_workspace.rs:280-305#session_context]`
 - Call `disc_workspace_set({task_ref: "KT-140"})` from the worktree root (or
   pass an explicit `workspace_path`) whenever the CLI changes worktree or
   branch. Kronn refreshes branch and HEAD from Git on each declaration.
