@@ -1129,9 +1129,9 @@ fn awaiting_approval_notice(item: &QuickExec) -> Option<String> {
             "Quick Exec « {} » enregistrée, inactive : elle passe des valeurs du run à un \
              programme que Kronn ne vérifie pas seul, donc elle ne tourne pas tant qu'un humain \
              ne l'a pas activée (bouton « Activer » de la carte postée dans cette room, panneau \
-             « À valider », ou Automatisations → Quick Execs). Continue ton travail \
-             (Artifact, workflow) : référence-la normalement et dis à l'utilisateur qu'elle attend \
-             son activation. Ne lui demande pas de la réécrire à la main. Un agent ne peut pas \
+             « À valider », ou Automatisations → Quick Execs). Continuez votre travail \
+             (Artifact, workflow) : référencez-la normalement et dites à l'utilisateur qu'elle attend \
+             son activation. Ne lui demandez pas de la réécrire à la main. Un agent ne peut pas \
              l'activer.",
             item.name
         )

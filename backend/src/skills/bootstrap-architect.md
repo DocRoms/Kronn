@@ -81,12 +81,12 @@ What you DO:
 2. **If an URL is found**: note it down as `<board_url>`. It will be reported in the final Stage 3 summary for reference. No further action.
 
 3. **If no URL is found**: ask the user proactively in the Step 0.5 report:
-   > "📋 **GitHub Project board** — veux-tu un board kanban pour tracker les issues ?
+   > "📋 **GitHub Project board** — voulez-vous un board kanban pour tracker les issues ?
    >
-   > Le MCP GitHub ne peut pas créer de board (limitation Projects v2 + fine-grained tokens). Si tu en veux un, crée-le manuellement en **30 secondes** ici :
+   > Le MCP GitHub ne peut pas créer de board (limitation Projects v2 + fine-grained tokens). Si vous en voulez un, créez-le manuellement en **30 secondes** ici :
    > **[https://github.com/users/`<owner>`/projects/new](https://github.com/users/<owner>/projects/new)**
    >
-   > Puis dans ton prochain message, colle l'URL du board (ou écris `skip` pour continuer sans board — les issues auront quand même des labels + milestones pour l'organisation)."
+   > Puis dans votre prochain message, collez l'URL du board (ou écrivez `skip` pour continuer sans board — les issues auront quand même des labels + milestones pour l'organisation)."
 
    Do NOT block here. Emit `KRONN:REPO_READY` anyway — the user will answer in their validation message for Stage 1.
 

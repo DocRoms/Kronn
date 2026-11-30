@@ -13959,7 +13959,7 @@ fn bootstrap_prompt_contains_project_name() {
     );
     // Should support multiple languages
     assert!(
-        source.contains("Réponds en français") || source.contains("fr"),
+        source.contains("Répondez en français") || source.contains("fr"),
         "Should support French"
     );
     assert!(

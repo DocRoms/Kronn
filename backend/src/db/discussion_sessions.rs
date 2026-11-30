@@ -2246,12 +2246,12 @@ mod tests {
             cli_session("ClaudeCode", 2, 202),
         ];
         assert_eq!(
-            resolve_cli_session_mentions("@claude-cli-2 peux-tu relire ?", &sessions),
+            resolve_cli_session_mentions("@claude-cli-2 pouvez-vous relire ?", &sessions),
             vec![202],
             "the ordinal-2 alias must resolve to its own session, not the ordinal-1 one"
         );
         assert_eq!(
-            resolve_cli_session_mentions("@claude-cli à toi.", &sessions),
+            resolve_cli_session_mentions("@claude-cli à vous.", &sessions),
             vec![101],
             "the bare -cli alias must not be shadowed by the -cli-2 session"
         );
@@ -2263,7 +2263,7 @@ mod tests {
         // Bare provider mention, an unrelated CLI alias, and email-like text all
         // name no joined session → nothing, never an error.
         assert!(resolve_cli_session_mentions("@claude, merci.", &sessions).is_empty());
-        assert!(resolve_cli_session_mentions("@codex-cli, à toi.", &sessions).is_empty());
+        assert!(resolve_cli_session_mentions("@codex-cli, à vous.", &sessions).is_empty());
         assert!(
             resolve_cli_session_mentions("write to me@claude-client.dev", &sessions).is_empty()
         );
@@ -2281,26 +2281,26 @@ mod tests {
             cli_session("ClaudeCode", 2, 202),
         ];
         assert_eq!(
-            resolve_cli_session_mentions("**@claude-cli** — à toi de rejouer.", &sessions),
+            resolve_cli_session_mentions("**@claude-cli** — à vous de rejouer.", &sessions),
             vec![101],
             "bold emphasis (`*` on both sides) must not block the wake"
         );
         assert_eq!(
-            resolve_cli_session_mentions("Merci `@claude-cli`, tu rejoues au diff ?", &sessions),
+            resolve_cli_session_mentions("Merci `@claude-cli`, vous rejouez au diff ?", &sessions),
             vec![101],
             "inline code (backtick on both sides) must not block the wake"
         );
         // The emphasis boundary must NOT collapse the two same-provider sessions:
         // `**@claude-cli-2**` still resolves to ordinal 2 only.
         assert_eq!(
-            resolve_cli_session_mentions("**@claude-cli-2** peux-tu relire ?", &sessions),
+            resolve_cli_session_mentions("**@claude-cli-2** pouvez-vous relire ?", &sessions),
             vec![202],
             "the `-2` guard must survive inside emphasis — no shadowing by ordinal 1"
         );
         // Emphasis around the domain-shaped false friend stays inert: an email
         // local part is still rejected even when wrapped in markdown.
         assert!(
-            resolve_cli_session_mentions("écris à `me@claude-client.dev`", &sessions).is_empty(),
+            resolve_cli_session_mentions("écrivez à `me@claude-client.dev`", &sessions).is_empty(),
             "an alphanumeric before the alias still rejects an email, inside code too"
         );
     }

@@ -2663,7 +2663,7 @@ mod tests {
         // `main` from FreeText to Structured, after which the next run
         // will produce the `---STEP_OUTPUT---` envelope.
         let steps = vec![
-            step("main", "Récupère les tickets EW", FreeText),
+            step("main", "Récupérez les tickets EW", FreeText),
             step(
                 "analyze",
                 "Analyse ces tickets : {{steps.main.data}}",
@@ -3091,7 +3091,7 @@ mod tests {
         use crate::models::StepOutputFormat::*;
         // Exact shape of Workflow B: step 1 in FreeText, step 2 references .data.
         let steps = vec![
-            step("main", "Récupère les tickets EW", FreeText),
+            step("main", "Récupérez les tickets EW", FreeText),
             step(
                 "analyze",
                 "Analyse ces tickets : {{steps.main.data}}",

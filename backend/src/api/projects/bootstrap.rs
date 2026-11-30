@@ -464,14 +464,14 @@ Sigue exactamente las instrucciones del skill **Bootstrap Architect**. El skill 
         _ => format!(
             r#"# Bootstrap du projet "{project_name}"
 
-Réponds en français.
+Répondez en français.
 
 ## Description du projet
 {description}
 
 ---
 
-Suis les instructions du skill **Bootstrap Architect** à la lettre. Le skill définit 4 étapes avec validation (Repo & Project Setup → Architecture → Plan → Issues) et t'indique par laquelle commencer selon les MCPs configurés. Lis le skill d'abord, puis démarre à la bonne étape. Ne saute AUCUNE étape. Émets le signal de l'étape à la fin de chaque message et attends ma validation avant de continuer."#
+Suivez les instructions du skill **Bootstrap Architect** à la lettre. Le skill définit 4 étapes avec validation (Repo & Project Setup → Architecture → Plan → Issues) et vous indique par laquelle commencer selon les MCPs configurés. Lisez le skill d'abord, puis démarrez à la bonne étape. Ne sautez AUCUNE étape. Émettez le signal de l'étape à la fin de chaque message et attendez ma validation avant de continuer."#
         ),
     }
 }
@@ -565,44 +565,44 @@ Comienza ahora por el paso 1. Hazme preguntas si la descripción carece de detal
         _ => format!(
             r#"# Bootstrap du projet "{project_name}"
 
-Réponds en français.
+Répondez en français.
 
 ## Description du projet
 {description}
 
-## Ta mission
-Tu es un architecte logiciel et product owner. Tu dois m'aider à construire ce projet de zéro, étape par étape.
+## Votre mission
+Vous êtes un architecte logiciel et product owner. Vous devez m'aider à construire ce projet de zéro, étape par étape.
 
-Commence par analyser la description ci-dessus, puis guide-moi à travers les étapes suivantes :
+Commencez par analyser la description ci-dessus, puis guidez-moi à travers les étapes suivantes :
 
 ### 1. Vision & Objectifs
-- Reformule la vision du projet en 2-3 phrases claires
-- Identifie les utilisateurs cibles
-- Liste les 3-5 objectifs principaux
+- Reformulez la vision du projet en 2-3 phrases claires
+- Identifiez les utilisateurs cibles
+- Listez les 3-5 objectifs principaux
 
 ### 2. Architecture technique
-- Propose un stack technique adapté (frontend, backend, DB, infra)
-- Justifie chaque choix
-- Dessine l'architecture en ASCII si pertinent
+- Proposez un stack technique adapté (frontend, backend, DB, infra)
+- Justifiez chaque choix
+- Dessinez l'architecture en ASCII si pertinent
 
 ### 3. Structure du projet
-- Propose une arborescence de fichiers/dossiers
-- Explique les conventions de nommage
+- Proposez une arborescence de fichiers/dossiers
+- Expliquez les conventions de nommage
 
 ### 4. MVP — Features prioritaires
-- Liste les features pour un MVP fonctionnel
-- Priorise-les (P0 = indispensable, P1 = important, P2 = nice-to-have)
-- Estime la complexité relative de chaque feature
+- Listez les features pour un MVP fonctionnel
+- Priorisez-les (P0 = indispensable, P1 = important, P2 = nice-to-have)
+- Estimez la complexité relative de chaque feature
 
 ### 5. Plan d'action
-- Propose un plan de développement séquentiel
-- Identifie les dépendances entre features
-- Suggère les premiers fichiers à créer
+- Proposez un plan de développement séquentiel
+- Identifiez les dépendances entre features
+- Suggérez les premiers fichiers à créer
 
 ### 6. Finalisation
-- Quand tu as terminé toutes les étapes, écris exactement `KRONN:BOOTSTRAP_COMPLETE` dans ton dernier message.
+- Quand vous avez terminé toutes les étapes, écrivez exactement `KRONN:BOOTSTRAP_COMPLETE` dans votre dernier message.
 
-Commence maintenant par l'étape 1. Pose-moi des questions si la description manque de détails."#
+Commencez maintenant par l'étape 1. Posez-moi des questions si la description manque de détails."#
         ),
     }
 }
@@ -664,8 +664,8 @@ mod prompt_tests {
             // "Commence par l'Étape 1" / "Start with Stage 1" which made the
             // agent skip Stage 0 entirely (disc 8716ae79). The skill decides
             // which stage to start based on the configured MCPs.
-            assert!(!prompt.contains("Commence par l'**Étape 1**"),
-                "Plus prompt ({}) must NOT hardcode 'Commence par l'Étape 1' — let the skill decide", lang);
+            assert!(!prompt.contains("Commencez par l'**Étape 1**"),
+                "Plus prompt ({}) must NOT hardcode 'Commencez par l'Étape 1' — let the skill decide", lang);
             assert!(
                 !prompt.contains("Start with **Stage 1**"),
                 "Plus prompt ({}) must NOT hardcode 'Start with Stage 1'",

@@ -403,7 +403,7 @@ mod terminal_signal_tests {
     fn truncate_strips_orphan_letter_after_signal() {
         // Real bug from the first successful Bootstrap++ run: Claude wrote
         // "...analysis.\nKRONN:ARCHITECTURE_READY\n\nJ" — the LLM started its
-        // next sentence ("J'attends ta validation...") in the same chunk
+        // next sentence ("J'attends votre validation...") in the same chunk
         // before our break landed. We should cut after the signal so the
         // saved DB content has no orphan letter.
         let s = "Section 10 done.\n\n---\n\nKRONN:ARCHITECTURE_READY\n\nJ";
@@ -416,7 +416,7 @@ mod terminal_signal_tests {
 
     #[test]
     fn truncate_strips_full_followup_sentence() {
-        let s = "Done.\nKRONN:PLAN_READY\n\nJ'attends ta validation pour passer aux issues.";
+        let s = "Done.\nKRONN:PLAN_READY\n\nJ'attends votre validation pour passer aux issues.";
         let result = super::truncate_after_signal(s, "KRONN:PLAN_READY");
         assert_eq!(result, "Done.\nKRONN:PLAN_READY");
     }

@@ -199,7 +199,7 @@ pub fn section(worktree: &Path, profile: &[PackageRoot], fr: bool) -> String {
     let mut lines = conventions_lines_in(profile, fr);
     for doc in ai_docs(worktree) {
         let lead = if fr {
-            "règles du projet pour un agent : lis"
+            "règles du projet pour un agent : lisez"
         } else {
             "the project's own rules for an agent: read"
         };

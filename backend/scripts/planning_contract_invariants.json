@@ -27,12 +27,12 @@
   },
   "no_noop_writes": {
     "en": "never reload or rewrite an unchanged task",
-    "fr": "ne recharge ou réécris jamais une tâche inchangée",
+    "fr": "ne rechargez ou réécrivez jamais une tâche inchangée",
     "es": "nunca recargues o reescribas una tarea sin cambios"
   },
   "read_before_direct_create": {
     "en": "Immediately before any direct `task_create`, call `plan_get` again",
-    "fr": "Juste avant tout `task_create` direct, rappelle `plan_get`",
+    "fr": "Juste avant tout `task_create` direct, rappelez `plan_get`",
     "es": "Justo antes de cualquier `task_create` directo, vuelve a llamar a `plan_get`"
   },
   "stale_surface_fallback": {

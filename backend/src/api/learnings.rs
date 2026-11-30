@@ -333,9 +333,9 @@ pub async fn validate_learning(
     }
     if learning.kind == LearningKind::Fact && report.verified_count == 0 {
         return Json(ApiResponse::err(if report.ai_doc_count > 0 {
-            "kind=fact appuyé seulement sur une doc générée par IA (ou modifiée depuis sa validation humaine) — reconfirme la doc, cite le code, ou reclasse en preference/inference"
+            "kind=fact appuyé seulement sur une doc générée par IA (ou modifiée depuis sa validation humaine) — reconfirmez la doc, citez le code, ou reclassez en preference/inference"
         } else {
-            "kind=fact sans evidence mécaniquement vérifiée — corrige l'evidence ou reclasse en preference/inference"
+            "kind=fact sans evidence mécaniquement vérifiée — corrigez l'evidence ou reclassez en preference/inference"
         }));
     }
     // §5 binding — a `preference` (User scope, high blast-radius) must carry a

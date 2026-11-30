@@ -3141,7 +3141,7 @@ mod tests {
             State(state.clone()),
             Path(disc.to_string()),
             Json(SendMessageRequest {
-                content: "@codex peux-tu vérifier ?".into(),
+                content: "@codex pouvez-vous vérifier ?".into(),
                 channel: MessageChannel::Main,
                 targets: vec![],
                 target_all: false,

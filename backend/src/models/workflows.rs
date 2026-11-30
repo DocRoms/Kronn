@@ -3490,11 +3490,11 @@ mod step_deserialization_tests {
             "name": "summarise",
             "step_type": { "type": "Agent" },
             "agent": "Codex",
-            "prompt_template": "Résume {{steps.fetch.data}}",
+            "prompt_template": "Résumez {{steps.fetch.data}}",
             "mode": { "type": "Normal" }
         }"#;
         let step: WorkflowStep = serde_json::from_str(json).expect("Agent step must deserialise");
-        assert_eq!(step.prompt_template, "Résume {{steps.fetch.data}}");
+        assert_eq!(step.prompt_template, "Résumez {{steps.fetch.data}}");
         assert!(matches!(step.agent, crate::models::AgentType::Codex));
     }
 }

@@ -319,7 +319,7 @@ fn completion_message(
         role: MessageRole::User,
         channel: crate::models::MessageChannel::Main,
         content: format!(
-            "**Reprise durable Kronn**\n\nJob : `{}`\nRaison : {}\n{}\n\nRelis l’état durable lié avant d’agir ; ne rejoue pas le travail déjà terminé.",
+            "**Reprise durable Kronn**\n\nJob : `{}`\nRaison : {}\n{}\n\nRelisez l’état durable lié avant d’agir ; ne rejouez pas le travail déjà terminé.",
             job.view.id, job.view.reason, result_block
         ),
         agent_type: None,

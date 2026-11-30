@@ -599,8 +599,8 @@ fn the_handoff_says_the_same_limit_applies_again() {
     assert!(en.contains("run the targeted tests only"), "{en}");
 
     let fr = handoff_note(&conn, &exec, true).unwrap();
-    assert!(fr.contains("Ne relance pas la commande longue"), "{fr}");
-    assert!(fr.contains("lance seulement les tests ciblés"), "{fr}");
+    assert!(fr.contains("Ne relancez pas la commande longue"), "{fr}");
+    assert!(fr.contains("lancez seulement les tests ciblés"), "{fr}");
 
     // Once the execution has a typed worker, the handoff states that agent's budget.
     conn.execute(

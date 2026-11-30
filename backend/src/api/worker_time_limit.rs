@@ -203,7 +203,7 @@ pub fn brief_section(limit: Duration, local_agent: bool, spawned_cli: bool, fr: 
     let mut section = if fr {
         format!(
             "## Limite de temps\n\
-             Ce run peut durer {budget} min, comptées à partir du démarrage de ton processus \
+             Ce run peut durer {budget} min, comptées à partir du démarrage de votre processus \
              (Config > Serveur > {setting}). Kronn arrête alors le processus, et une commande \
              encore en cours est tuée avec lui."
         )
@@ -219,8 +219,8 @@ pub fn brief_section(limit: Duration, local_agent: bool, spawned_cli: bool, fr: 
     if spawned_cli {
         section.push_str(if fr {
             " `task_exec_status` renvoie `time_limit` avec les minutes restantes et l'heure de \
-             fin du run : lis-le avant toute commande qui peut durer plus de 10 minutes, et ne \
-             lance jamais une commande qui ne peut pas finir dans le temps restant."
+             fin du run : lisez-le avant toute commande qui peut durer plus de 10 minutes, et ne \
+             lancez jamais une commande qui ne peut pas finir dans le temps restant."
         } else {
             " `task_exec_status` returns `time_limit` with the minutes left and the time the run \
              ends: read it before any command that may run longer than 10 minutes, and never \
@@ -858,9 +858,9 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
     );
     // No budget is stated to a worker Kronn does not stop (a joined CLI).
     let advice = match (budget, fr) {
-        (Some(budget), true) => format!("Ce run peut durer {budget} min : ne relance pas"),
+        (Some(budget), true) => format!("Ce run peut durer {budget} min : ne relancez pas"),
         (Some(budget), false) => format!("This run may last {budget} min: do not start again"),
-        (None, true) => "Ne relance pas".to_string(),
+        (None, true) => "Ne relancez pas".to_string(),
         (None, false) => "Do not start again".to_string(),
     };
     // KT-2107 — a generation stopped for lack of output did not reach any limit.
@@ -872,10 +872,10 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
             format!(
                 "**Arrêts par Kronn** — les générations précédentes ont été arrêtées par Kronn \
                  :\n{list}\n\
-                 Relis ce travail (`git show` du commit WIP, ou `git diff`), poursuis-le sans \
-                 réécrire l'historique, commite avec l'outil de commit déclaré et livre avec \
+                 Relisez ce travail (`git show` du commit WIP, ou `git diff`), poursuivez-le sans \
+                 réécrire l'historique, commitez avec l'outil de commit déclaré et livrez avec \
                  `task_exec_deliver`. {advice} la commande qui tournait, ou restait muette, quand \
-                 une génération a été arrêtée ; lance seulement les tests ciblés, puis livre."
+                 une génération a été arrêtée ; lancez seulement les tests ciblés, puis livrez."
             )
         } else {
             format!(
@@ -891,11 +891,11 @@ pub fn handoff_note(conn: &Connection, execution_id: &str, fr: bool) -> Option<S
         format!(
             "**Limite de temps** — les générations précédentes ont été arrêtées par la limite \
              d'exécution :\n{list}\n\
-             Relis ce travail (`git show` du commit WIP, ou `git diff`), poursuis-le sans \
-             réécrire l'historique, commite avec l'outil de commit déclaré et livre avec \
+             Relisez ce travail (`git show` du commit WIP, ou `git diff`), poursuivez-le sans \
+             réécrire l'historique, commitez avec l'outil de commit déclaré et livrez avec \
              `task_exec_deliver` bien avant la limite. {advice} la commande longue qui \
-             tournait quand une génération a été arrêtée par la limite ; lance seulement les \
-             tests ciblés, puis livre."
+             tournait quand une génération a été arrêtée par la limite ; lancez seulement les \
+             tests ciblés, puis livrez."
         )
     } else {
         format!(

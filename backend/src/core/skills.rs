@@ -1344,7 +1344,7 @@ mod tests {
         assert_eq!(skill.category, SkillCategory::Domain);
         assert!(skill.content.contains("compare-quality-v2"));
         assert!(skill.content.contains("preuve non fiable"));
-        assert!(skill.content.contains("Ne récompense ni la longueur"));
+        assert!(skill.content.contains("Ne récompensez ni la longueur"));
         assert!(skill.content.contains("1 — Inutilisable"));
         assert!(skill.content.contains("5 — Excellente"));
         assert!(skill.content.contains("La confiance mesure"));
@@ -1583,7 +1583,7 @@ mod tests {
     fn a_rendered_custom_skill_reads_back_unchanged() {
         let raw = render_skill_markdown(
             "Revue: \"stricte\"",
-            "Vérifie l'accessibilité # pas un commentaire",
+            "Vérification de l'accessibilité # pas un commentaire",
             "🔍",
             &SkillCategory::Language,
             "Read the diff.",
@@ -1595,7 +1595,7 @@ mod tests {
         assert_eq!(skill.name, "Revue: \"stricte\"");
         assert_eq!(
             skill.description,
-            "Vérifie l'accessibilité # pas un commentaire"
+            "Vérification de l'accessibilité # pas un commentaire"
         );
         assert_eq!(skill.icon, "🔍");
         assert_eq!(skill.category, SkillCategory::Language);

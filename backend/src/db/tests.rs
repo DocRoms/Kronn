@@ -7627,7 +7627,7 @@ async fn a_dedicated_read_holds_neither_shared_connection() {
 #[tokio::test]
 async fn booting_the_backend_repairs_stale_validations_idempotently() {
     const PROMPT: &str =
-        "Valide.\n\n## Sortie\némets la phrase exacte : \"KRONN:VALIDATION_COMPLETE\".";
+        "Validez.\n\n## Sortie\némettez la phrase exacte : \"KRONN:VALIDATION_COMPLETE\".";
     let tmp = tempfile::TempDir::new().unwrap();
     let path = tmp.path().join("kronn.db");
 

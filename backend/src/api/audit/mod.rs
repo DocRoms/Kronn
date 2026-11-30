@@ -2923,7 +2923,7 @@ mod prompt_tests {
             assert!(
                 lower.contains("modify only `docs/`")
                     || lower.contains("modifica solo `docs/`")
-                    || lower.contains("modifie uniquement `docs/`"),
+                    || lower.contains("modifiez uniquement `docs/`"),
                 "Validation prompt ({}) must restrict changes to docs",
                 lang
             );
@@ -3022,8 +3022,8 @@ mod prompt_tests {
         let en = build_briefing_prompt("en", None);
         let es = build_briefing_prompt("es", None);
         assert!(
-            fr.contains("ne lis PAS"),
-            "FR briefing prompt must contain 'ne lis PAS'"
+            fr.contains("ne lisez PAS"),
+            "FR briefing prompt must contain 'ne lisez PAS'"
         );
         assert!(
             en.contains("Do NOT read"),
@@ -3194,7 +3194,7 @@ mod prompt_tests {
             // Must explicitly forbid re-asking the 6 questions wholesale.
             let lower = prompt.to_lowercase();
             assert!(
-                lower.contains("ne repose pas")
+                lower.contains("ne reposez pas")
                     || lower.contains("not re-ask")
                     || lower.contains("no repreguntes"),
                 "Review prompt ({lang}) must forbid re-asking the full 6-question set",

@@ -263,8 +263,8 @@ fn worker_brief_leaves_citation_only_conflicts_to_the_integration() {
             let (heading, own_gate, not_target) = match lang {
                 RoomLang::Fr => (
                     "## Citations de documentation",
-                    "c'est ta propre porte",
-                    "Ne ré-ancre pas les citations des docs que tu n'as pas modifiés",
+                    "c'est votre propre porte",
+                    "Ne ré-ancrez pas les citations des docs que vous n'avez pas modifiés",
                 ),
                 RoomLang::En => (
                     "## Doc citations",
@@ -274,8 +274,8 @@ fn worker_brief_leaves_citation_only_conflicts_to_the_integration() {
             };
             let (shift, broken_for_good) = match lang {
                 RoomLang::Fr => (
-                    "ton décalage de code a seulement déplacée",
-                    "Une citation que ton changement casse pour de bon",
+                    "votre décalage de code a seulement déplacée",
+                    "Une citation que votre changement casse pour de bon",
                 ),
                 RoomLang::En => (
                     "your code shift only moved",
@@ -403,7 +403,7 @@ fn worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware() 
     );
     for (name, brief) in [("native CLI", native_cli), ("generic HTTP", generic_http)] {
         assert!(
-            brief.contains("demande au principal de relayer"),
+            brief.contains("demandez au principal de relayer"),
             "{name}: {brief}"
         );
         assert!(
@@ -416,7 +416,7 @@ fn worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware() 
             "{name}: {brief}"
         );
         assert!(
-            !brief.contains("Avant de solliciter une décision produit, appelle"),
+            !brief.contains("Avant de solliciter une décision produit, appelez"),
             "{name}: {brief}"
         );
         // Native/HTTP hold no room-publication tool at all — unlike the joined CLI,
@@ -473,7 +473,7 @@ fn prelocalized_http_worker_brief_forbids_exploration_and_names_exact_target() {
         "`40..=44`",
         "un seul `read_file` contraint",
         "retire définitivement les outils de lecture",
-        "Ne cherche pas ailleurs",
+        "Ne cherchez pas ailleurs",
     ] {
         assert!(
             brief.contains(needle),
@@ -4006,7 +4006,7 @@ fn worker_brief_names_the_exact_lint_gate_and_the_exit_code() {
         );
     }
     assert!(en.contains("report each exit code"), "{en}");
-    assert!(fr.contains("reporte le code de sortie"), "{fr}");
+    assert!(fr.contains("reportez le code de sortie"), "{fr}");
 }
 
 /// KT-1654 — a Rust delivery with no passing `clippy --all-targets` entry
@@ -4370,7 +4370,7 @@ fn a_validation_blocked_by_its_environment_is_not_the_workers_to_fix() {
         !cause.docker_elevation,
         "starting Docker is the fix, not an elevation"
     );
-    assert!(cause.fix.contains("Démarre"), "{}", cause.fix);
+    assert!(cause.fix.contains("Démarrez"), "{}", cause.fix);
 
     let missing: Result<std::path::PathBuf, String> = Err("no Docker socket found".into());
     let cause = environment_cause(Docker, Some(&missing), &denied).expect("no socket");
@@ -11610,7 +11610,7 @@ fn the_brief_shows_the_capabilities_before_its_tests_section() {
     assert!(brief.contains("`$KRONN_PORT`"), "{brief}");
     assert!(brief.contains("`$VITE_DEV_PORT`"), "{brief}");
     assert!(brief.contains("--configLoader native"), "{brief}");
-    assert!(brief.contains("s'arrête avec ton tour"), "{brief}");
+    assert!(brief.contains("s'arrête avec votre tour"), "{brief}");
     assert!(brief.contains("jamais sur un port par défaut"), "{brief}");
 }
 
@@ -11736,7 +11736,7 @@ fn the_worker_brief_follows_the_room_language() {
         "## Méthode",
         "## Contraintes",
         "## Format de livraison",
-        "## Commence maintenant",
+        "## Commencez maintenant",
         "Arbitrages humains",
     ];
     for (shell, native) in [(true, true), (true, false), (false, true), (false, false)] {
@@ -11772,13 +11772,13 @@ fn the_worker_brief_follows_the_room_language() {
                 assert!(english.contains("## Start now"), "{case}: {english}");
                 assert!(english.contains("## Delivery format"), "{case}");
                 let french_brief = brief(RoomLang::Fr);
-                assert!(french_brief.contains("## Commence maintenant"), "{case}");
+                assert!(french_brief.contains("## Commencez maintenant"), "{case}");
                 assert!(!french_brief.contains("## Start now"), "{case}");
             }
             for word in french {
                 assert!(!english.contains(word), "{case}: `{word}` in {english}");
             }
-            for sentence in ["Tu ", "Ne ", "Appelle ", "ton ", " le worker "] {
+            for sentence in ["Vous ", "Ne ", "Appelez ", "votre ", " le worker "] {
                 assert!(
                     !english.contains(sentence),
                     "{case}: `{sentence}` in {english}"
@@ -14329,11 +14329,11 @@ async fn cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_
             |row| row.get(0),
         )?;
         assert!(
-            handoff.contains("Ton brief, écrit pour une session CLI"),
+            handoff.contains("Votre brief, écrit pour une session CLI"),
             "{handoff}"
         );
-        assert!(handoff.contains("outils natifs de ton CLI"), "{handoff}");
-        assert!(!handoff.contains("Tu n'as pas de shell"), "{handoff}");
+        assert!(handoff.contains("outils natifs de votre CLI"), "{handoff}");
+        assert!(!handoff.contains("Vous n'avez pas de shell"), "{handoff}");
         Ok(())
     })
     .await
@@ -15545,7 +15545,7 @@ fn kt2146_selection(target: MessageTarget) -> crate::models::CampaignWorkerSelec
 }
 
 const HTTP_ONLY_LINES: [&str; 5] = [
-    "Tu n'as pas de shell",
+    "Vous n'avez pas de shell",
     "search_text",
     "read_file",
     "edit_lines",
@@ -15564,7 +15564,7 @@ async fn a_worker_reassigned_from_http_to_codex_gets_the_cli_brief_and_notice() 
     .await;
     let child = execution.sub_discussion_id.clone().unwrap();
     let launched = discussion_contents(&db, &child).await;
-    assert!(launched[0].contains("Tu n'as pas de shell"), "{launched:?}");
+    assert!(launched[0].contains("n'avez pas de shell"), "{launched:?}");
 
     let state = quota_test_state(&db);
     reassign_native_execution(
@@ -15581,8 +15581,8 @@ async fn a_worker_reassigned_from_http_to_codex_gets_the_cli_brief_and_notice() 
         assert!(!brief.contains(http_only), "{http_only}: {brief}");
         assert!(!notice.contains(http_only), "{http_only}: {notice}");
     }
-    assert!(brief.contains("outils natifs de ton CLI"), "{brief}");
-    assert!(notice.contains("outils natifs de ton CLI"), "{notice}");
+    assert!(brief.contains("outils natifs de votre CLI"), "{brief}");
+    assert!(notice.contains("outils natifs de votre CLI"), "{notice}");
     assert!(notice.contains("brief épinglé"), "{notice}");
 }
 
@@ -15595,7 +15595,7 @@ async fn a_worker_reassigned_from_codex_to_http_gets_the_http_brief_and_notice()
     let child = execution.sub_discussion_id.clone().unwrap();
     let launched = discussion_contents(&db, &child).await;
     assert!(
-        launched[0].contains("outils natifs de ton CLI"),
+        launched[0].contains("outils natifs de votre CLI"),
         "{launched:?}"
     );
 
@@ -15610,11 +15610,11 @@ async fn a_worker_reassigned_from_codex_to_http_gets_the_http_brief_and_notice()
     .unwrap();
 
     let (brief, notice) = pinned_brief_and_reassign_notice(&db, &child).await;
-    assert!(brief.contains("Tu n'as pas de shell"), "{brief}");
+    assert!(brief.contains("Vous n'avez pas de shell"), "{brief}");
     assert!(brief.contains("search_text"), "{brief}");
-    assert!(!brief.contains("outils natifs de ton CLI"), "{brief}");
+    assert!(!brief.contains("outils natifs de votre CLI"), "{brief}");
     assert!(notice.contains("search_text"), "{notice}");
-    assert!(!notice.contains("outils natifs de ton CLI"), "{notice}");
+    assert!(!notice.contains("outils natifs de votre CLI"), "{notice}");
     assert!(notice.contains("brief épinglé"), "{notice}");
 }
 
@@ -22369,9 +22369,9 @@ fn the_worker_brief_says_not_to_deliver_an_empty_manifest() {
     let fr = brief(RoomLang::Fr, true);
     assert!(
         fr.contains(
-            "Si tu ne peux pas faire la tâche, ne livre pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Termine ton tour par un paragraphe qui dit ce \
-             qui te bloque ; Kronn met l'exécution en attente et prévient le principal."
+            "Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
+             aucun item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
+             qui vous bloque ; Kronn met l'exécution en attente et prévient le principal."
         ),
         "{fr}"
     );
@@ -29320,7 +29320,7 @@ async fn the_2026_11_27_dod_sequence_ends_in_review_with_every_added_item_eviden
     let outcome = decide_review(
         &db,
         &exec_id,
-        &review_request_changes("Traite les deux points ajoutés"),
+        &review_request_changes("Traitez les deux points ajoutés"),
         "ClaudeCode",
         "sess-b",
     )
@@ -30050,7 +30050,7 @@ fn prelocalized_range_follows_only_changes_confined_to_it() {
 fn a_handoff_matches_what_the_execution_has_produced() {
     let started_over = handoff_notice(false, None);
     assert!(
-        started_over.starts_with("**Démarre la tâche**"),
+        started_over.starts_with("**Démarrez la tâche**"),
         "{started_over}"
     );
     assert!(
@@ -30068,11 +30068,11 @@ fn a_handoff_matches_what_the_execution_has_produced() {
 
     let reassigned_cold = handoff_notice(false, Some(4));
     assert!(
-        reassigned_cold.starts_with("**Démarre la tâche — génération 4**"),
+        reassigned_cold.starts_with("**Démarrez la tâche — génération 4**"),
         "{reassigned_cold}"
     );
     assert!(
-        !reassigned_cold.contains("Ne recommence que l'étape inachevée"),
+        !reassigned_cold.contains("Ne recommencez que l'étape inachevée"),
         "generation 4 of a delivery-less execution has no unfinished step: {reassigned_cold}"
     );
 
@@ -30596,7 +30596,7 @@ async fn native_reassignment_delivers_the_principals_reason_to_the_worker() {
         .lock()
         .unwrap()
         .insert(dispatch_for_token, replaced_worker_token.clone());
-    let reason = "Le HEAD existe déjà : ne réexplore pas, livre uniquement le manifeste.";
+    let reason = "Le HEAD existe déjà : ne réexplorez pas, livrez uniquement le manifeste.";
     reassign_native_execution(
         &state,
         &execution_id,
@@ -31453,7 +31453,7 @@ async fn a_resume_with_nothing_to_resume_tells_the_worker_to_start() {
         .unwrap();
 
     assert!(
-        notice.contains("Démarre la tâche"),
+        notice.contains("Démarrez la tâche"),
         "a worker with no delivery must be told to start, got: {notice}"
     );
     assert!(
@@ -31463,7 +31463,7 @@ async fn a_resume_with_nothing_to_resume_tells_the_worker_to_start() {
     // It is also told how to read a large file without drowning — the other
     // half of what stopped the real run — with its own CLI's tools (KT-2146).
     assert!(
-        notice.contains("lis seulement cette région"),
+        notice.contains("lisez seulement cette région"),
         "the slice hint must survive: {notice}"
     );
     assert!(!notice.contains("search_text"), "{notice}");

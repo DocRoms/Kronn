@@ -3690,7 +3690,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut handback = agent_msg("human-cli-handback", "À toi pour la suite.");
+        let mut handback = agent_msg("human-cli-handback", "À vous pour la suite.");
         handback.agent_type = Some(AgentType::ClaudeCode);
         append_as(&state, vec![handback], Some("human-cli")).await;
         assert_eq!(

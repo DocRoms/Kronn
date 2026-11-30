@@ -915,7 +915,7 @@ fn tour_demo_envelope(ui_language: &str) -> DiscussionExportEnvelope {
         ),
         _ => (
             "fr",
-            "Crée une courte page HTML présentant Kronn dans le viewer de documents.",
+            "Créez une courte page HTML présentant Kronn dans le viewer de documents.",
             "Un document déterministe préparé pour la visite guidée de Kronn.",
             "Kronn · Visite guidée",
             "Aperçu du document",

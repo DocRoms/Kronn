@@ -226,8 +226,8 @@ async fn the_refusal_speaks_french_in_a_french_room() {
     let prepared = prepare(&images, "text-model", ImageSupport::Unknown).await;
     assert!(
         prepared.notice().contains(
-            "Une image `image.png` est jointe, mais ce modèle ne peut pas la voir : ne décris \
-             pas son contenu, demande à l'utilisateur de la décrire ou de changer de modèle."
+            "Une image `image.png` est jointe, mais ce modèle ne peut pas la voir : ne décrivez \
+             pas son contenu, demandez à l'utilisateur de la décrire ou de changer de modèle."
         ),
         "{}",
         prepared.notice()

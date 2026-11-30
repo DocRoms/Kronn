@@ -191,7 +191,7 @@ pub fn is_compact_agent(agent_type: &AgentType) -> bool {
 /// in another language.
 pub fn language_instruction(lang: &str) -> &'static str {
     match lang {
-        "fr" => "[IMPORTANT] Tu DOIS répondre en français. Toutes tes réponses doivent être en français.",
+        "fr" => "[IMPORTANT] Vous DEVEZ répondre en français. Toutes vos réponses doivent être en français.",
         "en" => "[IMPORTANT] You MUST respond in English. All your responses must be in English.",
         "es" => "[IMPORTANTE] DEBES responder en español. Todas tus respuestas deben ser en español.",
         "zh" => "[重要] 你必须用中文回答。你的所有回复都必须是中文。",
@@ -332,26 +332,26 @@ mod tests {
     #[test]
     fn generated_agent_mentions_preserve_order_and_deduplicate() {
         assert_eq!(
-            agent_mentions_in_prose("@Ollama, commence. Puis @Codex répond. @ollama confirme."),
+            agent_mentions_in_prose("@Ollama, commencez. Puis @Codex répond. @ollama confirme."),
             vec![AgentType::Ollama, AgentType::Codex]
         );
     }
 
     #[test]
     fn generated_agent_mentions_ignore_code_and_email_like_text() {
-        let text = "mail me@codex.dev\n`@Ollama, example`\n```text\n@Gemini, example\n```\n(@Claude), à toi.";
+        let text = "mail me@codex.dev\n`@Ollama, example`\n```text\n@Gemini, example\n```\n(@Claude), à vous.";
         assert_eq!(agent_mentions_in_prose(text), vec![AgentType::ClaudeCode]);
     }
 
     #[test]
     fn handoff_markers_are_explicit_deduplicated_and_removed() {
         let (cleaned, agents) = extract_agent_handoff_markers(
-            "@Codex, vérifie.\n<!-- kronn:handoff @codex -->\n\
+            "@Codex, vérifiez.\n<!-- kronn:handoff @codex -->\n\
              <!-- KRONN:HANDOFF @OLLAMA -->\n<!-- kronn:handoff @codex -->",
         );
 
         assert_eq!(agents, vec![AgentType::Codex, AgentType::Ollama]);
-        assert_eq!(cleaned.trim(), "@Codex, vérifie.");
+        assert_eq!(cleaned.trim(), "@Codex, vérifiez.");
     }
 
     #[test]
