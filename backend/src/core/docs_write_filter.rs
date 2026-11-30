@@ -516,7 +516,7 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
             .strip_prefix(worktree)
             .unwrap_or(path)
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let is_sensitive = name.starts_with(".env")
             || name.ends_with(".pem")
@@ -526,7 +526,11 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
             || name.starts_with("credentials")
             || rel.contains(".aws/")
             || rel.contains(".ssh/");
-        if !is_sensitive {
+        // A `.env*` identical to its `HEAD` blob (Symfony's defaults, a
+        // hostname) is already in the repository the documents live in:
+        // quoting it leaks nothing. A committed key or credentials file is
+        // no such default: it stays scanned.
+        if !is_sensitive || (name.starts_with(".env") && matches_head(worktree, &rel)) {
             return;
         }
         // Whatever the syntax or the encoding around it, a long run of a
@@ -854,6 +858,24 @@ fn document_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
         return text.replace('\0', "").into();
     }
     text
+}
+
+/// Whether `rel` (relative to `worktree`) holds, byte for byte, the blob
+/// that `HEAD` records at that path: its content is then published with the
+/// repository. The blob is read raw (`cat-file blob`, no filters) through
+/// [`crate::core::cmd::agent_git_output`] (drivers off, bounded in time), so
+/// a skip-worktree or assume-unchanged file, or one a clean filter rewrites
+/// (git-crypt: ciphertext in `HEAD`, plaintext on disk), differs and is
+/// scanned. `false` outside a repository or when git fails.
+fn matches_head(worktree: &Path, rel: &str) -> bool {
+    let Ok(bytes) = std::fs::read(worktree.join(rel)) else {
+        return false;
+    };
+    // `./` resolves against the project, which may be a subdirectory of the
+    // repository, not against the repository root.
+    let spec = format!("HEAD:./{rel}");
+    crate::core::cmd::agent_git_output(worktree, &["cat-file", "blob", &spec], &[])
+        .is_some_and(|blob| blob == bytes)
 }
 
 /// Recursively walk a directory, calling `cb` on each FILE. Skips
@@ -1523,6 +1545,110 @@ mod tests {
             check_docs_write(content, &subs),
             Err(SecretRejection::SensitiveFileSubstring { .. })
         ));
+    }
+
+    #[test]
+    fn scan_skips_a_committed_env_but_not_a_local_change() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        fixture_git(root, &["init", "-q"]);
+        std::fs::write(root.join(".env"), "URLS_BASE=local.euronews.com\n").unwrap();
+        fixture_git(root, &["add", ".env"]);
+        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+        let doc = "Register from `local.euronews.com` and the mail lands elsewhere.";
+        assert_eq!(check_docs_write(doc, &scan_sensitive_files(root)), Ok(()));
+
+        // Edited in place: the secret is no longer the published one.
+        std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+        std::fs::write(
+            root.join(".env.local"),
+            "DB_PASSWORD=anotherSecretValue456\n",
+        )
+        .unwrap();
+        let subs = scan_sensitive_files(root);
+        for leak in ["actuallySecretValue123", "anotherSecretValue456"] {
+            assert!(matches!(
+                check_docs_write(&format!("Note: {leak} here."), &subs),
+                Err(SecretRejection::SensitiveFileSubstring { .. })
+            ));
+        }
+    }
+
+    fn leaks(root: &Path, secret: &str) -> bool {
+        matches!(
+            check_docs_write(
+                &format!("Note: {secret} here."),
+                &scan_sensitive_files(root)
+            ),
+            Err(SecretRejection::SensitiveFileSubstring { .. })
+        )
+    }
+
+    #[test]
+    fn scan_reads_a_skip_worktree_or_assume_unchanged_env() {
+        for flag in ["--skip-worktree", "--assume-unchanged"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let root = tmp.path();
+            fixture_git(root, &["init", "-q"]);
+            std::fs::write(root.join(".env"), "API_KEY=publishedPlaceholder1\n").unwrap();
+            fixture_git(root, &["add", ".env"]);
+            fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+            fixture_git(root, &["update-index", flag, ".env"]);
+            std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+            assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
+            assert!(leaks(root, "actuallySecretValue123"), "{flag}");
+        }
+    }
+
+    #[test]
+    fn scan_reads_an_env_that_a_clean_filter_rewrites() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        fixture_git(root, &["init", "-q"]);
+        fixture_git(
+            root,
+            &["config", "filter.rot.clean", "tr a-zA-Z n-za-mN-ZA-M"],
+        );
+        fixture_git(
+            root,
+            &["config", "filter.rot.smudge", "tr a-zA-Z n-za-mN-ZA-M"],
+        );
+        std::fs::write(root.join(".gitattributes"), ".env filter=rot\n").unwrap();
+        std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+        fixture_git(root, &["add", ".gitattributes", ".env"]);
+        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+        // `HEAD` holds the ciphertext, the worktree the plaintext.
+        assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
+        assert!(leaks(root, "actuallySecretValue123"));
+    }
+
+    #[test]
+    fn docs_scan_keeps_a_committed_key_or_credentials_file_identical_to_head() {
+        for file in ["id_rsa", "server.pem", "credentials.json"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let root = tmp.path();
+            fixture_git(root, &["init", "-q"]);
+            std::fs::write(root.join(file), "actuallySecretValue123\n").unwrap();
+            fixture_git(root, &["add", file]);
+            fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+            assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
+            assert!(leaks(root, "actuallySecretValue123"), "{file}");
+        }
+    }
+
+    #[test]
+    fn scan_of_a_subdirectory_project_compares_with_head_at_its_own_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let sub = root.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        fixture_git(root, &["init", "-q"]);
+        std::fs::write(sub.join(".env"), "URLS_BASE=local.euronews.com\n").unwrap();
+        fixture_git(root, &["add", "sub/.env"]);
+        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+        assert!(!leaks(&sub, "local.euronews.com"), "committed: skipped");
+        std::fs::write(sub.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+        assert!(leaks(&sub, "actuallySecretValue123"), "edited: scanned");
     }
 
     #[test]
