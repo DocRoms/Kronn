@@ -2,6 +2,7 @@
 mod tests {
     use crate::db::discussions::*;
     use crate::db::migrations;
+    use crate::models::*;
     use chrono::Utc;
     use rusqlite::{params, Connection};
     use std::sync::{Arc, Barrier};

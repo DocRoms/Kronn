@@ -6452,6 +6452,8 @@ suggestion; that would overwrite the real value with a placeholder
   'imp.redactedKind.quick_api': 'Quick API',
   'imp.redactedKind.quick_exec': 'Quick Exec',
   'imp.redactedKind.workflow_step': 'Step',
+  'imp.redactedKind.workflow': 'Workflow',
+  'imp.redactedKind.quick_prompt': 'Quick Prompt',
   'imp.exportRedacted': '{0} value(s) that looked like secrets were masked in the file: {1}',
   'exp.notCarried.title': '{0} item(s) named but not in the file',
   'exp.notCarried.intro': 'The exported content names these items, but the file does not hold them. On another instance they will be missing or name something else.',

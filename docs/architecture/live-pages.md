@@ -37,7 +37,7 @@ estimate counts that exported metadata.
 [src: file: backend/src/models/artifact_portability.rs:54-74#ArtifactBundle]
 [src: file: backend/src/api/artifact_portability.rs:26-29#MAX_BUNDLE_ITEMS]
 [src: file: backend/src/api/artifact_portability.rs:73-78#export_bare_page]
-[src: file: backend/src/api/artifact_portability.rs:356-365#export_bundle]
+[src: file: backend/src/api/artifact_portability.rs:359-368#export_bundle]
 
 Import is available in the library and in a workflow's publishing step before
 the library is activated. The user selects a project and reviews each planned
@@ -99,11 +99,21 @@ local files are not bundled. Definitions retain those references; preview lists 
 plugin/model connections, skills, profiles and directives, and offers an
 explicit import-and-configure-later confirmation. File paths and endpoint
 availability are not checked. Copied webhook approval tokens are cleared.
-A literal credential typed into an embedded Workflow, Quick API or Quick Exec
-(authorization header, secret query/body value, `--token`-style argument) is
-replaced by a marker and listed in `redacted_fields`, never its value; the
-import preview shows that list. `{{…}}` references are kept.
-[src: file: backend/src/core/export_secrets.rs:15-16#REDACTED]
+A literal credential typed into an embedded Workflow, Quick Prompt, Quick API
+or Quick Exec (authorization header, secret query/body value, `--token`-style
+argument, `user:password@` in a URL) is replaced by a marker and listed in
+`redacted_fields`, never its value; the import preview shows that list. `{{…}}`
+references are kept.
+[src: file: backend/src/core/export_secrets.rs:22-23#REDACTED]
+Every string of those definitions is read: each is exported as JSON and walked
+with a rule table that says how a field is read (header map, argv, shell line,
+JSON) and which identifiers are never scanned (ids, enum tags, dates, agents,
+models). Any other field, including one added later, is read as free text. The
+same masking applies to a workflow export, a single Quick Prompt export and a
+repository render, except that a render replaces a secret inside free text by a
+`secret://NAME` reference itself and keeps the rest of the text. A field that
+cannot take the marker back fails the export with a message instead.
+[src: file: backend/src/core/export_secrets.rs:1232-1264#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]

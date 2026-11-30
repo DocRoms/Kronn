@@ -296,17 +296,20 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
     let mut workflows: Vec<_> = workflows.into_values().collect();
     let mut quick_apis: Vec<_> = quick_apis.into_values().collect();
     let mut quick_execs: Vec<_> = quick_execs.into_values().collect();
+    let mut quick_prompts: Vec<_> = quick_prompts.into_values().collect();
     for workflow in &mut workflows {
-        crate::core::export_secrets::redact_workflow(workflow, &mut redacted_fields);
+        crate::core::export_secrets::redact_workflow(workflow, &mut redacted_fields)?;
+    }
+    for prompt in &mut quick_prompts {
+        crate::core::export_secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
     }
     for api in &mut quick_apis {
-        crate::core::export_secrets::redact_quick_api(api, &mut redacted_fields);
+        crate::core::export_secrets::redact_quick_api(api, &mut redacted_fields)?;
     }
     for exec in &mut quick_execs {
-        crate::core::export_secrets::redact_quick_exec(exec, &mut redacted_fields);
+        crate::core::export_secrets::redact_quick_exec(exec, &mut redacted_fields)?;
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
-    let quick_prompts: Vec<_> = quick_prompts.into_values().collect();
     let (referenced_directives, referenced_profiles) = crate::core::binding_bundle::bundle_for(
         &workflows.iter().collect::<Vec<_>>(),
         &quick_prompts.iter().collect::<Vec<_>>(),

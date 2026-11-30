@@ -6356,6 +6356,8 @@ const zh: TranslationDict = {
   "imp.redactedKind.quick_api": "Quick API",
   "imp.redactedKind.quick_exec": "Quick Exec",
   "imp.redactedKind.workflow_step": "步骤",
+  "imp.redactedKind.workflow": "工作流",
+  "imp.redactedKind.quick_prompt": "快速提示",
   "imp.exportRedacted": "文件中有 {0} 个疑似密钥的值已被屏蔽：{1}",
   "exp.notCarried.title": "{0} 个被引用但不在文件中的项目",
   "exp.notCarried.intro": "导出的内容引用了这些项目,但文件中不包含它们。在另一个实例上,它们将缺失或指向其他内容。",

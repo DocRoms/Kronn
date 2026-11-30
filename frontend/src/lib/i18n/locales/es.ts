@@ -6452,6 +6452,8 @@ KRONN:APPLY; eso sobreescribiría el valor real con un placeholder
   'imp.redactedKind.quick_api': 'Quick API',
   'imp.redactedKind.quick_exec': 'Quick Exec',
   'imp.redactedKind.workflow_step': 'Paso',
+  'imp.redactedKind.workflow': 'Workflow',
+  'imp.redactedKind.quick_prompt': 'Quick Prompt',
   'imp.exportRedacted': '{0} valor(es) que parecían secretos se ocultaron en el archivo: {1}',
   'exp.notCarried.title': '{0} elemento(s) nombrado(s) pero ausente(s) del archivo',
   'exp.notCarried.intro': 'El contenido exportado nombra estos elementos, pero el archivo no los contiene. En otra instancia faltarán o designarán otra cosa.',

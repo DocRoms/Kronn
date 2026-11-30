@@ -972,7 +972,11 @@ pub async fn export(
         .collect();
     let mut item = item;
     let mut redacted_fields = Vec::new();
-    crate::core::export_secrets::redact_quick_exec(&mut item, &mut redacted_fields);
+    if let Err(error) =
+        crate::core::export_secrets::redact_quick_exec(&mut item, &mut redacted_fields)
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+    }
     let body = serde_json::to_string_pretty(&QuickExecExportEnvelope {
         kind: EXPORT_KIND.to_string(),
         version: EXPORT_VERSION,

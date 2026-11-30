@@ -6465,6 +6465,8 @@ suggestion KRONN:APPLY ; cela écraserait la vraie valeur par un placeholder
   'imp.redactedKind.quick_api': 'Quick API',
   'imp.redactedKind.quick_exec': 'Quick Exec',
   'imp.redactedKind.workflow_step': 'Étape',
+  'imp.redactedKind.workflow': 'Workflow',
+  'imp.redactedKind.quick_prompt': 'Quick Prompt',
   'imp.exportRedacted': '{0} valeur(s) ressemblant à des secrets ont été masquées dans le fichier : {1}',
   'exp.notCarried.title': '{0} élément(s) nommé(s) mais absent(s) du fichier',
   'exp.notCarried.intro': 'Le contenu exporté nomme ces éléments, mais le fichier ne les contient pas. Sur une autre instance, ils manqueront ou désigneront autre chose.',

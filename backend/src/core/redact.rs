@@ -13,6 +13,8 @@
 //! readable, just less precise). False negatives = leaked credentials.
 //! We err on the side of hiding.
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex_lite::Regex;
@@ -26,7 +28,13 @@ struct Pattern {
     /// A match this says to leave is left as written, whatever the caller
     /// (KT-2039: the call that wraps a value another pattern already masked).
     leave: Option<LeaveMatch>,
+    /// Written in code rather than replaced by `replacement`: the regex only
+    /// finds where it starts ([`mask_private_keys`]).
+    mask: Option<MaskInCode>,
 }
+
+/// See [`Pattern::mask`]: the text masked, and how many secrets it held.
+type MaskInCode = fn(&str) -> (String, usize);
 
 /// See [`Pattern::leave`]: reads the match and the text it was found in.
 type LeaveMatch = fn(&regex_lite::Captures<'_>, &str) -> bool;
@@ -188,6 +196,10 @@ impl Prefilter {
     }
 }
 
+/// The BEGIN line of a PEM private key (RSA, EC, OPENSSH, ENCRYPTED, PGP);
+/// what follows it is masked in code, see [`mask_private_keys`].
+const PRIVATE_KEY_HEADER: &str = r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----";
+
 // Source list: (regex_src, replacement, gate). Wrapped in a LazyLock so the
 // regex compilation happens once on first use, not at every call.
 // Invalid patterns are skipped (filtered) — the test suite verifies all
@@ -202,6 +214,14 @@ impl Prefilter {
 // token suffix.
 const RAW_PATTERNS: &[(&str, &str, Gate)] = &[
     // ── Catch-all-line patterns (must run first) ───────────────────
+    //
+    // A PEM private key, masked whole ([`mask_private_keys`]). Public keys
+    // and certificates are no secret.
+    (
+        PRIVATE_KEY_HEADER,
+        "***REDACTED***",
+        Gate::Contains(&["PRIVATE KEY"]),
+    ),
     //
     // Authorization headers — case-insensitive header, scheme keyword,
     // value to whitespace. Captures Bearer / Basic / Token / Digest.
@@ -400,6 +420,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
                     replacement: repl,
                     gate: *gate,
                     leave: None,
+                    mask: (*src == PRIVATE_KEY_HEADER).then_some(mask_private_keys as MaskInCode),
                 })
                 .map_err(|e| {
                     tracing::warn!(pattern = %src, error = %e, "core::redact: invalid pattern skipped");
@@ -452,6 +473,15 @@ fn apply_patterns_guarded(
         // The gate is checked on the text as the previous patterns left it,
         // exactly what the regex is about to see.
         if !pat.gate.admits(&out) {
+            continue;
+        }
+        if let Some(mask) = pat.mask {
+            let (masked, changed) = mask(&out);
+            if changed > 0 {
+                out = masked;
+                count = count.saturating_add(changed);
+                open = prefilter.admits(&out);
+            }
             continue;
         }
         // One scan: the same expansion `replace_all` would write, counted as it
@@ -522,9 +552,9 @@ pub fn looks_like_secret(input: &str) -> bool {
             .any(|pat| pat.gate.admits(input) && pat.re.is_match(input))
 }
 
-/// The five catch-all-line patterns that open [`RAW_PATTERNS`]; every pattern
+/// The six catch-all-line patterns that open [`RAW_PATTERNS`]; every pattern
 /// after them is a vendor token shape.
-const CATCH_ALL_PATTERNS: usize = 5;
+const CATCH_ALL_PATTERNS: usize = 6;
 
 /// The vendor token shapes of [`RAW_PATTERNS`] as they are looked for in a KEY NAME
 /// (KT-1528), DERIVED from it mechanically: the same body and the same minimum
@@ -620,6 +650,9 @@ pub fn name_embeds_vendor_token(name: &str) -> bool {
 // Anchored on the secret NAME, so ordinary path-keyed hex checksums (no NAME)
 // are never touched. Quoted MUST run before unquoted (the unquoted value class
 // excludes quotes, so it can't consume a quoted value itself).
+// `pwd` alone given a path is the shell's working directory, never a secret
+// ([`working_directory`](crate::core::export_secrets::working_directory),
+// Round 11, B3).
 const ASSIGNMENT_NAMES: &str = r"secret|apikey|api[_-]?key|passwd|password|pwd|pin|passcode|passphrase|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|hmac[_-]?key|client[_-]?secret|token";
 
 /// What can follow a secret word in a name that still holds the secret
@@ -784,6 +817,7 @@ static ASSIGNMENT: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
                 replacement: repl,
                 gate,
                 leave,
+                mask: None,
             })
             .map_err(|e| {
                 tracing::warn!(pattern = %src, error = %e, "core::redact: invalid assignment pattern skipped");
@@ -2901,14 +2935,523 @@ enum Opener {
 /// Anchored on the secret NAME, so ordinary hex checksums/digests are left
 /// intact — verified by the `audit_artifact_*` tests.
 pub fn redact_for_audit_artifact(input: &str) -> (String, usize) {
-    redact_json_aware(input, redact_for_audit_artifact_text)
+    redact_documents(input, &audit_text, false, &|_, _, _| true)
+}
+
+/// The text pass of the audit: the patterns, then the command-line reader the
+/// export uses.
+fn audit_text(input: &str) -> (String, usize) {
+    patterns_then_lines(input, &redact_for_audit_artifact_text, false)
+}
+
+/// `patterns` on `input`, and the command-line reader on the original lines
+/// (r15): each value it finds that the patterns left whole is masked too. Read
+/// after the patterns, a masked `TOKEN=$(curl` would hide the substitution,
+/// and its `-u admin:pw`, from the reader.
+fn patterns_then_lines(input: &str, patterns: TextRedactor<'_>, keep: bool) -> (String, usize) {
+    let (out, count) = patterns(input);
+    match mask_original_values(input, &out, keep) {
+        Some((out, lines)) => (out, count.saturating_add(lines)),
+        // Unaligned: the reader first, then the patterns (fail closed).
+        None => {
+            let (masked, lines) = mask_line_secrets(input, keep);
+            let (out, count) = patterns(&masked);
+            (out, count.saturating_add(lines))
+        }
+    }
+}
+
+/// `out` (the patterns' output for `input`) with the reader's values on the
+/// lines of `input` masked where the patterns left them: whole when no change
+/// touches one, else what remains of it (r16: `AKIA…:hunter2`, whose key a
+/// pattern masked); `None` when `out` cannot be aligned on `input` exactly.
+/// Values and changes are both walked once, in order.
+fn mask_original_values(input: &str, out: &str, keep: bool) -> Option<(String, usize)> {
+    use crate::core::export_secrets::{
+        joined_line_values, quoted_bytes, tagged_line_secret_ranges,
+    };
+    let quoted = quoted_bytes(input);
+    let mut values = Vec::new();
+    let (mut at, mut joined, mut lines, mut groups) = (0, 0, 0, Vec::new());
+    for line in input.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let found = tagged_line_secret_ranges(body);
+        values.extend(
+            found
+                .into_iter()
+                .map(|(value, word)| (at + value.start..at + value.end, word)),
+        );
+        at += line.len();
+        lines += 1;
+        // r17: a `\` or an open quote at its end joins a line to the next.
+        if !(line.ends_with('\n') && quoted[at - 1]) || at == input.len() {
+            if lines > 1 {
+                groups.push(joined..at);
+            }
+            (joined, lines) = (at, 0);
+        }
+    }
+    // r20: every value a joined group holds is masked, inside its carried
+    // quote too (`curl -H 'X: a⏎b -su a:b' x`); prose over-masks fail closed.
+    for group in groups {
+        let found = joined_line_values(&input[group.clone()]);
+        values.extend(
+            found
+                .into_iter()
+                .map(|value| (group.start + value.start..group.start + value.end, true)),
+        );
+    }
+    values.sort_by_key(|(value, _)| value.start);
+    values.retain(|(value, _)| {
+        let value = &input[value.clone()];
+        !(value.is_empty() || value.contains(VALUE_MASK) || (keep && agent_keeps(value)))
+    });
+    if values.is_empty() {
+        return Some((out.to_owned(), 0));
+    }
+    let changes = if out == input {
+        Vec::new()
+    } else {
+        pattern_changes(input, out)?
+    };
+    let mut cuts = Vec::with_capacity(values.len());
+    let mut next = 0;
+    for (value, word) in values {
+        while next < changes.len() && changes[next].end <= value.start {
+            next += 1;
+        }
+        let mut from = value.start;
+        for change in changes[next..]
+            .iter()
+            .take_while(|change| change.start < value.end)
+        {
+            cuts.extend(remainder(input, from..change.start.max(from)));
+            from = from.max(change.end);
+        }
+        if from == value.start {
+            cuts.push(value);
+        } else if from < value.end {
+            // r17: a word or option value is masked to its end (`AKIA…:'pw'`,
+            // `:hun\'ter2`). A header or pair value whose change ended on a quote
+            // was closed there (`Basic abc\" end"}`): read on up to a blank only.
+            let tail = &input[from..value.end];
+            let closed = !word
+                && (tail.starts_with(['"', '\''])
+                    || tail.starts_with("\\\"")
+                    || tail.starts_with("\\'"));
+            let end = match tail.find(char::is_whitespace).filter(|_| closed) {
+                Some(blank) => from + blank,
+                None => value.end,
+            };
+            cuts.extend(remainder(input, from..end));
+        }
+    }
+    cuts.sort_by_key(|cut| cut.start);
+    let (mut masked, mut copied, mut count) = (String::new(), 0usize, 0usize);
+    let (mut next, mut shift) = (0usize, 0isize);
+    let mut cuts = cuts.into_iter().peekable();
+    while let Some(mut cut) = cuts.next() {
+        // Overlapping values are masked as one.
+        while let Some(more) = cuts.next_if(|more| more.start <= cut.end) {
+            cut.end = cut.end.max(more.end);
+        }
+        // Each earlier change wrote the marker in place of its bytes.
+        while next < changes.len() && changes[next].end <= cut.start {
+            shift += VALUE_MASK.len() as isize - changes[next].len() as isize;
+            next += 1;
+        }
+        let start = cut.start.checked_add_signed(shift)?;
+        let end = cut.end.checked_add_signed(shift)?;
+        if start < copied || out.get(start..end)? != &input[cut] {
+            return None;
+        }
+        masked.push_str(&out[copied..start]);
+        masked.push_str(VALUE_MASK);
+        copied = end;
+        count += 1;
+    }
+    masked.push_str(&out[copied..]);
+    Some((masked, count))
+}
+
+/// What of a reader value a pattern change left, without the separators and
+/// scheme around it (`:hunter2` gives `hunter2`; `Bearer ` gives nothing).
+fn remainder(input: &str, part: Range<usize>) -> Option<Range<usize>> {
+    let edge = |c: char| c.is_whitespace() || matches!(c, ':' | '=' | '"' | '\'' | ',');
+    let text = &input[part.clone()];
+    let trimmed = text.trim_start_matches(edge);
+    let start = part.start + text.len() - trimmed.len();
+    let trimmed = trimmed.trim_end_matches(edge);
+    let kept = !trimmed.chars().any(char::is_alphanumeric)
+        || crate::core::export_secrets::only_scheme(trimmed);
+    (!kept).then(|| start..start + trimmed.len())
+}
+
+/// The byte ranges of `input` the patterns replaced by the marker to write
+/// `out`: its literal segments matched in order, each change one character at
+/// least. `None` when no alignment rebuilds `input`, or when two do (a segment
+/// also found inside an earlier change): the caller then fails closed.
+fn pattern_changes(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
+    let parts: Vec<&str> = out.split(VALUE_MASK).collect();
+    let last = parts.len() - 1;
+    if last == 0 || !input.starts_with(parts[0]) {
+        return None;
+    }
+    let step = |at: usize| input[at..].chars().next().map(|c| at + c.len_utf8());
+    // Each segment at its earliest place, then at its latest one.
+    let mut earliest = vec![0; parts.len()];
+    for index in 1..=last {
+        let from = step(earliest[index - 1] + parts[index - 1].len())?;
+        earliest[index] = if index == last {
+            input
+                .len()
+                .checked_sub(parts[last].len())
+                .filter(|end| *end >= from)?
+        } else {
+            from + input[from..].find(parts[index])?
+        };
+    }
+    let mut latest = earliest.clone();
+    for index in (1..last).rev() {
+        let before = input[..latest[index + 1]].char_indices().last()?.0;
+        latest[index] = input[..before].rfind(parts[index])?;
+        if latest[index] + parts[index].len() > before {
+            return None;
+        }
+    }
+    if latest != earliest || input.get(earliest[last]..)? != parts[last] {
+        return None;
+    }
+    let changes: Vec<Range<usize>> = (0..last)
+        .map(|index| earliest[index] + parts[index].len()..earliest[index + 1])
+        .collect();
+    // The rebuilt output must be `out` itself.
+    let mut rebuilt = String::with_capacity(out.len());
+    let mut copied = 0;
+    for change in &changes {
+        rebuilt.push_str(&input[copied..change.start]);
+        rebuilt.push_str(VALUE_MASK);
+        copied = change.end;
+    }
+    rebuilt.push_str(&input[copied..]);
+    (rebuilt == out).then_some(changes)
+}
+
+/// How a text is redacted outside its JSON documents.
+type TextRedactor<'a> = &'a dyn Fn(&str) -> (String, usize);
+
+/// Whether a string or number read under `name` is masked: `export` when the
+/// name comes from the export's rules (a name/value pair, a secret key or
+/// container), otherwise from the text patterns' names ([`is_credential_key`]).
+type MasksValue<'a> = &'a dyn Fn(&str, &str, bool) -> bool;
+
+/// `redact` on `text`, with every JSON object or array written in it read as
+/// a document: the whole text, a line of NDJSON, a value after a log
+/// prefix, a pretty-printed object in prose, a string holding one. The JSON is
+/// found in one pass ([`json_spans`]). A private key split over several
+/// documents (a container log of `cat key.pem`, one line per record) is masked
+/// over every document from its BEGIN to its END ([`stream_keys`]). The text
+/// around the documents is read by `redact` in runs; a document the JSON pass
+/// leaves unchanged stays inside its run, so the text patterns read it in
+/// context, unless it fills its line. The line rules read each line whole: a
+/// run that starts after a document the JSON pass changed has its line's
+/// values masked as the whole original line gives them (Y-C: `sshpass -f
+/// '{…}' -p …`); `keep_placeholders` as in [`mask_line_secrets`].
+fn redact_documents(
+    text: &str,
+    redact: TextRedactor<'_>,
+    keep_placeholders: bool,
+    masks_value: MasksValue<'_>,
+) -> (String, usize) {
+    let spans = if text.contains(['{', '[']) {
+        json_spans(text)
+    } else {
+        Vec::new()
+    };
+    let documents: Vec<(Range<usize>, JsonText)> = spans
+        .into_iter()
+        .filter_map(|span| match read_json(&text[span.clone()]) {
+            JsonText::NotJson => None,
+            json => Some((span, json)),
+        })
+        .collect();
+    if documents.is_empty() {
+        return redact(text);
+    }
+    let part = |part: &str| redact_documents(part, redact, keep_placeholders, masks_value);
+    // The documents and the text between them, in order.
+    let mut items: Vec<Item> = Vec::with_capacity(documents.len() * 2 + 1);
+    let mut at = 0usize;
+    for (index, (span, _)) in documents.iter().enumerate() {
+        items.push(Item::Text(at..span.start));
+        items.push(Item::Document(index));
+        at = span.end;
+    }
+    items.push(Item::Text(at..text.len()));
+    let keys: Vec<KeyMasks> = documents
+        .iter()
+        .map(|(span, json)| match json {
+            JsonText::Document(tree, _) => private_key_scalars(tree),
+            _ => KeyMasks::deep(&text[span.clone()]),
+        })
+        .collect();
+    let events: Vec<StreamKeys> = items
+        .iter()
+        .map(|item| match item {
+            Item::Text(range) => StreamKeys::of_text(&text[range.clone()]),
+            Item::Document(index) => StreamKeys::of_document(&keys[*index]),
+        })
+        .collect();
+    let covered = stream_keys(&events);
+
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0usize;
+    let mut run = String::new();
+    let mut lines = LineCursor::default();
+    let mut context: Option<LineValues> = None;
+    let flush = |run: &mut String, out: &mut String, count: &mut usize| {
+        if !run.is_empty() {
+            let (clean, changed) = redact(run);
+            out.push_str(&clean);
+            *count = count.saturating_add(changed);
+            run.clear();
+        }
+    };
+    for (item, cover) in items.iter().zip(&covered) {
+        match item {
+            Item::Text(range) => {
+                let gap = &text[range.clone()];
+                let cut = match cover {
+                    Cover::None => 0,
+                    Cover::All => gap.len(),
+                    Cover::Upto(cut) => *cut,
+                };
+                let masked = mask_lines(&gap[..cut]);
+                if masked != gap[..cut] {
+                    count = count.saturating_add(1);
+                }
+                run.push_str(&masked);
+                let (rest, changed) = mask_context(
+                    text,
+                    range.start + cut..range.end,
+                    &mut context,
+                    keep_placeholders,
+                );
+                run.push_str(&rest);
+                count = count.saturating_add(changed);
+            }
+            Item::Document(index) => {
+                let (span, json) = &documents[*index];
+                let source = &text[span.clone()];
+                let all = !matches!(cover, Cover::None);
+                let (clean, changed) = match json {
+                    JsonText::Document(tree, tokens) => render_document(
+                        source,
+                        tree,
+                        tokens,
+                        &keys[*index].masked,
+                        all,
+                        &part,
+                        masks_value,
+                    ),
+                    _ => mask_every_string(source),
+                };
+                if changed > 0 || fills_its_line(text, span) {
+                    flush(&mut run, &mut out, &mut count);
+                    out.push_str(&clean);
+                    count = count.saturating_add(changed);
+                    if changed > 0 {
+                        context = lines.after(text, span.end, context.take());
+                    }
+                } else {
+                    let (source, changed) =
+                        mask_context(text, span.clone(), &mut context, keep_placeholders);
+                    run.push_str(&source);
+                    count = count.saturating_add(changed);
+                }
+            }
+        }
+    }
+    flush(&mut run, &mut out, &mut count);
+    if out == text {
+        (out, 0)
+    } else {
+        (out, count.max(1))
+    }
+}
+
+/// The values the line rules find on one line of a text, read whole
+/// ([`line_secret_values`]), for the part of it after a changed document.
+struct LineValues {
+    /// Where the line starts and ends (its break excluded).
+    start: usize,
+    end: usize,
+    /// Values ending at or before this are the earlier run's.
+    from: usize,
+    values: Vec<Range<usize>>,
+    /// The first value not yet behind the parts already read.
+    next: usize,
+}
+
+/// Where the line of a position starts, found moving forward only, so that
+/// every document of a long line costs no rescan.
+#[derive(Default)]
+struct LineCursor {
+    scanned: usize,
+    start: usize,
+}
+
+impl LineCursor {
+    /// The values of the line holding `at`, for what follows `at` on it; the
+    /// line is read once whatever number of documents it holds.
+    fn after(&mut self, text: &str, at: usize, known: Option<LineValues>) -> Option<LineValues> {
+        if let Some(newline) = text[self.scanned..at].rfind('\n') {
+            self.start = self.scanned + newline + 1;
+        }
+        self.scanned = at;
+        if let Some(mut known) = known.filter(|known| known.start == self.start) {
+            known.from = at;
+            return Some(known);
+        }
+        let end = text[at..]
+            .find('\n')
+            .map_or(text.len(), |newline| at + newline);
+        if text[at..end].trim().is_empty() {
+            return None;
+        }
+        let body = text[self.start..end].trim_end_matches('\r');
+        let values = crate::core::export_secrets::line_secret_values(body)
+            .into_iter()
+            .map(|value| self.start + value.start..self.start + value.end)
+            .collect();
+        Some(LineValues {
+            start: self.start,
+            end,
+            from: at,
+            values,
+            next: 0,
+        })
+    }
+}
+
+/// `text[segment]` with the values of `context` inside it masked: a value
+/// already masked stays, so does an explicit placeholder when
+/// `keep_placeholders`.
+fn mask_context(
+    text: &str,
+    segment: Range<usize>,
+    context: &mut Option<LineValues>,
+    keep_placeholders: bool,
+) -> (String, usize) {
+    let Some(line) = context.as_mut().filter(|line| segment.start < line.end) else {
+        *context = None;
+        return (text[segment].to_owned(), 0);
+    };
+    let (mut out, mut copied, mut count) = (String::new(), segment.start, 0usize);
+    while let Some(value) = line.values.get(line.next).cloned() {
+        if value.end <= segment.start.max(line.from) {
+            line.next += 1;
+            continue;
+        }
+        if value.start >= segment.end {
+            break;
+        }
+        let whole = &text[value.clone()];
+        let keep = whole.is_empty()
+            || whole.contains("***REDACTED***")
+            || (keep_placeholders && agent_keeps(whole));
+        let cut = value.start.max(segment.start).max(copied)..value.end.min(segment.end);
+        if !keep && cut.start < cut.end {
+            out.push_str(&text[copied..cut.start]);
+            out.push_str("***REDACTED***");
+            copied = cut.end;
+            count += 1;
+        }
+        if value.end > segment.end {
+            break;
+        }
+        line.next += 1;
+    }
+    out.push_str(&text[copied..segment.end]);
+    (out, count)
+}
+
+/// A part of a text read by [`redact_documents`].
+enum Item {
+    Text(Range<usize>),
+    Document(usize),
+}
+
+/// Whether the JSON at `span` is alone on its line(s), blanks aside.
+fn fills_its_line(text: &str, span: &Range<usize>) -> bool {
+    let before = text[..span.start]
+        .bytes()
+        .rev()
+        .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r'));
+    let after = text[span.end..]
+        .bytes()
+        .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r'));
+    before.is_none_or(|byte| byte == b'\n') && after.is_none_or(|byte| byte == b'\n')
+}
+
+/// Each line of `text` that holds anything but blanks, replaced by the marker
+/// (its line break kept).
+fn mask_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            let body = line.trim_end_matches(['\n', '\r']);
+            if body.trim().is_empty() {
+                line.to_owned()
+            } else {
+                format!("***REDACTED***{}", &line[body.len()..])
+            }
+        })
+        .collect()
+}
+
+/// The values the export's command-line reader takes for a secret
+/// ([`line_secret_values`]), masked line by line: `mysql -phunter2`, `docker
+/// login -p …`, `curl -u user:pass`, `DB_PASS=…`, `Cookie: …`. A value
+/// already masked is left; `keep_placeholders` leaves a placeholder
+/// (`<password>`, `changeme`) as written.
+fn mask_line_secrets(text: &str, keep_placeholders: bool) -> (String, usize) {
+    let mut out = String::new();
+    let (mut copied, mut count, mut at) = (0usize, 0usize, 0usize);
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        for range in crate::core::export_secrets::line_secret_values(body) {
+            let value = &body[range.clone()];
+            if value.is_empty()
+                || value.contains("***REDACTED***")
+                || (keep_placeholders && agent_keeps(value))
+            {
+                continue;
+            }
+            out.push_str(&text[copied..at + range.start]);
+            out.push_str("***REDACTED***");
+            copied = at + range.end;
+            count += 1;
+        }
+        at += line.len();
+    }
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
 }
 
 fn redact_for_audit_artifact_text(input: &str) -> (String, usize) {
+    use crate::core::export_secrets::working_directory;
     let (out, vendor_count) = apply_patterns(input, PATTERNS.as_slice(), &VENDOR_PREFILTER);
-    let (out, expression_count) = mask_value_expressions(&out, &|_, _| true);
-    let (out, assignment_count) =
-        apply_patterns(&out, ASSIGNMENT.as_slice(), &ASSIGNMENT_PREFILTER);
+    let (out, expression_count) =
+        mask_value_expressions(&out, &|name, value| !working_directory(name, value));
+    let (out, assignment_count) = apply_patterns_guarded(
+        &out,
+        ASSIGNMENT.as_slice(),
+        &ASSIGNMENT_PREFILTER,
+        Some(&assignment_not_working_directory),
+    );
     let count = vendor_count
         .saturating_add(expression_count)
         .saturating_add(assignment_count);
@@ -3035,11 +3578,44 @@ fn redact_stored_part(text: &str) -> (String, usize) {
 /// `"token": "<your-token>"`, `Authorization: Bearer $TOKEN`), which the audit
 /// pass would rewrite irreversibly. A printed credential file keeps being
 /// masked (`"GITHUB_PERSONAL_ACCESS_TOKEN": "t0ken…"`, `GEMINI_API_KEY=…`).
+///
+/// JSON is read wherever it sits, as in the audit ([`redact_documents`]); a
+/// value named by the export's rules is masked unless a placeholder, a scheme
+/// keyword aside (`"Authorization": "Bearer abc123def"`).
 pub fn redact_agent_output(input: &str) -> String {
-    redact_json_aware_with(input, redact_agent_output_text, &|key, value| {
-        value_is_credential(key, value, true)
-    })
-    .0
+    redact_documents(input, &agent_text, true, &agent_masks_value).0
+}
+
+/// The text pass of stored agent output: its guarded patterns, then the
+/// command-line reader, placeholders kept.
+fn agent_text(input: &str) -> (String, usize) {
+    patterns_then_lines(input, &redact_agent_output_text, true)
+}
+
+fn agent_masks_value(name: &str, value: &str, export: bool) -> bool {
+    if !export {
+        return value_is_credential(name, value, true);
+    }
+    let value = value.trim();
+    let value = value
+        .split_once(char::is_whitespace)
+        .filter(|(scheme, _)| {
+            matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "bearer" | "basic" | "token" | "digest"
+            )
+        })
+        .map_or(value, |(_, rest)| rest.trim());
+    // Y-G: under a secret's name only an explicit placeholder stays; prose,
+    // letters or a word holding `todo` are values like any other.
+    !agent_keeps(value)
+}
+
+/// What stored agent output keeps under a secret's name: an explicit
+/// placeholder (the export's own rule), or a room invitation posted on
+/// purpose ([`is_invite_token`]).
+fn agent_keeps(value: &str) -> bool {
+    crate::core::export_secrets::explicit_placeholder(value) || is_invite_token(value)
 }
 
 /// KT-1656 — the credentials of a **known shape** only, for rewriting history
@@ -3059,7 +3635,7 @@ pub fn redact_known_shapes(input: &str) -> String {
                 Some(&vendor_match_is_credential),
             )
         },
-        &|_, _| false,
+        &|_, _, _| false,
     )
     .0
 }
@@ -3203,7 +3779,10 @@ fn value_is_credential(name: &str, value: &str, quoted: bool) -> bool {
     let name = without_qualifier(full_name.as_bytes())
         .and_then(|stem| std::str::from_utf8(stem).ok())
         .map_or(full_name.clone(), str::to_owned);
-    if is_placeholder(value) || value.chars().any(char::is_whitespace) {
+    if is_placeholder(value)
+        || value.chars().any(char::is_whitespace)
+        || crate::core::export_secrets::working_directory(&full_name, value)
+    {
         return false;
     }
     // No carve-out for a camelCase word, a path, the name repeated or a short
@@ -3288,6 +3867,18 @@ fn name_before_value(prefix: &str) -> &str {
     &prefix[start..]
 }
 
+/// Guard of the secret-assignment patterns in an audit artifact: every value
+/// is masked but the working directory `PWD` holds (`PWD=/app`, B3).
+fn assignment_not_working_directory(captures: &regex_lite::Captures<'_>, _text: &str) -> bool {
+    let (Some(name), Some(value)) = (captures.get(1), captures.get(2)) else {
+        return true;
+    };
+    !crate::core::export_secrets::working_directory(
+        name_before_value(name.as_str()),
+        value.as_str(),
+    )
+}
+
 /// Guard of the secret-assignment patterns: group 1 holds the name, group 2 is
 /// the value, quoted when the character before it is a quote.
 fn assignment_is_credential(captures: &regex_lite::Captures<'_>, text: &str) -> bool {
@@ -3333,29 +3924,12 @@ fn vendor_match_is_credential(captures: &regex_lite::Captures<'_>, _text: &str) 
     }
 }
 
-/// Object keys whose string value is a credential, whatever it holds. Same
-/// names as the `"password": "…"` pattern of [`RAW_PATTERNS`], which stops at
-/// the first `"` and so cannot read a value that carries an escaped one.
-const JSON_CREDENTIAL_KEYS: &[&str] = &[
-    "password",
-    "token",
-    "api_key",
-    "apiKey",
-    "secret",
-    "access_token",
-    "refresh_token",
-    "client_secret",
-    "private_key",
-];
-
-/// Whether the value of this object key is a credential: one of
-/// [`JSON_CREDENTIAL_KEYS`], or a name that ends in a secret-ish word of
-/// [`ASSIGNMENT_NAMES`] (`GEMINI_API_KEY`, `GITHUB_PERSONAL_ACCESS_TOKEN`: the
-/// env block of a CLI's `settings.json`, KT-1656), as the text patterns read it.
+/// Whether the value of this object key is a credential as the text patterns
+/// read a name: one that ends in a secret-ish word of [`ASSIGNMENT_NAMES`]
+/// (`GEMINI_API_KEY`, `GITHUB_PERSONAL_ACCESS_TOKEN`: the env block of a CLI's
+/// `settings.json`, KT-1656). The names the export reads come with
+/// [`keyed_secrets`](crate::core::export_secrets::keyed_secrets).
 fn is_credential_key(key: &str) -> bool {
-    if JSON_CREDENTIAL_KEYS.contains(&key) {
-        return true;
-    }
     ASSIGNMENT_TAILS
         .as_ref()
         .is_some_and(|tails| ends_with_secret_word(key.as_bytes(), tails))
@@ -3380,78 +3954,1026 @@ fn is_credential_key(key: &str) -> bool {
 /// document as a whole (NDJSON, an excerpt cut mid-document) takes `redact`
 /// as it is: its patterns keep the escapes around a value themselves.
 fn redact_json_aware(input: &str, redact: impl Fn(&str) -> (String, usize)) -> (String, usize) {
-    redact_json_aware_with(input, redact, &|_, _| true)
+    redact_json_aware_with(input, redact, &|_, _, _| true)
 }
 
-/// [`redact_json_aware`], where `masks_value(key, value)` decides whether the
-/// string value of a credential-named key is masked whatever it holds (`true`
-/// for the callers that mask every such value; stored agent output keeps a
-/// placeholder, and the known-shape pass never masks by key).
+/// [`redact_json_aware`], where `masks_value(name, value, export)` decides
+/// whether a value read under a credential's name is masked whatever it holds
+/// (`true` for the callers that mask every such value; stored agent output
+/// keeps a placeholder, and the known-shape pass never masks by key). The
+/// names come from the text patterns ([`is_credential_key`], the value's own
+/// key) and from the export's rules, every occurrence of a key included
+/// ([`keyed_secrets`]). A document nested deeper than a parse reads
+/// has every string masked.
 fn redact_json_aware_with(
     input: &str,
     redact: impl Fn(&str) -> (String, usize),
-    masks_value: &dyn Fn(&str, &str) -> bool,
+    masks_value: MasksValue<'_>,
 ) -> (String, usize) {
-    let trimmed = input.trim_start();
-    let is_container = trimmed.starts_with('{') || trimmed.starts_with('[');
-    if !is_container || serde_json::from_str::<serde::de::IgnoredAny>(input).is_err() {
-        return redact(input);
+    match read_json(input) {
+        JsonText::NotJson => redact(input),
+        JsonText::TooDeep => mask_every_string(input),
+        JsonText::Document(tree, tokens) => {
+            let keys = private_key_scalars(&tree);
+            render_document(
+                input,
+                &tree,
+                &tokens,
+                &keys.masked,
+                false,
+                &redact,
+                masks_value,
+            )
+        }
     }
+}
 
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut count = 0usize;
-    let mut copied = 0usize;
-    // The key of the member whose value is read next: set by a string followed
-    // by `:`, cleared by anything but whitespace and the `:` itself.
-    let mut key: Option<String> = None;
-    let mut index = 0usize;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'"' => {
-                let start = index;
-                index += 1;
-                while index < bytes.len() && bytes[index] != b'"' {
-                    index += if bytes[index] == b'\\' { 2 } else { 1 };
-                }
-                let end = (index + 1).min(bytes.len());
-                index = end;
-                let Ok(decoded) = serde_json::from_str::<String>(&input[start..end]) else {
-                    continue;
-                };
-                let is_key = input[end..].trim_start().starts_with(':');
-                let (clean, changed) = if is_key {
-                    let redacted = redact(&decoded);
-                    key = Some(decoded);
-                    redacted
-                } else if key
-                    .take()
-                    .filter(|key| is_credential_key(key))
-                    .is_some_and(|key| !decoded.is_empty() && masks_value(&key, &decoded))
-                {
-                    let masked = "***REDACTED***";
-                    (masked.to_string(), usize::from(decoded != masked))
-                } else {
-                    redact(&decoded)
-                };
-                if changed > 0 {
-                    out.push_str(&input[copied..start]);
-                    out.push_str(&encode_json_string(&clean));
-                    copied = end;
-                    count = count.saturating_add(changed);
+/// `text` (a JSON document read into `tree` and `tokens`) with its secrets
+/// masked: a string of a private key (`key_masked`, rule A), every string when
+/// `all` (a key split over the documents of a stream), a value named as a
+/// secret, and what `redact` finds in each string, decoded. A string left alone
+/// keeps its bytes; a masked number becomes the marker string.
+fn render_document(
+    text: &str,
+    tree: &JsonTree,
+    tokens: &[(Range<usize>, JsonToken)],
+    key_masked: &[bool],
+    all: bool,
+    redact: &dyn Fn(&str) -> (String, usize),
+    masks_value: MasksValue<'_>,
+) -> (String, usize) {
+    const MASK: &str = "***REDACTED***";
+    let keyed = crate::core::export_secrets::keyed_secrets(tree);
+    let (mut out, mut count, mut copied) = (String::new(), 0usize, 0usize);
+    let masked = |value: &str| (MASK.to_owned(), usize::from(value != MASK));
+    let mut last_key: Option<&str> = None;
+    for (range, token) in tokens {
+        let (clean, changed) = match token {
+            JsonToken::Key(key) => {
+                last_key = Some(key.as_str());
+                redact(key)
+            }
+            JsonToken::Scalar { index, keyed: own } => {
+                // A key names the value right after it only (§7: read once).
+                let own_key = last_key.take().filter(|_| *own);
+                // The export's reading first: under its names only an explicit
+                // placeholder stays (Y-G).
+                let name = keyed[*index]
+                    .as_deref()
+                    .map(|name| (name, true))
+                    .or_else(|| {
+                        own_key
+                            .filter(|key| is_credential_key(key))
+                            .map(|key| (key, false))
+                    });
+                match &tree.scalars[*index] {
+                    JsonScalar::Str(value) => {
+                        if all
+                            || key_masked[*index]
+                            || name.is_some_and(|(name, export)| {
+                                !value.is_empty()
+                                    && !crate::core::export_secrets::working_directory(name, value)
+                                    && masks_value(name, value, export)
+                            })
+                        {
+                            masked(value)
+                        } else {
+                            redact(value)
+                        }
+                    }
+                    // `{"password": 123456}`: masked by the export's names only.
+                    JsonScalar::Number(number) => match keyed[*index].as_deref() {
+                        Some(name) if masks_value(name, number, true) => (MASK.to_owned(), 1),
+                        _ => (String::new(), 0),
+                    },
+                    JsonScalar::Other => (String::new(), 0),
                 }
             }
-            byte if byte.is_ascii_whitespace() || byte == b':' => index += 1,
+        };
+        if changed > 0 {
+            out.push_str(&text[copied..range.start]);
+            out.push_str(&encode_json_string(&clean));
+            copied = range.end;
+            count = count.saturating_add(changed);
+        }
+    }
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+/// A JSON text nested deeper than a parse reads: none of its values
+/// can be read by name, so every string of it is masked, keys included, and
+/// every number (Y-D: `{"password": 123456}` under 129 levels). The text is
+/// valid JSON: outside a string, a `-` or a digit opens a number.
+fn mask_every_string(text: &str) -> (String, usize) {
+    const MASK: &str = "\"***REDACTED***\"";
+    let bytes = text.as_bytes();
+    let (mut out, mut count, mut copied, mut index) =
+        (String::with_capacity(text.len()), 0usize, 0usize, 0usize);
+    while index < bytes.len() {
+        if bytes[index] == b'-' || bytes[index].is_ascii_digit() {
+            let start = index;
+            while index < bytes.len()
+                && matches!(bytes[index], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+            {
+                index += 1;
+            }
+            out.push_str(&text[copied..start]);
+            out.push_str(MASK);
+            copied = index;
+            count += 1;
+            continue;
+        }
+        if bytes[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index += 1;
+        while index < bytes.len() && bytes[index] != b'"' {
+            index += if bytes[index] == b'\\' { 2 } else { 1 };
+        }
+        index = (index + 1).min(bytes.len());
+        if text.get(start..index) != Some(MASK) {
+            out.push_str(&text[copied..start]);
+            out.push_str(MASK);
+            copied = index;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+// ── JSON read as written (rule A) ────────────────────────────────────────
+
+/// A scalar of a JSON value: a string (decoded), a number (as written), or
+/// `true`, `false`, `null`.
+pub(crate) enum JsonScalar {
+    Str(String),
+    Number(String),
+    Other,
+}
+
+/// A JSON value as written: every member in order, a key written twice
+/// included (a parse keeps the last one only, and the first may be the
+/// secret). Scalars are numbered in document order; a container knows the
+/// range of the scalars below it.
+pub(crate) enum JsonNode {
+    Scalar(usize),
+    Array(Vec<JsonNode>, Range<usize>),
+    Object(Vec<(String, JsonNode)>, Range<usize>),
+}
+
+impl JsonNode {
+    fn scalars(&self) -> Range<usize> {
+        match self {
+            JsonNode::Scalar(index) => *index..*index + 1,
+            JsonNode::Array(_, range) | JsonNode::Object(_, range) => range.clone(),
+        }
+    }
+
+    fn children(&self) -> usize {
+        match self {
+            JsonNode::Scalar(_) => 0,
+            JsonNode::Array(items, _) => items.len(),
+            JsonNode::Object(members, _) => members.len(),
+        }
+    }
+
+    fn child(&self, index: usize) -> Option<&JsonNode> {
+        match self {
+            JsonNode::Scalar(_) => None,
+            JsonNode::Array(items, _) => items.get(index),
+            JsonNode::Object(members, _) => members.get(index).map(|(_, node)| node),
+        }
+    }
+}
+
+/// A JSON value and its scalars, in document order.
+pub(crate) struct JsonTree {
+    pub(crate) root: JsonNode,
+    pub(crate) scalars: Vec<JsonScalar>,
+}
+
+impl JsonTree {
+    /// A parsed value, read in the order its maps iterate (sorted: a value
+    /// read back from storage keeps no other order).
+    pub(crate) fn from_value(value: &serde_json::Value) -> Self {
+        let mut scalars = Vec::new();
+        let root = node_of(value, &mut scalars);
+        JsonTree { root, scalars }
+    }
+}
+
+fn node_of(value: &serde_json::Value, scalars: &mut Vec<JsonScalar>) -> JsonNode {
+    use serde_json::Value;
+    let start = scalars.len();
+    match value {
+        Value::Array(items) => {
+            let items = items.iter().map(|item| node_of(item, scalars)).collect();
+            JsonNode::Array(items, start..scalars.len())
+        }
+        Value::Object(map) => {
+            let members = map
+                .iter()
+                .map(|(key, item)| (key.clone(), node_of(item, scalars)))
+                .collect();
+            JsonNode::Object(members, start..scalars.len())
+        }
+        scalar => {
+            scalars.push(match scalar {
+                Value::String(text) => JsonScalar::Str(text.clone()),
+                Value::Number(number) => JsonScalar::Number(number.to_string()),
+                _ => JsonScalar::Other,
+            });
+            JsonNode::Scalar(start)
+        }
+    }
+}
+
+/// A string or a scalar of a JSON text, at the bytes of its token.
+pub(crate) enum JsonToken {
+    /// An object key, decoded.
+    Key(String),
+    /// Scalar `index`; `keyed` when it is the value of the key just before.
+    Scalar { index: usize, keyed: bool },
+}
+
+/// What a text holds as JSON.
+pub(crate) enum JsonText {
+    /// An object or an array, read as written, with its tokens.
+    Document(JsonTree, Vec<(Range<usize>, JsonToken)>),
+    /// Valid, but nested deeper than a parse reads (128 levels).
+    TooDeep,
+    NotJson,
+}
+
+/// `text` as JSON, whitespace around it aside: an object or an array only.
+pub(crate) fn read_json(text: &str) -> JsonText {
+    if !text.trim_start().starts_with(['{', '[']) {
+        return JsonText::NotJson;
+    }
+    match serde_json::from_str::<serde::de::IgnoredAny>(text) {
+        // `IgnoredAny` skips without a depth bound; the reader below recurses.
+        Ok(_) if nesting_depth(text) > JSON_MAX_DEPTH => JsonText::TooDeep,
+        Ok(_) => {
+            let mut reader = JsonReader {
+                text,
+                at: 0,
+                scalars: Vec::new(),
+                tokens: Vec::new(),
+            };
+            let root = reader.value(false);
+            JsonText::Document(
+                JsonTree {
+                    root,
+                    scalars: reader.scalars,
+                },
+                reader.tokens,
+            )
+        }
+        Err(error) if error.to_string().contains("recursion limit exceeded") => JsonText::TooDeep,
+        Err(_) => JsonText::NotJson,
+    }
+}
+
+/// The nesting `serde_json` reads into a value (its recursion limit).
+const JSON_MAX_DEPTH: usize = 128;
+
+/// How deep the arrays and objects of a valid JSON text nest, in one pass.
+fn nesting_depth(text: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let (mut string, mut escaped) = (false, false);
+    for byte in text.bytes() {
+        if string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// Reads a JSON text already checked valid by `serde_json` and no deeper than
+/// [`JSON_MAX_DEPTH`], keeping every member and the bytes of each token.
+struct JsonReader<'a> {
+    text: &'a str,
+    at: usize,
+    scalars: Vec<JsonScalar>,
+    tokens: Vec<(Range<usize>, JsonToken)>,
+}
+
+impl JsonReader<'_> {
+    /// The byte read next; `\0` past the end, which valid JSON never writes
+    /// outside a string.
+    fn byte(&self) -> u8 {
+        self.text.as_bytes().get(self.at).copied().unwrap_or(b'\0')
+    }
+
+    fn space(&mut self) {
+        while matches!(self.byte(), b' ' | b'\t' | b'\n' | b'\r') {
+            self.at += 1;
+        }
+    }
+
+    fn string(&mut self) -> (Range<usize>, String) {
+        let bytes = self.text.as_bytes();
+        let start = self.at;
+        self.at += 1;
+        while self.at < bytes.len() && bytes[self.at] != b'"' {
+            self.at += if bytes[self.at] == b'\\' { 2 } else { 1 };
+        }
+        self.at = (self.at + 1).min(bytes.len());
+        let token = &self.text[start..self.at];
+        // Y-H: a lone surrogate (`\ud800`) fails the strict decoding; the
+        // value is still read, and judged by its name.
+        let decoded =
+            serde_json::from_str::<String>(token).unwrap_or_else(|_| decode_json_lossy(token));
+        (start..self.at, decoded)
+    }
+
+    fn scalar(&mut self, range: Range<usize>, scalar: JsonScalar, keyed: bool) -> JsonNode {
+        let index = self.scalars.len();
+        self.scalars.push(scalar);
+        self.tokens
+            .push((range, JsonToken::Scalar { index, keyed }));
+        JsonNode::Scalar(index)
+    }
+
+    fn value(&mut self, keyed: bool) -> JsonNode {
+        self.space();
+        let start = self.scalars.len();
+        match self.byte() {
+            b'{' => {
+                self.at += 1;
+                let mut members = Vec::new();
+                loop {
+                    self.space();
+                    match self.byte() {
+                        b'"' => {
+                            let (range, key) = self.string();
+                            self.tokens.push((range, JsonToken::Key(key.clone())));
+                            self.space();
+                            self.at += 1;
+                            let node = self.value(true);
+                            members.push((key, node));
+                        }
+                        b',' => self.at += 1,
+                        _ => {
+                            self.at += 1;
+                            break;
+                        }
+                    }
+                }
+                JsonNode::Object(members, start..self.scalars.len())
+            }
+            b'[' => {
+                self.at += 1;
+                let mut items = Vec::new();
+                loop {
+                    self.space();
+                    match self.byte() {
+                        b']' | b'\0' => {
+                            self.at += 1;
+                            break;
+                        }
+                        b',' => self.at += 1,
+                        _ => items.push(self.value(false)),
+                    }
+                }
+                JsonNode::Array(items, start..self.scalars.len())
+            }
+            b'"' => {
+                let (range, text) = self.string();
+                self.scalar(range, JsonScalar::Str(text), keyed)
+            }
             _ => {
-                key = None;
+                let begin = self.at;
+                while !matches!(
+                    self.byte(),
+                    b',' | b']' | b'}' | b' ' | b'\t' | b'\n' | b'\r' | b'\0'
+                ) {
+                    self.at += 1;
+                }
+                // Never stuck on a byte no branch reads.
+                self.at = self.at.max(begin + 1).min(self.text.len());
+                let word = self.text.get(begin..self.at).unwrap_or_default();
+                let scalar = if word.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+                    JsonScalar::Number(word.to_owned())
+                } else {
+                    JsonScalar::Other
+                };
+                self.scalar(begin..self.at, scalar, keyed)
+            }
+        }
+    }
+}
+
+/// A JSON string token decoded with each escape that names no character (a
+/// lone surrogate) read as U+FFFD, in one pass.
+fn decode_json_lossy(token: &str) -> String {
+    let inner = token.strip_prefix('"').unwrap_or(token);
+    let mut rest = inner.strip_suffix('"').unwrap_or(inner);
+    let hex = |text: &str| {
+        text.get(..4)
+            .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+    };
+    let mut out = String::with_capacity(rest.len());
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let Some(escape) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[escape.len_utf8()..];
+        match escape {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            'u' => {
+                let Some(unit) = hex(rest) else {
+                    out.push(char::REPLACEMENT_CHARACTER);
+                    continue;
+                };
+                rest = &rest[4..];
+                let low = rest.strip_prefix("\\u").and_then(hex).filter(|low| {
+                    (0xD800..0xDC00).contains(&unit) && (0xDC00..0xE000).contains(low)
+                });
+                let code = match low {
+                    Some(low) => {
+                        rest = &rest[6..];
+                        0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+                    }
+                    None => unit,
+                };
+                out.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The JSON objects and arrays written in `text`: each maximal one
+/// that is valid JSON, by its bytes. One pass matches the brackets outside
+/// strings and checks the grammar of each container as it goes, so a container
+/// that is no JSON (`{0} items`, `if (a) { b }`, one cut short) gives way to
+/// the valid ones inside it without a second reading. A string cannot cross a
+/// line break: one that does is no JSON and ends there.
+fn json_spans(text: &str) -> Vec<Range<usize>> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Expect {
+        /// A key or `}` (object), a value or `]` (array).
+        First,
+        Key,
+        Colon,
+        Value,
+        Comma,
+    }
+    struct Open {
+        object: bool,
+        start: usize,
+        expect: Expect,
+        valid: bool,
+        /// The valid containers found inside, while this one may still be.
+        inner: Vec<Range<usize>>,
+    }
+    let bytes = text.as_bytes();
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let (mut objects, mut arrays) = (0usize, 0usize);
+    // A container closed: valid, it replaces what was found inside it; not,
+    // what was found inside it is final, and so is its parent's invalidity.
+    let mut finish = |open: Open, end: usize, valid: bool, stack: &mut Vec<Open>| {
+        let parent = stack.last_mut();
+        match (valid, parent) {
+            (true, Some(parent)) => parent.inner.push(open.start..end),
+            (true, None) => spans.push(open.start..end),
+            (false, parent) => {
+                spans.extend(open.inner);
+                if let Some(parent) = parent {
+                    parent.valid = false;
+                }
+            }
+        }
+    };
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let Some(top) = stack.last_mut() else {
+            if matches!(byte, b'{' | b'[') {
+                let object = byte == b'{';
+                *(if object { &mut objects } else { &mut arrays }) += 1;
+                stack.push(Open {
+                    object,
+                    start: index,
+                    expect: Expect::First,
+                    valid: true,
+                    inner: Vec::new(),
+                });
+            }
+            index += 1;
+            continue;
+        };
+        let value_here = matches!(
+            (top.object, top.expect),
+            (_, Expect::Value) | (false, Expect::First)
+        );
+        match byte {
+            b' ' | b'\t' | b'\n' | b'\r' => index += 1,
+            b'"' => {
+                let (end, ok) = json_string_end(bytes, index);
+                index = end;
+                top.valid &= ok;
+                match (top.object, top.expect) {
+                    (true, Expect::First | Expect::Key) => top.expect = Expect::Colon,
+                    _ if value_here => top.expect = Expect::Comma,
+                    _ => top.valid = false,
+                }
+            }
+            b'{' | b'[' => {
+                top.valid &= value_here;
+                top.expect = Expect::Comma;
+                let object = byte == b'{';
+                *(if object { &mut objects } else { &mut arrays }) += 1;
+                stack.push(Open {
+                    object,
+                    start: index,
+                    expect: Expect::First,
+                    valid: true,
+                    inner: Vec::new(),
+                });
+                index += 1;
+            }
+            b'}' | b']' => {
+                let object = byte == b'}';
+                index += 1;
+                if (object && objects == 0) || (!object && arrays == 0) {
+                    // A closer nothing opened: prose.
+                    top.valid = false;
+                    continue;
+                }
+                // Whatever opened since the matching opener was never closed.
+                while let Some(open) = stack.pop() {
+                    *(if open.object {
+                        &mut objects
+                    } else {
+                        &mut arrays
+                    }) -= 1;
+                    if open.object == object {
+                        let valid =
+                            open.valid && matches!(open.expect, Expect::First | Expect::Comma);
+                        finish(open, index, valid, &mut stack);
+                        break;
+                    }
+                    finish(open, index, false, &mut stack);
+                }
+            }
+            b':' => {
+                if top.object && top.expect == Expect::Colon {
+                    top.expect = Expect::Value;
+                } else {
+                    top.valid = false;
+                }
+                index += 1;
+            }
+            b',' => {
+                if top.expect == Expect::Comma {
+                    top.expect = if top.object {
+                        Expect::Key
+                    } else {
+                        Expect::Value
+                    };
+                } else {
+                    top.valid = false;
+                }
+                index += 1;
+            }
+            _ => {
+                let start = index;
+                while index < bytes.len()
+                    && !matches!(
+                        bytes[index],
+                        b',' | b':'
+                            | b'{'
+                            | b'}'
+                            | b'['
+                            | b']'
+                            | b'"'
+                            | b' '
+                            | b'\t'
+                            | b'\n'
+                            | b'\r'
+                    )
+                {
+                    index += 1;
+                }
+                top.valid &= value_here && json_scalar_word(&bytes[start..index]);
+                top.expect = Expect::Comma;
+            }
+        }
+    }
+    while let Some(open) = stack.pop() {
+        finish(open, bytes.len(), false, &mut stack);
+    }
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
+/// The end of the JSON string opening at `start`, and whether it is valid: a
+/// known escape, no control character. A raw line break ends it, invalid.
+fn json_string_end(bytes: &[u8], start: usize) -> (usize, bool) {
+    let (mut index, mut ok) = (start + 1, true);
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => return (index + 1, ok),
+            b'\n' => return (index, false),
+            b'\\' => match bytes.get(index + 1) {
+                Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => index += 2,
+                Some(b'u') => {
+                    ok &= bytes
+                        .get(index + 2..index + 6)
+                        .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit));
+                    index += 2;
+                }
+                _ => {
+                    ok = false;
+                    index += 1;
+                }
+            },
+            byte => {
+                ok &= byte >= 0x20;
                 index += 1;
             }
         }
     }
-    if count == 0 {
-        return (input.to_string(), 0);
+    (bytes.len(), false)
+}
+
+/// A JSON number or literal (`true`, `false`, `null`).
+fn json_scalar_word(word: &[u8]) -> bool {
+    if matches!(word, b"true" | b"false" | b"null") {
+        return true;
     }
-    out.push_str(&input[copied..]);
+    let digits = |at: &mut usize| {
+        let from = *at;
+        while word.get(*at).is_some_and(u8::is_ascii_digit) {
+            *at += 1;
+        }
+        *at > from
+    };
+    let mut at = usize::from(word.first() == Some(&b'-'));
+    match word.get(at) {
+        Some(b'0') => at += 1,
+        Some(b'1'..=b'9') => {
+            digits(&mut at);
+        }
+        _ => return false,
+    }
+    if word.get(at) == Some(&b'.') {
+        at += 1;
+        if !digits(&mut at) {
+            return false;
+        }
+    }
+    if matches!(word.get(at), Some(b'e' | b'E')) {
+        at += 1;
+        if matches!(word.get(at), Some(b'+' | b'-')) {
+            at += 1;
+        }
+        if !digits(&mut at) {
+            return false;
+        }
+    }
+    at == word.len()
+}
+
+/// A BEGIN or END line of a private key, with its label.
+static PRIVATE_KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"-----(BEGIN|END) ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----")
+        .expect("a valid pattern")
+});
+
+/// Rule A over the strings of one JSON value, whatever order its
+/// members are stored in: a private key's BEGIN and its END mask every string
+/// of the smallest container holding both (the string itself when it holds
+/// both). A BEGIN with no END in the value masks every string from it to the
+/// next BEGIN, or to the end of the value. An END written before its BEGIN
+/// (`"footer"` sorts before `"header"`) pairs with it all the same.
+pub(crate) struct KeyMasks {
+    /// The scalars masked, by index (strings only are masked).
+    pub(crate) masked: Vec<bool>,
+    /// The label of a BEGIN still open at the end of the value.
+    opens: Option<String>,
+    /// The label of an END no BEGIN of the value took.
+    closes: Option<String>,
+    has_begin: bool,
+}
+
+impl KeyMasks {
+    /// A document too deep to read: every string is masked anyway, and a BEGIN
+    /// in it ends a key opened before it.
+    fn deep(text: &str) -> Self {
+        KeyMasks {
+            masked: Vec::new(),
+            opens: None,
+            closes: None,
+            has_begin: text.contains("PRIVATE KEY")
+                && PRIVATE_KEY_LINE
+                    .captures_iter(text)
+                    .any(|line| &line[1] == "BEGIN"),
+        }
+    }
+}
+
+pub(crate) fn private_key_scalars(tree: &JsonTree) -> KeyMasks {
+    let count = tree.scalars.len();
+    let mut events: Vec<(usize, bool, String)> = Vec::new();
+    for (index, scalar) in tree.scalars.iter().enumerate() {
+        if let JsonScalar::Str(text) = scalar {
+            if text.contains("PRIVATE KEY") {
+                for line in PRIVATE_KEY_LINE.captures_iter(text) {
+                    events.push((index, &line[1] == "BEGIN", line[2].to_owned()));
+                }
+            }
+        }
+    }
+    let mut delta = vec![0i64; count + 1];
+    let mut mark = |range: Range<usize>| {
+        if range.start < range.end {
+            delta[range.start] += 1;
+            delta[range.end] -= 1;
+        }
+    };
+    let has_begin = events.iter().any(|(_, begin, _)| *begin);
+    // In document order: a BEGIN pairs with the next END of its label unless
+    // another BEGIN comes first.
+    let mut open: Option<(String, usize)> = None;
+    let mut unterminated: Vec<(String, usize, usize)> = Vec::new();
+    let mut unmatched: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, begin, label) in events {
+        if begin {
+            if let Some((label, from)) = open.take() {
+                unterminated.push((label, from, index));
+            }
+            open = Some((label, index));
+        } else {
+            match open.take() {
+                Some((open_label, from)) if open_label == label => {
+                    mark(smallest_container(&tree.root, from, index));
+                }
+                other => {
+                    open = other;
+                    unmatched.entry(label).or_default().push(index);
+                }
+            }
+        }
+    }
+    let last = open.map(|(label, from)| (label, from, count));
+    let last_from = last.as_ref().map(|(_, from, _)| *from);
+    // Then whatever is left pairs by label, in any order.
+    let mut opens = None;
+    for (label, from, stop) in unterminated.into_iter().chain(last) {
+        match unmatched.get_mut(&label).and_then(Vec::pop) {
+            Some(end) => mark(smallest_container(&tree.root, from, end)),
+            None => {
+                mark(from..stop.max(from + 1));
+                if Some(from) == last_from {
+                    opens = Some(label);
+                }
+            }
+        }
+    }
+    // An END that no BEGIN of this root opens (a BEGIN line split over two
+    // strings, a BEGIN in an earlier record): every string up to it.
+    if let Some(&end) = unmatched.values().flatten().max() {
+        mark(0..end + 1);
+    }
+    let closes = unmatched
+        .into_iter()
+        .find(|(_, ends)| !ends.is_empty())
+        .map(|(label, _)| label);
+    let mut depth = 0i64;
+    let masked = (0..count)
+        .map(|index| {
+            depth += delta[index];
+            depth > 0 && matches!(tree.scalars[index], JsonScalar::Str(_))
+        })
+        .collect();
+    KeyMasks {
+        masked,
+        opens,
+        closes,
+        has_begin,
+    }
+}
+
+/// The scalars of the smallest container of `root` holding scalars `a` and `b`.
+fn smallest_container(root: &JsonNode, a: usize, b: usize) -> Range<usize> {
+    let (low, high) = (a.min(b), a.max(b));
+    if low == high {
+        return low..low + 1;
+    }
+    let mut node = root;
+    loop {
+        // The children's scalars are in order: the one holding `low` is found
+        // by halves.
+        let (mut left, mut right) = (0usize, node.children());
+        while left < right {
+            let middle = (left + right) / 2;
+            match node.child(middle) {
+                Some(child) if child.scalars().end <= low => left = middle + 1,
+                _ => right = middle,
+            }
+        }
+        match node.child(left) {
+            Some(child)
+                if child.scalars().start <= low
+                    && high < child.scalars().end
+                    && !matches!(child, JsonNode::Scalar(_)) =>
+            {
+                node = child;
+            }
+            _ => return node.scalars(),
+        }
+    }
+}
+
+/// How a part of a text takes part in a private key that runs across the
+/// documents of a stream ([`stream_keys`]).
+#[derive(Default)]
+struct StreamKeys {
+    /// The label of a BEGIN whose END this part does not hold.
+    opens: Option<String>,
+    /// The label of an END whose BEGIN this part does not hold, and where the
+    /// END line ends (text).
+    closes: Option<(String, usize)>,
+    /// Where the first BEGIN of this part is (text), or `Some(0)` (document).
+    first_begin: Option<usize>,
+    document: bool,
+}
+
+impl StreamKeys {
+    fn of_document(keys: &KeyMasks) -> Self {
+        StreamKeys {
+            opens: keys.opens.clone(),
+            closes: keys.closes.clone().map(|label| (label, 0)),
+            first_begin: keys.has_begin.then_some(0),
+            document: true,
+        }
+    }
+
+    /// As [`mask_private_keys`] reads a text: a BEGIN runs to its END.
+    fn of_text(text: &str) -> Self {
+        let mut keys = StreamKeys::default();
+        if !text.contains("PRIVATE KEY") {
+            return keys;
+        }
+        let mut open: Option<String> = None;
+        for line in PRIVATE_KEY_LINE.captures_iter(text) {
+            let (Some(all), label) = (line.get(0), line[2].to_owned()) else {
+                continue;
+            };
+            if &line[1] == "BEGIN" {
+                keys.first_begin.get_or_insert(all.start());
+                open = Some(label);
+            } else if open.as_ref() == Some(&label) {
+                open = None;
+            } else if open.is_none() && keys.first_begin.is_none() && keys.closes.is_none() {
+                keys.closes = Some((label, all.end()));
+            }
+        }
+        keys.opens = open;
+        keys
+    }
+}
+
+/// How much of a part a key running across parts masks.
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    None,
+    All,
+    /// A text up to this byte.
+    Upto(usize),
+}
+
+/// Rule A over a stream of documents and the text between them:
+/// a BEGIN left open by one part and the END that closes it in a later part
+/// mask every part from the one to the other, whole (the stream is the
+/// container), the text after that END aside. A BEGIN never closed masks every
+/// part after it up to the next BEGIN, or to the end. An END no BEGIN of the
+/// stream opens (a log tail) masks every earlier record since the last key,
+/// as in one document (Y-E), and a text up to that END.
+fn stream_keys(parts: &[StreamKeys]) -> Vec<Cover> {
+    let mut covered = vec![Cover::None; parts.len()];
+    let mut open: Option<(&str, usize)> = None;
+    // The first part after the last key of the stream.
+    let mut since = 0usize;
+    for (index, part) in parts.iter().enumerate() {
+        if let (None, Some((_, at))) = (open, &part.closes) {
+            for (cover, earlier) in covered[since..index].iter_mut().zip(&parts[since..index]) {
+                if earlier.document {
+                    *cover = Cover::All;
+                }
+            }
+            if !part.document {
+                covered[index] = Cover::Upto(*at);
+            }
+            since = index + 1;
+        } else if let Some((label, from)) = open {
+            let closes = part
+                .closes
+                .as_ref()
+                .filter(|(end, _)| end == label)
+                .map(|(_, at)| *at);
+            if closes.is_some() || part.first_begin.is_some() {
+                for cover in &mut covered[from + 1..index] {
+                    *cover = Cover::All;
+                }
+                covered[index] = match (closes, part.first_begin) {
+                    (Some(0), _) => Cover::All,
+                    (Some(at), _) => Cover::Upto(at),
+                    (None, Some(at)) if at > 0 => Cover::Upto(at),
+                    _ => Cover::None,
+                };
+                // A document that opened the key is in the container; a text
+                // is masked from its BEGIN by the text pass.
+                if closes.is_some() && parts[from].document {
+                    covered[from] = Cover::All;
+                }
+                open = None;
+                since = index + 1;
+            }
+        }
+        if part.first_begin.is_some() {
+            since = index + 1;
+        }
+        if let Some(label) = &part.opens {
+            open = Some((label, index));
+        }
+    }
+    if let Some((_, from)) = open {
+        for cover in &mut covered[from + 1..] {
+            *cover = Cover::All;
+        }
+    }
+    covered
+}
+
+/// Each private key of `text` masked from its BEGIN line through its own END
+/// line, whatever lies between (quotes, `--`, lines). A block with no END
+/// before the next `-----BEGIN` (or the end of the text) runs up to there. The
+/// END is looked for only up to that next BEGIN, so each part of the text is
+/// read once (R1: a `grep` listing thousands of BEGIN lines).
+fn mask_private_keys(text: &str) -> (String, usize) {
+    static HEADER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(PRIVATE_KEY_HEADER).expect("a valid pattern"));
+    let (mut out, mut copied, mut count) = (String::with_capacity(text.len()), 0usize, 0usize);
+    while let Some(header) = HEADER.captures_at(text, copied) {
+        let (Some(all), Some(label)) = (header.get(0), header.get(1)) else {
+            break;
+        };
+        let after = all.end();
+        let next = text[after..]
+            .find("-----BEGIN ")
+            .map_or(text.len(), |at| after + at);
+        let end_line = format!("-----END {}-----", label.as_str());
+        let stop = text[after..next]
+            .find(&end_line)
+            .map_or(next, |at| after + at + end_line.len());
+        out.push_str(&text[copied..all.start()]);
+        out.push_str("***REDACTED***");
+        copied = stop;
+        count += 1;
+    }
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    out.push_str(&text[copied..]);
     (out, count)
 }
 
@@ -3668,6 +5190,63 @@ mod tests {
             let (out, count) = redact_for_audit_artifact(&jira_document(&header));
             assert!(count > 0);
             assert_masked_and_valid(&out, TOKEN);
+        }
+    }
+
+    /// The audit redactor masks what the export masks: a value named
+    /// beside it, `user:password` under a user's name, a credential header, in
+    /// a document, in a string holding one, or on a line of NDJSON.
+    #[test]
+    fn the_audit_redactor_masks_what_the_export_masks() {
+        const M: &str = "***REDACTED***";
+        for (input, masked) in [
+            (r#"{"Name":"DB_PASSWORD","Value":"hunter2"}"#, r#"{"Name":"DB_PASSWORD","Value":"M"}"#),
+            (r#"{"name":"DB_PASSWORD","value":"hunter2"}"#, r#"{"name":"DB_PASSWORD","value":"M"}"#),
+            (r#"{"NAME":"DB_PASSWORD","VALUE":"hunter2"}"#, r#"{"NAME":"DB_PASSWORD","VALUE":"M"}"#),
+            (r#"{"Value":"hunter2","Name":"DB_PASSWORD"}"#, r#"{"Value":"M","Name":"DB_PASSWORD"}"#),
+            (r#"{"Tags":[{"Key":"api_token","Value":"hunter2"}]}"#, r#"{"Tags":[{"Key":"api_token","Value":"M"}]}"#),
+            (r#"{"Tags":[{"Key":"x","Value":"y"},{"Key":"DB_PASSWORD","Value":"hunter2"}]}"#, r#"{"Tags":[{"Key":"x","Value":"y"},{"Key":"DB_PASSWORD","Value":"M"}]}"#),
+            (r#"[{"ParameterKey":"DBPassword","ParameterValue":"hunter2"}]"#, r#"[{"ParameterKey":"DBPassword","ParameterValue":"M"}]"#),
+            (r#"{"Parameters":[{"ParameterKey":"DbPassword","ParameterValue":"hunter2"}]}"#, r#"{"Parameters":[{"ParameterKey":"DbPassword","ParameterValue":"M"}]}"#),
+            (r#"{"name":"DB_PASSWORD","default":"hunter2"}"#, r#"{"name":"DB_PASSWORD","default":"M"}"#),
+            (r#"{"auth_user":"admin:hunter2"}"#, r#"{"auth_user":"M"}"#),
+            (r#"{"auth":{"user":"admin:hunter2"}}"#, r#"{"auth":{"user":"M"}}"#),
+            (r#"{"auth":{"username":"admin:hunter2"}}"#, r#"{"auth":{"username":"M"}}"#),
+            (r#"{"credentials":{"login":"admin:hunter2"}}"#, r#"{"credentials":{"login":"M"}}"#),
+            (r#"{"db_username":"admin:hunter2"}"#, r#"{"db_username":"M"}"#),
+            (r#"{"name":"auth_user","value":"admin:hunter2"}"#, r#"{"name":"auth_user","value":"M"}"#),
+            (r#"{"Name":"DB_USER","Value":"admin:hunter2"}"#, r#"{"Name":"DB_USER","Value":"M"}"#),
+            (r#"{"Authorization":"Bearer abc123def"}"#, r#"{"Authorization":"M"}"#),
+            (r#"{"Cookie":"sid=abc123def"}"#, r#"{"Cookie":"M"}"#),
+            (r#"{"name":"Authorization","value":"Bearer abc123def"}"#, r#"{"name":"Authorization","value":"M"}"#),
+            (r#"{"headers":[{"name":"Authorization","value":"Bearer abc123def"}]}"#, r#"{"headers":[{"name":"Authorization","value":"M"}]}"#),
+            (r#"{"body":"{\"Name\":\"DB_PASSWORD\",\"Value\":\"hunter2\"}"}"#, r#"{"body":"{\"Name\":\"DB_PASSWORD\",\"Value\":\"M\"}"}"#),
+            (
+                "run\n{\"Name\":\"DB_PASSWORD\",\"Value\":\"hunter2\"}\n{\"Name\":\"DB_USER\",\"Value\":\"admin:hunter2\"}\n",
+                "run\n{\"Name\":\"DB_PASSWORD\",\"Value\":\"M\"}\n{\"Name\":\"DB_USER\",\"Value\":\"M\"}\n",
+            ),
+        ] {
+            let (out, count) = redact_for_audit_artifact(input);
+            assert_eq!(out, masked.replace("\"M", &format!("\"{M}")), "{input}");
+            assert!(count > 0, "{input}");
+            assert_eq!(redact_for_audit_artifact(&out), (out.clone(), 0), "idempotent");
+        }
+        for kept in [
+            r#"{"Authorization":"Bearer {{connection.token}}"}"#,
+            r#"{"Authorization":"Bearer"}"#,
+            r#"{"name":"LOG_LEVEL","value":"debug"}"#,
+            r#"{"user":"1000:1000"}"#,
+            r#"{"auth":{"type":"none","user":"admin","scopes":["read"]}}"#,
+            r#"{"name":"Token status","value":"ok"}"#,
+            r#"{"login_url":"https://x.test/login","auth_mode":"oauth"}"#,
+            r#"{"Name":"REGION","Value":"eu-west-1"}"#,
+            "run\n{\"Name\":\"REGION\",\"Value\":\"eu-west-1\"}\n",
+        ] {
+            assert_eq!(
+                redact_for_audit_artifact(kept),
+                (kept.to_string(), 0),
+                "{kept}"
+            );
         }
     }
 
@@ -5179,6 +6758,12 @@ mod tests {
         let mut out = input.to_string();
         let mut count = 0usize;
         for pat in patterns {
+            if let Some(mask) = pat.mask {
+                let (masked, changed) = mask(&out);
+                out = masked;
+                count = count.saturating_add(changed);
+                continue;
+            }
             // A match the pattern says to leave is no gate: it is left here too.
             let left = |captures: &regex_lite::Captures<'_>| {
                 pat.leave.is_some_and(|leave| leave(captures, &out))
@@ -7623,6 +9208,21 @@ mod tests {
         );
     }
 
+    /// The patterns' changes align once on the input, or not at
+    /// all: two alignments make the caller fail closed.
+    #[test]
+    fn pattern_changes_align_exactly_or_fail_closed() {
+        let out = "A ***REDACTED*** B ***REDACTED***";
+        assert_eq!(
+            pattern_changes("A secret B key", out),
+            Some(vec![2..8, 11..14])
+        );
+        let out = "A ***REDACTED***-mid-***REDACTED*** TAIL";
+        assert_eq!(pattern_changes("A s-mid-t-mid-u TAIL", out), None);
+        assert_eq!(pattern_changes("A secret B", "A secret B"), None);
+        assert_eq!(pattern_changes("A secret B", "X ***REDACTED*** B"), None);
+    }
+
     mod gate_equivalence {
         use super::*;
         use proptest::prelude::*;
@@ -7775,13 +9375,18 @@ mod tests {
                     mask_value_expressions_ungated(&input, &|_, _| true)
                 );
                 // The whole audit-artifact pipeline, every pass chained.
-                let (once, first) = apply_patterns_ungated(&input, PATTERNS.as_slice());
-                let (expressed, middle) = mask_value_expressions_ungated(&once, &|_, _| true);
-                let (twice, second) = apply_patterns_ungated(&expressed, ASSIGNMENT.as_slice());
-                let changed = twice != input;
+                let ungated = |input: &str| {
+                    let (once, first) = apply_patterns_ungated(input, PATTERNS.as_slice());
+                    let (expressed, middle) = mask_value_expressions_ungated(&once, &|_, _| true);
+                    let (twice, second) =
+                        apply_patterns_ungated(&expressed, ASSIGNMENT.as_slice());
+                    let count = if twice != input { (first + middle + second).max(1) } else { 0 };
+                    (twice, count)
+                };
+                // With the export's line reader on the original lines.
                 prop_assert_eq!(
                     redact_for_audit_artifact(&input),
-                    (twice, if changed { (first + middle + second).max(1) } else { 0 })
+                    patterns_then_lines(&input, &ungated, false)
                 );
                 prop_assert_eq!(
                     looks_like_secret(&input),

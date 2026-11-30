@@ -2573,6 +2573,11 @@ async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
                 kronn::db::quick_execs::get_quick_exec(connection, "qe-portable")?.unwrap();
             exec.args = vec!["--token".into(), "abc123".into()];
             kronn::db::quick_execs::update_quick_exec(connection, &exec)?;
+            // A Quick Prompt bundled with the workflow is read too.
+            let mut prompt =
+                kronn::db::quick_prompts::get_quick_prompt(connection, "qp-portable")?.unwrap();
+            prompt.prompt_template = format!("Analyse the data with key {secret}");
+            kronn::db::quick_prompts::update_quick_prompt(connection, &prompt)?;
             Ok(())
         })
         .await
@@ -2581,6 +2586,7 @@ async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
 
     for uri in [
         "/api/workflows/workflow-portable/export",
+        "/api/quick-prompts/qp-portable/export",
         "/api/quick-apis/qa-portable/export",
         "/api/quick-execs/qe-portable/export",
     ] {
@@ -2615,7 +2621,11 @@ async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
     fields.sort();
     assert_eq!(
         fields,
-        ["quick_api:api_headers.Authorization", "quick_exec:args.1"]
+        [
+            "quick_api:api_headers.Authorization",
+            "quick_exec:args.1",
+            "quick_prompt:prompt_template",
+        ]
     );
     let api = &exported["referenced_quick_apis"][0];
     assert_eq!(api["api_headers"]["Accept"], "application/json");
@@ -2641,7 +2651,7 @@ async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
     let bundle: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         bundle["data"]["redacted_fields"].as_array().unwrap().len(),
-        2
+        3
     );
 }
 
