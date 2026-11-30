@@ -2067,8 +2067,8 @@ fn answer_inner(
     ) = ceiling
     {
         content.push_str(
-            "\n\nKronn a relevé le plafond pour ton prochain tour. Reprends là où ta réponse \
-             précédente s'est arrêtée, en commençant par ce qu'elle dit manquer : ne refais pas \
+            "\n\nKronn a relevé le plafond pour votre prochain tour. Reprenez là où votre réponse \
+             précédente s'est arrêtée, en commençant par ce qu'elle dit manquer : ne refaites pas \
              ce qui y est déjà établi.",
         );
     }

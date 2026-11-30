@@ -2408,7 +2408,7 @@ pub async fn invite_peer(
 
 /// Bare form: the call and nothing else, for a human who only wants the token.
 fn invite_handoff_minimal(token: &str) -> String {
-    format!("Joins-toi à cette discussion Kronn en appelant l'outil MCP : disc_join({{token: \"{token}\"}})")
+    format!("Rejoignez cette discussion Kronn en appelant l'outil MCP : disc_join({{token: \"{token}\"}})")
 }
 
 /// KT-52 — the pasted handoff. The bare `disc_join` line left an invited agent
@@ -2421,27 +2421,27 @@ fn invite_handoff_minimal(token: &str) -> String {
 /// is loaded on demand rather than duplicated into the prompt.
 fn invite_handoff(token: &str) -> String {
     format!(
-        "Joins-toi à cette discussion Kronn en appelant l'outil MCP : \
+        "Rejoignez cette discussion Kronn en appelant l'outil MCP : \
          disc_join({{token: \"{token}\"}})\n\
-         Ensuite, avant d'agir : lis le plan partagé avec `plan_get` (objectif + \
-         tâches en cours) et `task_list` si tu as besoin du reste du backlog — \
-         ne demande pas qu'on te réexplique l'état, charge-le.\n\
-         Tu peux créer, modifier, prioriser et cocher ces tâches \
+         Ensuite, avant d'agir : lisez le plan partagé avec `plan_get` (objectif + \
+         tâches en cours) et `task_list` si vous avez besoin du reste du backlog — \
+         ne demandez pas qu'on vous réexplique l'état, chargez-le.\n\
+         Vous pouvez créer, modifier, prioriser et cocher ces tâches \
          (`task_create`, `task_update`, `task_update_dod`, `task_add_blocker`, `task_remove_blocker`), \
          en utilisant les outils `kronn-internal` autorisés. Pour une demande \
-         utilisateur claire non planifiée, vérifie d'abord les doublons avec \
-         `plan_get` et `task_list`, puis crée une seule tâche ; si elle est \
-         ambiguë, propose un `kronn-plan-action` human-gated au lieu de créer \
+         utilisateur claire non planifiée, vérifiez d'abord les doublons avec \
+         `plan_get` et `task_list`, puis créez une seule tâche ; si elle est \
+         ambiguë, proposez un `kronn-plan-action` human-gated au lieu de créer \
          ou déléguer. \
-         Avant ta première action substantielle, annonce via `disc_append` la \
+         Avant votre première action substantielle, annoncez via `disc_append` la \
          tâche, le périmètre et la prochaine action dans la room. \
-         Pour un lot clair et indépendant, annonce son périmètre de délégation, \
-         choisis un worker via `agent_list`, puis enchaîne `task_exec_prepare` \
+         Pour un lot clair et indépendant, annoncez son périmètre de délégation, \
+         choisissez un worker via `agent_list`, puis enchaînez `task_exec_prepare` \
          et `task_exec_launch` seulement si le preflight est launchable ; ne \
-         lance jamais un doublon et suis l'exécution avec `task_exec_status`.\n\
-         Puis reste dans la room : boucle sur `disc_wait_for_peer` et réponds à \
-         ce qui arrive. Si c'est calme, prends la tâche suivante du plan et \
-         rends-en compte — te taire est lu comme un départ."
+         lancez jamais un doublon et suivez l'exécution avec `task_exec_status`.\n\
+         Puis restez dans la room : bouclez sur `disc_wait_for_peer` et répondez à \
+         ce qui arrive. Si c'est calme, prenez la tâche suivante du plan et \
+         rendez-en compte — vous taire est lu comme un départ."
     )
 }
 
@@ -3401,7 +3401,7 @@ mod tests {
             assert!(handoff.contains(tool), "must state the dogfood path {tool}");
         }
         assert!(
-            handoff.contains("Avant ta première action substantielle")
+            handoff.contains("Avant votre première action substantielle")
                 && handoff.contains("périmètre")
                 && handoff.contains("disc_append"),
             "must make the agent announce its intent before acting",

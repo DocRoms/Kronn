@@ -11,12 +11,12 @@ use crate::core::room_lang::RoomLang;
 pub fn brief_section(lang: RoomLang) -> &'static str {
     lang.pick(
         "## Captures d'UI\n\
-         Si ton changement modifie ce qui s'affiche sous `frontend/` (composants, CSS, textes \
-         visibles à l'écran), prends des captures avant (branche cible) / après (ton HEAD) de \
+         Si votre changement modifie ce qui s'affiche sous `frontend/` (composants, CSS, textes \
+         visibles à l'écran), prenez des captures avant (branche cible) / après (votre HEAD) de \
          chaque écran modifié, en clair et en sombre, comme le décrit \
-         `docs/conventions/pull-requests.md`, et nomme-les (écran, thème, chemin) dans le \
-         `summary` de ta livraison pour que le principal les publie sur la PR. Si tu ne peux pas \
-         capturer un écran, dis lequel et pourquoi dans `limitations`. Aucun changement d'UI : \
+         `docs/conventions/pull-requests.md`, et nommez-les (écran, thème, chemin) dans le \
+         `summary` de votre livraison pour que le principal les publie sur la PR. Si vous ne pouvez pas \
+         capturer un écran, dites lequel et pourquoi dans `limitations`. Aucun changement d'UI : \
          rien à capturer.\n\n",
         "## UI captures\n\
          If your change alters what renders under `frontend/` (components, CSS, strings shown \
@@ -33,8 +33,8 @@ pub fn brief_section(lang: RoomLang) -> &'static str {
 pub fn retake_hint(lang: RoomLang) -> &'static str {
     lang.pick(
         "\n\n## Captures d'UI\n\
-         Si un correctif modifie un écran de `frontend/` déjà capturé, reprends les captures \
-         concernées depuis le nouveau HEAD et nomme-les dans le `summary` \
+         Si un correctif modifie un écran de `frontend/` déjà capturé, reprenez les captures \
+         concernées depuis le nouveau HEAD et nommez-les dans le `summary` \
          (`docs/conventions/pull-requests.md`).",
         "\n\n## UI captures\n\
          If a fix changes an already captured `frontend/` screen, retake the affected captures \

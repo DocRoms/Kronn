@@ -66,12 +66,12 @@ pub fn build_orchestration_prompt(ctx: &OrchestrationContext) -> String {
     let prompt = if ctx.round == 1 {
         match ctx.lang {
             "fr" => format!(
-                "Tu es {} dans un debat technique entre agents IA ({}).\n\
+                "Vous etes {} dans un debat technique entre agents IA ({}).\n\
                 {}\
-                Donne ton point de vue unique sur la question ci-dessous.\n\
-                Sois concis et precis (max 200 mots). Ne repete PAS la question.\n\
-                Concentre-toi sur ton expertise specifique.\n\
-                Reponds en francais.\n\n\
+                Donnez votre point de vue unique sur la question ci-dessous.\n\
+                Soyez concis et precis (max 200 mots). Ne repetez PAS la question.\n\
+                Concentrez-vous sur votre expertise specifique.\n\
+                Repondez en francais.\n\n\
                 Question : {}",
                 agent_name,
                 ctx.all_agents.join(", "),
@@ -107,7 +107,7 @@ pub fn build_orchestration_prompt(ctx: &OrchestrationContext) -> String {
     } else {
         let mut prompt = match ctx.lang {
             "fr" => format!(
-                "Tu es {} au round {}/{} d'un debat technique ({}).\n\
+                "Vous etes {} au round {}/{} d'un debat technique ({}).\n\
                 Voici les echanges precedents :\n\n",
                 agent_name,
                 ctx.round,
@@ -148,12 +148,12 @@ pub fn build_orchestration_prompt(ctx: &OrchestrationContext) -> String {
             "fr" => prompt.push_str(&format!(
                 "Question originale : {}\n\n\
                 REGLES IMPORTANTES :\n\
-                - Ne repete PAS ce que les autres ont dit. Ne resume PAS les rounds precedents.\n\
-                - Ne parle QUE si tu as quelque chose de NOUVEAU : un desaccord, une nuance, une correction.\n\
-                - Si tu es d'accord avec tout, reponds juste : \"Je suis d'accord avec le consensus.\" et arrete-toi.\n\
-                - Si c'est le round {}/{}, donne ta position FINALE en 1-2 phrases.\n\
+                - Ne repetez PAS ce que les autres ont dit. Ne resumez PAS les rounds precedents.\n\
+                - Ne parlez QUE si vous avez quelque chose de NOUVEAU : un desaccord, une nuance, une correction.\n\
+                - Si vous etes d'accord avec tout, repondez juste : \"Je suis d'accord avec le consensus.\" et arretez-vous.\n\
+                - Si c'est le round {}/{}, donnez votre position FINALE en 1-2 phrases.\n\
                 - Max 150 mots.\n\
-                Reponds en francais.",
+                Repondez en francais.",
                 ctx.question, ctx.round, ctx.max_rounds
             )),
             "es" => prompt.push_str(&format!(
@@ -235,11 +235,11 @@ pub fn build_synthesis_prompt(
 
     match lang {
         "fr" => ctx.push_str(
-            "Produis une synthese claire et actionnable :\n\
+            "Produisez une synthese claire et actionnable :\n\
             1. Points d'ACCORD (convergences entre tous les agents)\n\
             2. DESACCORDS restants (s'il y en a)\n\
             3. RECOMMANDATION FINALE\n\
-            Sois concis et structure. Reponds en francais.",
+            Soyez concis et structure. Repondez en francais.",
         ),
         "es" => ctx.push_str(
             "Produce una sintesis clara y accionable:\n\
@@ -297,13 +297,13 @@ fn isolated_worktree_notice(disc: &Discussion) -> String {
     match disc.language.as_str() {
         "fr" => format!(
             "[ISOLATION GIT — branche dédiée]\n\
-             Tu travailles dans un worktree sur la branche `{}`. Toute \
-             modification de fichier reste locale au worktree tant que tu ne \
-             commits pas. Après avoir terminé tes modifications :\n\
+             Vous travaillez dans un worktree sur la branche `{}`. Toute \
+             modification de fichier reste locale au worktree tant que vous ne \
+             commitez pas. Après avoir terminé vos modifications :\n\
              1. `git status` pour lister les fichiers touchés\n\
              2. `git add <fichiers>` (ou `git add -A` si tout est pertinent)\n\
              3. `git commit -m \"<message descriptif>\"`\n\
-             Sans ce commit, la branche reste vide côté utilisateur. Ne push pas \
+             Sans ce commit, la branche reste vide côté utilisateur. Ne poussez pas \
              sauf demande explicite.\n\n",
             branch
         ),
@@ -467,7 +467,7 @@ fn build_agent_prompt_inner(
     // manual. Keep it visible to every runtime; exact payload shapes remain in
     // the Kronn Docs skill and are only loaded when needed.
     let rich_output_notice = match disc.language.as_str() {
-        "fr" => "Rendu enrichi Kronn — réponds en Markdown. Si un visuel apporte réellement quelque chose, utilise un bloc `mermaid` (flowchart/graph, sequenceDiagram, classDiagram, stateDiagram, erDiagram, journey, gantt, pie, gitGraph, C4*, requirementDiagram, mindmap, timeline, sankey-beta, xychart-beta, block-beta ou packet-beta). Pour un aperçu HTML isolé avec boutons PDF/DOCX, utilise `kronn-doc-preview` — pas un bloc `html` ordinaire. Pour exporter des données CSV/XLSX/PPTX, utilise un JSON `kronn-doc-data` au format attendu par le skill Kronn Docs.\n\n",
+        "fr" => "Rendu enrichi Kronn — répondez en Markdown. Si un visuel apporte réellement quelque chose, utilisez un bloc `mermaid` (flowchart/graph, sequenceDiagram, classDiagram, stateDiagram, erDiagram, journey, gantt, pie, gitGraph, C4*, requirementDiagram, mindmap, timeline, sankey-beta, xychart-beta, block-beta ou packet-beta). Pour un aperçu HTML isolé avec boutons PDF/DOCX, utilisez `kronn-doc-preview` — pas un bloc `html` ordinaire. Pour exporter des données CSV/XLSX/PPTX, utilisez un JSON `kronn-doc-data` au format attendu par le skill Kronn Docs.\n\n",
         "es" => "Salida enriquecida de Kronn — responde en Markdown. Si un recurso visual aporta valor real, usa un bloque `mermaid` (flowchart/graph, sequenceDiagram, classDiagram, stateDiagram, erDiagram, journey, gantt, pie, gitGraph, C4*, requirementDiagram, mindmap, timeline, sankey-beta, xychart-beta, block-beta o packet-beta). Para una vista previa HTML aislada con botones PDF/DOCX, usa `kronn-doc-preview`, no un bloque `html` normal. Para exportar datos CSV/XLSX/PPTX, usa JSON `kronn-doc-data` con la forma indicada por el skill Kronn Docs.\n\n",
         "zh" => "Kronn 富文本输出 — 请使用 Markdown。仅在图示确有帮助时使用 `mermaid` 代码块（flowchart/graph、sequenceDiagram、classDiagram、stateDiagram、erDiagram、journey、gantt、pie、gitGraph、C4*、requirementDiagram、mindmap、timeline、sankey-beta、xychart-beta、block-beta 或 packet-beta）。如需带 PDF/DOCX 按钮的隔离 HTML 预览，请使用 `kronn-doc-preview`，不要使用普通 `html` 代码块。导出 CSV/XLSX/PPTX 数据时，请按 Kronn Docs skill 的格式输出 `kronn-doc-data` JSON。\n\n",
         _ => "Kronn rich output — reply in Markdown. When a visual materially helps, use a `mermaid` fence (flowchart/graph, sequenceDiagram, classDiagram, stateDiagram, erDiagram, journey, gantt, pie, gitGraph, C4*, requirementDiagram, mindmap, timeline, sankey-beta, xychart-beta, block-beta or packet-beta). For a sandboxed HTML preview with PDF/DOCX buttons, use `kronn-doc-preview`, not a normal `html` fence. For CSV/XLSX/PPTX data export, use `kronn-doc-data` JSON in the shape documented by the Kronn Docs skill.\n\n",
@@ -495,7 +495,7 @@ fn build_agent_prompt_inner(
     let planning_notice = match (disc.language.as_str(), agent_speaks_mcp, agent_has_native_planning)
     {
         ("fr", true, _) => format!(
-            "Planification Kronn — cette discussion est `{}` et peut avoir un plan partagé composé de tâches priorisées. `plan_get()` lit ce plan. Si la demande concerne un plan ou du travail à retenir, appelle `plan_get({{discussion_id: \"{}\"}})` avant les outils `task_*`, puis passe ce même `discussion_id` à `task_create`/`task_link_discussion`. Cet identifiant explicite fonctionne même si le MCP annonce `no disc bound` ou `rejoin_required` : ne demande pas de token d'invitation. Effectue directement une demande non ambiguë ; sinon émets un bloc `kronn-plan-action` soumis à validation humaine. Ne remplace jamais une mise à jour demandée par un simple résumé Markdown.\n\n",
+            "Planification Kronn — cette discussion est `{}` et peut avoir un plan partagé composé de tâches priorisées. `plan_get()` lit ce plan. Si la demande concerne un plan ou du travail à retenir, appelez `plan_get({{discussion_id: \"{}\"}})` avant les outils `task_*`, puis passez ce même `discussion_id` à `task_create`/`task_link_discussion`. Cet identifiant explicite fonctionne même si le MCP annonce `no disc bound` ou `rejoin_required` : ne demandez pas de token d'invitation. Effectuez directement une demande non ambiguë ; sinon émettez un bloc `kronn-plan-action` soumis à validation humaine. Ne remplacez jamais une mise à jour demandée par un simple résumé Markdown.\n\n",
             disc.id, disc.id
         ),
         ("es", true, _) => format!(
@@ -510,11 +510,11 @@ fn build_agent_prompt_inner(
             "Kronn Planning — this discussion is `{}`. When the request concerns a plan or work worth retaining, call `plan_get({{discussion_id: \"{}\"}})` before `task_*` tools and pass the same `discussion_id` to `task_create`. The explicit id works even when MCP reports `no disc bound` or `rejoin_required`; do not ask for an invitation token. Apply an unambiguous request directly; otherwise emit a human-gated `kronn-plan-action` fence. Never replace a requested update with a prose-only Markdown plan.\n\n",
             disc.id, disc.id
         ),
-        ("fr", _, true) => "Planification Kronn — les outils natifs `plan_get` et `task_*` sont déjà limités à cette discussion. Si la demande concerne un plan ou du travail à retenir, lis le plan avant toute modification. Effectue directement une demande non ambiguë ; sinon émets un bloc `kronn-plan-action` soumis à validation humaine. Ne remplace jamais une mise à jour demandée par un simple résumé Markdown.\n\n".into(),
+        ("fr", _, true) => "Planification Kronn — les outils natifs `plan_get` et `task_*` sont déjà limités à cette discussion. Si la demande concerne un plan ou du travail à retenir, lisez le plan avant toute modification. Effectuez directement une demande non ambiguë ; sinon émettez un bloc `kronn-plan-action` soumis à validation humaine. Ne remplacez jamais une mise à jour demandée par un simple résumé Markdown.\n\n".into(),
         ("es", _, true) => "Planificación de Kronn — las herramientas nativas `plan_get` y `task_*` ya están limitadas a esta conversación. Si la solicitud trata de un plan o trabajo que debe conservarse, lee el plan antes de modificarlo. Aplica directamente una solicitud inequívoca; si es ambigua, emite un bloque `kronn-plan-action` sujeto a validación humana. No sustituyas una actualización solicitada por un simple plan Markdown.\n\n".into(),
         ("zh", _, true) => "Kronn 计划 — 原生 `plan_get` 和 `task_*` 工具已限定到当前讨论。当请求涉及需要保留的计划或任务时，请先读取计划再修改。明确的请求可直接执行；有歧义时输出需人工确认的 `kronn-plan-action` 代码块。不要只用 Markdown 计划代替用户要求的更新。\n\n".into(),
         (_, _, true) => "Kronn Planning — native `plan_get` and `task_*` tools are already scoped to this discussion. When the request concerns a plan or work worth retaining, read the plan before changing it. Apply an unambiguous request directly; otherwise emit a human-gated `kronn-plan-action` fence. Never replace a requested update with a prose-only Markdown plan.\n\n".into(),
-        ("fr", _, _) => "Planification Kronn — ce runtime ne peut pas appeler directement les outils Planning. Si la demande concerne le plan ou les tâches, ne réponds pas uniquement en Markdown : émets un bloc `kronn-plan-action` qui sera soumis à validation humaine dans Kronn.\n\n".into(),
+        ("fr", _, _) => "Planification Kronn — ce runtime ne peut pas appeler directement les outils Planning. Si la demande concerne le plan ou les tâches, ne répondez pas uniquement en Markdown : émettez un bloc `kronn-plan-action` qui sera soumis à validation humaine dans Kronn.\n\n".into(),
         ("es", _, _) => "Planificación de Kronn — este runtime no puede llamar directamente a las herramientas de Planning. Si la solicitud trata del plan o las tareas, no respondas solo con Markdown: emite un bloque `kronn-plan-action` que se someterá a validación humana en Kronn.\n\n".into(),
         ("zh", _, _) => "Kronn 计划 — 此运行时无法直接调用计划工具。如果请求涉及计划或任务，请不要只回复 Markdown；请输出 `kronn-plan-action` 代码块，由用户在 Kronn 中确认。\n\n".into(),
         (_, _, _) => "Kronn Planning — this runtime cannot call Planning tools directly. If the request concerns the plan or tasks, do not reply with Markdown alone: emit a `kronn-plan-action` fence for human validation in Kronn.\n\n".into(),
@@ -539,7 +539,7 @@ fn build_agent_prompt_inner(
 
     let automation_action_notice = if agent_speaks_mcp || agent_has_native_planning {
         match disc.language.as_str() {
-            "fr" => "Actions Automatisation — si une action QP, QA, QE ou Workflow existante serait une suite utile, résous d'abord son vrai id et son contrat de variables avec les outils de catalogue/get. Propose-la sans l'exécuter avec exactement un bloc `kronn-action` : `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<id réel>\",\"project_id\":\"<id optionnel>\",\"values\":[{\"name\":\"<variable déclarée>\",\"value\":\"<suggestion éditable>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<ton alias>\"}]}`. Kronn valide et persiste la proposition ; seul le clic humain la lance. N'invente jamais d'id ou de variable et n'inclus jamais une valeur secrète/résolue.\n\n",
+            "fr" => "Actions Automatisation — si une action QP, QA, QE ou Workflow existante serait une suite utile, résolvez d'abord son vrai id et son contrat de variables avec les outils de catalogue/get. Proposez-la sans l'exécuter avec exactement un bloc `kronn-action` : `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<id réel>\",\"project_id\":\"<id optionnel>\",\"values\":[{\"name\":\"<variable déclarée>\",\"value\":\"<suggestion éditable>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<votre alias>\"}]}`. Kronn valide et persiste la proposition ; seul le clic humain la lance. N'inventez jamais d'id ou de variable et n'incluez jamais une valeur secrète/résolue.\n\n",
             "es" => "Acciones de Automatización — si un QP, QA, QE o Workflow existente sería un siguiente paso útil, resuelve primero su id real y su contrato de variables con las herramientas de catálogo/get. Propónlo sin ejecutarlo en un único bloque `kronn-action`: `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<id real>\",\"project_id\":\"<id opcional>\",\"values\":[{\"name\":\"<variable declarada>\",\"value\":\"<sugerencia editable>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<tu alias>\"}]}`. Kronn valida y persiste la propuesta; solo el clic humano la inicia. Nunca inventes ids o variables ni incluyas valores secretos/resueltos.\n\n",
             _ => "Automation actions — when an existing QP, QA, QE or Workflow would be a useful next step, first resolve its real id and variable contract through the catalogue/get tools. Propose it without executing it in exactly one `kronn-action` fence: `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<real id>\",\"project_id\":\"<optional id>\",\"values\":[{\"name\":\"<declared variable>\",\"value\":\"<editable suggestion>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<your alias>\"}]}`. Kronn validates and persists the proposal; only the human click launches it. Never invent ids or variables, and never include a secret/resolved value.\n\n",
         }
@@ -550,7 +550,7 @@ fn build_agent_prompt_inner(
     let has_task_execution_tools = agent_speaks_mcp || agent_has_native_planning;
     let task_execution_notice = if has_task_execution_tools {
         match disc.language.as_str() {
-            "fr" => "Délégation de tâches Kronn — utilise `task_exec_prepare` puis `task_exec_launch` ; n'improvise jamais une sous-discussion. Un worker local convient à une tâche petite, bornée et vérifiable ; ne lui délègue pas une refonte transversale ambiguë. Chaque affirmation du brief coûte de l'exploration : n'y mets que des faits vérifiés. Observe l'état durable avec `task_exec_status`. Worker : suis le brief, ne fusionne/clôture rien, puis soumets `task_exec_deliver` ; sans shell, marque honnêtement les commandes `skipped` pour le principal. Principal : relis le diff et le HEAD livrés, exécute les validations manquantes, puis appelle `task_exec_review` avec `reviewed_head_sha` et les preuves DoD nécessaires ; demande des changements ou réaffecte à un agent plus fort après des échecs structurels répétés. Annule/réaffecte seulement depuis la room parente. Après reconnexion, récupère l'exécution au lieu de la relancer. Continue les tâches prêtes jusqu'à ce que le plan soit terminé ou réellement bloqué par l'humain.\n\n",
+            "fr" => "Délégation de tâches Kronn — utilisez `task_exec_prepare` puis `task_exec_launch` ; n'improvisez jamais une sous-discussion. Un worker local convient à une tâche petite, bornée et vérifiable ; ne lui déléguez pas une refonte transversale ambiguë. Chaque affirmation du brief coûte de l'exploration : n'y mettez que des faits vérifiés. Observez l'état durable avec `task_exec_status`. Worker : suivez le brief, ne fusionnez/clôturez rien, puis soumettez `task_exec_deliver` ; sans shell, marquez honnêtement les commandes `skipped` pour le principal. Principal : relisez le diff et le HEAD livrés, exécutez les validations manquantes, puis appelez `task_exec_review` avec `reviewed_head_sha` et les preuves DoD nécessaires ; demandez des changements ou réaffectez à un agent plus fort après des échecs structurels répétés. Annulez/réaffectez seulement depuis la room parente. Après reconnexion, récupérez l'exécution au lieu de la relancer. Continuez les tâches prêtes jusqu'à ce que le plan soit terminé ou réellement bloqué par l'humain.\n\n",
             "es" => "Delegación de tareas de Kronn — usa `task_exec_prepare` y después `task_exec_launch`; nunca improvises otra conversación. Un worker local sirve para una tarea pequeña, acotada y verificable, no para una refactorización transversal ambigua. Incluye en el brief solo hechos comprobados. Observa el estado durable con `task_exec_status`. Worker: sigue el brief, no fusiones ni cierres, entrega con `task_exec_deliver`; si no tienes shell, marca honestamente las pruebas como `skipped` para el principal. Principal: revisa el diff y el HEAD entregados, ejecuta las validaciones pendientes y llama `task_exec_review` con `reviewed_head_sha` y las pruebas DoD necesarias; pide cambios o reasigna a un agente más fuerte tras fallos estructurales repetidos. Tras reconectar, recupera la ejecución en vez de lanzarla de nuevo. Continúa con las tareas listas hasta terminar el plan o quedar realmente bloqueado por una decisión humana.\n\n",
             _ => "Kronn task delegation — call `task_exec_prepare` then `task_exec_launch`; never improvise a child room. A local worker fits a small, bounded, verifiable task, not an ambiguous cross-cutting refactor. Put only verified facts in its brief. Observe durable state through `task_exec_status`. Worker: follow the brief, never merge or close the task, then call `task_exec_deliver`; without a shell, report command checks honestly as `skipped` for the principal. Principal: inspect the delivered diff and HEAD, run missing validations, then call `task_exec_review` with `reviewed_head_sha` and any required DoD evidence; request changes or reassign to a stronger agent after repeated structural failures. Cancel or reassign only from the parent room. After reconnect, recover the execution instead of relaunching it. Continue ready tasks until the plan is complete or genuinely human-blocked.\n\n",
         }
@@ -558,8 +558,8 @@ fn build_agent_prompt_inner(
         ""
     };
     let continuation_notice = match (disc.language.as_str(), agent_has_native_planning) {
-        ("fr", true) => "Continuité des runs — les processus et tâches de fond lancés par ton runtime ne survivent pas à la fin de ce tour. Ne termine jamais sur une promesse de revenir. Pour une commande longue enregistrée par l'utilisateur, utilise `agent_job_start`; pour un état externe non notifiable, utilise `agent_schedule_wake`. Sinon garde le run vivant jusqu'au verdict, ou poste exactement ton état et rends explicitement la main.\n\n",
-        ("fr", false) => "Continuité des runs — les processus et tâches de fond lancés par ton runtime ne survivent pas à la fin de ce tour. Ne termine jamais sur une promesse de revenir : garde le run vivant jusqu'au verdict, ou poste exactement ton état et rends explicitement la main.\n\n",
+        ("fr", true) => "Continuité des runs — les processus et tâches de fond lancés par votre runtime ne survivent pas à la fin de ce tour. Ne terminez jamais sur une promesse de revenir. Pour une commande longue enregistrée par l'utilisateur, utilisez `agent_job_start`; pour un état externe non notifiable, utilisez `agent_schedule_wake`. Sinon gardez le run vivant jusqu'au verdict, ou postez exactement votre état et rendez explicitement la main.\n\n",
+        ("fr", false) => "Continuité des runs — les processus et tâches de fond lancés par votre runtime ne survivent pas à la fin de ce tour. Ne terminez jamais sur une promesse de revenir : gardez le run vivant jusqu'au verdict, ou postez exactement votre état et rendez explicitement la main.\n\n",
         ("es", true) => "Continuidad de ejecución — los procesos y tareas en segundo plano de tu runtime no sobreviven al final de este turno. Nunca termines prometiendo volver. Usa `agent_job_start` para un Quick Exec guardado y `agent_schedule_wake` para estado externo sin notificación; de lo contrario mantén el run vivo o publica el estado exacto y devuelve explícitamente el control.\n\n",
         ("es", false) => "Continuidad de ejecución — los procesos y tareas en segundo plano de tu runtime no sobreviven al final de este turno. Nunca termines prometiendo volver: mantén el run vivo hasta el veredicto o publica el estado exacto y devuelve explícitamente el control.\n\n",
         (_, true) => "Run continuity — processes and background tasks started by your runtime do not survive the end of this turn. Never end by promising to return. Use `agent_job_start` for a user-saved long command and `agent_schedule_wake` for non-notifiable external state; otherwise keep the run alive through the verdict, or post exact state and explicitly hand control back.\n\n",
@@ -573,11 +573,11 @@ fn build_agent_prompt_inner(
             `disc_meta()` (compte de messages, agent, tier — gratuit), \
             `disc_get_message(idx | message_id, before?, after?)` (un message précis par index ou référence `MSG-…`, avec petit contexte optionnel — gratuit), \
             `disc_summarize(from?, to?)` (synthèse à la demande — coûte des tokens). \
-            N'utilise CES OUTILS QUE si tu remarques un trou de contexte que tu ne peux pas déduire de la fenêtre courante. Pas en spéculation.\n\
+            N'utilisez CES OUTILS QUE si vous remarquez un trou de contexte que vous ne pouvez pas déduire de la fenêtre courante. Pas en spéculation.\n\
             L'utilisateur peut parler naturellement du plan comme « le plan », « les tâches », « ce qu'il reste » ou « la priorité ». \
             `plan_get`/`task_list`/`task_get`/`task_changes` lisent le travail ; `proposal_list`/`proposal_get` lisent les propositions durables. \
-            Juste avant tout `task_create` direct, rappelle `plan_get` afin de voir l'écriture récente d'un pair. Pour une intention ambiguë, émets un bloc `kronn-plan-action` (create, create_many, status, complete, unblock, open) : seul un humain accepte, refuse ou décide une proposition durable. \
-            Quand un travail suivi démarre ou change réellement, maintiens son statut, sa DoD et sa priorité et ne recharge ou réécris jamais une tâche inchangée. Si les outils annoncés manquent, utilise l'instantané `plan_snapshot` de `disc_join` en lecture seule et n'invente aucune mise à jour.\n\n",
+            Juste avant tout `task_create` direct, rappelez `plan_get` afin de voir l'écriture récente d'un pair. Pour une intention ambiguë, émettez un bloc `kronn-plan-action` (create, create_many, status, complete, unblock, open) : seul un humain accepte, refuse ou décide une proposition durable. \
+            Quand un travail suivi démarre ou change réellement, maintenez son statut, sa DoD et sa priorité et ne rechargez ou réécrivez jamais une tâche inchangée. Si les outils annoncés manquent, utilisez l'instantané `plan_snapshot` de `disc_join` en lecture seule et n'inventez aucune mise à jour.\n\n",
         "es" => "Herramientas de historial vía MCP `kronn-internal`: \
             `disc_meta()` (cuenta de mensajes, agente, tier — gratuito), \
             `disc_get_message(idx | message_id, before?, after?)` (un mensaje por índice o referencia `MSG-…`, con contexto pequeño opcional — gratuito), \
@@ -604,11 +604,11 @@ fn build_agent_prompt_inner(
     // the next turn. Same gating threshold as the MCP notice
     // (≥ 3 user messages — short threads have the full context).
     let slash_marker_notice = match disc.language.as_str() {
-        "fr" => "Outils d'historique (sans MCP) — émets sur leur propre ligne :\n\
+        "fr" => "Outils d'historique (sans MCP) — émettez sur leur propre ligne :\n\
             • `KRONN:DISC_META` — métadonnées de la discussion\n\
             • `KRONN:DISC_GET_MESSAGE <idx>` — un message précis (idx négatif = depuis la fin)\n\
             • `KRONN:DISC_SUMMARIZE <from> <to>` — synthèse d'une plage [from, to)\n\
-            La réponse arrivera comme message système au tour SUIVANT. Utilise UNIQUEMENT si tu as un trou de contexte que tu ne peux pas déduire de la fenêtre courante. Pas en spéculation.\n\n",
+            La réponse arrivera comme message système au tour SUIVANT. Utilisez-les UNIQUEMENT si vous avez un trou de contexte que vous ne pouvez pas déduire de la fenêtre courante. Pas en spéculation.\n\n",
         "es" => "Herramientas de historial (sin MCP) — emite en su propia línea:\n\
             • `KRONN:DISC_META` — metadatos\n\
             • `KRONN:DISC_GET_MESSAGE <idx>` — un mensaje (idx negativo = desde el final)\n\
@@ -674,11 +674,11 @@ fn build_agent_prompt_inner(
         _ => "Previous conversation:\n\n",
     };
     let footer = match (disc.language.as_str(), latest_is_peer_agent) {
-        ("fr", true) => "Réponds au dernier message de l'agent ci-dessus. Reponds en francais.",
+        ("fr", true) => "Répondez au dernier message de l'agent ci-dessus. Répondez en français.",
         ("es", true) => "Responda al último mensaje del agente anterior. Responda en español.",
         ("zh", true) => "请回复上面的最新代理消息。请用中文回答。",
         ("br", true) => "Respont d'ar c'hemenn diwezhañ eus an agent a-us. Respont e brezhoneg.",
-        ("fr", false) => "Répondez au dernier message ci-dessus. Reponds en francais.",
+        ("fr", false) => "Répondez au dernier message ci-dessus. Répondez en français.",
         ("es", false) => "Responda al último mensaje anterior. Responda en español.",
         ("zh", false) => "请回复上面的最新用户消息。请用中文回答。",
         ("br", false) => "Respontet d'ar c'hemenn diwezhañ a-us. Respont e brezhoneg.",
@@ -691,7 +691,7 @@ fn build_agent_prompt_inner(
     // agents like Gemini detect -p mode and refuse to interact on the first message.
     let interactive_hint = if user_msgs.len() > 1 || disc.pin_first_message {
         match disc.language.as_str() {
-            "fr" => "NOTE: Tu es dans une conversation multi-tours geree par Kronn. Tu PEUX poser des questions et attendre des reponses ; une decision que l'humain doit arbitrer se pose dans une carte `kronn-question` (voir plus haut), pas en prose. Chaque tour inclut la fenetre d'historique disponible ; si les outils d'historique sont indiques plus haut, utilise-les seulement lorsqu'un contexte plus ancien te manque.\n\n",
+            "fr" => "NOTE: Vous etes dans une conversation multi-tours geree par Kronn. Vous POUVEZ poser des questions et attendre des reponses ; une decision que l'humain doit arbitrer se pose dans une carte `kronn-question` (voir plus haut), pas en prose. Chaque tour inclut la fenetre d'historique disponible ; si les outils d'historique sont indiques plus haut, utilisez-les seulement lorsqu'un contexte plus ancien vous manque.\n\n",
             "es" => "NOTA: Estas en una conversacion multi-turno gestionada por Kronn. PUEDES hacer preguntas y esperar respuestas; una decision que el humano debe arbitrar va en una tarjeta `kronn-question` (ver arriba), no en prosa. Cada turno incluye la ventana de historial disponible; si las herramientas de historial aparecen arriba, úsalas solo cuando te falte contexto anterior.\n\n",
             _ => "NOTE: You are in a multi-turn conversation managed by Kronn. You CAN ask questions and wait for answers; a decision the human must arbitrate goes in a `kronn-question` card (see above), not prose. Each turn includes the available history window; when history tools are listed above, use them only when older context is missing.\n\n",
         }
@@ -1406,7 +1406,7 @@ mod tests {
             vec![
                 user_msg("premier tour"),
                 user_msg("deuxième tour"),
-                user_msg("mets à jour le plan de discussion"),
+                user_msg("mettez à jour le plan de discussion"),
             ],
             "fr",
         );
@@ -1536,7 +1536,7 @@ mod tests {
         let disc_fr = disc_with_messages(msgs.clone(), "fr");
         let prompt_fr = build_agent_prompt(&disc_fr, &AgentType::ClaudeCode, 0);
         assert!(prompt_fr.contains("Conversation précédente"));
-        assert!(prompt_fr.contains("Reponds en francais"));
+        assert!(prompt_fr.contains("Répondez en français"));
 
         let disc_es = disc_with_messages(msgs, "es");
         let prompt_es = build_agent_prompt(&disc_es, &AgentType::ClaudeCode, 0);

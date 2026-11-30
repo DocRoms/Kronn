@@ -2440,7 +2440,7 @@ pub fn handoff_notice_in(
     let suffix = generation
         .map(|number| format!(" — {} {number}", lang.pick("génération", "generation")))
         .unwrap_or_default();
-    let title = lang.pick("Reprends la tâche", "Resume the task");
+    let title = lang.pick("Reprenez la tâche", "Resume the task");
     format!("**{title}{suffix}**\n\n{limit_note}")
 }
 
@@ -2462,9 +2462,9 @@ fn handoff_notice_base_in(
     if has_delivered {
         format!(
             "**Reprise{suffix}**\n\n\
-             Reprends exactement l'étape inachevée dans ce même worktree. \
+             Reprenez exactement l'étape inachevée dans ce même worktree. \
              L'historique, les manifests, les constats et les SHA déjà persistés \
-             restent autoritatifs ; ne rejoue pas une action déjà prouvée."
+             restent autoritatifs ; ne rejouez pas une action déjà prouvée."
         )
     } else {
         let git_status = match (tx, execution_id) {
@@ -2475,54 +2475,54 @@ fn handoff_notice_base_in(
         match git_status {
             Some(GitStatusForHandoff::Dirty(file_count)) if kind == WorkerToolKind::Cli => {
                 format!(
-                    "**Démarre la tâche{suffix}**\n\n\
-                     Du travail non commité t'attend dans ce worktree ({file_count} fichier{}).\n\
-                     Relis son diff (`git diff`), complète, puis committe comme ton brief \
+                    "**Démarrez la tâche{suffix}**\n\n\
+                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{}).\n\
+                     Relisez son diff (`git diff`), complétez, puis committez comme votre brief \
                      l'indique, avec un message qui explique le contexte — ce que la génération \
-                     précédente laissait inachevé et pourquoi tu le termines. Ensuite livre avec \
+                     précédente laissait inachevé et pourquoi vous le terminez. Ensuite livrez avec \
                      `task_exec_deliver`.",
                     if file_count == 1 { "" } else { "s" }
                 )
             }
             Some(GitStatusForHandoff::Dirty(file_count)) => {
                 format!(
-                    "**Démarre la tâche{suffix}**\n\n\
-                     Du travail non commité t'attend dans ce worktree ({file_count} fichier{}).\n\
-                     Relire le `git_diff` de ce qui précède, complète, puis utilise l'outil de commit déclaré \
+                    "**Démarrez la tâche{suffix}**\n\n\
+                     Du travail non commité vous attend dans ce worktree ({file_count} fichier{}).\n\
+                     Relisez le `git_diff` de ce qui précède, complétez, puis utilisez l'outil de commit déclaré \
                      (`task_exec_commit` pour un host CLI, `git_commit` pour un agent HTTP) avec un message \
                      qui explique le contexte — ce que la génération précédente laissait inachevé et \
-                     pourquoi tu le termines. Ensuite livre avec `task_exec_deliver`.",
+                     pourquoi vous le terminez. Ensuite livrez avec `task_exec_deliver`.",
                     if file_count == 1 { "" } else { "s" }
                 )
             }
             Some(GitStatusForHandoff::InspectionFailed) => {
                 format!(
-                    "**Démarre la tâche{suffix}**\n\n\
+                    "**Démarrez la tâche{suffix}**\n\n\
                      L'inspection du worktree n'a pas pu vérifier complètement son état. \
-                     Vérifier d'abord avec `git status` et `git diff` si du travail t'attend : \
-                     relire les changements, compléter si besoin, puis procéder en conséquence."
+                     Vérifiez d'abord avec `git status` et `git diff` si du travail vous attend : \
+                     relisez les changements, complétez si besoin, puis procédez en conséquence."
                 )
             }
             _ if kind == WorkerToolKind::Cli => format!(
-                "**Démarre la tâche{suffix}**\n\n\
+                "**Démarrez la tâche{suffix}**\n\n\
                  Aucun travail n'a encore été enregistré pour cette exécution : \
                  pas de livraison, rien à reprendre.\n\n\
-                 Le chemin le plus court : cherche l'endroit avec les outils natifs de ton CLI, \
-                 lis seulement cette région, édite exactement ce passage — jamais besoin de \
-                 lire ou réécrire le fichier entier —, committe comme ton brief l'indique, \
-                 puis livre avec `task_exec_deliver`."
+                 Le chemin le plus court : cherchez l'endroit avec les outils natifs de votre CLI, \
+                 lisez seulement cette région, éditez exactement ce passage — jamais besoin de \
+                 lire ou réécrire le fichier entier —, committez comme votre brief l'indique, \
+                 puis livrez avec `task_exec_deliver`."
             ),
             _ => {
                 // Either no database context (None) or Clean status
                 format!(
-                    "**Démarre la tâche{suffix}**\n\n\
+                    "**Démarrez la tâche{suffix}**\n\n\
                      Aucun travail n'a encore été enregistré pour cette exécution : \
                      pas de livraison, rien à reprendre.\n\n\
                      Le chemin le plus court : `search_text` pour trouver l'endroit, \
                      `read_file` avec `offset` et `limit` pour lire cette seule région, \
                      `edit_file` pour remplacer exactement ce passage — jamais besoin de \
                      lire ou réécrire le fichier entier —, l'outil de commit déclaré \
-                     (`task_exec_commit` ou `git_commit`), puis livre avec \
+                     (`task_exec_commit` ou `git_commit`), puis livrez avec \
                      `task_exec_deliver`."
                 )
             }
@@ -2912,8 +2912,8 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
                 match RoomLang::from_code(&principal.language) {
                     RoomLang::Fr => format!(
                         "**Revue à reprendre après redémarrage**\n\n\
-                         L'exécution `{id}` possède déjà une livraison durable. Relis le manifeste, \
-                         les constats et les SHA persistés puis rends la décision de revue ; ne demande \
+                         L'exécution `{id}` possède déjà une livraison durable. Relisez le manifeste, \
+                         les constats et les SHA persistés puis rendez la décision de revue ; ne demandez \
                          pas au worker de rejouer son travail."
                     ),
                     RoomLang::En => format!(
@@ -4221,8 +4221,8 @@ fn reanchored_scope_note(scope: &ReanchoredScope, lang: RoomLang) -> String {
         RoomLang::Fr => format!(
             "\n\n## Cible prélocalisée réancrée\n\
              `{path}` a changé depuis le lancement : la cible est maintenant {current} \
-             (au lancement : {original}). Les outils imposent cette nouvelle cible ; ne te \
-             fie pas aux numéros de ligne du brief initial."
+             (au lancement : {original}). Les outils imposent cette nouvelle cible ; ne vous \
+             fiez pas aux numéros de ligne du brief initial."
         ),
         RoomLang::En => format!(
             "\n\n## Prelocalized target re-anchored\n\
@@ -8092,21 +8092,21 @@ fn build_integration_rework_message(
     let content = match lang {
         RoomLang::Fr => {
             let way_forward = match (&report.failure, target_branch) {
-                (Some(_), _) => "Reproduis l'échec, corrige-le **dans ce worktree**".to_string(),
+                (Some(_), _) => "Reproduisez l'échec, corrigez-le **dans ce worktree**".to_string(),
                 (None, Some(target)) => format!(
-                    "Corrige la cause ci-dessus **dans ce worktree** (pour un conflit : intègre \
-                     `{target}` dans ta branche et résous-le)"
+                    "Corrigez la cause ci-dessus **dans ce worktree** (pour un conflit : intégrez \
+                     `{target}` dans votre branche et résolvez-le)"
                 ),
-                (None, None) => "Corrige la cause ci-dessus **dans ce worktree**".to_string(),
+                (None, None) => "Corrigez la cause ci-dessus **dans ce worktree**".to_string(),
             };
             format!(
                 "**Intégration refusée — {task_reference} : {task_title}**\n\n\
-                 Ta livraison a été approuvée, mais l'intégration protégée l'a renvoyée : \
+                 Votre livraison a été approuvée, mais l'intégration protégée l'a renvoyée : \
                  {reason}. La branche cible n'a pas bougé.\n\n\
                  {evidence}\n\n\
-                 {way_forward} (il est conservé, comme cette sous-discussion), puis re-livre un \
-                 nouveau DeliveryManifest via `task_exec_deliver`. Si l'échec ne vient pas de ton \
-                 changement, dis-le dans le résumé de ta livraison."
+                 {way_forward} (il est conservé, comme cette sous-discussion), puis re-livrez un \
+                 nouveau DeliveryManifest via `task_exec_deliver`. Si l'échec ne vient pas de votre \
+                 changement, dites-le dans le résumé de votre livraison."
             )
         }
         RoomLang::En => {
@@ -8157,9 +8157,9 @@ fn build_integration_rework_notice(
              {evidence}\n\n\
              Le worker est relancé avec cette sortie dans la sous-discussion \
              `{child_discussion_id}` (tentative {next_attempt}). Deux issues :\n\
-             - l'échec vient de la livraison : attends la re-livraison, puis relis-la avec \
+             - l'échec vient de la livraison : attendez la re-livraison, puis relisez-la avec \
              `task_exec_review` ;\n\
-             - l'échec ne vient pas de la livraison (test instable, environnement) : relance les \
+             - l'échec ne vient pas de la livraison (test instable, environnement) : relancez les \
              mêmes validations sur le même candidat, sans nouvelle livraison, avec \
              `task_exec_resume`."
         ),
@@ -9787,7 +9787,7 @@ pub async fn accept_worker_offer_and_attach(
         let mut content = match lang {
             RoomLang::Fr => format!(
                 "**Réassignation acceptée — génération {generation}**\n\n\
-                 Reprends exactement l'étape inachevée. Cette sous-discussion, son worktree, \
+                 Reprenez exactement l'étape inachevée. Cette sous-discussion, son worktree, \
                  les manifests, constats, revues et SHA existants restent la source de vérité. \
                  Motif : {reason}"
             ),
@@ -9815,7 +9815,7 @@ pub async fn accept_worker_offer_and_attach(
                 lang,
             );
             content.push_str(lang.pick(
-                "\n\n---\n\nTon brief, écrit pour une session CLI : il remplace le brief épinglé \
+                "\n\n---\n\nVotre brief, écrit pour une session CLI : il remplace le brief épinglé \
                  de cette sous-discussion si celui-ci a été écrit pour un autre worker.\n\n",
                 "\n\n---\n\nYour brief, written for a CLI session: it replaces the pinned brief \
                  of this sub-discussion if that one was written for another worker.\n\n",
@@ -12324,9 +12324,9 @@ fn build_review_findings_message(
             };
             format!(
                 "**Changements demandés — revue du tour livré**\n\n\
-                 Le principal a renvoyé ton travail avec `request_changes`. Corrige les points \
+                 Le principal a renvoyé votre travail avec `request_changes`. Corrigez les points \
                  ci-dessous **dans ce worktree** (il est conservé, comme cette sous-discussion), \
-                 puis re-livre un nouveau DeliveryManifest via `task_exec_deliver`.\n\n\
+                 puis re-livrez un nouveau DeliveryManifest via `task_exec_deliver`.\n\n\
                  ## Commentaire\n{comment}\n\n\
                  ## Points à traiter\n{findings}"
             )
@@ -12359,7 +12359,7 @@ fn build_review_findings_message(
         let count = dod.len();
         content.push_str(&match lang {
             RoomLang::Fr => format!(
-                "\n\n## Definition of Done à livrer\n\nTon prochain `task_exec_deliver` doit \
+                "\n\n## Definition of Done à livrer\n\nVotre prochain `task_exec_deliver` doit \
                  contenir exactement {count} assertion(s) `dod_status`, dans cet ordre :\n\n{items}"
             ),
             RoomLang::En => format!(
@@ -13162,18 +13162,18 @@ pub fn toolchain_brief_section_in(
         )
     } else {
         format!(
-            "Serveurs : tout ce que tu démarres (une API, un serveur de dev, une prévisualisation) \
-             écoute sur un port de ton environnement : {ports}. N'écoute jamais sur un port par \
-             défaut (3140, 5173, 3000, 8080…) : ils sont ceux des services de l'hôte, et tu les \
-             détournerais, avec les autres workers. Ce que tu démarres s'arrête avec ton tour : \
-             Kronn termine tout processus lancé par ta session quand le dispatch finit.\n"
+            "Serveurs : tout ce que vous démarrez (une API, un serveur de dev, une prévisualisation) \
+             écoute sur un port de votre environnement : {ports}. N'écoutez jamais sur un port par \
+             défaut (3140, 5173, 3000, 8080…) : ils sont ceux des services de l'hôte, et vous les \
+             détourneriez, avec les autres workers. Ce que vous démarrez s'arrête avec votre tour : \
+             Kronn termine tout processus lancé par votre session quand le dispatch finit.\n"
         )
     });
     if cargo {
         out.push_str(if en {
             "A binary your build produces runs from your lane's target (`$CARGO_TARGET_DIR/debug`).\n"
         } else {
-            "Un binaire que ton build produit se lance depuis la cible de ta lane \
+            "Un binaire que votre build produit se lance depuis la cible de votre lane \
              (`$CARGO_TARGET_DIR/debug`).\n"
         });
     }
@@ -13185,8 +13185,8 @@ pub fn toolchain_brief_section_in(
              `--configLoader native`.\n"
         } else {
             "Vite et vitest se lancent tels quels (`vitest run`, `vite --port $VITE_DEV_PORT`) : \
-             le `node_modules` de ta lane est un dossier inscriptible, Vite y écrit son bundle de \
-             configuration. Si tu vois `EPERM` sur `node_modules/.vite-temp`, relance avec \
+             le `node_modules` de votre lane est un dossier inscriptible, Vite y écrit son bundle de \
+             configuration. Si vous voyez `EPERM` sur `node_modules/.vite-temp`, relancez avec \
              `--configLoader native`.\n"
         });
     }
@@ -13195,7 +13195,7 @@ pub fn toolchain_brief_section_in(
          reason above, the principal will run it. `tests_executed` states explicitly whether at \
          least one test actually ran and which.\n"
     } else {
-        "Lance uniquement ce qui est ✅. Une validation ❌ ne s'affirme jamais : reporte-la \
+        "Lancez uniquement ce qui est ✅. Une validation ❌ ne s'affirme jamais : reportez-la \
          `skipped` avec la raison ci-dessus, le principal l'exécutera. `tests_executed` dit \
          explicitement si au moins un test a réellement tourné et lesquels.\n"
     });
@@ -13208,7 +13208,7 @@ pub fn toolchain_brief_section_in(
              just not probed here.\n"
         } else {
             "Cette vérification ne couvre que les tests listés ci-dessus. Pour toute autre \
-             chaîne d'outils, lance les commandes de test propres au projet (voir Conventions du \
+             chaîne d'outils, lancez les commandes de test propres au projet (voir Conventions du \
              projet) : elles ne sont pas indisponibles, simplement non sondées ici.\n"
         });
     }
@@ -13234,8 +13234,8 @@ pub fn brief_for_agent(content: String, agent_type: Option<&str>, lang: RoomLang
         (
             "## Intégrer la branche cible\n",
             "## Intégrer la branche cible\n\
-             Ta sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
-             la branche cible dans ta branche quand c'est nécessaire, tu ne fusionnes pas.\n\n",
+             Votre sandbox ne peut pas écrire le dossier git de ce worktree : le principal intègre \
+             la branche cible dans votre branche quand c'est nécessaire, vous ne fusionnez pas.\n\n",
         )
     };
     let Some(start) = content.find(heading) else {
@@ -13996,7 +13996,7 @@ pub fn build_review_request_message(
         RoomLang::Fr => format!(
             "**Revue demandée — {task_reference} : {task_title}**\n\n\
              Le worker a livré son travail (HEAD `{head_sha}`) dans la sous-discussion \
-             `{child_discussion_id}` et soumis un DeliveryManifest. Décide via \
+             `{child_discussion_id}` et soumis un DeliveryManifest. Décidez via \
              `task_exec_review` :\n\
              - `approve` — le travail est intégré (refusé si le HEAD a dérivé depuis la \
              livraison — le manifeste épingle l'état exact revu) ;\n\
@@ -14077,7 +14077,7 @@ pub fn delivery_lint_gate_warning(
         RoomLang::Fr => "⚠️ Gate de lint : cette livraison touche du Rust mais aucune validation \
              `clippy --all-targets` au statut `pass` n'y figure. Le gate de la CI est `cargo \
              clippy --all-targets -- -D warnings` (`--lib` ou `--lib --tests` ne lintent pas \
-             `tests/`) : lance-le avant d'approuver."
+             `tests/`) : lancez-le avant d'approuver."
             .to_string(),
         RoomLang::En => "⚠️ Lint gate: this delivery touches Rust but lists no passing \
              `clippy --all-targets` validation. The CI gate is `cargo clippy --all-targets -- -D \
@@ -14174,10 +14174,10 @@ fn build_token_budget_escalation_message(
 
 /// The validation gate of a project that builds with Cargo (Kronn's own CI gate).
 const RUST_GATE_EN: &str = "The default validations are fmt + clippy + targeted lib tests (`cargo test --lib <filter>`): the full suite is owned by the PR's CI, never by a local run. For a Rust change the lint gate is EXACTLY `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` (the CI gate: `--lib`, `--lib --tests` or a filtered output do not lint `tests/`); report each exit code in the evidence of its `tests` entry.";
-const RUST_GATE_FR: &str = "Les validations par défaut sont fmt + clippy + tests lib ciblés (`cargo test --lib <filtre>`) : la suite complète appartient à la CI de la PR, jamais à un run local. Pour un changement Rust, le gate de lint est EXACTEMENT `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` (le gate de la CI : `--lib`, `--lib --tests` ou une sortie filtrée ne lintent pas `tests/`) ; reporte le code de sortie de chacun dans la preuve de son entrée `tests`.";
+const RUST_GATE_FR: &str = "Les validations par défaut sont fmt + clippy + tests lib ciblés (`cargo test --lib <filtre>`) : la suite complète appartient à la CI de la PR, jamais à un run local. Pour un changement Rust, le gate de lint est EXACTEMENT `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` (le gate de la CI : `--lib`, `--lib --tests` ou une sortie filtrée ne lintent pas `tests/`) ; reportez le code de sortie de chacun dans la preuve de son entrée `tests`.";
 /// The gate of any other project: its own formatter, linter and tests.
 const GENERIC_GATE_EN: &str = "The default validations are the project's own formatter, linter and targeted tests (see the project conventions): the full suite is owned by the PR's CI, never by a local run. Report each command you ran and its exit code in the evidence of its `tests` entry.";
-const GENERIC_GATE_FR: &str = "Les validations par défaut sont le formateur, le linter et les tests ciblés propres au projet (voir les conventions du projet) : la suite complète appartient à la CI de la PR, jamais à un run local. Reporte chaque commande lancée et son code de sortie dans la preuve de son entrée `tests`.";
+const GENERIC_GATE_FR: &str = "Les validations par défaut sont le formateur, le linter et les tests ciblés propres au projet (voir les conventions du projet) : la suite complète appartient à la CI de la PR, jamais à un run local. Reportez chaque commande lancée et son code de sortie dans la preuve de son entrée `tests`.";
 
 /// Whether the project of the worktree signs its commits off (KT-1750): what the
 /// worker brief names, so it never asks for a trailer the project does not use.
@@ -14257,7 +14257,7 @@ pub fn worker_brief_markdown_in(
     };
     let en_and_signoff = if signoff { " and the sign-off" } else { "" };
     let fr_and_signoff = if signoff { " et le sign-off" } else { "" };
-    let fr_clean_commit = format!("Crée un commit propre avec `{commit_cmd}` avant la livraison.");
+    let fr_clean_commit = format!("Créez un commit propre avec `{commit_cmd}` avant la livraison.");
     let en_clean_commit = format!("Create a clean commit with `{commit_cmd}` before delivery.");
     let en_identity = if signoff {
         "it signs with the repository's git identity"
@@ -14303,12 +14303,12 @@ pub fn worker_brief_markdown_in(
          - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
            Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
            réservée à l'humain.\n\
-         - Avant de solliciter une décision produit, appelle `disc_question_list` et réutilise une \
-           réponse humaine durable applicable ; ne redemande pas un arbitrage déjà tranché.\n\
-         - Sans réponse applicable, publie via `disc_append` une carte fermée `kronn-question` \
-           avec `\"version\":1` (nombre), une clé stable et la question bloquante. Relis ensuite \
+         - Avant de solliciter une décision produit, appelez `disc_question_list` et réutilisez une \
+           réponse humaine durable applicable ; ne redemandez pas un arbitrage déjà tranché.\n\
+         - Sans réponse applicable, publiez via `disc_append` une carte fermée `kronn-question` \
+           avec `\"version\":1` (nombre), une clé stable et la question bloquante. Relisez ensuite \
            cette clé avec `disc_question_list` pour vérifier l'enregistrement.\n\
-         - En attendant, pause ce seul périmètre et poursuis uniquement le travail indépendant. \
+         - En attendant, mettez en pause ce seul périmètre et poursuivez uniquement le travail indépendant. \
            Ni le worker ni le principal ne décide jamais à la place de l'humain.\n\n"
             .to_string()
     } else {
@@ -14316,10 +14316,10 @@ pub fn worker_brief_markdown_in(
          - Un choix normal d'implémentation, compatible avec l'objectif et la DoD, relève du worker. \
            Une décision produit qui change le besoin, le périmètre ou un compromis utilisateur est \
            réservée à l'humain.\n\
-         - Cette surface ne déclare pas `disc_question_list` ni `disc_append`. Réutilise toute \
-           réponse humaine durable fournie dans le contexte ; sans réponse applicable, indique le \
-           blocker exact et demande au principal de relayer une carte `kronn-question` valide.\n\
-         - En attendant la réponse durable, pause ce seul périmètre. Ni le worker ni le principal \
+         - Cette surface ne déclare pas `disc_question_list` ni `disc_append`. Réutilisez toute \
+           réponse humaine durable fournie dans le contexte ; sans réponse applicable, indiquez le \
+           blocker exact et demandez au principal de relayer une carte `kronn-question` valide.\n\
+         - En attendant la réponse durable, mettez en pause ce seul périmètre. Ni le worker ni le principal \
            ne décide jamais à la place de l'humain.\n\n"
             .to_string()
     };
@@ -14354,16 +14354,16 @@ pub fn worker_brief_markdown_in(
     } else if has_room_publication {
         "## Jalons parent factuels\n\
          `disc_append` cible par défaut la sous-discussion où cette session a été rebranchée \
-         à l'acceptation, mais accepte un `disc_id` explicite : appelle `task_exec_status` pour \
+         à l'acceptation, mais accepte un `disc_id` explicite : appelez `task_exec_status` pour \
          obtenir `parent_discussion_id`, l'identifiant réel et autorisé de la room parente, et \
-         publie-y directement un jalon factuel (avancement notable, blocker, résultat) quand \
+         publiez-y directement un jalon factuel (avancement notable, blocker, résultat) quand \
          c'en est un — pas de miroir automatique ni systématique. `disc_question_list` reste \
          borné à cette seule sous-discussion quel que soit l'argument passé : il ne donne jamais \
          accès aux questions en attente dans la room parente. Les jalons déjà visibles sans \
-         action de ta part restent l'attachement enregistré par l'orchestrateur à l'acceptation \
+         action de votre part restent l'attachement enregistré par l'orchestrateur à l'acceptation \
          et, après un DeliveryManifest validé, la demande de revue qu'il crée ; ce ne sont pas \
          les seuls jalons possibles. Si une décision humaine doit atteindre la room parente et \
-         que tu ne peux ou ne dois pas la publier toi-même, demande explicitement au principal \
+         que vous ne pouvez ou ne devez pas la publier vous-même, demandez explicitement au principal \
          de relayer.\n\n"
             .to_string()
     } else {
@@ -14372,7 +14372,7 @@ pub fn worker_brief_markdown_in(
          ni `disc_question_list`). Les seuls jalons parent automatiques sont l'attachement \
          enregistré par l'orchestrateur et, après un DeliveryManifest validé, la demande de \
          revue. Pour tout autre fait vérifié notable (avancement, blocker, résultat), \
-         signale-le dans ta sortie disponible et demande au principal de le relayer vers la \
+         signalez-le dans votre sortie disponible et demandez au principal de le relayer vers la \
          room parente, pas seulement pour une décision humaine ; ni visibilité automatique \
          ni livraison garantie, pas de miroir automatique, ni d'outil inventé.\n\n"
             .to_string()
@@ -14386,7 +14386,7 @@ pub fn worker_brief_markdown_in(
             if item.verification == PlanningDodVerification::PostIntegration {
                 lang.pick(
                     " _(vérification en direct par le principal APRÈS intégration : ne la \
-                     prouve pas, déclare `met: false` et dis ce qui reste à vérifier)_",
+                     prouvez pas, déclarez `met: false` et dites ce qui reste à vérifier)_",
                     " _(live check made by the principal AFTER integration: do not prove \
                      it, declare `met: false` and say what remains to be verified)_",
                 )
@@ -14452,7 +14452,7 @@ pub fn worker_brief_markdown_in(
             };
             let delivery = match (native_delivery_projection, fr) {
                 (true, true) => {
-                    "Dans `task_exec_deliver`, fournis uniquement `tests`, `dod_status` dans l'ordre, \
+                    "Dans `task_exec_deliver`, fournissez uniquement `tests`, `dod_status` dans l'ordre, \
                      `docs`, `migrations`, `risks`, `limitations` et `summary`. Kronn injecte les \
                      identifiants, le SHA et l'inventaire depuis le worktree réel."
                 }
@@ -14498,18 +14498,18 @@ pub fn worker_brief_markdown_in(
                  ## Definition of Done\n{dod}\n\n\
                  ## Cible mécanique prélocalisée\n{target}\n\n\
                  ## Protocole borné\n\
-                 1. Appelle l'unique `read_file` contraint.\n\
-                 2. Kronn retire définitivement les outils de lecture ; appelle l'unique \
+                 1. Appelez l'unique `read_file` contraint.\n\
+                 2. Kronn retire définitivement les outils de lecture ; appelez l'unique \
                     `{mutation_tool}` avec le `content_sha256` reçu pour {mutation_instruction}.\n\
-                 3. Appelle `git_commit` avec ce seul fichier.\n\
-                 4. Appelle `task_exec_deliver`.\n\n\
-                 Ne cherche pas ailleurs, ne relis pas et n'élargis jamais la cible. Kronn expose \
-                 un seul `read_file` contraint. Si la fenêtre ne suffit pas, indique le \
-                 blocker exact : aucun octet ne doit être deviné. Tu n'as pas de shell : \
-                 n'affirme aucune validation exécutée ; reporte-la `skipped` avec la commande \
+                 3. Appelez `git_commit` avec ce seul fichier.\n\
+                 4. Appelez `task_exec_deliver`.\n\n\
+                 Ne cherchez pas ailleurs, ne relisez pas et n'élargissez jamais la cible. Kronn expose \
+                 un seul `read_file` contraint. Si la fenêtre ne suffit pas, indiquez le \
+                 blocker exact : aucun octet ne doit être deviné. Vous n'avez pas de shell : \
+                 n'affirmez aucune validation exécutée ; reportez-la `skipped` avec la commande \
                  que le principal devra lancer. Pas de push, merge ou force-push.\n\n\
                  {delivery}\n\n\
-                 Commence maintenant avec `read_file` ; le worktree neuf et la cible sont déjà \
+                 Commencez maintenant avec `read_file` ; le worktree neuf et la cible sont déjà \
                  établis, il n'y a rien à inventorier."
             );
         }
@@ -14559,19 +14559,19 @@ pub fn worker_brief_markdown_in(
             .to_string()
     } else if can_run_shell {
         format!(
-            "Lance les tests **ciblés** qui couvrent ton changement et reporte chaque résultat \
+            "Lancez les tests **ciblés** qui couvrent votre changement et reportez chaque résultat \
          (`pass`/`fail`/`skipped` + preuve non vide) dans `tests`. Un `pass` sans \
          commande ou sortie vérifiable est refusé.\n\
          {gate} Les validations longues persistées par le principal sont \
-         jouées par Kronn à l'intégration, après la revue : ne les rejoue pas en entier. \
+         jouées par Kronn à l'intégration, après la revue : ne les rejouez pas en entier. \
          L'outil shell coupe une commande au plafond par commande de Settings > Workers \
          (60 min par défaut). Un build à froid du profil de test peut durer de nombreuses \
-         minutes : lance-le au premier plan en passant à l'outil Bash un `timeout` explicite \
-         jusqu'à ce plafond, ne l'interromps jamais et ne le relance pas en boucle. Ne \
-         termine jamais ton tour pendant qu'une commande tourne en arrière-plan et n'en lance \
-         jamais une pour l'attendre plus tard : ton processus s'arrête dès que tu rends la \
-         main, emporte le build, et l'exécution finit sans livraison ; si tu dois mettre une \
-         commande en arrière-plan, attends sa fin dans le même tour. Enchaîne dans le même \
+         minutes : lancez-le au premier plan en passant à l'outil Bash un `timeout` explicite \
+         jusqu'à ce plafond, ne l'interrompez jamais et ne le relancez pas en boucle. Ne \
+         terminez jamais votre tour pendant qu'une commande tourne en arrière-plan et n'en lancez \
+         jamais une pour l'attendre plus tard : votre processus s'arrête dès que vous rendez la \
+         main, emporte le build, et l'exécution finit sans livraison ; si vous devez mettre une \
+         commande en arrière-plan, attendez sa fin dans le même tour. Enchaînez dans le même \
          tour : tests ciblés, commit, puis `task_exec_deliver`.",
             gate = if cargo_gate {
                 RUST_GATE_FR
@@ -14580,8 +14580,8 @@ pub fn worker_brief_markdown_in(
             }
         )
     } else {
-        "Tu n'as pas de shell : n'affirme jamais avoir exécuté `cargo`, `pnpm`, `make` \
-         ou une autre commande. Tu peux écrire les tests nécessaires, puis reporte les \
+        "Vous n'avez pas de shell : n'affirmez jamais avoir exécuté `cargo`, `pnpm`, `make` \
+         ou une autre commande. Vous pouvez écrire les tests nécessaires, puis reportez les \
          commandes que le principal doit exécuter avec `status: skipped` et une raison \
          non vide. Le principal exécutera ces validations avant l'approbation et joindra \
          sa preuve au `ReviewDecision`."
@@ -14597,13 +14597,13 @@ pub fn worker_brief_markdown_in(
                 "Cette exécution est mécaniquement prélocalisée. Kronn expose d'abord un seul \
                  `read_file` contraint à la fenêtre gelée autour de `{path}:{start_line}-{end_line}`, \
                  puis retire définitivement les outils de lecture et expose uniquement `edit_lines` \
-                 sur cette même plage. Ne cherche pas ailleurs, ne relis pas, et ne change ni le \
+                 sur cette même plage. Ne cherchez pas ailleurs, ne relisez pas, et ne changez ni le \
                  fichier ni la plage. Si la fenêtre ne suffit pas à produire \
-                 une édition sûre, indique le blocker exact : Kronn rendra la main au principal. \
-                 Après une édition acceptée, committe puis livre."
+                 une édition sûre, indiquez le blocker exact : Kronn rendra la main au principal. \
+                 Après une édition acceptée, committez puis livrez."
             ),
-            "Premier appel : utilise l'unique `read_file` déclaré avec ses arguments déjà \
-             contraints. Au tour suivant, appelle immédiatement l'unique `edit_lines` déclaré \
+            "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
+             contraints. Au tour suivant, appelez immédiatement l'unique `edit_lines` déclaré \
              avec le `content_sha256` frais reçu."
                 .to_string(),
             format!(
@@ -14617,14 +14617,14 @@ pub fn worker_brief_markdown_in(
                 "Cette exécution est mécaniquement prélocalisée pour une insertion. Kronn expose \
                  d'abord un seul `read_file` contraint à la fenêtre gelée autour de \
                  `{path}:{anchor_line}`, puis retire définitivement les outils de lecture et \
-                 expose uniquement `insert_after_line` sur cette ancre. Ne cherche pas ailleurs, \
-                 ne relis pas et ne change ni le fichier ni l'ancre. L'outil préserve \
-                 mécaniquement la ligne d'ancre : fournis uniquement le texte à ajouter. Si la \
-                 fenêtre ne suffit pas à produire une insertion sûre, indique le blocker exact. \
-                 Après une insertion acceptée, committe puis livre."
+                 expose uniquement `insert_after_line` sur cette ancre. Ne cherchez pas ailleurs, \
+                 ne relisez pas et ne changez ni le fichier ni l'ancre. L'outil préserve \
+                 mécaniquement la ligne d'ancre : fournissez uniquement le texte à ajouter. Si la \
+                 fenêtre ne suffit pas à produire une insertion sûre, indiquez le blocker exact. \
+                 Après une insertion acceptée, committez puis livrez."
             ),
-            "Premier appel : utilise l'unique `read_file` déclaré avec ses arguments déjà \
-             contraints. Au tour suivant, appelle immédiatement l'unique `insert_after_line` \
+            "Premier appel : utilisez l'unique `read_file` déclaré avec ses arguments déjà \
+             contraints. Au tour suivant, appelez immédiatement l'unique `insert_after_line` \
              déclaré avec le `content_sha256` frais reçu et uniquement le texte à ajouter."
                 .to_string(),
             format!(
@@ -14635,19 +14635,19 @@ pub fn worker_brief_markdown_in(
         ),
         None if can_run_shell => (
             format!(
-                "Utilise les outils natifs de ton CLI (recherche, lecture ciblée, édition et shell). \
-                 Cherche d'abord le symbole cité dans l'objectif, lis seulement la région utile, \
-                 puis édite dès que tu sais quoi changer. Exécute les tests ciblés (section Tests). {}",
+                "Utilisez les outils natifs de votre CLI (recherche, lecture ciblée, édition et shell). \
+                 Cherchez d'abord le symbole cité dans l'objectif, lisez seulement la région utile, \
+                 puis éditez dès que vous savez quoi changer. Exécutez les tests ciblés (section Tests). {}",
                 if mediated_host_commit {
-                    "Ne lance pas `git commit` dans le shell : appelle `task_exec_commit` avec \
+                    "Ne lancez pas `git commit` dans le shell : appelez `task_exec_commit` avec \
                      uniquement les fichiers explicites et le message. Kronn possède seul \
                      l'accès Git administratif."
                 } else {
                     &fr_clean_commit
                 }
             ),
-            "Cherche le symbole cité dans l'objectif avec les outils natifs de ton CLI, \
-             lis uniquement la région trouvée, puis implémente."
+            "Cherchez le symbole cité dans l'objectif avec les outils natifs de votre CLI, \
+             lisez uniquement la région trouvée, puis implémentez."
                 .to_string(),
             String::new(),
         ),
@@ -14657,14 +14657,14 @@ pub fn worker_brief_markdown_in(
              `read_file` avec `offset` et `limit` pour lire cette seule région, \
              `edit_lines` avec `start_line`, `end_line` et le `content_sha256` reçu \
              pour remplacer cette plage sans recopier une ancre, puis `git_commit`, \
-             puis livre. Si le hash a dérivé, relis : Kronn refuse la mutation. \
-             Dès que tu sais quoi changer, fais l'édition : relire une région déjà \
+             puis livrez. Si le hash a dérivé, relisez : Kronn refuse la mutation. \
+             Dès que vous savez quoi changer, faites l'édition : relire une région déjà \
              lue ne produit rien de neuf."
                 .to_string(),
             "Premier appel : `search_text` sur le symbole cité dans l'objectif. \
-             Puis lis UNIQUEMENT la région trouvée, et fais l'édition avec \
-             `edit_lines` dès que tu sais quoi changer — lire le fichier en continu, \
-             tranche après tranche, consomme ton tour sans rien produire."
+             Puis lisez UNIQUEMENT la région trouvée, et faites l'édition avec \
+             `edit_lines` dès que vous savez quoi changer — lire le fichier en continu, \
+             tranche après tranche, consomme votre tour sans rien produire."
                 .to_string(),
             String::new(),
         ),
@@ -14789,18 +14789,18 @@ pub fn worker_brief_markdown_in(
              - `files_touched` : liste de `{{ path, kind: added|modified|deleted }}`\n\
              - `tests` : liste de `{{ name, status: pass|fail|skipped, evidence }}`\n\
              - `dod_status` : un `{{ dod_id, met, evidence }}` par item de la DoD\n\
-             - `docs`, `migrations`, `risks`, `limitations` : listes (mets `[]` explicitement si sans objet)\n\
+             - `docs`, `migrations`, `risks`, `limitations` : listes (mettez `[]` explicitement si sans objet)\n\
              - `summary` : résumé court des changements"
         )
     } else {
-        "Tu fournis uniquement les assertions sémantiques suivantes :\n\
+        "Vous fournissez uniquement les assertions sémantiques suivantes :\n\
          - `tests` : liste de `{ name, status: pass|fail|skipped, evidence }`\n\
          - `dod_status` : exactement un `{ met, evidence }` par item de la DoD, dans l'ordre ci-dessus\n\
-         - `docs`, `migrations`, `risks`, `limitations` : listes (mets `[]` explicitement si sans objet)\n\
+         - `docs`, `migrations`, `risks`, `limitations` : listes (mettez `[]` explicitement si sans objet)\n\
          - `summary` : résumé court des changements\n\
          - `tests_executed` : `{ executed: bool, which: [commandes] }` — obligatoire ; \
            `{ executed: false, which: [] }` si aucun test n'a réellement tourné\n\
-         N'invente et ne recopie aucun UUID, SHA ou inventaire : après autorisation, Kronn injecte lui-même `version`, `task_ref`, `head_sha`, `files_touched` et chaque `dod_id` depuis la tâche et le worktree exact."
+         N'inventez et ne recopiez aucun UUID, SHA ou inventaire : après autorisation, Kronn injecte lui-même `version`, `task_ref`, `head_sha`, `files_touched` et chaque `dod_id` depuis la tâche et le worktree exact."
             .to_string()
     };
     let commit_boundary = if !fr && mediated_host_commit {
@@ -14820,19 +14820,19 @@ pub fn worker_brief_markdown_in(
          modified and a concise message."
             .to_string()
     } else if mediated_host_commit {
-        "Avant la livraison, appelle `task_exec_commit` avec les seuls chemins relatifs réellement \
-         modifiés et un message concis. N'utilise pas `git commit` dans le shell : les objets et \
-         refs partagés restent volontairement hors de ta sandbox."
+        "Avant la livraison, appelez `task_exec_commit` avec les seuls chemins relatifs réellement \
+         modifiés et un message concis. N'utilisez pas `git commit` dans le shell : les objets et \
+         refs partagés restent volontairement hors de votre sandbox."
             .to_string()
     } else if can_run_shell {
         format!(
-            "Crée un commit propre dans ce worktree avant la livraison, avec `{commit_cmd}` : \
-             {fr_identity}. N'écris jamais de trailer d'identité \
+            "Créez un commit propre dans ce worktree avant la livraison, avec `{commit_cmd}` : \
+             {fr_identity}. N'écrivez jamais de trailer d'identité \
              (`Signed-off-by`, `Co-Authored-By`…) à la main : Kronn refuse la livraison si un \
              trailer ne correspond pas à cette identité."
         )
     } else {
-        "Avant la livraison, appelle `git_commit` avec les seuls chemins relatifs réellement \
+        "Avant la livraison, appelez `git_commit` avec les seuls chemins relatifs réellement \
          modifiés et un message concis."
             .to_string()
     };
@@ -14852,9 +14852,9 @@ pub fn worker_brief_markdown_in(
              work at the limit is only checkpointed (WIP), never delivered.\n"
         }
         (true, true) => {
-            "- L'exécution a une limite de temps. Commite au fil de l'eau ; quand elle approche, \
+            "- L'exécution a une limite de temps. Commitez au fil de l'eau ; quand elle approche, \
              le `time_limit` des résultats de `task_exec_status` et `task_exec_commit` passe à \
-             `stage: near`, puis `imminent`, avec un `notice` — commite et livre alors sans \
+             `stage: near`, puis `imminent`, avec un `notice` — commitez et livrez alors sans \
              attendre. Le travail non commité à la limite est seulement sauvegardé (WIP), jamais \
              livré.\n"
         }
@@ -14872,13 +14872,13 @@ pub fn worker_brief_markdown_in(
              item met is refused. Tell the principal what blocks you instead."
         }
         (true, true) => {
-            " Si tu ne peux pas faire la tâche, ne livre pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Termine ton tour par un paragraphe qui dit ce \
-             qui te bloque ; Kronn met l'exécution en attente et prévient le principal."
+            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
+             aucun item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
+             qui vous bloque ; Kronn met l'exécution en attente et prévient le principal."
         }
         (true, false) => {
-            " Si tu ne peux pas faire la tâche, ne livre pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Dis plutôt au principal ce qui te bloque."
+            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
+             aucun item de DoD atteint est refusé. Dites plutôt au principal ce qui vous bloque."
         }
     };
     let target_integration = if !can_run_shell {
@@ -14913,29 +14913,29 @@ pub fn worker_brief_markdown_in(
     } else if mediated_host_commit {
         format!(
             "## Intégrer la branche cible\n\
-             Quand le principal te demande d'intégrer la branche cible dans ta branche, c'est le \
-             seul merge permis (il va dans ce sens : cible → ta branche, jamais l'inverse).\n\
-             1. Lance `git merge --no-commit --no-ff <cible>` dans ton worktree.\n\
-             2. En cas de conflit, résous-le dans les fichiers.\n\
-             3. Appelle `task_exec_commit` avec les fichiers résolus et un message : Kronn termine \
-                la fusion avec ses deux parents{fr_and_signoff}. Sans conflit, nomme au moins un \
-                fichier que la fusion apporte ou que tu modifies.\n\
-             N'efface jamais `.git/MERGE_HEAD` et ne lance ni `git merge --abort` ni `git reset` \
+             Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+             seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
+             1. Lancez `git merge --no-commit --no-ff <cible>` dans votre worktree.\n\
+             2. En cas de conflit, résolvez-le dans les fichiers.\n\
+             3. Appelez `task_exec_commit` avec les fichiers résolus et un message : Kronn termine \
+                la fusion avec ses deux parents{fr_and_signoff}. Sans conflit, nommez au moins un \
+                fichier que la fusion apporte ou que vous modifiez.\n\
+             N'effacez jamais `.git/MERGE_HEAD` et ne lancez ni `git merge --abort` ni `git reset` \
              pour recommiter à la main : un commit à un seul parent fait apparaître les fichiers de \
              la cible comme « ajoutés des deux côtés » à l'intégration. Si `task_exec_commit` \
-             refuse (conflits non résolus, chemin indexé étranger), il n'a rien changé : corrige \
-             puis rappelle-le.\n\n"
+             refuse (conflits non résolus, chemin indexé étranger), il n'a rien changé : corrigez \
+             puis rappelez-le.\n\n"
         )
     } else {
         format!(
             "## Intégrer la branche cible\n\
-             Quand le principal te demande d'intégrer la branche cible dans ta branche, c'est le \
-             seul merge permis (il va dans ce sens : cible → ta branche, jamais l'inverse).\n\
-             1. Lance `{merge_cmd} <cible>` dans ton worktree.\n\
-             2. En cas de conflit, résous-le, `git add` les fichiers résolus, puis termine avec \
+             Quand le principal vous demande d'intégrer la branche cible dans votre branche, c'est le \
+             seul merge permis (il va dans ce sens : cible → votre branche, jamais l'inverse).\n\
+             1. Lancez `{merge_cmd} <cible>` dans votre worktree.\n\
+             2. En cas de conflit, résolvez-le, `git add` les fichiers résolus, puis terminez avec \
                 `{finish_merge_cmd}` — sans chemin ni `-m` : git refuse un commit limité à des \
                 chemins pendant une fusion.\n\
-             N'efface jamais `.git/MERGE_HEAD` pour recommiter à la main : un commit à un seul \
+             N'effacez jamais `.git/MERGE_HEAD` pour recommiter à la main : un commit à un seul \
              parent fait apparaître les fichiers de la cible comme « ajoutés des deux côtés » à \
              l'intégration.\n\n"
         )
@@ -14956,13 +14956,13 @@ pub fn worker_brief_markdown_in(
          exact list.\n\n"
     } else {
         "## Citations de documentation\n\
-         Garde résolubles les citations `[src:]` des docs que tu modifies : c'est ta \
-         propre porte. Ne ré-ancre pas les citations des docs que tu n'as pas modifiés, ni les \
+         Gardez résolubles les citations `[src:]` des docs que vous modifiez : c'est votre \
+         propre porte. Ne ré-ancrez pas les citations des docs que vous n'avez pas modifiés, ni les \
          ancres qu'une fusion de la cible a déplacées. L'intégration ré-ancre toute citation que \
-         ton décalage de code a seulement déplacée, dans n'importe quel doc, et prend le côté de \
-         la cible quand le seul conflit porte sur des numéros de ligne de citations, sans te \
-         renvoyer ton travail. Une citation que ton changement casse pour de bon (symbole \
-         supprimé ou renommé) est à toi : l'intégration te la renvoie avec la liste exacte.\n\n"
+         votre décalage de code a seulement déplacée, dans n'importe quel doc, et prend le côté de \
+         la cible quand le seul conflit porte sur des numéros de ligne de citations, sans vous \
+         renvoyer votre travail. Une citation que votre changement casse pour de bon (symbole \
+         supprimé ou renommé) est à vous : l'intégration vous la renvoie avec la liste exacte.\n\n"
     };
     // Screen captures are asked of a project that has a web UI, not of every one.
     let ui_captures = if crate::core::brief_conventions::has_web_ui(worktree_dir, &toolchains) {
@@ -15021,18 +15021,18 @@ pub fn worker_brief_markdown_in(
          {parent_milestones}\
          ## Décisions & périmètre\n\
          Le périmètre exact de cette tâche EST la Definition of Done ci-dessus : \
-         ne touche que ce qui la satisfait, ne déborde ni sur d'autres tâches ni \
+         ne touchez que ce qui la satisfait, ne débordez ni sur d'autres tâches ni \
          sur des fichiers non liés. Les décisions de conception applicables sont \
          celles déjà consignées dans l'objectif et les documents de conception \
-         liés — respecte-les, ne les rejoue pas.\n\n\
+         liés — respectez-les, ne les rejouez pas.\n\n\
          ## Méthode\n\
          {method}\n\n\
          {mechanical_scope}\
          ## Contraintes\n\
-         - Travaille UNIQUEMENT dans ce worktree ; ne touche jamais un autre checkout.\n\
+         - Travaillez UNIQUEMENT dans ce worktree ; ne touchez jamais un autre checkout.\n\
          - Pas de `git push`, pas de force-push, pas de merge vers la cible : l'intégration \
          protégée est faite par Kronn APRÈS revue.\n\
-         - Reste dans le périmètre de la DoD.\n\
+         - Restez dans le périmètre de la DoD.\n\
          {time_limit_rule}\n\
          {target_integration}\
          {citations}{ui_captures}{conventions}\
@@ -15044,13 +15044,13 @@ pub fn worker_brief_markdown_in(
          - Base épinglée : `{base}`\n\n\
          ## Format de livraison\n\
          {commit_boundary}\n\
-         Quand la DoD est satisfaite, soumets un **DeliveryManifest v1** via \
+         Quand la DoD est satisfaite, soumettez un **DeliveryManifest v1** via \
          l'outil `task_exec_deliver` (le corps est validé ; un manifeste non \
          conforme est refusé, pas silencieusement accepté).{empty_delivery_rule}\n\
          {delivery_format}\n\
-         Ne signale « prêt à la revue » qu'APRÈS cette soumission : c'est elle \
+         Ne signalez « prêt à la revue » qu'APRÈS cette soumission : c'est elle \
          qui réveille l'agent principal pour la revue.\n\n\
-         ## Commence maintenant\n\
+         ## Commencez maintenant\n\
          Ce worktree est neuf : il n'y a AUCUN état à inventorier, c'est établi. \
          {first_action}",
         reference = task_reference,
@@ -15182,8 +15182,8 @@ pub fn build_control_offer_message(
     let content = match lang {
         RoomLang::Fr => format!(
             "**Offre de prise en charge — {task_reference} : {task_title}**\n\n\
-             Une tâche t'est proposée comme worker. Pour l'accepter sans quitter cette \
-             room principale, appelle :\n\n\
+             Une tâche vous est proposée comme worker. Pour l'accepter sans quitter cette \
+             room principale, appelez :\n\n\
              `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`\n\n\
              - Sous-discussion : `{child_discussion_id}`\n\
              - Ceci est une offre de contrôle, pas encore le brief de travail : le brief \
@@ -17778,8 +17778,8 @@ fn rejected_delivery_note(before: &TaskExecution, lang: RoomLang) -> Option<Stri
         match lang {
             RoomLang::Fr => format!(
                 "\n\n## Livraison rejetée\n\nLa livraison de la tentative {attempt} attendait une \
-                 revue ; cette réaffectation l'a rejetée. Elle reste dans l'historique : produis \
-                 et livre une nouvelle tentative."
+                 revue ; cette réaffectation l'a rejetée. Elle reste dans l'historique : produisez \
+                 et livrez une nouvelle tentative."
             ),
             RoomLang::En => format!(
                 "\n\n## Delivery rejected\n\nThe delivery of attempt {attempt} was waiting for a \
@@ -18421,8 +18421,8 @@ pub async fn reassign_execution(
                             ) {
                                 RoomLang::Fr => format!(
                                     "**Offre de réassignation — génération {generation}**\n\n\
-                                     Accepte avec `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`. \
-                                     Tu reprendras la même sous-discussion, le même worktree, les manifests, \
+                                     Acceptez avec `task_exec_accept_worker_offer({{ offer_id: \"{offer_id}\" }})`. \
+                                     Vous reprendrez la même sous-discussion, le même worktree, les manifests, \
                                      constats et SHA déjà persistés ; aucun travail validé ne doit être rejoué.{rejected}"
                                 ),
                                 RoomLang::En => format!(
@@ -24360,7 +24360,7 @@ pub mod tests {
             "## Décisions & périmètre",
             "## Méthode",
             "## Contraintes",
-            "## Commence maintenant",
+            "## Commencez maintenant",
             "## Tests",
             "## Workspace",
             "## Format de livraison",
@@ -24374,22 +24374,22 @@ pub mod tests {
             assert!(brief.contains(needle), "brief must mention `{needle}`");
         }
         assert!(
-            !brief.contains("résume les changements et signale"),
+            !brief.contains("résumez les changements et signalez"),
             "the old prose delivery instruction must be gone"
         );
         // KT-1278 — over ACP the brief is the tail of a single message: it
         // ends on its own start directive, never on a reference section.
         let last_section = brief.rsplit("\n## ").next().unwrap();
         assert!(
-            last_section.starts_with("Commence maintenant"),
+            last_section.starts_with("Commencez maintenant"),
             "{last_section}"
         );
-        assert!(brief.contains("outils natifs de ton CLI"), "{brief}");
+        assert!(brief.contains("outils natifs de votre CLI"), "{brief}");
         assert!(!brief.contains("Premier appel : `search_text`"), "{brief}");
         // KT-788: a CLI worker commits itself, so the brief names the sign-off command.
         assert!(brief.contains("avec `git commit -s`"), "{brief}");
         assert!(
-            brief.contains("N'écris jamais de trailer d'identité"),
+            brief.contains("N'écrivez jamais de trailer d'identité"),
             "{brief}"
         );
     }
@@ -24408,12 +24408,12 @@ pub mod tests {
             true,
             None,
         );
-        assert!(brief.contains("Tu n'as pas de shell"), "{brief}");
+        assert!(brief.contains("Vous n'avez pas de shell"), "{brief}");
         assert!(brief.contains("`status: skipped`"), "{brief}");
         assert!(brief.contains("Le principal exécutera"), "{brief}");
         assert!(brief.contains("Premier appel : `search_text`"), "{brief}");
         assert!(brief.contains("`edit_lines`"), "{brief}");
-        assert!(brief.contains("appelle `git_commit`"), "{brief}");
+        assert!(brief.contains("appelez `git_commit`"), "{brief}");
         assert!(!brief.contains("`task_exec_commit`"), "{brief}");
         assert!(
             brief.contains("exactement un `{ met, evidence }`"),
@@ -24423,7 +24423,7 @@ pub mod tests {
         assert!(!brief.contains("`head_sha` : le HEAD exact"), "{brief}");
         assert!(!brief.contains("`dod_id, met, evidence`"), "{brief}");
         assert!(
-            !brief.contains("Exécute les commandes de validation"),
+            !brief.contains("Exécutez les commandes de validation"),
             "{brief}"
         );
     }
@@ -24449,15 +24449,15 @@ pub mod tests {
             true,
             None,
         );
-        assert!(brief.contains("outils natifs de ton CLI"), "{brief}");
-        assert!(brief.contains("Lance les tests **ciblés**"), "{brief}");
+        assert!(brief.contains("outils natifs de votre CLI"), "{brief}");
+        assert!(brief.contains("Lancez les tests **ciblés**"), "{brief}");
         assert!(
             brief.contains("exactement un `{ met, evidence }`"),
             "{brief}"
         );
         assert!(brief.contains("1. [ ] Faire X"), "{brief}");
-        assert!(brief.contains("appelle `task_exec_commit`"), "{brief}");
-        assert!(brief.contains("N'utilise pas `git commit`"), "{brief}");
+        assert!(brief.contains("appelez `task_exec_commit`"), "{brief}");
+        assert!(brief.contains("N'utilisez pas `git commit`"), "{brief}");
         assert!(!brief.contains("opaque-dod-id"), "{brief}");
         assert!(!brief.contains("`head_sha` : le HEAD exact"), "{brief}");
     }
@@ -24484,26 +24484,26 @@ pub mod tests {
             );
             for promise in [
                 // the worker runs the targeted tests…
-                "Lance les tests **ciblés**",
+                "Lancez les tests **ciblés**",
                 // …the persisted long ones are Kronn's, at integration…
                 "Les validations longues persistées par le principal",
                 "jouées par Kronn à l'intégration",
                 // …and it never waits on a background command…
-                "Ne termine jamais ton tour pendant qu'une commande tourne en arrière-plan",
+                "Ne terminez jamais votre tour pendant qu'une commande tourne en arrière-plan",
                 "plafond par commande de Settings > Workers",
                 "`timeout` explicite",
                 // …but commits and delivers within the same turn.
-                "Enchaîne dans le même tour : tests ciblés, commit, puis `task_exec_deliver`",
+                "Enchaînez dans le même tour : tests ciblés, commit, puis `task_exec_deliver`",
             ] {
                 assert!(brief.contains(promise), "{label}: `{promise}` in {brief}");
             }
             // The old instruction is what pushed the worker into the long suite.
             assert!(
-                !brief.contains("Exécute les commandes de validation"),
+                !brief.contains("Exécutez les commandes de validation"),
                 "{label}: {brief}"
             );
             assert!(
-                !brief.contains("Exécute les validations pertinentes"),
+                !brief.contains("Exécutez les validations pertinentes"),
                 "{label}: {brief}"
             );
             // The promise sits in the Tests section, before the delivery format.
@@ -24527,7 +24527,7 @@ pub mod tests {
             true,
             None,
         );
-        assert!(http.contains("Tu n'as pas de shell"), "{http}");
+        assert!(http.contains("Vous n'avez pas de shell"), "{http}");
         assert!(!http.contains("arrière-plan"), "{http}");
         assert!(!http.contains("plafond par commande"), "{http}");
     }
@@ -24556,9 +24556,9 @@ pub mod tests {
         for needle in [
             "## Intégrer la branche cible",
             "git merge --no-commit --no-ff <cible>",
-            "Appelle `task_exec_commit` avec les fichiers résolus",
+            "Appelez `task_exec_commit` avec les fichiers résolus",
             "deux parents",
-            "N'efface jamais `.git/MERGE_HEAD`",
+            "N'effacez jamais `.git/MERGE_HEAD`",
             "ajoutés des deux côtés",
         ] {
             assert!(mediated.contains(needle), "missing `{needle}`: {mediated}");
@@ -24582,7 +24582,7 @@ pub mod tests {
             "{self_committing}"
         );
         assert!(
-            self_committing.contains("N'efface jamais `.git/MERGE_HEAD`"),
+            self_committing.contains("N'effacez jamais `.git/MERGE_HEAD`"),
             "{self_committing}"
         );
         assert!(

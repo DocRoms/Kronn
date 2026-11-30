@@ -501,7 +501,7 @@ fn extract_ignores_a_syntax_mention_in_backticks() {
 fn extract_ignores_a_full_quoted_marker_in_inline_code() {
     // Codex non-regression ask: literal text that LOOKS like a
     // provenance, quoted in inline code — must extract nothing.
-    let txt = "utilise `[src: file: main.rs:10]` pour citer une ligne.";
+    let txt = "utilisez `[src: file: main.rs:10]` pour citer une ligne.";
     assert!(extract_source_markers(txt).is_empty());
     let double = "ou ``[src: url: https://x.com]`` en double backticks.";
     assert!(extract_source_markers(double).is_empty());
@@ -1353,7 +1353,7 @@ fn conditional_si_does_not_match_inside_version() {
 #[test]
 fn question_and_heading_not_flagged() {
     assert_eq!(
-        lint_assertions("Quand tu dis que le VCL est configuré, tu veux dire quoi exactement ?")
+        lint_assertions("Quand vous dites que le VCL est configuré, vous voulez dire quoi ?")
             .unsourced_count,
         0
     );

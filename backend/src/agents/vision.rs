@@ -397,7 +397,7 @@ impl PreparedImages {
             let id = id_label(&image.id, french);
             lines.push(if french {
                 format!(
-                    "- `{}`{id} : image jointe au message de l'utilisateur sous forme d'image, tu la vois.",
+                    "- `{}`{id} : image jointe au message de l'utilisateur sous forme d'image, vous la voyez.",
                     image.filename
                 )
             } else {
@@ -451,8 +451,8 @@ fn id_label(id: &str, french: bool) -> String {
 fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
     match (reason, french) {
         (Withheld::ModelCannotSee, true) => format!(
-            "Une image `{name}` est jointe, mais ce modèle ne peut pas la voir : ne décris pas \
-             son contenu, demande à l'utilisateur de la décrire ou de changer de modèle."
+            "Une image `{name}` est jointe, mais ce modèle ne peut pas la voir : ne décrivez pas \
+             son contenu, demandez à l'utilisateur de la décrire ou de changer de modèle."
         ),
         (Withheld::ModelCannotSee, false) => format!(
             "An image `{name}` is attached, but this model cannot see it: do not describe its \
@@ -460,7 +460,7 @@ fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
         ),
         (Withheld::TooLarge { bytes }, true) => format!(
             "Une image `{name}` est jointe ({} Mo), mais elle dépasse la taille transmissible \
-             ({} Mo) : ne décris pas son contenu, demande à l'utilisateur d'en joindre une version \
+             ({} Mo) : ne décrivez pas son contenu, demandez à l'utilisateur d'en joindre une version \
              plus légère ou de la décrire.",
             megabytes(*bytes),
             megabytes(MAX_IMAGE_BYTES as u64)
@@ -473,7 +473,7 @@ fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
         ),
         (Withheld::TooMany, true) => format!(
             "Une image `{name}` est jointe, mais seules les {MAX_IMAGES} plus récentes sont \
-             transmises : ne décris pas son contenu, demande à l'utilisateur de la rejoindre ou \
+             transmises : ne décrivez pas son contenu, demandez à l'utilisateur de la rejoindre ou \
              de la décrire."
         ),
         (Withheld::TooMany, false) => format!(
@@ -482,7 +482,7 @@ fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
         ),
         (Withheld::TotalBudget, true) => format!(
             "Une image `{name}` est jointe, mais le volume d'images de cette requête est \
-             atteint : ne décris pas son contenu, demande à l'utilisateur de la décrire ou d'en \
+             atteint : ne décrivez pas son contenu, demandez à l'utilisateur de la décrire ou d'en \
              joindre moins."
         ),
         (Withheld::TotalBudget, false) => format!(
@@ -491,7 +491,7 @@ fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
         ),
         (Withheld::UnsupportedFormat, true) => format!(
             "Une image `{name}` est jointe, mais son format n'est pas transmissible (seuls PNG, \
-             JPEG, GIF et WebP le sont) : ne décris pas son contenu, demande à l'utilisateur de \
+             JPEG, GIF et WebP le sont) : ne décrivez pas son contenu, demandez à l'utilisateur de \
              la décrire ou de la convertir."
         ),
         (Withheld::UnsupportedFormat, false) => format!(
@@ -500,8 +500,8 @@ fn withheld_sentence(name: &str, reason: &Withheld, french: bool) -> String {
              convert it."
         ),
         (Withheld::Unreadable, true) => format!(
-            "Une image `{name}` est jointe, mais son fichier est introuvable : ne décris pas son \
-             contenu, demande à l'utilisateur de la joindre à nouveau."
+            "Une image `{name}` est jointe, mais son fichier est introuvable : ne décrivez pas son \
+             contenu, demandez à l'utilisateur de la joindre à nouveau."
         ),
         (Withheld::Unreadable, false) => format!(
             "An image `{name}` is attached, but its file cannot be read: do not describe its \

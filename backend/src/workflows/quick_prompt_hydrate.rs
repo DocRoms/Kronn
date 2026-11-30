@@ -464,7 +464,7 @@ mod tests {
         // Also exercises the QP DB round-trip: seed_qp inserts with
         // agent_settings, hydrate reads it back via get_quick_prompt.
         let db = Database::open_in_memory().unwrap();
-        let mut qp = make_qp("qp-model", "Résume {{host}}");
+        let mut qp = make_qp("qp-model", "Résumez {{host}}");
         qp.agent_settings = Some(crate::models::AgentSettings {
             fallback: None,
             tools: None,
@@ -648,7 +648,7 @@ mod tests {
         // KT-646 — mirrors `hydrates_qp_model_into_step`: the QP's explicit
         // reasoning effort must reach the step the same way its model does.
         let db = Database::open_in_memory().unwrap();
-        let mut qp = make_qp("qp-effort", "Résume {{host}}");
+        let mut qp = make_qp("qp-effort", "Résumez {{host}}");
         qp.agent_settings = Some(crate::models::AgentSettings {
             fallback: None,
             tools: None,

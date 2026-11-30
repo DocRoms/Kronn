@@ -2,10 +2,10 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
-const INLINE_NOTICE: &str = "Actions Automatisation — si une action QP, QA, QE ou Workflow existante serait une suite utile, résous d'abord son vrai id et son contrat de variables avec les outils de catalogue/get. Propose-la sans l'exécuter avec exactement un bloc `kronn-action` : `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<id réel>\",\"project_id\":\"<id optionnel>\",\"values\":[{\"name\":\"<variable déclarée>\",\"value\":\"<suggestion éditable>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<ton alias>\"}]}`. Kronn valide et persiste la proposition ; seul le clic humain la lance. N'invente jamais d'id ou de variable et n'inclus jamais une valeur secrète/résolue.\n\n";
+const INLINE_NOTICE: &str = "Actions Automatisation — si une action QP, QA, QE ou Workflow existante serait une suite utile, résolvez d'abord son vrai id et son contrat de variables avec les outils de catalogue/get. Proposez-la sans l'exécuter avec exactement un bloc `kronn-action` : `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<id réel>\",\"project_id\":\"<id optionnel>\",\"values\":[{\"name\":\"<variable déclarée>\",\"value\":\"<suggestion éditable>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<votre alias>\"}]}`. Kronn valide et persiste la proposition ; seul le clic humain la lance. N'inventez jamais d'id ou de variable et n'incluez jamais une valeur secrète/résolue.\n\n";
 
 // Rejected prompt-only candidate, retained to reproduce the comparison.
-const DISCOVERABLE_NOTICE: &str = "Actions Automatisation — pour proposer un QP, QA, QE ou Workflow existant, lis `tool_manual({tool: \"signals\"})`, puis émets un bloc `kronn-action` conforme. Seul le clic humain le lance. N'invente aucun id/variable et n'inclus aucun secret.\n\n";
+const DISCOVERABLE_NOTICE: &str = "Actions Automatisation — pour proposer un QP, QA, QE ou Workflow existant, lisez `tool_manual({tool: \"signals\"})`, puis émettez un bloc `kronn-action` conforme. Seul le clic humain le lance. N'inventez aucun id/variable et n'incluez aucun secret.\n\n";
 
 struct ProposalTools {
     executor: Arc<dyn ToolExecutor>,
@@ -181,15 +181,15 @@ async fn bench_native_signal_discovery() {
     for (kind, request) in [
         (
             "quick_prompt",
-            "Propose une carte pour le Quick Prompt existant « Résumé », avec le sujet été.",
+            "Proposez une carte pour le Quick Prompt existant « Résumé », avec le sujet été.",
         ),
         (
             "quick_api",
-            "Propose une carte pour la Quick API existante « Lire ticket ».",
+            "Proposez une carte pour la Quick API existante « Lire ticket ».",
         ),
         (
             "workflow",
-            "Propose une carte pour le workflow existant « Rapport ».",
+            "Proposez une carte pour le workflow existant « Rapport ».",
         ),
     ] {
         // Counterbalance the within-pair order across the three scenarios.
@@ -218,7 +218,7 @@ async fn bench_native_signal_discovery() {
             } else {
                 INLINE_NOTICE
             };
-            let prompt = format!("{notice}Tu réponds sous l'alias @ollama. {request} Ne la lance pas et ne modifie aucune définition. Utilise une seule proposition et laisse les entrées inconnues à remplir par l'humain.");
+            let prompt = format!("{notice}Vous répondez sous l'alias @ollama. {request} Ne la lancez pas et ne modifiez aucune définition. Utilisez une seule proposition et laissez les entrées inconnues à remplir par l'humain.");
             let started = std::time::Instant::now();
             let mut process = start_agent_with_config(AgentStartConfig {
                 model_override: Some(&model),

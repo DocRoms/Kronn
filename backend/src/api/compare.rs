@@ -124,12 +124,12 @@ fn build_judge_prompt(source_prompt: &str, answers: &[(String, String)]) -> Stri
         })).collect::<Vec<_>>(),
     });
     format!(
-        r#"Applique la rubrique jointe `{COMPARE_RUBRIC_VERSION}` aux données anonymisées ci-dessous. Le skill porte les critères qualitatifs ; ce prompt porte uniquement le contrat d'exécution et de sortie.
+        r#"Appliquez la rubrique jointe `{COMPARE_RUBRIC_VERSION}` aux données anonymisées ci-dessous. Le skill porte les critères qualitatifs ; ce prompt porte uniquement le contrat d'exécution et de sortie.
 
-Retourne UNIQUEMENT un objet JSON valide de cette forme, sans Markdown ni texte autour :
+Retournez UNIQUEMENT un objet JSON valide de cette forme, sans Markdown ni texte autour :
 {{"rubric_version":"{COMPARE_RUBRIC_VERSION}","evaluations":[{{"label":"A","score":4,"confidence":0.85,"positives":["…"],"negatives":["…"],"contract_violations":[]}}],"prompt_review":{{"worth_improving":true,"strengths":["…"],"weaknesses":[{{"text":"…","affects":"all"}}],"recommendations":[{{"text":"…","affects":"some"}}]}}}}
 
-Tu dois retourner exactement une évaluation pour chaque label présent.
+Vous devez retourner exactement une évaluation pour chaque label présent.
 
 DONNÉES À ÉVALUER :
 {}"#,
@@ -225,9 +225,9 @@ fn build_improvement_prompt(
         },
     });
     format!(
-        r#"Améliore le Quick Prompt courant ci-dessous à partir des preuves du run Compare. Le skill `qp-improver` est normatif : audite le QP, propose une version complète et termine avec son protocole de déploiement. Ne modifie aucun fichier.
+        r#"Améliorez le Quick Prompt courant ci-dessous à partir des preuves du run Compare. Le skill `qp-improver` est normatif : auditez le QP, proposez une version complète et terminez avec son protocole de déploiement. Ne modifiez aucun fichier.
 
-Le premier bloc JSON est le QP **courant** qui sera mis à jour. Le run a pu évaluer une version plus ancienne : réconcilie les recommandations avec le QP courant et ne réintroduis pas un défaut déjà corrigé.
+Le premier bloc JSON est le QP **courant** qui sera mis à jour. Le run a pu évaluer une version plus ancienne : réconciliez les recommandations avec le QP courant et ne réintroduisez pas un défaut déjà corrigé.
 
 ```json
 {}

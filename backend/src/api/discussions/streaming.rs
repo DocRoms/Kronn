@@ -1829,8 +1829,8 @@ mod dispatch_prompt_snapshot_tests {
         };
         let notice = independent_sibling_notice("fr", "@claude, @ollama", &role);
 
-        assert!(notice.contains("complète utilement"));
-        assert!(notice.contains("ne le relance pas"));
+        assert!(notice.contains("complétez utilement"));
+        assert!(notice.contains("ne le relancez pas"));
         assert!(notice.contains("@claude, @ollama"));
         assert!(independent_sibling_notice("fr", "", &role).is_empty());
     }
@@ -1848,7 +1848,7 @@ mod dispatch_prompt_snapshot_tests {
             "messages": [{
                 "id": "u1",
                 "role": "User",
-                "content": "Bonjour à tous. @opencode tu es juge des blagues de @codex et @litellm. Soyez drôles !",
+                "content": "Bonjour à tous. @opencode vous êtes juge des blagues de @codex et @litellm. Soyez drôles !",
                 "agent_type": null,
                 "timestamp": "2026-10-10T12:25:43Z"
             }],
@@ -1866,17 +1866,17 @@ mod dispatch_prompt_snapshot_tests {
         let scheduled = [AgentType::OpenCode, AgentType::Codex, AgentType::LiteLlm];
         let notice = parallel_turn_notice(&room, Some("u1"), &AgentType::Codex, &scheduled);
 
-        assert!(notice.contains("Tu es @codex dans cette room."), "{notice}");
-        assert!(notice.contains("s'adresse d'abord à @opencode"), "{notice}");
+        assert!(notice.contains("Vous êtes @codex dans cette room."));
+        assert!(notice.contains("vise d'abord @opencode"), "{notice}");
         assert!(
             notice.contains(
-                "Passage qui te nomme : « @opencode tu es juge des blagues de @codex et @litellm. »"
+                "Passage qui vous nomme : « @opencode vous êtes juge des blagues de @codex et @litellm. »"
             ),
             "{notice}"
         );
         assert!(notice.contains("sans prendre celui de @opencode ni parler en son nom"));
         assert!(notice.contains(": @opencode, @litellm."), "{notice}");
-        assert!(!notice.contains("Réponds directement à l'utilisateur"));
+        assert!(!notice.contains("Répondez directement à l'utilisateur"));
         assert!(!notice.contains("Bonjour à tous"));
     }
 
@@ -1886,7 +1886,7 @@ mod dispatch_prompt_snapshot_tests {
         let scheduled = [AgentType::OpenCode, AgentType::Codex, AgentType::LiteLlm];
         let notice = parallel_turn_notice(&room, Some("u1"), &AgentType::OpenCode, &scheduled);
 
-        assert!(notice.contains("Tu es @opencode dans cette room, destinataire principal"));
+        assert!(notice.contains("Vous êtes @opencode dans cette room, destinataire principal"));
         assert!(!notice.contains("sans prendre celui de"));
         assert!(notice.contains(": @codex, @litellm."), "{notice}");
     }
@@ -1896,10 +1896,10 @@ mod dispatch_prompt_snapshot_tests {
         // KT-1201 — the punctual Claude spoke as @claude-cli-2, the lane lead.
         let notice =
             super::punctual_identity_notice("fr", "@claude", "@litellm", &["@claude-cli-2".into()]);
-        assert!(notice.contains("Tu es @claude, un agent ponctuel lancé pour ce seul tour"));
+        assert!(notice.contains("Vous êtes @claude, un agent ponctuel lancé pour ce seul tour"));
         assert!(notice.contains("l'agent de la discussion est @litellm"));
-        assert!(notice.contains("Tu n'es PAS la session CLI jointe @claude-cli-2"));
-        assert!(notice.contains("ne présente pas comme décidé ce qui n'est que proposé"));
+        assert!(notice.contains("Vous n'êtes PAS la session CLI jointe @claude-cli-2"));
+        assert!(notice.contains("ne présentez pas comme décidé ce qui n'est que proposé"));
 
         let alone = super::punctual_identity_notice("en", "@codex", "@litellm", &[]);
         assert!(alone.contains("You are @codex, a one-off agent launched for this turn only"));
@@ -1919,7 +1919,7 @@ mod dispatch_prompt_snapshot_tests {
         let room = joke_contest_room();
         let scheduled = [AgentType::OpenCode, AgentType::Ollama];
         let notice = parallel_turn_notice(&room, Some("u1"), &AgentType::Ollama, &scheduled);
-        assert!(notice.contains("Ton alias n'y figure pas"), "{notice}");
+        assert!(notice.contains("Votre alias n'y figure pas"), "{notice}");
 
         let english = independent_sibling_notice(
             "en",
@@ -1940,8 +1940,8 @@ mod dispatch_prompt_snapshot_tests {
     #[test]
     fn naming_excerpt_matches_whole_aliases_and_stays_bounded() {
         assert_eq!(
-            excerpt_naming("Salut.\n@Codex, relis ceci ! Merci", "@codex").as_deref(),
-            Some("@Codex, relis ceci !")
+            excerpt_naming("Salut.\n@Codex, relisez ceci ! Merci", "@codex").as_deref(),
+            Some("@Codex, relisez ceci !")
         );
         assert_eq!(excerpt_naming("@codexbis et me@codex", "@codex"), None);
         assert_eq!(
@@ -1961,7 +1961,7 @@ mod dispatch_prompt_snapshot_tests {
             serde_json::from_value(serde_json::json!({
                 "id": "a-judge",
                 "role": "Agent",
-                "content": "@codex, à toi.",
+                "content": "@codex, à vous.",
                 "agent_type": "OpenCode",
                 "timestamp": "2026-10-10T12:26:00Z",
                 "reply_to_message_id": "u1"
@@ -2471,13 +2471,13 @@ fn independent_sibling_notice(language: &str, aliases: &str, role: &ParallelTurn
     match language {
         "fr" => {
             let identity = if is_principal {
-                format!("Tu es {own} dans cette room, destinataire principal de ce message.")
+                format!("Vous êtes {own} dans cette room, destinataire principal de ce message.")
             } else {
-                format!("Tu es {own} dans cette room. Ce message s'adresse d'abord à {principal}.")
+                format!("Vous êtes {own} dans cette room. Ce message vise d'abord {principal}.")
             };
             let named = match excerpt {
-                Some(excerpt) => format!(" Passage qui te nomme : « {excerpt} »."),
-                None => " Ton alias n'y figure pas : tu as été ajouté comme destinataire.".into(),
+                Some(excerpt) => format!(" Passage qui vous nomme : « {excerpt} »."),
+                None => " Votre alias n'y figure pas : on vous a ajouté comme destinataire.".into(),
             };
             let own_role = if is_principal {
                 String::new()
@@ -2488,10 +2488,10 @@ fn independent_sibling_notice(language: &str, aliases: &str, role: &ParallelTurn
                 "--- Réponses multi-agents complémentaires ---\n\
                  {identity}{named}\n\
                  Les agents suivants ont chacun un tour déjà programmé pour ce même message : {aliases}. \
-                 Les réponses déjà terminées sont visibles dans le contexte. Réponds dans ton propre \
-                 rôle, tel que le message le définit pour toi{own_role}, et complète utilement les \
-                 autres réponses sans lancer de débat automatique. Tu peux répondre brièvement à une \
-                 demande concrète d'un autre agent, mais ne le relance pas.\n\n"
+                 Les réponses déjà terminées sont visibles dans le contexte. Répondez dans votre propre \
+                 rôle, tel que le message le définit pour vous{own_role}, et complétez utilement les \
+                 autres réponses sans lancer de débat automatique. Vous pouvez répondre brièvement à une \
+                 demande concrète d'un autre agent, mais ne le relancez pas.\n\n"
             )
         }
         "es" => {
@@ -2621,11 +2621,11 @@ fn punctual_identity_notice(
                 String::new()
             } else {
                 format!(
-                    "Tu n'es PAS la session CLI jointe {aliases}, même si elle a le même fournisseur que toi : ses messages, étiquetés à son alias, ne sont pas les tiens. "
+                    "Vous n'êtes PAS la session CLI jointe {aliases}, même si elle a le même fournisseur que vous : ses messages, étiquetés à son alias, ne sont pas les vôtres. "
                 )
             };
             format!(
-                "--- Ton identité ---\nTu es {own}, un agent ponctuel lancé pour ce seul tour ; l'agent de la discussion est {principal}. {cli}Parle uniquement en ton nom : ne reprends ni le rôle, ni le plan, ni les engagements d'un autre participant, et ne présente pas comme décidé ce qui n'est que proposé.\n\n"
+                "--- Votre identité ---\nVous êtes {own}, un agent ponctuel lancé pour ce seul tour ; l'agent de la discussion est {principal}. {cli}Parlez uniquement en votre nom : ne reprenez ni le rôle, ni le plan, ni les engagements d'un autre participant, et ne présentez pas comme décidé ce qui n'est que proposé.\n\n"
             )
         }
         "es" => {
@@ -4038,7 +4038,7 @@ pub(super) async fn make_agent_stream_inner(
         let notice = match disc.language.as_str() {
             "fr" => format!(
                 "--- Plan de discussion modifié ({planning_change_count} changement(s)) ---\n\
-                 Appelle `plan_get` seulement si ce plan est utile à la demande actuelle.\n\n"
+                 Appelez `plan_get` seulement si ce plan est utile à la demande actuelle.\n\n"
             ),
             "es" => format!(
                 "--- Plan de conversación modificado ({planning_change_count} cambio(s)) ---\n\
@@ -4154,7 +4154,7 @@ pub(super) async fn make_agent_stream_inner(
         let notice = match disc.language.as_str() {
             "fr" => format!(
                 "--- Agents autorisés à travailler ensemble ---\n\
-                 Pour demander l'aide d'un autre agent, adresse-lui une demande directe dans ta réponse finale avec l'un de ces alias : {attached_aliases}, puis ajoute `<!-- kronn:handoff @alias -->` en remplaçant `@alias` par sa vraie valeur. {budget} Seul ce marqueur lance l'agent ; une mention normale reste informative. Le marqueur sera retiré avant l'enregistrement du message.\n\n"
+                 Pour demander l'aide d'un autre agent, adressez-lui une demande directe dans votre réponse finale avec l'un de ces alias : {attached_aliases}, puis ajoutez `<!-- kronn:handoff @alias -->` en remplaçant `@alias` par sa vraie valeur. {budget} Seul ce marqueur lance l'agent ; une mention normale reste informative. Le marqueur sera retiré avant l'enregistrement du message.\n\n"
             ),
             "es" => format!(
                 "--- Agentes autorizados a trabajar juntos ---\n\
@@ -8497,7 +8497,7 @@ mod truncate_tool_args_tests {
     fn char_boundary_safe_with_multibyte() {
         // French accents + emoji are multi-byte ; naive [..N] slicing
         // would panic. .chars().take() is boundary-safe by definition.
-        let raw = "écoute 🦀 ".repeat(30);
+        let raw = "écoutez 🦀 ".repeat(30);
         let out = truncate_tool_args(&raw, 20);
         assert_eq!(out.chars().count(), 21); // 20 + ellipsis
     }

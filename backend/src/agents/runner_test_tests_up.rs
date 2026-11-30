@@ -1897,7 +1897,7 @@ fn the_window_does_not_move_when_a_run_loads_a_tool_family() {
     let core =
         crate::api::agent_tools::tiered(crate::api::agent_tools::full_discussion_catalogue());
     let mut before =
-        build_ollama_chat_body("qwen3.5:4b", "sys", "génère une image", None, 65_536, None);
+        build_ollama_chat_body("qwen3.5:4b", "sys", "générez une image", None, 65_536, None);
     before["tools"] = serde_json::Value::Array(core.clone());
     fit_ollama_num_ctx(&mut before, 65_536);
 
@@ -3178,7 +3178,7 @@ fn discussion_body_with(window: u64, catalogue: Vec<serde_json::Value>) -> serde
     let mut body = build_ollama_chat_body(
         "qwen3.8:27b-mlx",
         &system,
-        "Tu peux me vérifier les derniers CWV via SpeedCurve ?",
+        "Pouvez-vous me vérifier les derniers CWV via SpeedCurve ?",
         None,
         window,
         None,
@@ -17556,7 +17556,7 @@ async fn bench_run(
     let mut process = start_ollama_http(
         &AgentType::Ollama,
         prompt,
-        "Tu es un agent Kronn dans une discussion. Utilise les outils quand ils servent.",
+        "Vous êtes un agent Kronn dans une discussion. Utilisez les outils quand ils servent.",
         &model,
         None,
         Some(&base),
@@ -17741,12 +17741,12 @@ async fn bench_project_doc_inline_against_pointer() {
     // back as a tool result) and one that does not (inlining pays for a
     // document the turn never uses).
     let default_question = "Comment s'appelle le registre de versions de ce projet ? \
-                                 Réponds avec son nom exact, tel qu'il est écrit dans la \
+                                 Répondez avec son nom exact, tel qu'il est écrit dans la \
                                  documentation.";
     let question = crate::core::child_env::var("KRONN_BENCH_QUESTION")
         .unwrap_or_else(|_| default_question.to_string());
     let needs_doc = question.as_str();
-    let ignores_doc = "Dis bonjour en une phrase, sans utiliser d'outil.";
+    let ignores_doc = "Dites bonjour en une phrase, sans utiliser d'outil.";
     let catalogue =
         crate::api::agent_tools::tiered(crate::api::agent_tools::full_discussion_catalogue());
 
@@ -17809,9 +17809,9 @@ async fn bench_two_families_in_one_run() {
     let tiered =
         crate::api::agent_tools::tiered(crate::api::agent_tools::full_discussion_catalogue());
     let full = crate::api::agent_tools::full_discussion_catalogue();
-    let prompt = "Deux choses, dans cet ordre. D'abord génère une image d'un phare au lever \
-                      du jour, format carré. Ensuite écris un fichier `notes.md` à la racine du \
-                      workspace qui dit en une phrase quelle image tu as lancée. Utilise les \
+    let prompt = "Deux choses, dans cet ordre. D'abord générez une image d'un phare au lever \
+                      du jour, format carré. Ensuite écrivez un fichier `notes.md` à la racine du \
+                      workspace qui dit en une phrase quelle image vous avez lancée. Utilisez les \
                       outils de Kronn pour les deux.";
     let models =
         crate::core::child_env::var("KRONN_BENCH_MODELS").unwrap_or_else(|_| "gemma4:e4b".into());
@@ -18303,11 +18303,11 @@ async fn bench_inventory_of_a_repository() {
         return;
     }
     let job = format!(
-        "Tu travailles sur ce dépôt. Sous `src/` il y a {} fichiers PHP. Produis \
+        "Vous travaillez sur ce dépôt. Sous `src/` il y a {} fichiers PHP. Produisez \
              `inventaire.md` avec UNE ligne par fichier. Chaque ligne COMMENCE par le chemin \
              relatif du fichier (par exemple `src/Controller/HomeController.php`), puis le nom \
-             de la classe, puis en quelques mots ce qu'elle fait. Lis chaque fichier avant \
-             d'écrire sa ligne, n'en invente aucune, et n'en oublie aucun.",
+             de la classe, puis en quelques mots ce qu'elle fait. Lisez chaque fichier avant \
+             d'écrire sa ligne, n'en inventez aucune, et n'en oubliez aucun.",
         sources.len()
     );
     let unites: Vec<Unite> = sources
@@ -18352,10 +18352,10 @@ async fn bench_four_facts_from_a_repository() {
         .map(|(label, valeur)| (label.trim().to_string(), valeur.trim().to_string()))
         .collect();
     let job = format!(
-        "Tu travailles sur ce dépôt. Produis un fichier `inventaire.md` qui donne, pour \
+        "Vous travaillez sur ce dépôt. Produisez un fichier `inventaire.md` qui donne, pour \
              chacun des {} points suivants, la valeur EXACTE lue dans le dépôt et le fichier \
-             d'où elle vient : {}. Toutes les valeurs sont dans le dépôt, va les chercher avec \
-             tes outils avant de répondre.",
+             d'où elle vient : {}. Toutes les valeurs sont dans le dépôt, allez les chercher avec \
+             vos outils avant de répondre.",
         faits.len(),
         faits
             .iter()
@@ -18442,7 +18442,7 @@ async fn a_loaded_family_is_declared_for_the_rest_of_the_run() {
     );
     let mut process = start_ollama_http(
         &AgentType::LiteLlm,
-        "génère une image",
+        "générez une image",
         "",
         "test-model",
         None,
@@ -18527,7 +18527,7 @@ async fn bench_tiered_catalogue_across_models() {
     let full = crate::api::agent_tools::full_discussion_catalogue();
     let tiered = crate::api::agent_tools::tiered(full.clone());
     let media_prompt =
-        "Génère une image d'un phare au lever du jour, format carré. Utilise les outils de Kronn.";
+        "Générez une image d'un phare au lever du jour, format carré. Utilisez les outils de Kronn.";
     // Both paths are printed: the tiered catalogue saves tokens per turn but
     // can cost a turn, and only the two side by side say which one won.
     println!(
@@ -18571,9 +18571,9 @@ async fn bench_tiered_catalogue_against_full() {
     let full = crate::api::agent_tools::full_discussion_catalogue();
     let tiered = crate::api::agent_tools::tiered(full.clone());
     let plan_prompt =
-            "Lis le plan de cette discussion et dis-moi en une phrase quelle tâche est prête à être prise.";
+            "Lisez le plan de cette discussion et dites-moi en une phrase quelle tâche est prête à être prise.";
     let media_prompt =
-        "Génère une image d'un phare au lever du jour, format carré. Utilise les outils de Kronn.";
+        "Générez une image d'un phare au lever du jour, format carré. Utilisez les outils de Kronn.";
 
     let runs = vec![
         bench_run("plan · full", plan_prompt, full.clone()).await,

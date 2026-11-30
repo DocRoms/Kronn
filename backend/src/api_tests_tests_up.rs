@@ -3438,7 +3438,7 @@ async fn guided_tour_demo_is_idempotent_agentless_and_reopened() {
     assert_eq!(first["data"]["created"], true);
     assert_eq!(
         first["data"]["prompt"],
-        "Crée une courte page HTML présentant Kronn dans le viewer de documents."
+        "Créez une courte page HTML présentant Kronn dans le viewer de documents."
     );
     let discussion_id = first["data"]["discussion_id"]
         .as_str()

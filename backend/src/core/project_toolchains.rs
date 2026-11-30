@@ -628,7 +628,7 @@ pub fn conventions_section_from(lines: &[String], fr: bool) -> String {
     let (heading, intro) = if fr {
         (
             "## Conventions du projet",
-            "Détectées depuis les manifestes du dépôt ; utilise les outils du projet, pas ceux d'un autre :",
+            "Détectées depuis les manifestes du dépôt ; utilisez les outils du projet, pas ceux d'un autre :",
         )
     } else {
         (

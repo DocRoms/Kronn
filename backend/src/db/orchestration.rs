@@ -7154,8 +7154,8 @@ fn notify_principal_of_terminal(
             format!(
                 "**Événement d'orchestration — {reference}**\n\n\
                  L'exécution `{exec_id}` (**{title}**) est maintenant `{status}`.{child_link} \
-                 Relis l'état de la campagne et poursuis avec la prochaine tâche prête ; \
-                 n'enchaîne pas si une décision humaine est signalée."
+                 Relisez l'état de la campagne et poursuivez avec la prochaine tâche prête ; \
+                 n'enchaînez pas si une décision humaine est signalée."
             )
         }
         RoomLang::En => {
@@ -9154,10 +9154,10 @@ fn notify_principal_of_timeout(
             format!(
                 "Le worker n'a produit aucune activité (appel d'outil, message, commit ou \
                  livraison){since} : l'exécution est passée en `Interrupted` (origine `Working`), \
-                 `resume_worker`. Le worktree et la branche sont conservés. Décide :\n\n\
+                 `resume_worker`. Le worktree et la branche sont conservés. Décidez :\n\n\
                  1. **Reprendre le même worker** — `task_exec_resume` ;\n\
                  2. **Réaffecter à un autre worker** — `task_exec_reassign` ;\n\
-                 3. **Reprendre la main** — `task_exec_reassign` vers ta propre session CLI."
+                 3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
             ),
         ),
         (ExecutionTimeoutKind::Activity, RoomLang::En) => (
@@ -9174,9 +9174,9 @@ fn notify_principal_of_timeout(
         (ExecutionTimeoutKind::ReviewWait, RoomLang::Fr) => (
             "review_wait_timeout",
             format!(
-                "Une livraison attend ta revue{since} sans décision. Rien n'a été approuvé, rejeté \
+                "Une livraison attend votre revue{since} sans décision. Rien n'a été approuvé, rejeté \
                  ni annulé : l'exécution reste en `AwaitingReview`, la livraison, le worktree \
-                 et la branche sont intacts. Relis-la puis appelle `task_exec_review` \
+                 et la branche sont intacts. Relisez-la puis appelez `task_exec_review` \
                  (approuver ou demander des changements), ou `task_exec_reassign` / \
                  `task_exec_cancel` si le travail doit être repris."
             ),
@@ -9193,10 +9193,10 @@ fn notify_principal_of_timeout(
         ),
         (ExecutionTimeoutKind::TotalDuration, RoomLang::Fr) => (
             "total_duration_timeout",
-            "La durée totale impartie au run est dépassée alors qu'une livraison attend ta \
+            "La durée totale impartie au run est dépassée alors qu'une livraison attend votre \
              revue. Rien n'a été approuvé, rejeté ni annulé : l'exécution reste en \
-             `AwaitingReview`, la livraison, le worktree et la branche sont intacts. Relis-la \
-             puis appelle `task_exec_review` (approuver ou demander des changements), ou \
+             `AwaitingReview`, la livraison, le worktree et la branche sont intacts. Relisez-la \
+             puis appelez `task_exec_review` (approuver ou demander des changements), ou \
              `task_exec_reassign` / `task_exec_cancel` si le travail doit être repris."
                 .to_string(),
         ),
@@ -9222,10 +9222,10 @@ fn notify_principal_of_timeout(
                         "L'exécution attend son tour de worker{since} (raison : `{reason}`, \
                          position : {position}). Ce n'est pas un silence : rien n'est interrompu, \
                          l'exécution reste `Working` et démarrera dès qu'un créneau se libère. \
-                         Décide :\n\n\
+                         Décidez :\n\n\
                          1. **Attendre** — rien à faire ;\n\
-                         2. **Libérer un créneau** — termine ou annule une autre exécution ;\n\
-                         3. **Reprendre la main** — `task_exec_reassign` vers ta propre session CLI."
+                         2. **Libérer un créneau** — terminez ou annulez une autre exécution ;\n\
+                         3. **Reprendre la main** — `task_exec_reassign` vers votre propre session CLI."
                     ),
                     RoomLang::En => format!(
                         "The execution has been waiting for its worker's turn{since} (reason: \

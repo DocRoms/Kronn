@@ -1561,7 +1561,7 @@ fn a_reply_to_a_finished_step_waits_but_a_comment_wakes_the_room_agent() {
     let commented = finished_step_question(payload());
     let remark = CommentDiscussionQuestionRequest {
         idempotency_key: "finished-comment".into(),
-        text: "Peux-tu préciser ?".into(),
+        text: "Pouvez-vous préciser ?".into(),
     };
     comment(
         &commented,

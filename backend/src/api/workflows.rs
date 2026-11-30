@@ -2596,7 +2596,7 @@ pub fn awaiting_approval_notice(wf: &Workflow) -> Option<String> {
             "Étapes Exec écrites par un agent, enregistrées mais inactives : elles passent des \
              valeurs du run à un programme que Kronn ne vérifie pas seul et ne tournent pas \
              tant qu'un humain ne les a pas activées (bouton « Activer » dans le panneau « À \
-             valider » de la page du workflow) : {}. Continue ton travail et dis à \
+             valider » de la page du workflow) : {}. Continuez votre travail et dites à \
              l'utilisateur qu'elles attendent son activation ; un agent ne peut pas les activer.",
             names.join(", ")
         )
@@ -8210,16 +8210,16 @@ pub fn build_dry_run_preamble(output_format: &StepOutputFormat) -> &'static str 
         // runner). The preamble itself doesn't change.
         StepOutputFormat::Structured | StepOutputFormat::TypedSchema { .. } => "\
 ⚠️ MODE TEST (dry-run) — RÈGLES STRICTES :\n\
-- N'utilise QUE des tools en lecture seule (get, list, search, read). N'écris, ne modifie, ne crée, ne supprime RIEN.\n\
-- Respecte STRICTEMENT le format de sortie structuré demandé plus bas. Ne remplace PAS le bloc ---STEP_OUTPUT--- par une narration, même en mode test.\n\
-- Les données que tu lis doivent être placées dans le champ `data` de l'enveloppe JSON finale, pour que les étapes suivantes puissent les consommer.\n\n---\n\n",
+- N'utilisez QUE des tools en lecture seule (get, list, search, read). N'écrivez, ne modifiez, ne créez, ne supprimez RIEN.\n\
+- Respectez STRICTEMENT le format de sortie structuré demandé plus bas. Ne remplacez PAS le bloc ---STEP_OUTPUT--- par une narration, même en mode test.\n\
+- Les données que vous lisez doivent être placées dans le champ `data` de l'enveloppe JSON finale, pour que les étapes suivantes puissent les consommer.\n\n---\n\n",
         StepOutputFormat::FreeText => "\
 ⚠️ MODE SIMULATION (dry-run) — RÈGLES STRICTES :\n\
-- Tu ne dois RIEN exécuter, RIEN modifier, RIEN écrire, RIEN créer.\n\
-- Tu ne dois PAS appeler de tool qui modifie des données (pas de create, update, delete, write, post, comment).\n\
-- Tu peux LIRE des données (get, list, search, read) pour analyser la situation.\n\
-- Tu dois DÉCRIRE précisément ce que tu FERAIS en mode réel : quelles actions, sur quels éléments, avec quel contenu.\n\
-- Formate ta réponse comme un plan d'exécution détaillé.\n\n---\n\n",
+- Vous ne devez RIEN exécuter, RIEN modifier, RIEN écrire, RIEN créer.\n\
+- Vous ne devez PAS appeler de tool qui modifie des données (pas de create, update, delete, write, post, comment).\n\
+- Vous pouvez LIRE des données (get, list, search, read) pour analyser la situation.\n\
+- Vous devez DÉCRIRE précisément ce que vous FERIEZ en mode réel : quelles actions, sur quels éléments, avec quel contenu.\n\
+- Formatez votre réponse comme un plan d'exécution détaillé.\n\n---\n\n",
     }
 }
 
@@ -12349,7 +12349,7 @@ mod tests {
             !p.contains("plan d'exécution détaillé"),
             "Structured preamble must NOT push the agent toward narrative output"
         );
-        assert!(!p.contains("Formate ta réponse comme un plan"),
+        assert!(!p.contains("Formatez votre réponse comme un plan"),
             "Structured preamble must NOT replace the structured contract with a format instruction");
     }
 

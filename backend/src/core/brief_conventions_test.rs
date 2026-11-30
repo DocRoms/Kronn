@@ -81,7 +81,7 @@ fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules()
     );
     let french = super::section(dir.path(), &profile, true);
     assert!(
-        french.contains("règles du projet pour un agent : lis `AGENTS.md`"),
+        french.contains("règles du projet pour un agent : lisez `AGENTS.md`"),
         "{french}"
     );
 }

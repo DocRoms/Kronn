@@ -298,7 +298,7 @@ mod tests {
     }
 
     const PROMPT: &str =
-        "Valide.\n\n## Sortie\némets la phrase exacte : \"KRONN:VALIDATION_COMPLETE\".";
+        "Validez.\n\n## Sortie\némettez la phrase exacte : \"KRONN:VALIDATION_COMPLETE\".";
 
     fn completed_run(conn: &Connection, id: &str, started: &str, disc: &str) {
         let started = chrono::DateTime::parse_from_rfc3339(started)

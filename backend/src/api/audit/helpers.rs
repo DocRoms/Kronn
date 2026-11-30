@@ -21,7 +21,7 @@ fn anti_halluc_doc_writer_block(language: &str) -> &'static str {
     match language {
         "en" => "**Anti-hallucination** — when editing any `docs/` file, follow the project's `docs/AGENTS.md` § Anti-Hallucination Protocol : cite `[src: file: <path>:<line>]` for every non-trivial assertion ; convert unverifiable claims to `<!-- TODO: ask user -->`. Never invent.\n\n",
         "es" => "**Anti-alucinación** — al editar cualquier archivo `docs/`, sigue el `docs/AGENTS.md` § Anti-Hallucination Protocol del proyecto : cita `[src: file: <ruta>:<línea>]` en cada afirmación técnica ; convierte lo no verificable en `<!-- TODO: ask user -->`. Nunca inventes.\n\n",
-        _ => "**Anti-hallucination** — quand tu édites un fichier `docs/`, suis le `docs/AGENTS.md` § Anti-Hallucination Protocol du projet : cite `[src: file: <chemin>:<ligne>]` pour chaque affirmation technique ; convertis l'invérifiable en `<!-- TODO: ask user -->`. N'invente jamais.\n\n",
+        _ => "**Anti-hallucination** — quand vous éditez un fichier `docs/`, suivez le `docs/AGENTS.md` § Anti-Hallucination Protocol du projet : citez `[src: file: <chemin>:<ligne>]` pour chaque affirmation technique ; convertissez l'invérifiable en `<!-- TODO: ask user -->`. N'inventez jamais.\n\n",
     }
 }
 
@@ -234,16 +234,16 @@ pub fn build_partial_validation_prompt(
         }
         _ => {
             let mut s = format!(
-                "Valide le refresh PARTIEL qui vient de tourner. SURFACE MODIFIABLE (allowlist exhaustive) : `{allow}`. Ne touche à RIEN d'autre — ni code source, ni autre fichier docs/, ni autre détail TD. Termine par la phrase exacte \"KRONN:VALIDATION_COMPLETE\" sur sa propre ligne.\n\n",
+                "Validez le refresh PARTIEL qui vient de tourner. SURFACE MODIFIABLE (allowlist exhaustive) : `{allow}`. Ne touchez à RIEN d'autre — ni code source, ni autre fichier docs/, ni autre détail TD. Terminez par la phrase exacte \"KRONN:VALIDATION_COMPLETE\" sur sa propre ligne.\n\n",
             );
             s.push_str(&run_scope_block(run_td_ids, "fr"));
-            s.push_str("## Phase 1 — Marqueurs\nLance `grep -rn 'TODO: '` limité aux fichiers de l'allowlist : résous chaque marqueur (question directe, vérification Glob/Read, ou `unknown` explicite), mets à jour le fichier et RETIRE le marqueur.\n\n");
+            s.push_str("## Phase 1 — Marqueurs\nLancez `grep -rn 'TODO: '` limité aux fichiers de l'allowlist : résolvez chaque marqueur (question directe, vérification Glob/Read, ou `unknown` explicite), mettez à jour le fichier et RETIREZ le marqueur.\n\n");
             if has_tds {
-                s.push_str("## Phase 2 — Revue des TDs rafraîchis (BULK-FIRST)\nEn UN message : tableau `| # | ID | Sévérité | Domaine | Titre | Statut | Effort |` des TDs du scope uniquement, puis propose (a) tout valider (b) tout rejeter (c) détailler certains — les non listés GARDENT leur statut, le silence ne confirme jamais. Applique la réponse dans l'`audit_history` de chaque détail.\n\n");
+                s.push_str("## Phase 2 — Revue des TDs rafraîchis (BULK-FIRST)\nEn UN message : tableau `| # | ID | Sévérité | Domaine | Titre | Statut | Effort |` des TDs du scope uniquement, puis proposez (a) tout valider (b) tout rejeter (c) détailler certains — les non listés GARDENT leur statut, le silence ne confirme jamais. Appliquez la réponse dans l'`audit_history` de chaque détail.\n\n");
             } else {
-                s.push_str("Aucun TD touché par ce refresh — il n'y a PAS de phase de revue TD ; n'ouvre aucun fichier TD.\n\n");
+                s.push_str("Aucun TD touché par ce refresh — il n'y a PAS de phase de revue TD ; n'ouvrez aucun fichier TD.\n\n");
             }
-            s.push_str("## Sortie\nUne fois tout traité, émets la phrase exacte : \"KRONN:VALIDATION_COMPLETE\" sur sa propre ligne. Jamais avant.");
+            s.push_str("## Sortie\nUne fois tout traité, émettez la phrase exacte : \"KRONN:VALIDATION_COMPLETE\" sur sa propre ligne. Jamais avant.");
             s
         }
     }
@@ -273,7 +273,7 @@ pub fn run_scope_block(run_td_ids: &[String], language: &str) -> String {
         _ => format!(
             "## SCOPE — TDs de CE run uniquement\n\
              Les TDs de ce run qui attendent encore une décision : {ids}. Celles qu'une validation précédente a tranchées gardent leur décision.\n\
-             La revue des TDs porte UNIQUEMENT sur eux — ne relis, ne revalide et ne modifie AUCUN autre `docs/tech-debt/TD-*.md` : ils appartiennent à des audits précédents déjà validés par leur propre discussion.\n\n",
+             La revue des TDs porte UNIQUEMENT sur eux — ne relisez, ne revalidez et ne modifiez AUCUN autre `docs/tech-debt/TD-*.md` : ils appartiennent à des audits précédents déjà validés par leur propre discussion.\n\n",
         ),
     }
 }
@@ -291,7 +291,7 @@ pub fn all_tds_decided_block(language: &str) -> &'static str {
     match language {
         "en" => "## SCOPE — no TD to decide\nEvery TD this run lists was already decided by an earlier validation: skip the TD review phases and emit no TD card.\n\n",
         "es" => "## SCOPE — ningun TD por decidir\nCada TD que lista este run ya fue decidido por una validacion anterior: omite las fases de revision de TDs y no emitas ninguna tarjeta TD.\n\n",
-        _ => "## SCOPE — aucune TD à trancher\nToutes les TDs que liste ce run ont déjà été tranchées par une validation précédente : saute les phases de revue des TDs et n'émets aucune carte TD.\n\n",
+        _ => "## SCOPE — aucune TD à trancher\nToutes les TDs que liste ce run ont déjà été tranchées par une validation précédente : sautez les phases de revue des TDs et n'émettez aucune carte TD.\n\n",
     }
 }
 
@@ -309,7 +309,7 @@ pub fn prior_partial_validation_block(discussion_id: &str, language: &str) -> St
         ),
         _ => (
             "## APRÈS UNE REPRISE — validation partielle",
-            "Le run que cet audit a repris a déjà été validé en partie, dans la discussion `{id}` (`#discussion-{id}`). Les TDs tranchées là-bas gardent leur décision : elles ne sont pas dans le périmètre de ce run et n'ont pas de carte. Mentionne cette validation à l'utilisateur dans ton premier message.",
+            "Le run que cet audit a repris a déjà été validé en partie, dans la discussion `{id}` (`#discussion-{id}`). Les TDs tranchées là-bas gardent leur décision : elles ne sont pas dans le périmètre de ce run et n'ont pas de carte. Mentionnez cette validation à l'utilisateur dans votre premier message.",
         ),
     };
     format!("{title}\n{}\n\n", body.replace("{id}", discussion_id))
@@ -330,7 +330,7 @@ pub fn resume_drift_block(drift: &str, language: &str) -> String {
         ),
         _ => (
             "## DÉRIVE DES SOURCES PENDANT LA REPRISE",
-            "Les documents des étapes héritées par ce run ont été écrits sur des sources antérieures. Vérifie-les contre l'arbre actuel avant de t'y fier et signale ceux qui ne correspondent plus :",
+            "Les documents des étapes héritées par ce run ont été écrits sur des sources antérieures. Vérifiez-les contre l'arbre actuel avant de vous y fier et signalez ceux qui ne correspondent plus :",
         ),
     };
     format!(
@@ -373,9 +373,9 @@ pub fn partial_run_block(
         _ => (
             "## RUN PARTIEL — étapes à refaire",
             format!("Ce run est PARTIEL : {done} étapes sur {total_steps} ont réussi, {redo} non (échec ou jamais exécutées) :"),
-            "Cette validation porte UNIQUEMENT sur les étapes réussies. Les documents des étapes à refaire sont périmés ou absents : ne les valide pas, ne les corrige pas, ne les cite pas comme référence.",
-            "Dis à l'utilisateur dans ton premier message quelles étapes restent. Reprendre l'audit (« Reprendre » sur la carte du projet) relance UNIQUEMENT ces étapes ; le projet reste non validé tant qu'un run complet n'est pas validé.",
-            "Aucun TD ne vient des étapes réussies : saute les phases de revue des TDs et n'émets aucune carte TD.",
+            "Cette validation porte UNIQUEMENT sur les étapes réussies. Les documents des étapes à refaire sont périmés ou absents : ne les validez pas, ne les corrigez pas, ne les citez pas comme référence.",
+            "Dites à l'utilisateur dans votre premier message quelles étapes restent. Reprendre l'audit (« Reprendre » sur la carte du projet) relance UNIQUEMENT ces étapes ; le projet reste non validé tant qu'un run complet n'est pas validé.",
+            "Aucun TD ne vient des étapes réussies : sautez les phases de revue des TDs et n'émettez aucune carte TD.",
         ),
     };
     let mut block = format!("{title}\n{intro}\n{list}\n\n{rule}\n{resume}\n");
@@ -416,7 +416,7 @@ pub fn partial_refresh_failed_block(
         _ => (
             "## SECTIONS NON MISES À JOUR — hors périmètre",
             "Ce refresh partiel n'a pas pu mettre à jour ces sections (échec ou arrêt) :",
-            "Elles restent obsolètes : ne les valide pas, ne les corrige pas, ne les cite pas comme référence. Dis-le à l'utilisateur dans ton premier message : « Mettre à jour » sur la carte du projet relance uniquement ces sections, et le projet ne peut pas être marqué validé tant qu'un refresh n'a pas abouti.",
+            "Elles restent obsolètes : ne les validez pas, ne les corrigez pas, ne les citez pas comme référence. Dites-le à l'utilisateur dans votre premier message : « Mettre à jour » sur la carte du projet relance uniquement ces sections, et le projet ne peut pas être marqué validé tant qu'un refresh n'a pas abouti.",
         ),
     };
     format!("{title}\n{intro}\n{list}\n\n{rule}\n\n")
@@ -450,7 +450,7 @@ pub fn human_references_block(
         _ => (
             "## RÉFÉRENCES MORTES DANS DES SECTIONS HUMAINES — pour leur auteur",
             "Ces sections `owner=\"human\"` citent un fichier ou une ligne qui n'existe plus. L'audit n'a pas le droit de les modifier, et elles ne le bloquent pas.",
-            "Liste-les à l'utilisateur dans une section à part de ton premier message : c'est lui qui corrige ou confirme ces sections. Ne les modifie pas toi-même.",
+            "Listez-les à l'utilisateur dans une section à part de votre premier message : c'est lui qui corrige ou confirme ces sections. Ne les modifiez pas vous-même.",
         ),
     };
     format!("{title}\n{intro}\n{list}\n\n{rule}\n\n")
@@ -529,7 +529,7 @@ pub fn documentary_notes_block(
         _ => (
             "## PORTE DOCUMENTAIRE — ce qu'elle a laissé passer et ce qu'elle a réparé",
             format!("{} problème(s) de citation dans des documents qu'aucune étape ne possède (déjà là avant l'audit, que l'audit a laissés tels quels) :", preexisting.len()),
-            "Éditer l'un de ces documents rend ses problèmes de nouveau bloquants : corrige-les dans ce document ou ne le touche pas.",
+            "Éditer l'un de ces documents rend ses problèmes de nouveau bloquants : corrigez-les dans ce document ou ne le touchez pas.",
             format!("{} remplacement(s) exact(s) appliqué(s) par Kronn lui-même, avec la formulation de la porte :", autofixes.len()),
         ),
     };
@@ -556,7 +556,7 @@ pub fn documentary_notes_block(
             ),
             _ => (
                 format!("{} point(s) que les documents maintiennent encore et que Kronn n'a pas pu confirmer (une version du stack que les manifestes ou un autre document contredisent, une dette close sans le code qui le prouve) ; ils n'ont pas fait échouer l'audit :", advisories.len()),
-                "Ne les présente pas comme vérifiés : nomme-les à l'utilisateur comme des affirmations à confronter au code.",
+                "Ne les présentez pas comme vérifiés : nommez-les à l'utilisateur comme des affirmations à confronter au code.",
             ),
         };
         out.push_str(&format!("{advisory_title}\n{listed}\n{advisory_rule}\n\n"));
@@ -582,14 +582,14 @@ pub fn documentary_notes_block(
         let title = match language {
             "en" => format!("{} command(s) the documents cite and no Makefile or manifest read by Kronn defines (the step was told and kept them; Kronn reads files and runs nothing, so check each one):", unverified_commands.len()),
             "es" => format!("{} comando(s) que los documentos citan y que ningún Makefile o manifiesto leído por Kronn define (el paso fue advertido y los mantuvo; Kronn lee archivos y no ejecuta nada, verifica cada uno):", unverified_commands.len()),
-            _ => format!("{} commande(s) que les documents citent et qu'aucun Makefile ou manifeste lu par Kronn ne définit (l'étape en a été avertie et les a gardées ; Kronn lit des fichiers et n'exécute rien, vérifie chacune) :", unverified_commands.len()),
+            _ => format!("{} commande(s) que les documents citent et qu'aucun Makefile ou manifeste lu par Kronn ne définit (l'étape en a été avertie et les a gardées ; Kronn lit des fichiers et n'exécute rien, vérifiez chacune) :", unverified_commands.len()),
         };
         out.push_str(&format!("{title}\n{listed}\n\n"));
     }
     let rule = match language {
         "en" => "List all of it to the user in a separate section of your first message; none of it is yours to hide.",
         "es" => "Enumera todo al usuario en una sección aparte de tu primer mensaje; no te corresponde ocultar nada.",
-        _ => "Liste tout à l'utilisateur dans une section à part de ton premier message ; ce n'est pas à toi de le cacher.",
+        _ => "Listez tout à l'utilisateur dans une section à part de votre premier message ; ce n'est pas à vous de le cacher.",
     };
     out.push_str(rule);
     out.push_str("\n\n");
@@ -625,7 +625,7 @@ pub fn unchanged_steps_block(
         _ => (
             "## ÉTAPES INCHANGÉES — à confirmer",
             "Ces étapes ont vérifié leur document et n'avaient rien à corriger : le fichier était déjà à jour et toutes les vérifications sont passées.",
-            "Liste-les à l'utilisateur dans une section à part de ton premier message, pour qu'il confirme que ces documents restent justes. Elles ne sont pas en échec et n'ont rien à refaire.",
+            "Listez-les à l'utilisateur dans une section à part de votre premier message, pour qu'il confirme que ces documents restent justes. Elles ne sont pas en échec et n'ont rien à refaire.",
         ),
     };
     format!("{title}\n{intro}\n{list}\n\n{rule}\n\n")
@@ -676,7 +676,7 @@ pub fn accepted_steps_block(
             "raison",
             "échec",
             "aucune",
-            "Liste-les à l'utilisateur dans une section à part de ton premier message, avec l'échec que chacune garde. Ne les présente pas comme réussies et ne les refais pas.",
+            "Listez-les à l'utilisateur dans une section à part de votre premier message, avec l'échec que chacune garde. Ne les présentez pas comme réussies et ne les refaites pas.",
         ),
     };
     let list = accepted
@@ -758,9 +758,9 @@ pub fn build_sub_audit_validation_prompt(
             kind_label,
         ),
         _ => format!(
-            "Valide les résultats du **sous-audit {}** qui vient de tourner. \
-             Tu ne touches PAS au code — ton job est de confirmer les TDs \
-             et de raffiner le fichier d'index. Termine par la phrase \
+            "Validez les résultats du **sous-audit {}** qui vient de tourner. \
+             Vous ne touchez PAS au code — votre job est de confirmer les TDs \
+             et de raffiner le fichier d'index. Terminez par la phrase \
              exacte \"KRONN:VALIDATION_COMPLETE\" une fois tout fait.\n\n",
             kind_label,
         ),
@@ -779,12 +779,12 @@ pub fn build_sub_audit_validation_prompt(
     // Phase 2 — ambiguity markers in the new TD detail files only.
     s.push_str(&format!(
         "## Phase 2 — Ambiguïtés\n\
-         Lance `grep -rn 'TODO: ' {}` (ou via MCP) limité aux fichiers TD créés par ce run. \
+         Lancez `grep -rn 'TODO: ' {}` (ou via MCP) limité aux fichiers TD créés par ce run. \
          Pour chaque marker :\n\
-         - `<!-- TODO: ask user -->` → pose la question directement.\n\
-         - `<!-- TODO: verify -->` → tente une vérification (Glob/Read) ; si impossible, escalade en question utilisateur.\n\
-         - `<!-- TODO: unknown -->` → re-pose à l'utilisateur (priors).\n\
-         Une fois la réponse reçue, mets à jour le fichier TD concerné ET retire le marker. Phase 2 termine quand tous les markers sont résolus ou explicitement laissés en `unknown`.\n\n",
+         - `<!-- TODO: ask user -->` → posez la question directement.\n\
+         - `<!-- TODO: verify -->` → tentez une vérification (Glob/Read) ; si impossible, escaladez en question utilisateur.\n\
+         - `<!-- TODO: unknown -->` → reposez-la à l'utilisateur (priors).\n\
+         Une fois la réponse reçue, mettez à jour le fichier TD concerné ET retirez le marker. Phase 2 termine quand tous les markers sont résolus ou explicitement laissés en `unknown`.\n\n",
         index_file.rsplit_once('/').map(|(d, _)| d).unwrap_or("docs"),
     ));
 
@@ -793,21 +793,21 @@ pub fn build_sub_audit_validation_prompt(
         "## Phase 3 — Revue des TDs (BULK-FIRST)\n\
          **Ne PAS dérouler les TDs un par un** — ça épuise l'utilisateur avant la fin.\n\n\
          En UN seul message :\n\
-         1. Lis `{}` ET chaque détail TD créé par ce run.\n\
-         2. Présente un **tableau markdown compact** :\n\
+         1. Lisez `{}` ET chaque détail TD créé par ce run.\n\
+         2. Présentez un **tableau markdown compact** :\n\
             `| # | ID | Sévérité | Domaine | Titre | Statut | Effort |`\n\
-            Une ligne par TD, numérotée 1..N — l'utilisateur répond par numéro. Tronque le titre à ~50 chars si nécessaire.\n\
-         3. Demande à l'utilisateur :\n\
-            > « Voici les N TDs identifiés par le sous-audit {}. Tu peux :\n\
+            Une ligne par TD, numérotée 1..N — l'utilisateur répond par numéro. Tronquez le titre à ~50 chars si nécessaire.\n\
+         3. Demandez à l'utilisateur :\n\
+            > « Voici les N TDs identifiés par le sous-audit {}. Vous pouvez :\n\
             > (a) **Tout valider** → tous deviennent `Confirmed by user` ;\n\
             > (b) **Tout rejeter** → tous deviennent `Rejected` (le prochain audit ne les recréera pas) ;\n\
-            > (c) **Détailler certains** → liste les numéros ou IDs à discuter (ex: `3, 7`). Les TDs non listés **gardent leur statut actuel** — rien n'est confirmé implicitement, le silence ne vaut jamais validation. »\n\
-         4. Applique la réponse en mettant à jour le champ `audit_history` de chaque détail TD. Ne marque JAMAIS un TD `Confirmed by user` sans un (a) explicite ou une confirmation explicite de ce TD en (c).\n",
+            > (c) **Détailler certains** → listez les numéros ou IDs à discuter (ex: `3, 7`). Les TDs non listés **gardent leur statut actuel** — rien n'est confirmé implicitement, le silence ne vaut jamais validation. »\n\
+         4. Appliquez la réponse en mettant à jour le champ `audit_history` de chaque détail TD. Ne marquez JAMAIS un TD `Confirmed by user` sans un (a) explicite ou une confirmation explicite de ce TD en (c).\n",
         index_file, kind_label,
     ));
     if has_issue_tracker_mcp {
         s.push_str(
-            "5. Pour les TDs Critical/High validés, propose **en UN batch** : « Je crée les tickets sur le tracker ? » Si oui, batch-crée-les via le MCP tracker disponible (pas de question 1-by-1).\n\n",
+            "5. Pour les TDs Critical/High validés, proposez **en UN batch** : « Je crée les tickets sur le tracker ? » Si oui, créez-les en un batch via le MCP tracker disponible (pas de question 1-by-1).\n\n",
         );
     } else {
         s.push('\n');
@@ -819,7 +819,7 @@ pub fn build_sub_audit_validation_prompt(
     if matches!(kind, AuditKind::Rgaa) {
         s.push_str(
             "## Phase 4 — Pour aller plus loin (RGAA, à NE PAS sauter)\n\
-             Rappelle EXPLICITEMENT à l'utilisateur :\n\
+             Rappelez EXPLICITEMENT à l'utilisateur :\n\
              1. **Cet audit automatique ne remplace PAS un audit manuel.** Tooling = 30-40 % des critères couverts. Les 60-70 % restants (lecteur d'écran réel, parcours utilisateur, alternatives textuelles pertinentes, accessibilité cognitive) demandent une revue humaine.\n\
              2. **Deux options officielles** pour être réellement conforme :\n\
                 - **Re-tester soi-même** avec la grille DINUM RGAA 4.1, NVDA/JAWS, VoiceOver, navigation clavier-only.\n\
@@ -827,17 +827,17 @@ pub fn build_sub_audit_validation_prompt(
              3. **Se former** pour ne plus laisser passer :\n\
                 - **Access42** propose un cursus certifiant (référent accessibilité, expert RGAA) — pour un profil dédié.\n\
                 - **Opquast** propose la cert « Maîtrise de la qualité en projet web » (240 règles dont RGAA) — pour faire monter en compétence toute l'équipe.\n\n\
-             Pose ensuite UNE question : « As-tu déjà un référent accessibilité formé sur ce projet, et est-il temps de planifier un audit Access42 ? » Ne valide pas le sous-audit sans cette discussion.\n\n",
+             Posez ensuite UNE question : « Avez-vous déjà un référent accessibilité formé sur ce projet, et est-il temps de planifier un audit Access42 ? » Ne validez pas le sous-audit sans cette discussion.\n\n",
         );
     } else {
         s.push_str(&format!(
             "## Phase 4 — Close-out\n\
-             Pose UNE question : « Le sous-audit {} a-t-il manqué un angle évident (config, environnement, dépendances tierces) que tu connais et qu'on devrait creuser dans une prochaine passe ? » Note la réponse dans `{}` en bas (section `## Notes utilisateur`).\n\n",
+             Posez UNE question : « Le sous-audit {} a-t-il manqué un angle évident (config, environnement, dépendances tierces) que vous connaissez et qu'on devrait creuser dans une prochaine passe ? » Notez la réponse dans `{}` en bas (section `## Notes utilisateur`).\n\n",
             kind_label, index_file,
         ));
     }
 
-    s.push_str("## Sortie\nUne fois TOUTES les phases ci-dessus terminées, émets la phrase exacte : \"KRONN:VALIDATION_COMPLETE\". Ne l'émets jamais avant.");
+    s.push_str("## Sortie\nUne fois TOUTES les phases ci-dessus terminées, émettez la phrase exacte : \"KRONN:VALIDATION_COMPLETE\". Ne l'émettez jamais avant.");
     s
 }
 
@@ -853,7 +853,7 @@ fn validation_card_protocol(language: &str, has_issue_tracker_mcp: bool) -> Stri
         prompt.push_str(match language {
             "en" => "\n\nAfter all cards are answered, offer one batch ticket-creation question for confirmed Critical/High TDs.",
             "es" => "\n\nTras responder todas las tarjetas, ofrece una sola pregunta para crear tickets de los TD Critical/High confirmados.",
-            _ => "\n\nApres reponse a toutes les cartes, propose une seule question de creation de tickets pour les TD Critical/High confirmes.",
+            _ => "\n\nApres reponse a toutes les cartes, proposez une seule question de creation de tickets pour les TD Critical/High confirmes.",
         });
     }
     prompt
@@ -886,7 +886,7 @@ pub fn build_validation_prompt(
         let summary = match language {
             "en" => format!("{} AI files detected ({} still incomplete). Read `docs/AGENTS.md` for the full tree.", total_files, unfilled_count),
             "es" => format!("{} archivos AI detectados ({} aun incompletos). Lee `docs/AGENTS.md` para el arbol completo.", total_files, unfilled_count),
-            _ => format!("{} fichiers AI detectes ({} encore incomplets). Lis `docs/AGENTS.md` pour l'arbre complet.", total_files, unfilled_count),
+            _ => format!("{} fichiers AI detectes ({} encore incomplets). Lisez `docs/AGENTS.md` pour l'arbre complet.", total_files, unfilled_count),
         };
         prompt.push_str(&format!("\n\n{}", summary));
     }
@@ -895,7 +895,7 @@ pub fn build_validation_prompt(
         let hint = match language {
             "en" => format!("{} remaining TODO markers across AI files. Scan `docs/` for `<!-- TODO` to find them all.", info.todos.len()),
             "es" => format!("{} marcadores TODO restantes en archivos AI. Busca `<!-- TODO` en `docs/` para encontrarlos.", info.todos.len()),
-            _ => format!("{} marqueurs TODO restants dans les fichiers AI. Cherche `<!-- TODO` dans `docs/` pour les trouver.", info.todos.len()),
+            _ => format!("{} marqueurs TODO restants dans les fichiers AI. Cherchez `<!-- TODO` dans `docs/` pour les trouver.", info.todos.len()),
         };
         prompt.push_str(&format!("\n\n{}", hint));
     }
@@ -904,7 +904,7 @@ pub fn build_validation_prompt(
         let hint = match language {
             "en" => format!("{} tech debt items to review across Phases 2 and 3. Read `docs/inconsistencies-tech-debt.md` and `docs/tech-debt/` for details.", info.tech_debt_items.len()),
             "es" => format!("{} items de deuda tecnica a revisar entre las Fases 2 y 3. Lee `docs/inconsistencies-tech-debt.md` y `docs/tech-debt/` para detalles.", info.tech_debt_items.len()),
-            _ => format!("{} items de dette technique a revoir entre les Phases 2 et 3. Lis `docs/inconsistencies-tech-debt.md` et `docs/tech-debt/` pour les details.", info.tech_debt_items.len()),
+            _ => format!("{} items de dette technique a revoir entre les Phases 2 et 3. Lisez `docs/inconsistencies-tech-debt.md` et `docs/tech-debt/` pour les details.", info.tech_debt_items.len()),
         };
         prompt.push_str(&format!("\n\n{}", hint));
     }

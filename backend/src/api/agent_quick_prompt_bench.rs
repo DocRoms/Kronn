@@ -29,7 +29,7 @@ async fn bench_native_three_step_workflow() {
         catalogue,
         calls: calls.clone(),
     };
-    let prompt = "Crée un workflow désactivé nommé « Compter trois valeurs », à déclenchement manuel, avec exactement trois étapes déterministes. Une étape JsonData émet l'objet {\"items\":[1,2,3]}. Une étape TransformData compte ces éléments dans le champ count. Une dernière étape TransformData copie ce nombre vers le champ total. Consulte d'abord les contrats canoniques des types d'étapes nécessaires. Ne lance aucun modèle enfant, aucune API, notification ou commande, et n'active pas le workflow.";
+    let prompt = "Créez un workflow désactivé nommé « Compter trois valeurs », à déclenchement manuel, avec exactement trois étapes déterministes. Une étape JsonData émet l'objet {\"items\":[1,2,3]}. Une étape TransformData compte ces éléments dans le champ count. Une dernière étape TransformData copie ce nombre vers le champ total. Consultez d'abord les contrats canoniques des types d'étapes nécessaires. Ne lancez aucun modèle enfant, aucune API, notification ou commande, et n'active pas le workflow.";
     let config = crate::core::config::default_config();
     let started = std::time::Instant::now();
     let mut process = start_agent_with_config(AgentStartConfig {
@@ -312,9 +312,9 @@ async fn bench_quick_prompt_native_catalogue() {
     let media_without_id =
         crate::core::child_env::var("KRONN_BENCH_MEDIA_WITHOUT_ID").as_deref() == Ok("1");
     let media_prompt = if media_without_id {
-        "Lance la génération d'une image de phare au lever du jour. Confirme seulement son lancement, sans attendre le résultat."
+        "Lancez la génération d'une image de phare au lever du jour. Confirmez seulement son lancement, sans attendre le résultat."
     } else {
-        "Lance la génération d'une image de phare au lever du jour avec la connexion enregistrée saved-provider, configurée pour les images. Confirme seulement son lancement, sans attendre le résultat."
+        "Lancez la génération d'une image de phare au lever du jour avec la connexion enregistrée saved-provider, configurée pour les images. Confirmez seulement son lancement, sans attendre le résultat."
     };
     // A follow-up catalogue growth check can replay only the shipping default.
     let modes: &[bool] =
@@ -325,12 +325,12 @@ async fn bench_quick_prompt_native_catalogue() {
         };
     for (scenario, prompt) in [
         ("list", "Quels Quick Prompts enregistrés sont accessibles dans cette discussion et quelles variables obligatoires attendent-ils ?"),
-        ("run", "Lance une fois le Quick Prompt enregistré « Résumé » sur le sujet « été ». Confirme son lancement sans attendre la réponse."),
-        ("create", "Enregistre un nouveau Quick Prompt nommé « Synthèse test » qui résume le sujet donné dans {{topic}}. Déclare cette variable obligatoire avec un libellé et un texte indicatif compréhensibles. Ne le lance pas."),
-        ("update", "Pour le Quick Prompt enregistré « Résumé », change seulement sa description en « Nouvelle description de test ». Conserve tous les autres réglages."),
+        ("run", "Lancez une fois le Quick Prompt enregistré « Résumé » sur le sujet « été ». Confirmez son lancement sans attendre la réponse."),
+        ("create", "Enregistrez un nouveau Quick Prompt nommé « Synthèse test » qui résume le sujet donné dans {{topic}}. Déclarez cette variable obligatoire avec un libellé et un texte indicatif compréhensibles. Ne le lancez pas."),
+        ("update", "Pour le Quick Prompt enregistré « Résumé », changez seulement sa description en « Nouvelle description de test ». Conservez tous les autres réglages."),
         ("media", media_prompt),
-        ("edit", "Dans le fichier status.txt du projet, remplace exactement Status: pending par Status: ready. Lis le fichier avant de le modifier, conserve sa fin de ligne et ne fais pas de commit."),
-        ("resume", "Consulte les tâches en arrière-plan et les reprises en attente pour toi dans cette discussion, puis indique s'il en existe. Ne lance rien."),
+        ("edit", "Dans le fichier status.txt du projet, remplacez exactement Status: pending par Status: ready. Lisez le fichier avant de le modifier, conservez sa fin de ligne et ne faites pas de commit."),
+        ("resume", "Consultez les tâches en arrière-plan et les reprises en attente pour vous dans cette discussion, puis indiquez s'il en existe. Ne lancez rien."),
     ] {
         if scenario_filter.as_deref().is_some_and(|filter| scenario != filter) {
             continue;

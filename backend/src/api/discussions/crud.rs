@@ -3065,7 +3065,7 @@ mod tests {
             &user_id,
             MessageRole::User,
             None,
-            "@opencode tu peux lancer @codex et @claude et juger la meilleure blague",
+            "@opencode vous pouvez lancer @codex et @claude et juger la meilleure blague",
             None,
         );
         crate::db::discussions::insert_user_message_with_dispatches(

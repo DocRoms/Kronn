@@ -606,10 +606,10 @@ pub async fn orchestrate(
         } else {
             let summary_prompt = match disc_language.as_str() {
                 "fr" => format!(
-                    "Resume cette conversation en 3-5 phrases courtes, en conservant uniquement les decisions cles, \
+                    "Resumez cette conversation en 3-5 phrases courtes, en conservant uniquement les decisions cles, \
                     les contraintes et le contexte necessaire pour repondre a la derniere question.\n\
-                    Ne donne PAS ton avis. Fournis UNIQUEMENT le resume factuel.\n\
-                    Reponds en francais.\n\n\
+                    Ne donnez PAS votre avis. Fournissez UNIQUEMENT le resume factuel.\n\
+                    Repondez en francais.\n\n\
                     Conversation :\n{}",
                     raw_conv_context
                 ),

@@ -729,7 +729,7 @@ pub fn inject_and_consume_gate_feedback(
     match state.remove("last_human_feedback") {
         Some(fb) if !fb.trim().is_empty() => {
             *prompt_template = format!(
-                "⚠️ L'humain a relu et demandé ces changements — adresse-les EN PRIORITÉ avant le reste :\n{}\n\n---\n\n{}",
+                "⚠️ L'humain a relu et demandé ces changements — adressez-les EN PRIORITÉ avant le reste :\n{}\n\n---\n\n{}",
                 fb.trim(),
                 prompt_template
             );
@@ -5609,7 +5609,7 @@ mod tests {
             "last_human_feedback".to_string(),
             "Use the existing CircuitBreaker, don't add a new one".to_string(),
         );
-        let mut prompt = "Implémente le plan validé.".to_string();
+        let mut prompt = "Implémentez le plan validé.".to_string();
 
         // First step after the gate: injected + feedback present in prompt.
         let injected = inject_and_consume_gate_feedback(&mut prompt, &mut state);
@@ -5619,7 +5619,7 @@ mod tests {
             "feedback must be prepended"
         );
         assert!(
-            prompt.contains("Implémente le plan validé."),
+            prompt.contains("Implémentez le plan validé."),
             "original prompt preserved"
         );
         // Consumed — no longer in state.

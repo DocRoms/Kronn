@@ -806,10 +806,10 @@ pub async fn generate_summary_on_demand(
     };
     let summary_prompt = match lang.as_str() {
         "fr" => format!(
-            "Tu es un résumeur. Produis UNIQUEMENT le résumé, sans introduction.\n\
-            Résume les messages ci-dessous en 3 à 10 phrases (400 mots max).\n\
-            Conserve : décisions prises, identifiants techniques, questions ouvertes, état actuel.\n\
-            Faits uniquement. Remplace tout secret par [REDACTED].\n\n<messages>\n{}\n</messages>",
+            "Vous êtes un résumeur. Produisez UNIQUEMENT le résumé, sans introduction.\n\
+            Résumez les messages ci-dessous en 3 à 10 phrases (400 mots max).\n\
+            Conservez : décisions prises, identifiants techniques, questions ouvertes, état actuel.\n\
+            Faits uniquement. Remplacez tout secret par [REDACTED].\n\n<messages>\n{}\n</messages>",
             block_truncated
         ),
         "es" => format!(

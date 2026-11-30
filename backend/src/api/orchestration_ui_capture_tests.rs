@@ -35,10 +35,10 @@ fn briefs_ask_for_ui_captures_before_the_tests_section() {
                 RoomLang::Fr => &[
                     "## Captures d'UI",
                     "sous `frontend/`",
-                    "avant (branche cible) / après (ton HEAD)",
+                    "avant (branche cible) / après (votre HEAD)",
                     "en clair et en sombre",
                     "docs/conventions/pull-requests.md",
-                    "dis lequel et pourquoi dans `limitations`",
+                    "dites lequel et pourquoi dans `limitations`",
                 ],
                 RoomLang::En => &[
                     "## UI captures",
@@ -76,7 +76,7 @@ fn a_request_changes_hand_back_asks_to_retake_the_captures_of_a_changed_screen()
         };
         let message = build_review_findings_message("exec-1", 1, &decision, "child", &[], lang);
         let retake = match lang {
-            RoomLang::Fr => "reprends les captures concernées depuis le nouveau HEAD",
+            RoomLang::Fr => "reprenez les captures concernées depuis le nouveau HEAD",
             RoomLang::En => "retake the affected captures from the new HEAD",
         };
         for needle in [

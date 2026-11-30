@@ -29,6 +29,7 @@ and checks new labels against them. Pairs with
 | Date | Decision |
 |---|---|
 | 2026-11-18 | French says « vous » everywhere. |
+| KT-2148 | « Everywhere » includes the backend: messages, agent prompts and worker briefs say « vous » too; no exception. |
 | 2026-11-18 | The tabs are named « Tâches » (en/es/zh: task, tarea, 任务) and « Réglages » (settings, ajustes, 设置). |
 | 2026-11-18 | Quick API and Quick Exec are two types, API and CLI, of one family: quick actions (« actions rapides »). |
 | 2026-11-20 | The agent that owns a discussion is the « agent principal » / main agent / agente principal / 主代理. « agent de discussion », « agent de la discussion » and their en/es/zh forms are synonyms the check reports. KT-1936 rewrote every label that used them; none is left in the baseline. |
@@ -82,6 +83,29 @@ flagged word is not a « tu » form (the verb « tenir », a button that Kronn
 « vérifie »…) goes in `register.fr.allowKeys`, its key with the reason; an
 entry without a reason fails the glossary check.
 `[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
+
+## Backend French (KT-2148)
+
+French text Kronn produces says « vous », whoever reads it: a message shown in
+a room, an agent prompt, a worker brief, a skill or profile under
+`backend/src/`. No exception.
+
+The lint is `every_french_literal_in_the_backend_says_vous` in
+`backend/src/french_register_tests.rs` (`kronn` crate, `full-tests`). It
+walks every `.rs` and `.md` file under `backend/src/`, takes each string
+literal (plain, byte or raw; a markdown file line by line), keeps the ones
+that read as French (an accented letter or two common French words) and
+fails on a « tu » form with its `file:line`. It reports the same forms as the
+front check, plus « ne » + an imperative where a clause starts and a few
+forms only « tu » takes (« lis », « fais », « décris »…) anywhere outside
+« je … ». A literal that opens in lower case is a fragment: its first word is
+not a clause start. Inline code and `{placeholders}` are skipped.
+
+A literal that reads as « tu » without Kronn addressing anyone (a
+third-person template description, a quoted user message) goes in `ALLOWED`:
+the file, a phrase of the literal and the reason. An entry without a reason,
+or that matches nothing, fails the lint.
+`[src: file: backend/src/french_register_tests.rs:188#ALLOWED]`
 
 ## Writing a label
 
