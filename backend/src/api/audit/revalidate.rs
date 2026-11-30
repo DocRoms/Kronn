@@ -775,6 +775,7 @@ pub async fn revalidate_audit(
             req.connection_id,
             Some(run),
             req.accept_unverified_agents.unwrap_or(false),
+            None,
         )
         .await;
     }

@@ -372,6 +372,9 @@ pub async fn generate(
         prompt: prompt.clone(),
         params: params.clone(),
         source_message_id: req.message_id.clone(),
+        opener: bridge
+            .as_ref()
+            .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0)),
         // A bridge-token caller's new discussion lands in its own project.
         new_discussion_project: bridge.and_then(|caller| caller.0.project),
         scheduled_at: now,
@@ -591,6 +594,9 @@ struct MediaLaunchWrite {
     source_message_id: Option<String>,
     /// Project of the discussion created when the caller names none.
     new_discussion_project: Option<String>,
+    /// The agent launch that asked, when one did: the discussion created for
+    /// it is held to that launch's level, in the same transaction.
+    opener: Option<crate::db::trust::TrustOrigin>,
     scheduled_at: chrono::DateTime<Utc>,
     deadline_at: chrono::DateTime<Utc>,
 }
@@ -654,6 +660,13 @@ fn write_media_launch(
                 &launch.job_id,
                 launch.new_discussion_project.clone(),
             )?;
+            if let Some(opener) = &launch.opener {
+                crate::db::trust::record_opener(
+                    &transaction,
+                    crate::db::trust::Opened::Room(&discussion_id),
+                    opener,
+                )?;
+            }
             (discussion_id, launch.new_discussion_project.clone(), anchor)
         }
     };
@@ -1319,6 +1332,7 @@ mod tests {
             params: MediaParams::default(),
             source_message_id: None,
             new_discussion_project: None,
+            opener: None,
             scheduled_at: now,
             deadline_at: now + chrono::Duration::minutes(20),
         }

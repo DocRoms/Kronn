@@ -1122,6 +1122,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "305_agent_fallback_model_cooldowns",
         include_str!("sql/305_agent_fallback_model_cooldowns.sql"),
     ),
+    (
+        "306_trust_lenders",
+        include_str!("sql/306_trust_lenders.sql"),
+    ),
+    (
+        "307_trust_audit_deleted",
+        include_str!("sql/307_trust_audit_deleted.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

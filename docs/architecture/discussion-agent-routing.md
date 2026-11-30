@@ -84,8 +84,8 @@ a second wait while the first is active. The bridge serves one request at a
 time, so any other Kronn call ends that wait; the call's result carries
 `wait_preempted` and the agent must re-arm. True zero-turn silence on such a
 host needs an out-of-band push capability.
-[src: file: backend/src/api/disc_invite.rs:1691-1760#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1172-1176#AWARENESS_MAX_MESSAGES]
+[src: file: backend/src/api/disc_invite.rs:1719-1788#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1182-1186#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7447-7478#_WAIT_PREEMPTED_NOTICE]
 [src: file: backend/scripts/disc-introspection-mcp.py:12499-12506#_with_wait_preempted]
 
@@ -100,7 +100,7 @@ replay, never a skipped turn. Message revision events ride the same backlog.
 New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
-[src: file: backend/src/api/disc_invite.rs:1449-1477#ack_awareness_upto]
+[src: file: backend/src/api/disc_invite.rs:1477-1505#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3532-3541#_PENDING_AWARENESS_ACK_BY_DISC]
 [src: file: backend/scripts/disc-introspection-mcp.py:4041-4058#_ack_pending_read_cursors]
 [src: file: backend/scripts/disc-introspection-mcp.py:4083-4095#_stage_awareness_ack]
@@ -181,7 +181,7 @@ discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
 [src: file: backend/scripts/disc-introspection-mcp.py:5226-5312#_structured_message_targets]
-[src: file: backend/src/api/disc_source.rs:434-454#legacy_requested_target]
+[src: file: backend/src/api/disc_source.rs:475-495#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
 transaction. Exact CLI identities create no local runner: the addressed session
@@ -189,7 +189,7 @@ receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
 [src: file: backend/src/db/discussions.rs:1570-1589#insert_message_with_targets_and_dispatches]
-[src: file: backend/src/api/disc_invite.rs:1730-1749#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1739-1758#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
 `message_cli_authors`. This is local routing provenance, not portable transcript
@@ -208,9 +208,9 @@ historical CLI wrote them. `disc_wait_for_peer` and `disc_get_message` expose
 the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
-[src: file: backend/src/api/disc_source.rs:455-488#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:542-577#message_cli_author_target]
-[src: file: backend/src/api/disc_invite.rs:1680-1738#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2078-2098#addressed_to_session]
+[src: file: backend/src/api/disc_source.rs:496-529#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:583-610#message_cli_author_target]
+[src: file: backend/src/api/disc_invite.rs:1708-1766#reply_target]
+[src: file: backend/src/api/disc_invite.rs:2090-2110#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:515-528#reply_target]
 
 An untargeted live peer append in a native discussion deliberately addresses
@@ -227,7 +227,7 @@ nobody asked for. An explicit target (typed, legacy `target_agent`, connection
 mention, or the CLI author of a `reply_to`) keeps its route, and a failed
 lookup fails closed like the rest of the presence snapshot.
 [src: file: backend/src/api/discussions/routing.rs:42-69#route_joined_peer_turn]
-[src: file: backend/src/api/disc_source.rs:782-826#session_identity]
+[src: file: backend/src/api/disc_source.rs:778-822#session_identity]
 
 ### A burst of wake-ups is one turn (KT-1539)
 

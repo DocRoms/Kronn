@@ -2562,3 +2562,76 @@ async fn a_blocker_written_by_the_cross_agent_path_is_charged_to_its_step() {
 
 #[path = "stack_provenance_tests.rs"]
 mod stack_provenance;
+
+/// An audit an agent held to Standard launches opens a validation
+/// room held to that level, where the validation agent runs; a human's audit
+/// keeps the instance level.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(kronn_templates_env)]
+async fn the_validation_room_of_an_agent_s_audit_is_held_to_its_level() {
+    use crate::models::{TrustLevel, TrustScope};
+    let h = harness().await;
+    let (tools, state) = (&h.tools, &h.state);
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "R")?;
+            crate::db::trust::set_level(
+                conn,
+                TrustScope::Room,
+                Some("held-room"),
+                TrustLevel::Standard,
+                "R",
+            )
+        })
+        .await
+        .unwrap();
+    let targets: Vec<&str> =
+        crate::api::audit::assemble_chained_steps(crate::models::AuditKind::Full)
+            .iter()
+            .map(|s| s.target_file)
+            .collect();
+    let mut levels = Vec::new();
+    for opener in [Some(crate::db::trust::TrustOrigin::room("held-room")), None] {
+        arm(tools.path(), "fill", &targets);
+        let response = crate::api::audit::full::full_audit_opened(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(PROJECT_ID.to_string()),
+            axum::Json(crate::models::LaunchAuditRequest {
+                agent: AgentType::ClaudeCode,
+                connection_id: None,
+                tier: None,
+                kind: None,
+                custom_prompt: None,
+                resume_run_id: None,
+                retry_steps: None,
+                redo_steps: None,
+                accept_unverified_agents: None,
+                fresh: Some(true),
+            }),
+            opener,
+        )
+        .await
+        .into_response();
+        let body = sse_body(response).await;
+        let done = sse_events(&body, "done").pop().expect("terminal done");
+        validation_settled(state, &done).await;
+        let room = done["discussion_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a validation room: {body}"))
+            .to_owned();
+        let level = state
+            .db
+            .with_conn(move |conn| {
+                Ok(
+                    crate::db::trust::effective(conn, &crate::db::trust::TrustOrigin::room(&room))?
+                        .level,
+                )
+            })
+            .await
+            .unwrap();
+        levels.push(level);
+    }
+    assert_eq!(levels, vec![TrustLevel::Standard, TrustLevel::Full]);
+}

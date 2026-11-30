@@ -2223,3 +2223,75 @@ async fn dropping_the_override_through_the_api_stops_the_turn_holding_a_code_gra
     assert_eq!(status, StatusCode::OK, "{:?}", dropped.error);
     assert!(token.is_cancelled(), "the running turn must be stopped");
 }
+
+/// A Quick Prompt an agent held to Standard runs opens a room that
+/// lends nothing more: the Quick Exec line its agent writes there waits under a
+/// Full instance, while the same run by a human opens a room at the instance
+/// level.
+#[tokio::test]
+async fn a_quick_prompt_run_by_a_held_agent_keeps_its_quick_exec_lines_waiting() {
+    let state = state();
+    state.config.write().await.encryption_secret = Some(crate::core::crypto::generate_secret());
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    set_level(&state, TrustScope::Room, Some("held"), TrustLevel::Standard).await;
+    let prompt = QuickPrompt {
+        id: "qp-held".into(),
+        pinned: false,
+        name: "Held".into(),
+        icon: "P".into(),
+        prompt_template: "Write a Quick Exec line".into(),
+        variables: Vec::new(),
+        agent: AgentType::ClaudeCode,
+        connection_id: None,
+        project_id: None,
+        skill_ids: Vec::new(),
+        profile_ids: Vec::new(),
+        directive_ids: Vec::new(),
+        tier: ModelTier::Default,
+        agent_settings: None,
+        description: String::new(),
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    };
+    state
+        .db
+        .with_conn(move |conn| crate::db::quick_prompts::insert_quick_prompt(conn, &prompt))
+        .await
+        .unwrap();
+    let run = |opener: Option<TrustOrigin>| {
+        let state = state.clone();
+        async move {
+            let request = crate::api::mcp_remote::McpQpRunRequest {
+                qp_id: "qp-held".into(),
+                vars: Default::default(),
+                agent: None,
+                project_id: None,
+                title: None,
+                launch: None,
+            };
+            let Json(opened) =
+                crate::api::mcp_remote::qp_run_scoped(&state, None, request, opener).await;
+            assert!(opened.success, "{:?}", opened.error);
+            opened.data.unwrap().disc_id
+        }
+    };
+    let line_in = |disc: String| {
+        let state = state.clone();
+        async move {
+            crate::api::quick_execs::create_as_in(
+                state,
+                quick_exec("aws", &["s3", "ls", "{{bucket}}"]),
+                true,
+                room(&disc),
+            )
+            .await
+            .0
+            .data
+            .unwrap()
+        }
+    };
+    let held = line_in(run(Some(room("held"))).await).await;
+    assert!(!runs(&held), "held to the agent that ran the Quick Prompt");
+    let free = line_in(run(None).await).await;
+    assert!(runs(&free), "a human's run keeps the instance level");
+}

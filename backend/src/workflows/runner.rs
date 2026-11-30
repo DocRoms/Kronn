@@ -5073,6 +5073,18 @@ pub async fn try_claim_interrupted_run_row(
     run: &mut WorkflowRun,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<std::result::Result<(), String>> {
+    try_claim_interrupted_run_row_opened(state, run, deadline, None).await
+}
+
+/// [`try_claim_interrupted_run_row`] for an agent's resume: the run is held
+/// to `opener`'s level, recorded in the claim's own transaction so
+/// only a resume that won the run records it.
+pub async fn try_claim_interrupted_run_row_opened(
+    state: &AppState,
+    run: &mut WorkflowRun,
+    deadline: Option<chrono::DateTime<Utc>>,
+    opener: Option<crate::db::trust::TrustOrigin>,
+) -> Result<std::result::Result<(), String>> {
     use anyhow::anyhow;
     if !matches!(run.status, RunStatus::Interrupted | RunStatus::WaitingQuota) {
         return Err(anyhow!(
@@ -5095,6 +5107,8 @@ pub async fn try_claim_interrupted_run_row(
     let claimed = state
         .db
         .with_conn(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let conn: &rusqlite::Connection = &tx;
             if candidate.run_type == "subworkflow" {
                 if let Some(reason) = super::concurrency::past_deadline(deadline) {
                     anyhow::bail!("Run {} cannot resume: {reason}", candidate.id);
@@ -5115,7 +5129,7 @@ pub async fn try_claim_interrupted_run_row(
                     return Ok(Err(reason));
                 }
             }
-            crate::db::workflows::claim_paused_run_status(
+            let claimed = crate::db::workflows::claim_paused_run_status(
                 conn,
                 &candidate.id,
                 &from_status,
@@ -5124,8 +5138,16 @@ pub async fn try_claim_interrupted_run_row(
                     .map(|(index, id)| (*index, id.as_deref())),
                 &candidate.state,
                 candidate.concurrency_key.as_deref(),
-            )
-            .map(Ok)
+            )?;
+            if let (true, Some(opener)) = (claimed, &opener) {
+                crate::db::trust::record_opener(
+                    conn,
+                    crate::db::trust::Opened::Run(&candidate.id),
+                    opener,
+                )?;
+            }
+            tx.commit()?;
+            Ok(Ok(claimed))
         })
         .await?;
     let claimed = match claimed {
@@ -5161,8 +5183,22 @@ pub async fn claim_interrupted_run(
     run: &mut WorkflowRun,
     retry_uncertain_effect: bool,
 ) -> Result<()> {
+    claim_interrupted_run_opened(state, run, retry_uncertain_effect, None).await
+}
+
+/// [`claim_interrupted_run`] for an agent's resume: see
+/// [`try_claim_interrupted_run_row_opened`].
+pub async fn claim_interrupted_run_opened(
+    state: &AppState,
+    run: &mut WorkflowRun,
+    retry_uncertain_effect: bool,
+    opener: Option<crate::db::trust::TrustOrigin>,
+) -> Result<()> {
     check_resume_preconditions(run, retry_uncertain_effect)?;
-    claim_interrupted_run_row(state, run).await
+    let id = run.id.clone();
+    try_claim_interrupted_run_row_opened(state, run, None, opener)
+        .await?
+        .map_err(|reason| anyhow::anyhow!("Run {id} cannot resume: {reason}"))
 }
 
 /// The refusals every top-level resume applies, manual or after a quota reset

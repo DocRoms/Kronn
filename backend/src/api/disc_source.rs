@@ -79,8 +79,12 @@ pub struct DiscCreateResponse {
 /// `POST /api/disc/create`
 pub async fn disc_create(
     State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     Json(req): Json<DiscCreateRequest>,
 ) -> Json<ApiResponse<DiscCreateResponse>> {
+    // A room an agent opens is held to that agent's level.
+    let opener =
+        bridge.map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(&caller));
     // Idempotency: if a binding for this (agent, session) is already
     // open, return its disc rather than creating a duplicate. This is
     // what makes `disc_create` safe to call on every CLI session
@@ -95,17 +99,37 @@ pub async fn disc_create(
         _ => None,
     };
     if let Some((src_agent, src_sess)) = source.clone() {
+        let held = opener.clone();
         let lookup = state
             .db
             .with_conn(move |conn| {
-                crate::db::disc_source::find_disc_by_source_session(conn, &src_agent, &src_sess)
+                let found = crate::db::disc_source::find_disc_by_source_session(
+                    conn, &src_agent, &src_sess,
+                )?;
+                // The room handed back is held to this caller's level too: a
+                // lender only ever lowers it.
+                if let (Some(disc_id), Some(opener)) = (&found, &held) {
+                    crate::db::trust::record_opener(
+                        conn,
+                        crate::db::trust::Opened::Room(disc_id),
+                        opener,
+                    )?;
+                }
+                Ok(found)
             })
             .await;
-        if let Ok(Some(disc_id)) = lookup {
-            return Json(ApiResponse::ok(DiscCreateResponse {
-                disc_id,
-                created: false,
-            }));
+        match lookup {
+            Ok(Some(disc_id)) => {
+                return Json(ApiResponse::ok(DiscCreateResponse {
+                    disc_id,
+                    created: false,
+                }))
+            }
+            Ok(None) => {}
+            Err(e) if opener.is_some() => {
+                return Json(ApiResponse::err(format!("DB error: {e}")));
+            }
+            Err(_) => {}
         }
     }
 
@@ -155,10 +179,25 @@ pub async fn disc_create(
     let inserted = state
         .db
         .with_conn(move |conn| {
-            crate::db::discussions::insert_discussion(conn, &disc_for_insert)?;
+            // The room and its opener commit together: never a room an agent
+            // opened without the level it is held to.
+            let tx = conn.unchecked_transaction()?;
+            crate::db::discussions::insert_discussion(&tx, &disc_for_insert)?;
             if no_agent {
-                crate::db::discussions::set_disc_no_agent(conn, &disc_for_insert.id, true)?;
+                crate::db::discussions::set_disc_no_agent_within_tx(
+                    &tx,
+                    &disc_for_insert.id,
+                    true,
+                )?;
             }
+            if let Some(opener) = &opener {
+                crate::db::trust::record_opener(
+                    &tx,
+                    crate::db::trust::Opened::Room(&disc_for_insert.id),
+                    opener,
+                )?;
+            }
+            tx.commit()?;
             Ok::<_, anyhow::Error>(())
         })
         .await;
@@ -4587,6 +4626,7 @@ mod tests {
 
         let response = disc_create(
             State(state.clone()),
+            None,
             Json(DiscCreateRequest {
                 title: "Peer-only room".into(),
                 agent: AgentType::Codex,
