@@ -2833,7 +2833,7 @@ const SWEEP_CAP: usize = 10_000;
 /// the sweep goes on, unless git cannot run in this repository. A foreign lock is left as it is.
 /// KT-2157 — only a checkout `recorded` says Kronn has a record of is locked: another one,
 /// made by a host session in the same folder, stays unlocked and is reported, and a `kronn`
-/// lock on it is released, so that its owner can remove it.
+/// lock on it is released, so that its owner can remove it; under a foreign lock it is reported.
 pub fn sweep_kronn_registrations(
     repo_path: &Path,
     recorded: &dyn Fn(&Path) -> bool,
@@ -2891,12 +2891,12 @@ pub fn sweep_kronn_registrations(
             let is_locked = std::fs::symlink_metadata(admin.join("locked")).is_ok();
             if !recorded(&checkout) {
                 if !crate::core::lane_git::kronn_lock(&admin) {
-                    if !is_locked {
-                        sweep.findings.push(format!(
-                            "{} is not a checkout Kronn has a record of: left unlocked",
-                            checkout.display()
-                        ));
-                    }
+                    let kept = ["left unlocked", "kept under its foreign lock"];
+                    sweep.findings.push(format!(
+                        "{} is not a checkout Kronn has a record of: {}",
+                        checkout.display(),
+                        kept[usize::from(is_locked)]
+                    ));
                     continue;
                 }
                 if !locking {
@@ -15894,11 +15894,29 @@ mod tests {
         );
         let host_admin = admin_of_checkout(host.to_str().unwrap());
         assert!(!host_admin.join("locked").exists());
-        assert!(
+        // Every unrecorded checkout is reported, whatever its lock.
+        let finding_of = |name: &str| {
             sweep
                 .findings
                 .iter()
-                .any(|finding| finding.contains("host-session") && finding.contains("unlocked")),
+                .find(|finding| finding.contains(name))
+                .unwrap_or_else(|| panic!("no finding for {name}: {sweep:?}"))
+                .clone()
+        };
+        assert_eq!(sweep.findings.len(), 3, "{sweep:?}");
+        assert!(
+            finding_of("host-session")
+                .ends_with("is not a checkout Kronn has a record of: left unlocked"),
+            "{sweep:?}"
+        );
+        assert!(
+            finding_of("proj--stale")
+                .ends_with("is not a checkout Kronn has a record of: its `kronn` lock is released"),
+            "{sweep:?}"
+        );
+        assert!(
+            finding_of("proj--foreign")
+                .ends_with("is not a checkout Kronn has a record of: kept under its foreign lock"),
             "{sweep:?}"
         );
         // Their owner removes the unrecorded checkouts with plain git.

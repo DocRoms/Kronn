@@ -4080,6 +4080,79 @@ mod tests {
         assert!(!admin(&external).join("locked").exists());
     }
 
+    /// KT-2157 — a test checkout `.kronn/test-runs/<run id>` is recorded by its run alone: the
+    /// sweep locks the one of a recorded run, whose registration then outlives a prune once its
+    /// folder is gone, and leaves the one of no recorded run unlocked.
+    #[tokio::test]
+    async fn the_boot_sweep_locks_the_test_checkout_of_a_recorded_run() {
+        let (_dir, repo) = make_test_repo().await;
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let recorded = repo.join(".kronn/test-runs/run-recorded");
+        let unknown = repo.join(".kronn/test-runs/run-unknown");
+        for checkout in [&recorded, &unknown] {
+            git(&[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                checkout.to_str().unwrap(),
+            ]);
+        }
+        let admin = |checkout: &Path| {
+            repo.join(".git/worktrees")
+                .join(checkout.file_name().unwrap())
+        };
+        let db = crate::db::Database::open_in_memory().unwrap();
+        let now = chrono::Utc::now();
+        let project: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "Test runs",
+            "path": repo.to_string_lossy(),
+            "repo_url": null, "token_override": null,
+            "ai_config": {"detected": false, "configs": []},
+            "created_at": now.to_rfc3339(), "updated_at": now.to_rfc3339(),
+        }))
+        .unwrap();
+        db.with_conn(move |conn| {
+            crate::db::projects::insert_project(conn, &project)?;
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            // No workspace path: only the run id names the checkout.
+            conn.execute(
+                "INSERT INTO workflow_runs (id, workflow_id, started_at) \
+                 VALUES ('run-recorded', 'wf', 'now')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let swept = sweep_kronn_registrations(&db).await;
+
+        assert_eq!((swept.locked, swept.released), (1, 0), "{swept:?}");
+        assert!(crate::core::lane_git::kronn_lock(&admin(&recorded)));
+        assert!(!admin(&unknown).join("locked").exists());
+        assert!(
+            swept.findings.iter().any(|finding| finding
+                .ends_with("run-unknown is not a checkout Kronn has a record of: left unlocked")),
+            "{swept:?}"
+        );
+        std::fs::remove_dir_all(&recorded).unwrap();
+        git(&["worktree", "prune"]);
+        assert!(admin(&recorded).join("gitdir").is_file());
+        assert!(crate::core::lane_git::kronn_lock(&admin(&recorded)));
+    }
+
     #[tokio::test]
     async fn workspace_no_hooks_runs_silently() {
         // attach() bypasses git side-effects ; calling before/after/after-remove
