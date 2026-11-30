@@ -850,6 +850,63 @@ mod tests {
         );
     }
 
+    /// KT-2160 — the bridge executable under a `claude-resume` folder puts the word inside an
+    /// argument of the first turn: the fixture still takes the fresh-session branch.
+    #[test]
+    fn a_path_holding_resume_keeps_the_fixture_on_a_fresh_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = dir.path().join("claude-resume").join("kronn-mcp");
+        std::fs::create_dir_all(bridge.parent().unwrap()).unwrap();
+        std::fs::write(&bridge, b"bridge fixture").unwrap();
+        let bridge = bridge.to_string_lossy().into_owned();
+        let argv = dir.path().join("argv.txt");
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\n{FIXTURE_BODY}",
+                argv.display()
+            ),
+        );
+        // The override is per thread: a current-thread runtime keeps every read on this one.
+        let (events, thread) = crate::core::child_env::with_withheld_env(
+            &[("KRONN_INTERNAL_MCP_EXECUTABLE", bridge.as_str())],
+            || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let adapter = std::sync::Arc::new(CodexAcpAdapter::new_with_program(
+                            fixture.to_string_lossy(),
+                            None,
+                            false,
+                            None,
+                        ));
+                        let mut host = AcpHost::new(1, adapter.clone());
+                        host.negotiate(init_request(&dir.path().to_string_lossy()))
+                            .await
+                            .unwrap();
+                        let target = host.create_session().await.unwrap();
+                        let (tx, rx) = mpsc::channel(16);
+                        host.prompt(&target, "hello", tx).await.unwrap();
+                        (drain(rx).await, adapter.native_session_id(&target).await)
+                    })
+            },
+        );
+
+        let args = std::fs::read_to_string(&argv).unwrap();
+        assert!(
+            args.lines().any(|arg| arg.contains(&bridge)),
+            "the bridge path is not an argument: {args}"
+        );
+        assert!(!args.lines().any(|arg| arg == "resume"), "argv: {args}");
+        assert!(
+            events.contains(&AcpSessionEvent::TextDelta("created".into())),
+            "{events:?}"
+        );
+        assert_eq!(thread, Some("th-first".to_owned()));
+    }
+
     #[tokio::test]
     async fn prompt_forwards_resolved_effort_to_the_cli() {
         let dir = tempfile::tempdir().unwrap();
