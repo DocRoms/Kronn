@@ -3397,12 +3397,16 @@ pub struct TestStepRequest {
     /// Additional mock variables: {"issue.title": "...", "steps.collect.data": "..."}
     #[serde(default)]
     pub mock_variables: Option<std::collections::HashMap<String, String>>,
+    /// The workflow's declared launch variables: a blank optional mock takes its
+    /// `{{name ?? "text"}}` fallback, as the run does.
+    #[serde(default)]
+    pub variables: Vec<PromptVariable>,
     /// Dry run: agent describes what it would do without executing any write actions
     #[serde(default)]
     pub dry_run: bool,
 }
 
-crate::debug_without_secrets!(TestStepRequest { step, project_id, mock_previous_output, dry_run; masked: mock_variables });
+crate::debug_without_secrets!(TestStepRequest { step, project_id, mock_previous_output, variables, dry_run; masked: mock_variables });
 
 #[cfg(all(test, feature = "full-tests"))]
 mod step_deserialization_tests {

@@ -8,8 +8,9 @@ export type ThemeTokens = Map<string, string>;
 export type Source = { file: string; text: string };
 export type Finding = { file: string; line: number; detail: string };
 
-/** Themes whose surfaces are dark. */
-export const DARK_THEMES: ReadonlySet<string> = new Set(['dark', 'arcade', 'gotham', 'matrix']);
+import { DARK_THEMES } from './darkThemes.ts';
+
+export { DARK_THEMES };
 
 /** Opaque surface ramp the text roles sit on. */
 export const SURFACE_TOKENS = [
@@ -376,8 +377,10 @@ export const BREAKPOINT_PX: readonly number[] = [640, 768, 900];
 export const FONT_SIZE_OK =
   /^(?:var\(--kr-(?:type|fs)-[a-z0-9-]+\)|inherit|initial|unset|revert|1em|100%|smaller|larger)(?:\s*!important)?$/;
 
-/** One part of a radius on the scale: 0, a circle, or a radius token. */
-export const RADIUS_PART_OK = /^(?:0|0px|50%|inherit|initial|unset|var\(--kr-(?:radius|r)-[a-z0-9-]+\))$/;
+/** One part of a radius on the scale: 0, a circle, or a radius token. A Live
+ *  Page's skin radius (`--kac-radius`) is on its own bounded scale: the skin
+ *  resolver only emits 0 to 16 px (lib/live-page-action-skin). */
+export const RADIUS_PART_OK = /^(?:0|0px|50%|inherit|initial|unset|var\(--kr-(?:radius|r)-[a-z0-9-]+\)|var\(--kac-radius\))$/;
 
 /** `var(--x, fallback)` → `var(--x)`: a fallback is not what a theme paints. */
 export function dropFallbacks(value: string): string {

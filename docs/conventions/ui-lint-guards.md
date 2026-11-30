@@ -33,8 +33,8 @@ See also [design-tokens.md](design-tokens.md) for the scales and
 `[src: file: frontend/scripts/eslint-ui-guards.mjs:358#noAdhocDialog]`
 `[src: file: frontend/scripts/eslint-ui-guards.mjs:392#noForeignPageStylesheet]`
 `[src: file: frontend/scripts/eslint-ui-guards.mjs:457#noOffScaleStyle]`
-`[src: file: frontend/src/styles/themeAudit.ts:431#RADIUS_PROP]`
-`[src: file: frontend/src/styles/themeAudit.ts:570#checkBaseline]`
+`[src: file: frontend/src/styles/themeAudit.ts:434#RADIUS_PROP]`
+`[src: file: frontend/src/styles/themeAudit.ts:573#checkBaseline]`
 `[src: file: frontend/eslint.config.js:22]`
 
 ## How a baseline moves
@@ -96,15 +96,16 @@ See also [design-tokens.md](design-tokens.md) for the scales and
 - **Off scale:** a font size other than `var(--kr-type-*)`, the legacy
   `var(--kr-fs-*)` or a keyword (`inherit`, `1em`, `100%`…); a radius other than
   `0`, `50%` or `var(--kr-radius-*)`/`var(--kr-r-*)` (a pill is
-  `--kr-radius-pill`); a hex colour, a colour function on numbers or a colour name
+  `--kr-radius-pill`; a Live Page skin's `var(--kac-radius)`, bounded to
+  0–16 px by its resolver, also passes); a hex colour, a colour function on numbers or a colour name
   (token fallbacks, `rgba(var(--kr-x-rgb), a)` and a fully transparent black
   aside), except in `tokens.css` and the theme layers (`atmosphere.css`,
   `neon.css`, `theme-effects.css`); a `@media (max-width: N px)` where N + 1 is not
   640/768/900, or a `min-width` that is not one of them (design-tokens.md:
   `<bp - 1>px`). A literal equal to a token's value (`font-size: 12px`) is still
   off scale: the token is not read.
-  `[src: file: frontend/src/styles/themeAudit.ts:366#OffScaleKind]`
-  `[src: file: frontend/src/styles/themeAudit.ts:412#withoutTokens]`
+  `[src: file: frontend/src/styles/themeAudit.ts:367#OffScaleKind]`
+  `[src: file: frontend/src/styles/themeAudit.ts:413-415#withoutTokens]`
   KT-2016: the size inside a `font:` shorthand is a font size (the part before
   `/line-height`, or the first length, size keyword or type token; `font:
   inherit` and system fonts have none). A rule that holds nested rules is read
@@ -113,9 +114,9 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   `width <= N` as `max-width: N` (N + 1), `width < N` and `width >= N` as N,
   `width > N` as N + 1, `N < width` turned around; an `@container` width is held
   to the same breakpoints as an `@media` one.
-  `[src: file: frontend/src/styles/themeAudit.ts:478#fontShorthandSize]`
-  `[src: file: frontend/src/styles/themeAudit.ts:82#cssRules]`
-  `[src: file: frontend/src/styles/themeAudit.ts:457#queryWidths]`
+  `[src: file: frontend/src/styles/themeAudit.ts:478-481#fontShorthandSize]`
+  `[src: file: frontend/src/styles/themeAudit.ts:83#cssRules]`
+  `[src: file: frontend/src/styles/themeAudit.ts:458-460#queryWidths]`
   An inline style value behind a condition is read branch by branch (each
   branch of `? :`, the right of `&&`, both sides of `||`/`??`), a style object
   cast `as CSSProperties` too.

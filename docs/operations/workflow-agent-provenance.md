@@ -97,4 +97,4 @@ current configuration.
 [src: file: backend/src/workflows/runner.rs:5399-5417#record_step_completion]
 [src: file: backend/src/agents/provenance.rs:36-101#observe_model]
 [src: file: backend/src/agents/runner.rs:5150-5156#claude_observed_model]
-[src: file: backend/src/workflows/template.rs:157-198#set_step_provenance]
+[src: file: backend/src/workflows/template.rs:191-232#set_step_provenance]
