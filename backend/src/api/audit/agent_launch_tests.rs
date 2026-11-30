@@ -17,6 +17,11 @@ mod coverage_repair_tests;
 mod detector_retry_tests;
 
 #[cfg(unix)]
+// scripts a POSIX sh stand-in for the claude CLI (recording_claude), which Windows cannot exec
+#[path = "agent_launch_user_config_tests.rs"]
+mod agent_launch_user_config_tests;
+
+#[cfg(unix)]
 // scripts a POSIX sh `case` stand-in for the claude CLI (write_fixture_script), which Windows cannot exec
 #[path = "reaudit_unchanged_tests.rs"]
 mod reaudit_unchanged_tests;

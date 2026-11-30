@@ -467,7 +467,10 @@ impl AcpTransport for CodexAcpAdapter {
             .clone()
             .unwrap_or_else(|| vec!["exec".into()]);
         if self.launch.ignore_user_config {
-            crate::core::agent_user_config::apply_to_args(&crate::models::AgentType::Codex, &mut args);
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::Codex,
+                &mut args,
+            );
         }
         if let Some(thread) = &known_thread {
             args.push("resume".into());
@@ -1607,5 +1610,83 @@ printf '%s\n' '{{"type":"turn.completed"}}'"#,
         assert!(!text.contains("LEAK"), "{text}");
         crate::workflows::run_artifacts::remove(OWN_RUN);
         crate::workflows::run_artifacts::remove(OTHER_RUN);
+    }
+
+    /// The personal-settings switch goes right after `exec`, ahead of `resume
+    /// <id>`: on the first turn and again on the resumed one.
+    async fn codex_argv_of_two_turns(ignore_user_config: bool) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let argv_file = dir.path().join("argv.txt");
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            &format!(
+                r#"printf '%s\n' "$*" >> '{}'
+                cat >/dev/null
+                printf '%s\n' '{{"type":"thread.started","thread_id":"th-switch"}}'
+                printf '%s\n' '{{"type":"turn.completed"}}'"#,
+                argv_file.display(),
+            ),
+        );
+        let adapter = CodexAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            launch: AdapterLaunchOptions {
+                ignore_user_config,
+                ..AdapterLaunchOptions::default()
+            },
+            ..CodexAcpAdapter::new(
+                None,
+                None,
+                false,
+                None,
+                Some("disc-switch".into()),
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-switch"),
+            )
+        };
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(AcpInitialize {
+            protocol_version: 1,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            mcp_servers: vec![],
+        })
+        .await
+        .unwrap();
+        let target = host.create_session().await.unwrap();
+        for prompt in ["first", "second"] {
+            let (tx, rx) = mpsc::channel(16);
+            host.prompt(&target, prompt, tx).await.unwrap();
+            drain(rx).await;
+        }
+        std::fs::read_to_string(argv_file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    #[cfg(unix)] // fixture is a POSIX shell script standing in for the codex CLI
+    async fn the_personal_settings_switch_follows_exec_on_a_first_and_a_resumed_turn() {
+        let turns = codex_argv_of_two_turns(true).await;
+        assert_eq!(turns.len(), 2, "{turns:?}");
+        assert!(
+            turns[0].starts_with("exec --ignore-user-config "),
+            "first turn: {}",
+            turns[0]
+        );
+        assert!(
+            turns[1].starts_with("exec --ignore-user-config resume th-switch "),
+            "resumed turn: {}",
+            turns[1]
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    #[cfg(unix)] // fixture is a POSIX shell script standing in for the codex CLI
+    async fn the_personal_settings_stay_read_when_the_switch_is_not_asked() {
+        for turn in codex_argv_of_two_turns(false).await {
+            assert!(!turn.contains("--ignore-user-config"), "{turn}");
+        }
     }
 }

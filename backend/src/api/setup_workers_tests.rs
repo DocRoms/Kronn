@@ -698,3 +698,45 @@ fn an_older_config_loads_the_default_validation_ceiling() {
     let set: WorkersConfig = toml::from_str("validation_max_timeout_secs = 5400\n").unwrap();
     assert_eq!(set.effective_validation_max_timeout_secs(), 5_400);
 }
+
+/// Settings > Workers: the personal-settings switch is saved and published to
+/// the process by the save, so the next agent launch reads it.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(agent_user_config)]
+async fn the_personal_settings_switch_round_trips_and_reaches_the_process() {
+    use crate::core::agent_user_config;
+    let _restore =
+        crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&["KRONN_DATA_DIR"]);
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+    let config = std::sync::Arc::new(tokio::sync::RwLock::new(config::default_config()));
+    let state = crate::AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+    let partial: WorkersConfig = toml::from_str("review_rounds_unlimited = true").unwrap();
+    assert!(
+        partial.agents_read_user_config,
+        "an older table keeps reading"
+    );
+
+    let off = WorkersConfig {
+        agents_read_user_config: false,
+        ..workers(5, false)
+    };
+    let (status, body) =
+        workers_reply(save_workers_config(State(state.clone()), Json(off)).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["agents_read_user_config"], false);
+    let published = agent_user_config::global_reads();
+    let reloaded = config::load().await.unwrap().expect("a saved config");
+    let (status, _) =
+        workers_reply(save_workers_config(State(state.clone()), Json(workers(5, false))).await)
+            .await;
+    assert_eq!(status, StatusCode::OK);
+    let back_on = agent_user_config::global_reads();
+    // Restored for the tests that follow: the setting is process-wide.
+    agent_user_config::set_global(true);
+    assert!(!published, "the save did not reach the process");
+    assert!(!reloaded.workers.agents_read_user_config);
+    assert!(back_on, "saving it on again did not reach the process");
+}

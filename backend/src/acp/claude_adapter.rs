@@ -350,7 +350,10 @@ impl AcpTransport for ClaudeAcpAdapter {
             ]
         });
         if self.launch.ignore_user_config {
-            crate::core::agent_user_config::apply_to_args(&crate::models::AgentType::ClaudeCode, &mut args);
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::ClaudeCode,
+                &mut args,
+            );
         }
         args.push(if resuming {
             "--resume".into()

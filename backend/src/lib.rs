@@ -338,6 +338,9 @@ async fn load_startup_config_with(
     // KT-1596 — behind a declared proxy the owner recovers with a proof read from
     // the data directory: have it there before anything can need it.
     crate::core::net_expose::arm_local_proof(&config.server);
+    // Whether agents read the machine's personal configuration: published here,
+    // by the step both binaries share, so a desktop restart keeps the saved value.
+    crate::core::agent_user_config::set_global(config.workers.agents_read_user_config);
     Ok(config)
 }
 
@@ -4252,6 +4255,131 @@ mod startup_config_tests {
         restore(previous);
         assert_eq!(loaded.server.anti_hallucination_mode, "enforce");
         assert_eq!(armed.as_deref(), Some("enforce"));
+    }
+
+    /// The desktop never ran the standalone boot's publication: after a restart
+    /// the saved "agents read ~/.claude" value was lost until the next save.
+    #[tokio::test]
+    #[serial]
+    #[serial_test::serial(agent_user_config)]
+    async fn startup_publishes_the_saved_personal_settings_switch_for_both_binaries() {
+        let previous = fresh_config_dir("agent-user-config");
+        let mut cfg = crate::core::config::default_config();
+        cfg.workers.agents_read_user_config = false;
+        crate::core::config::save(&cfg).await.unwrap();
+        // A fresh process starts with the default: the save above published
+        // the value, so put the default back before the boot under test.
+        crate::core::agent_user_config::set_global(true);
+
+        let loaded = load_startup_config_with(|| Tz::UTC, |_| {}).await.unwrap();
+        let published = crate::core::agent_user_config::global_reads();
+        crate::core::agent_user_config::set_global(true);
+        restore(previous);
+        assert!(!loaded.workers.agents_read_user_config);
+        assert!(!published, "the boot must publish the saved global value");
+    }
+
+    #[test]
+    fn no_entry_point_publishes_the_personal_settings_switch_alone() {
+        let root = std::path::Path::new(crate::BACKEND_DIR).join("..");
+        for entry in ["backend/src/main.rs", "desktop/src-tauri/src/main.rs"] {
+            let source = std::fs::read_to_string(root.join(entry)).unwrap();
+            assert!(
+                !source.contains("agent_user_config::set_global"),
+                "{entry} publishes the switch itself: it belongs to the shared startup"
+            );
+        }
+    }
+
+    /// `serial(key)` only waits for tests with the same key: a test that writes the
+    /// process-wide personal-settings switch must carry `agent_user_config`, or it
+    /// runs beside another one under `cargo test` and reads the other's value. The same
+    /// goes for reading it. A test that holds a project's value must also take the lane
+    /// snapshot's test guard: a rebuild by a snapshot owner replaces every project value.
+    #[test]
+    fn every_test_that_writes_the_personal_settings_switch_shares_one_serial_key() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let writes = [
+            "set_global(",
+            "UserConfigValues",
+            "step_arguments(",
+            "pipeline_arguments(",
+            "global_reads(",
+        ];
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(crate::BACKEND_DIR).join("src"),
+            &mut files,
+        );
+        let (mut seen, mut bare, mut unguarded) = (0, Vec::new(), Vec::new());
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            let sets_project_values = file.ends_with("core/agent_user_config.rs")
+                || source.lines().any(|line| {
+                    line.trim_start()
+                        .starts_with("use crate::core::agent_user_config::")
+                        && line.contains("set_project")
+                });
+            let lines: Vec<&str> = source.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                let code = line.trim_start();
+                if !(code.starts_with("fn ") || code.starts_with("async fn "))
+                    || code.contains("shares_one_serial_key")
+                {
+                    continue;
+                }
+                let attributes: String = lines[..at]
+                    .iter()
+                    .rev()
+                    .take_while(|above| above.trim_start().starts_with("#["))
+                    .copied()
+                    .collect();
+                let close = format!("{}}}", &line[..line.len() - code.len()]);
+                let end = lines[at..]
+                    .iter()
+                    .position(|l| *l == close)
+                    .map_or(lines.len(), |n| at + n);
+                let body = lines[at..end]
+                    .join("\n")
+                    .replace("task_worker_lane_settings::set_global(", "");
+                let is_test = attributes.contains("#[test]") || attributes.contains("::test]");
+                if is_test && writes.iter().any(|write| body.contains(write)) {
+                    seen += 1;
+                    if !attributes.contains("agent_user_config") {
+                        bare.push(format!("{}:{}", file.display(), at + 1));
+                    }
+                }
+                if is_test
+                    && sets_project_values
+                    && body.contains("set_project(")
+                    && !body.contains("test_guard::")
+                {
+                    unguarded.push(format!("{}:{}", file.display(), at + 1));
+                }
+            }
+        }
+        assert!(
+            seen >= 8,
+            "the scan found {seen} writers: it no longer reads the tests"
+        );
+        assert!(
+            bare.is_empty(),
+            "no `agent_user_config` serial key on: {bare:#?}"
+        );
+        assert!(
+            unguarded.is_empty(),
+            "a project's personal-settings value is held without the lane snapshot's \
+             `test_guard` (a rebuild would wipe it): {unguarded:#?}"
+        );
     }
 
     #[test]
