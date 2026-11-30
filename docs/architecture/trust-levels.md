@@ -12,16 +12,26 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   narrowest explicit setting wins: room, then workflow, then instance, then
   Standard. An explicit Standard on a room beats a Full instance. When one
   launch belongs to several rooms that disagree, the lowest level wins.
-  A task worker's room has no setting of its own: it is held to the level a
-  human gave the room that delegated to it (up the chain of delegations, the
-  lowest when several rooms delegated to it, Standard when the chain is too
-  long to follow), when that level is lower than the one it would get. It is never raised by it, and
-  a level set on the worker's own room is the one in force. Lowering a room
-  takes back what its workers were granted. A scope request is
+  A launch is also capped by everything that lent it its level: the room that
+  delegated a task to it, the launch that opened its room or its run (a room an
+  agent creates, a Quick Prompt run, a media room, a workflow run it starts or
+  resumes, an audit and so its validation room, kept in `trust_lenders`,
+  migration 306), the run its room belongs to and the run that started that
+  run, all the way up. The lowest explicit level found there wins when it is
+  lower than the one the launch would get, even over a level set on the
+  launch's own room; it never raises one, and more than 64 rooms and runs on
+  the way hold the launch to Standard. An opener that names no room or run, and
+  a lender since deleted (the migration's triggers keep a `held` row in its
+  place), hold what they opened to Standard. Every route records the opener in
+  the transaction that creates the room or run, a resume only once its claim
+  succeeds, so nothing opens without it. A room with no setting of its
+  own takes the workflow of its run. A launch that names no room, run or
+  workflow is never granted by a level. Lowering a room takes back what its
+  workers were granted. A scope request is
   decided at the level of the launch that files it (all its rooms, its run),
   and of the room it names: both have to grant it, so neither a room the
   agent just opened nor the workflow it runs in opens what the other would not.
-  [src: file: backend/src/db/trust.rs:260-302#effective]
+  [src: file: backend/src/db/trust.rs:481-514#effective]
 - **The workflow's level is for its own runs.** A workflow's level applies to the
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
@@ -320,7 +330,7 @@ the level now in force for the room or workflow it came from (`effective` on the
 origin the journal stores), and when that level no longer grants it the approval
 is removed from the object (a Quick Exec's, a step's, a scope grant is revoked) and
 a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
-[src: file: backend/src/db/trust.rs:494-589#withdraw]
+[src: file: backend/src/db/trust.rs:716-813#withdraw]
 
 - A grant is judged by its **origin**, not by the scope that first gave it. The
   room badge writes an explicit Standard: a grant the room got from the instance
@@ -336,7 +346,9 @@ a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
   `lowering_the_first_room_of_a_multi_room_grant_withdraws_it`). A row written
   before that column falls back to its single `discussion_id`. The workflow of a
   run is not stored twice: the journal resolves it from the run when it writes the
-  grant, and `workflow_id` is what `withdraw` replays.
+  grant, and `workflow_id` is what `withdraw` replays. The run itself is kept
+  (`workflow_run_id`, migration 306), so lowering the opener of a run takes back
+  what its steps were granted.
 - An object a human has since re-approved (no `approved_by_trust` mark) is left
   alone. Validations' reach has no object: it ends with the level, per run.
 - The journal keeps 10 000 rows and 180 days (`AUDIT_MAX_ROWS`, `AUDIT_MAX_DAYS`).

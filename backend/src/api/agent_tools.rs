@@ -2110,6 +2110,7 @@ impl ToolExecutor for KronnToolExecutor {
                         &self.state,
                         Some(project_id),
                         request,
+                        Some(self.trust_origin()),
                     )
                     .await;
                     unwrap_api(call, res.success, res.data, res.error)

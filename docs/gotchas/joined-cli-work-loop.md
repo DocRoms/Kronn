@@ -11,7 +11,7 @@ This is an instruction-order defect, not proof that a particular CLI host
 caused a reported stop or imposed a specific timeout.
 [src: file: backend/scripts/disc-introspection-mcp.py:7649-7657#call_disc_wait_for_peer]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13123-13142#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
-[src: file: backend/src/api/disc_invite.rs:7697-7706#join_protocol_reads_plan_before_substantive_first_reply]
+[src: file: backend/src/api/disc_invite.rs:7739-7748#join_protocol_reads_plan_before_substantive_first_reply]
 
 The join protocol now orders introduction, plan read, addressed initial turns,
 scope announcement, then repeated bounded work. Between real steps it requests
@@ -19,10 +19,10 @@ a 20-second total wait budget, which can return to the plan or existing
 execution monitoring even in a quiet room. Idle listening remains unbounded
 when no actionable work or execution needs following. The bridge's wait,
 routing, cancellation and durable-cursor functions are unchanged.
-[src: file: backend/src/api/disc_invite.rs:604-667#plan_get]
-[src: file: backend/src/api/disc_invite.rs:730-736#max_total_secs]
+[src: file: backend/src/api/disc_invite.rs:607-670#plan_get]
+[src: file: backend/src/api/disc_invite.rs:731-737#max_total_secs]
 [src: file: backend/src/api/disc_invite.rs:746-751#disc_wait_for_peer]
-[src: file: backend/src/api/disc_invite.rs:7708-7717#join_protocol_does_not_put_unbounded_wait_before_ready_work]
+[src: file: backend/src/api/disc_invite.rs:7750-7759#join_protocol_does_not_put_unbounded_wait_before_ready_work]
 [src: file: backend/scripts/disc-introspection-mcp.py:10156-10192#ROOM_WORK_PROTOCOL]
 
 Each bounded step has a room announcement and an evidence/limits update.
@@ -30,15 +30,15 @@ Delegated milestones belong in the parent room too. An exact CLI target in
 another room must not silently become a native-provider dispatch. Addressed
 turns require reading; `awareness` is background context. An append receipt
 never substitutes for the durable read cursor.
-[src: file: backend/src/api/disc_invite.rs:721-752#attention_required]
-[src: file: backend/src/api/disc_invite.rs:7719-7740#join_protocol_reports_each_step_and_preserves_wait_ownership]
+[src: file: backend/src/api/disc_invite.rs:724-755#attention_required]
+[src: file: backend/src/api/disc_invite.rs:7761-7782#join_protocol_reports_each_step_and_preserves_wait_ownership]
 
 A host may move a tool call to the background. That call remains owned and
 must reach a terminal result before another wait starts. A queued MCP request
 can interrupt the wait normally; handle the request and resume the work loop.
 Neither condition is a command to leave. Kronn does not guarantee that every
 host will follow instructions or hide all background notifications.
-[src: file: backend/src/api/disc_invite.rs:750-755#CAVEAT]
+[src: file: backend/src/api/disc_invite.rs:753-758#CAVEAT]
 [src: file: backend/scripts/disc-introspection-mcp.py:7649-7657#call_disc_wait_for_peer]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13144-13151#test_wait_description_prevents_stacked_host_background_tasks]
 
@@ -72,7 +72,7 @@ The `session_budget` block on a wake said "rotate this session" to any long
 session, including the principal of a shared room. A session that read it
 stopped listening there. The verdict is now attached only in a delegated
 task's execution room.
-[src: file: backend/src/api/disc_invite.rs:1928-1960#session_budget]
+[src: file: backend/src/api/disc_invite.rs:1956-1988#session_budget]
 
 These fixes do not cover host behaviour. A host can still move a long wait to
 the background. Any other Kronn call ends the wait (`wait_preempted`), and an
@@ -90,7 +90,7 @@ changed by these tests. The KT-619 owner confirmed the boundary on September 10
 at 05:53:21 UTC: KT-629 owns instruction text and its contract regressions;
 KT-619 owns credential/grant publication and preserves the isolated test-loader
 harness. These results do not qualify KT-619's authority changes.
-[src: file: backend/src/api/disc_invite.rs:7697-7740#join_protocol_reads_plan_before_substantive_first_reply]
+[src: file: backend/src/api/disc_invite.rs:7739-7782#join_protocol_reads_plan_before_substantive_first_reply]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13031-13159#WaitOutsideLlmLoopTests]
 
 The unfiltered offline backend suite completed successfully (run 35315,

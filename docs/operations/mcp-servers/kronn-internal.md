@@ -827,7 +827,7 @@ worker schema contains no execution-id field; if a client nevertheless injects
 one, it has no influence. The regression test uses two real concurrent
 executions and forges B's valid id in worker A's call to prove that A remains
 the only target.
-`[src: file: backend/src/api/agent_tools.rs:4226-4248#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4227-4249#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api_tests_tests_up.rs:7639-7778#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
 
 Accepting a CLI worker control offer (`task_exec_accept_worker_offer`) crosses
@@ -942,7 +942,7 @@ local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
 `[src: file: backend/src/api/agent_workspace_tools.rs:611-618#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:659-736#git_commit_payload_with_data_dir_lock]`
-`[src: file: backend/src/api/agent_tools.rs:3757-3829#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1580-1591#DISCUSSION_ONLY]`
+`[src: file: backend/src/api/agent_tools.rs:3758-3830#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1580-1591#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1354-1386#managed_working_execution_for_workspace]`
 
 ## Rich discussion output
@@ -984,7 +984,7 @@ catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:12304-12310#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx:111-119#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:469-474#rich_output_notice]`
-`[src: file: backend/src/api/disc_invite.rs:626-756#join_next_steps]`
+`[src: file: backend/src/api/disc_invite.rs:629-759#join_next_steps]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12191-12300#initialize]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4497-4513#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:53#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4595-4661#_attach_files_to_appended_message]`
@@ -1277,8 +1277,8 @@ portable discussion exports include their content and attachments like any
 other visible timeline message.
 
 [src: file: backend/src/api/disc_introspection.rs:584-657#disc_note_list]
-[src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:439-444#note_count]
-[src: file: backend/src/api/disc_source.rs:1812-1899#disc_load_other]
+[src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:441-446#note_count]
+[src: file: backend/src/api/disc_source.rs:1851-1938#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:441-518#MessageChannel]
 [src: file: backend/src/db/discussions.rs:1452-1492#insert_note_message]
 
@@ -1334,7 +1334,7 @@ When a user gives you a `kr-join-…` invite token :
    turn asks the room); `awareness` is context, not a turn to answer.
 6. Call `disc_leave()` when the task is done or the user says stop.
 
-[src: file: backend/src/api/disc_invite.rs:626-756#join_next_steps]
+[src: file: backend/src/api/disc_invite.rs:629-759#join_next_steps]
 
 The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
@@ -1372,7 +1372,7 @@ durable event id and retain the revised transcript id separately in
 `target_message_id`.
 [src: file: backend/scripts/disc-introspection-mcp.py:4041-4061#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7237-7254#delivered_message_ids]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:10881-10929#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
-[src: file: backend/src/api/disc_invite.rs:1195-1257#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1312-1320#withheld_by_routing]
+[src: file: backend/src/api/disc_invite.rs:1216-1278#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1323-1331#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured
 native agent, `agent` means a punctual native invocation, and `cli` means one

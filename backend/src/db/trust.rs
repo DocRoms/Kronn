@@ -217,76 +217,288 @@ fn workflow_of_run(conn: &Connection, run_id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// The lowest level a human gave a room up the delegation chain of `room`: a
-/// worker's room was opened from its principal's. A branch stops at
-/// the first room that has a setting; a room several rooms delegated to is
-/// held to the lowest of them. A chain too long to follow is held to Standard.
-fn delegating_room_level(conn: &Connection, room: &str) -> Result<Option<(TrustLevel, String)>> {
-    let mut seen = vec![room.to_owned()];
-    let mut frontier = vec![room.to_owned()];
-    let mut lowest: Option<(TrustLevel, String)> = None;
-    while let Some(current) = frontier.pop() {
-        let mut statement = conn.prepare_cached(
-            "SELECT DISTINCT parent_discussion_id FROM task_executions \
-             WHERE sub_discussion_id = ?1 LIMIT 65",
+/// What a launch opened: a room, a workflow run (a Quick Prompt batch is one,
+/// its rooms carry it), or an audit (its validation room carries it).
+#[derive(Debug, Clone, Copy)]
+pub enum Opened<'a> {
+    Room(&'a str),
+    Run(&'a str),
+    Audit(&'a str),
+}
+
+impl Opened<'_> {
+    fn key(self) -> (&'static str, String) {
+        match self {
+            Opened::Room(id) => ("room", id.to_owned()),
+            Opened::Run(id) => ("run", id.to_owned()),
+            Opened::Audit(id) => ("audit", id.to_owned()),
+        }
+    }
+}
+
+/// The launch behind `origin` opened `opened`: whatever runs there is
+/// held to that launch's level (see [`effective`]). Recorded before anything
+/// is launched there. An origin that names no room or run holds what it opens
+/// to Standard: nothing it was held to can be read back.
+pub fn record_opener(conn: &Connection, opened: Opened<'_>, origin: &TrustOrigin) -> Result<()> {
+    let (kind, id) = opened.key();
+    let now = Utc::now().to_rfc3339();
+    let mut lenders: Vec<(&str, &str)> = origin
+        .discussion_ids
+        .iter()
+        .map(|room| ("room", room.as_str()))
+        .chain(
+            origin
+                .workflow_run_id
+                .iter()
+                .map(|run| ("run", run.as_str())),
+        )
+        .filter(|lender| *lender != (kind, id.as_str()))
+        .collect();
+    if origin.discussion_ids.is_empty() && origin.workflow_run_id.is_none() {
+        lenders.push(("held", ""));
+    }
+    for (lender_kind, lender_id) in lenders {
+        conn.execute(
+            "INSERT OR IGNORE INTO trust_lenders \
+             (opened_kind, opened_id, lender_kind, lender_id, recorded_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![kind, id, lender_kind, lender_id, now],
         )?;
-        let parents: Vec<String> = statement
-            .query_map([&current], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for parent in parents {
-            if seen.contains(&parent) {
+    }
+    Ok(())
+}
+
+/// Drop what [`record_opener`] wrote for something that was then not created.
+pub fn forget_opener(conn: &Connection, opened: Opened<'_>) -> Result<()> {
+    let (kind, id) = opened.key();
+    conn.execute(
+        "DELETE FROM trust_lenders WHERE opened_kind = ?1 AND opened_id = ?2",
+        params![kind, id],
+    )?;
+    Ok(())
+}
+
+/// A node of a delegation chain: a room, a run, an audit, or a lender that
+/// holds to Standard (an opener that named nothing, a deleted lender).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Lender {
+    Room(String),
+    Run(String),
+    Audit(String),
+    Held(String),
+}
+
+fn strings(conn: &Connection, sql: &str, id: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let rows = statement
+        .query_map([id], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+        .collect())
+}
+
+/// The runs a room belongs to.
+fn runs_of_room(conn: &Connection, room: &str) -> Result<Vec<String>> {
+    strings(
+        conn,
+        "SELECT workflow_run_id FROM discussions WHERE id = ?1",
+        room,
+    )
+}
+
+/// What lent its level to a room, a run or an audit: the room that delegated a
+/// task to it, the launch that opened it, the run it belongs to and the audit
+/// it validates (a room), the run that started it (a run).
+fn lenders_of(conn: &Connection, node: &Lender) -> Result<Vec<Lender>> {
+    let (kind, id) = match node {
+        Lender::Room(id) => ("room", id.as_str()),
+        Lender::Run(id) => ("run", id.as_str()),
+        Lender::Audit(id) => ("audit", id.as_str()),
+        Lender::Held(_) => return Ok(Vec::new()),
+    };
+    let mut found = Vec::new();
+    match node {
+        Lender::Room(room) => {
+            found.extend(
+                strings(
+                    conn,
+                    "SELECT DISTINCT parent_discussion_id FROM task_executions \
+                     WHERE sub_discussion_id = ?1 LIMIT 65",
+                    room,
+                )?
+                .into_iter()
+                .map(Lender::Room),
+            );
+            found.extend(runs_of_room(conn, room)?.into_iter().map(Lender::Run));
+            found.extend(
+                strings(
+                    conn,
+                    "SELECT id FROM audit_runs WHERE validation_discussion_id = ?1 LIMIT 65",
+                    room,
+                )?
+                .into_iter()
+                .map(Lender::Audit),
+            );
+        }
+        Lender::Run(run) => {
+            for column in ["parent_run_id", "triggered_by_run_id"] {
+                found.extend(
+                    strings(
+                        conn,
+                        &format!("SELECT {column} FROM workflow_runs WHERE id = ?1"),
+                        run,
+                    )?
+                    .into_iter()
+                    .map(Lender::Run),
+                );
+            }
+        }
+        Lender::Audit(_) | Lender::Held(_) => {}
+    }
+    let mut statement = conn.prepare_cached(
+        "SELECT lender_kind, lender_id FROM trust_lenders \
+         WHERE opened_kind = ?1 AND opened_id = ?2 LIMIT 65",
+    )?;
+    let opened = statement
+        .query_map([kind, id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    found.extend(opened.into_iter().map(|(kind, id)| match kind.as_str() {
+        "room" => Lender::Room(id),
+        "run" => Lender::Run(id),
+        // `held`, or anything this build cannot read: Standard.
+        _ => Lender::Held(id),
+    }));
+    Ok(found)
+}
+
+/// What an opener that named nothing is shown as, in the source of a level.
+pub const UNNAMED_OPENER: &str = "an agent that names no room";
+
+/// The level a human gave a lender itself: a room's setting, a run's
+/// workflow's; Standard for a held lender.
+fn lender_level(
+    conn: &Connection,
+    node: &Lender,
+) -> Result<Option<(TrustLevel, TrustScope, String)>> {
+    Ok(match node {
+        Lender::Room(room) => get_setting(conn, TrustScope::Room, Some(room))?
+            .level
+            .map(|level| (level, TrustScope::Room, room.clone())),
+        Lender::Run(run) => match workflow_of_run(conn, run)? {
+            Some(workflow) => get_setting(conn, TrustScope::Workflow, Some(&workflow))?
+                .level
+                .map(|level| (level, TrustScope::Workflow, workflow)),
+            None => None,
+        },
+        Lender::Audit(_) => None,
+        Lender::Held(id) => Some((
+            TrustLevel::Standard,
+            TrustScope::Instance,
+            if id.is_empty() {
+                UNNAMED_OPENER.to_owned()
+            } else {
+                id.clone()
+            },
+        )),
+    })
+}
+
+/// The lowest level a human gave anything that lent its level to `origin`:
+/// up every chain of delegations (a task's principal room, the
+/// launch that opened a room or a run, the run a room belongs to, the run that
+/// started a run), whatever the rooms on the way set themselves. The origin's
+/// own rooms and run are not judged here ([`effective_unbounded`] does), except
+/// a room with no setting, which is held to the workflow of its run. More
+/// lenders than can be read hold it to Standard.
+fn lent_level(
+    conn: &Connection,
+    origin: &TrustOrigin,
+) -> Result<Option<(TrustLevel, TrustScope, String)>> {
+    let mut lowest: Option<(TrustLevel, TrustScope, String)> = None;
+    let mut lower = |found: Option<(TrustLevel, TrustScope, String)>| {
+        if let Some(found) = found {
+            if lowest.as_ref().is_none_or(|kept| found.0 < kept.0) {
+                lowest = Some(found);
+            }
+        }
+    };
+    let mut seen: Vec<Lender> = Vec::new();
+    for room in &origin.discussion_ids {
+        seen.push(Lender::Room(room.clone()));
+        let unset = get_setting(conn, TrustScope::Room, Some(room))?
+            .level
+            .is_none();
+        for run in runs_of_room(conn, room)? {
+            let run = Lender::Run(run);
+            if unset {
+                lower(lender_level(conn, &run)?);
+            }
+            if !seen.contains(&run) {
+                seen.push(run);
+            }
+        }
+    }
+    if let Some(run) = &origin.workflow_run_id {
+        let run = Lender::Run(run.clone());
+        if !seen.contains(&run) {
+            seen.push(run);
+        }
+    }
+    let mut frontier = seen.clone();
+    while let Some(current) = frontier.pop() {
+        for next in lenders_of(conn, &current)? {
+            if seen.contains(&next) {
                 continue;
             }
             if seen.len() >= DELEGATION_ROOMS {
-                return Ok(Some((TrustLevel::Standard, parent)));
+                let (scope, id) = match next {
+                    Lender::Room(id) => (TrustScope::Room, id),
+                    Lender::Run(run) => (
+                        TrustScope::Workflow,
+                        workflow_of_run(conn, &run)?.unwrap_or(run),
+                    ),
+                    Lender::Audit(id) | Lender::Held(id) => (TrustScope::Instance, id),
+                };
+                return Ok(Some((TrustLevel::Standard, scope, id)));
             }
-            seen.push(parent.clone());
-            match get_setting(conn, TrustScope::Room, Some(&parent))?.level {
-                Some(level) => {
-                    if lowest.as_ref().is_none_or(|(kept, _)| level < *kept) {
-                        lowest = Some((level, parent));
-                    }
-                }
-                None => frontier.push(parent),
-            }
+            seen.push(next.clone());
+            lower(lender_level(conn, &next)?);
+            frontier.push(next);
         }
     }
     Ok(lowest)
 }
 
-/// How many rooms of a delegation chain are read before giving up.
+/// How many rooms and runs of a delegation chain are read before giving up.
 const DELEGATION_ROOMS: usize = 64;
 
 /// The level in force for `origin`: the narrowest explicit setting (a room,
 /// then the workflow, then the instance), else Standard. When an agent's
 /// rooms disagree, the lowest of their levels wins. The workflow is the one
 /// `origin` runs in (a run, or a workflow's own launch): a room that merely
-/// edits a workflow never takes that workflow's level. A worker's room with no
-/// setting of its own is held to the level a human gave the room that
-/// delegated to it: that level lowers what the worker would get, never raises it.
+/// edits a workflow never takes that workflow's level. Whatever lent its level
+/// to the launch (see [`lent_level`]) caps it: it lowers what the launch would
+/// get, even over a level set on the launch's own room, and never raises it.
 pub fn effective(conn: &Connection, origin: &TrustOrigin) -> Result<EffectiveTrust> {
     let mut room: Option<(TrustLevel, String)> = None;
-    let mut delegated: Option<(TrustLevel, String)> = None;
-    let lower = |kept: &mut Option<(TrustLevel, String)>, level: TrustLevel, id: String| {
-        if kept.as_ref().is_none_or(|(lowest, _)| level < *lowest) {
-            *kept = Some((level, id));
-        }
-    };
     for id in &origin.discussion_ids {
-        match get_setting(conn, TrustScope::Room, Some(id))?.level {
-            Some(level) => lower(&mut room, level, id.clone()),
-            None => {
-                if let Some((level, parent)) = delegating_room_level(conn, id)? {
-                    lower(&mut delegated, level, parent);
-                }
+        if let Some(level) = get_setting(conn, TrustScope::Room, Some(id))?.level {
+            if room.as_ref().is_none_or(|(lowest, _)| level < *lowest) {
+                room = Some((level, id.clone()));
             }
         }
     }
     let resolved = effective_unbounded(conn, origin, room)?;
-    Ok(match delegated {
-        Some((level, id)) if level < resolved.level => EffectiveTrust {
+    Ok(match lent_level(conn, origin)? {
+        Some((level, source, id)) if level < resolved.level => EffectiveTrust {
             level,
-            source: TrustScope::Room,
+            source,
             source_id: Some(id),
             explicit: true,
         },
@@ -379,6 +591,14 @@ pub fn level_grants(
     origin: &TrustOrigin,
     approval: TrustApproval,
 ) -> Result<Option<EffectiveTrust>> {
+    // An agent whose launch names no room, run or workflow (a host CLI seen by
+    // its marker alone) is judged by nothing it was held to: never granted.
+    if origin.discussion_ids.is_empty()
+        && origin.workflow_run_id.is_none()
+        && origin.workflow_id.is_none()
+    {
+        return Ok(None);
+    }
     let trust = effective(conn, origin)?;
     Ok(policy::grants(trust.level, approval).then_some(trust))
 }
@@ -477,6 +697,8 @@ struct ActiveGrant {
     discussion_ids: Option<String>,
     workflow_id: Option<String>,
     project_id: Option<String>,
+    /// The run the grant's launch ran in, NULL before 306.
+    workflow_run_id: Option<String>,
 }
 
 impl ActiveGrant {
@@ -500,7 +722,8 @@ impl ActiveGrant {
 pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
     let mut statement = conn.prepare(
         "SELECT id, approval, object_kind, object_id, object_ref, subject, level, \
-                source, source_id, discussion_id, workflow_id, project_id, discussion_ids \
+                source, source_id, discussion_id, workflow_id, project_id, discussion_ids, \
+                workflow_run_id \
          FROM trust_audit_log \
          WHERE event = 'grant' AND active = 1 \
          ORDER BY at, rowid",
@@ -521,6 +744,7 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
                 workflow_id: row.get(10)?,
                 project_id: row.get(11)?,
                 discussion_ids: row.get(12)?,
+                workflow_run_id: row.get(13)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -532,9 +756,9 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
         };
         let origin = TrustOrigin {
             discussion_ids: grant.rooms(),
+            workflow_run_id: grant.workflow_run_id.clone(),
             workflow_id: grant.workflow_id.clone(),
             project_id: grant.project_id.clone(),
-            ..TrustOrigin::default()
         };
         let in_force = effective(conn, &origin)?;
         if policy::grants(in_force.level, approval) {
@@ -735,8 +959,9 @@ fn journal(conn: &Connection, entry: Entry<'_>) -> Result<()> {
         "INSERT INTO trust_audit_log \
          (id, at, event, approval, level, source, source_id, discussion_id, workflow_id, \
           project_id, subject, detail, object_kind, object_id, object_ref, active, \
-          discussion_ids) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+          discussion_ids, workflow_run_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+                 ?18)",
         params![
             uuid::Uuid::new_v4().to_string(),
             Utc::now().to_rfc3339(),
@@ -758,6 +983,7 @@ fn journal(conn: &Connection, entry: Entry<'_>) -> Result<()> {
                 .then(|| serde_json::to_string(&origin.discussion_ids))
                 .transpose()
                 .map_err(|e| anyhow::anyhow!(e))?,
+            origin.workflow_run_id,
         ],
     )?;
     prune(conn)

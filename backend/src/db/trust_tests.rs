@@ -251,9 +251,10 @@ fn a_gate_fails_closed_when_the_setting_cannot_be_read() {
     let conn = connection();
     set(&conn, TrustScope::Instance, None, TrustLevel::Full);
     conn.execute_batch("DROP TABLE trust_settings").unwrap();
+    // A launch that names a room: one naming nothing is refused before any read.
     assert!(grant(
         &conn,
-        &TrustOrigin::default(),
+        &TrustOrigin::room("room"),
         TrustApproval::QuickExecLine,
         "x",
         None,
@@ -1296,7 +1297,8 @@ fn a_delegating_room_lowers_a_worker_and_never_raises_it() {
         (trust.level, trust.source),
         (TrustLevel::Standard, TrustScope::Instance)
     );
-    // The level a human gave the worker's own room is the one in force.
+    // The delegating room caps even a level set on the worker's own room:
+    // a worker never runs above the room that delegated to it.
     set(
         &conn,
         TrustScope::Room,
@@ -1307,6 +1309,13 @@ fn a_delegating_room_lowers_a_worker_and_never_raises_it() {
     let own = effective(&conn, &TrustOrigin::room("worker")).unwrap();
     assert_eq!(
         (own.level, own.source_id.as_deref()),
+        (TrustLevel::Standard, Some("principal"))
+    );
+    // Its own setting still lowers it below the delegating room.
+    set(&conn, TrustScope::Room, Some("principal"), TrustLevel::Full);
+    let lower = effective(&conn, &TrustOrigin::room("worker")).unwrap();
+    assert_eq!(
+        (lower.level, lower.source_id.as_deref()),
         (TrustLevel::Trusted, Some("worker"))
     );
 }
@@ -1333,4 +1342,368 @@ fn lowering_a_room_takes_back_what_its_worker_was_granted() {
         TrustLevel::Standard,
     );
     assert_eq!(approved(&conn, "by-worker"), (None, None));
+}
+
+/// A discussion `room` of workflow run `run` (of `workflow`), without the rows
+/// around them.
+fn run_room(conn: &Connection, workflow: &str, run: &str, room: &str) {
+    conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    conn.execute(
+        "INSERT OR IGNORE INTO workflow_runs (id, workflow_id, started_at) VALUES (?1, ?2, 'now')",
+        [run, workflow],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO discussions (id, title, workflow_run_id, created_at, updated_at) \
+         VALUES (?1, ?1, ?2, 'now', 'now')",
+        [room, run],
+    )
+    .unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+}
+
+/// A workflow lowered to Standard holds the workers its rooms
+/// delegate to (a Delegate Subtasks room), though their tokens carry no run.
+#[test]
+fn a_worker_is_held_to_the_workflow_of_the_room_that_delegated_to_it() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    run_room(&conn, "wf", "run-wf", "wf-delegate-1");
+    delegate(&conn, "wf-delegate-1", "worker");
+    delegate(&conn, "worker", "sub-worker");
+    for room in ["wf-delegate-1", "worker", "sub-worker"] {
+        let trust = effective(&conn, &TrustOrigin::room(room)).unwrap();
+        assert_eq!(
+            (trust.level, trust.source, trust.source_id.as_deref()),
+            (TrustLevel::Standard, TrustScope::Workflow, Some("wf")),
+            "{room}"
+        );
+        assert!(level_grants(
+            &conn,
+            &TrustOrigin::room(room),
+            TrustApproval::QuickExecLine
+        )
+        .unwrap()
+        .is_none());
+    }
+    // A Full workflow never raises a Standard instance.
+    set(&conn, TrustScope::Instance, None, TrustLevel::Standard);
+    set(&conn, TrustScope::Workflow, Some("wf"), TrustLevel::Full);
+    let held = effective(&conn, &TrustOrigin::room("worker")).unwrap();
+    assert_eq!(held.level, TrustLevel::Standard);
+}
+
+/// A room or a run a held launch opens is held to that launch's
+/// level: what is launched there later (a Quick Prompt's agent, a native
+/// responder, a workflow's steps) gets nothing above it.
+#[test]
+fn what_a_held_launch_opens_is_held_to_its_level() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("principal"),
+        TrustLevel::Standard,
+    );
+    delegate(&conn, "principal", "worker");
+    let worker = TrustOrigin::room("worker");
+    record_opener(&conn, Opened::Room("opened"), &worker).unwrap();
+    let opened = effective(&conn, &TrustOrigin::room("opened")).unwrap();
+    assert_eq!(
+        (opened.level, opened.source_id.as_deref()),
+        (TrustLevel::Standard, Some("principal"))
+    );
+    // A run it started: its rooms, and its steps (whose tokens carry the run).
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf-full"),
+        TrustLevel::Full,
+    );
+    run_room(&conn, "wf-full", "run-x", "step-room");
+    record_opener(&conn, Opened::Run("run-x"), &worker).unwrap();
+    let step = TrustOrigin {
+        discussion_ids: vec!["step-room".into()],
+        workflow_run_id: Some("run-x".into()),
+        ..TrustOrigin::default()
+    };
+    for origin in [step, TrustOrigin::room("step-room")] {
+        let trust = effective(&conn, &origin).unwrap();
+        assert_eq!(trust.level, TrustLevel::Standard, "{origin:?}");
+    }
+    // Forgotten when nothing was opened after all.
+    forget_opener(&conn, Opened::Room("opened")).unwrap();
+    let forgotten = effective(&conn, &TrustOrigin::room("opened")).unwrap();
+    assert_eq!(forgotten.level, TrustLevel::Full);
+    // Lowering the opener's own chain later takes back what was granted there.
+    set(&conn, TrustScope::Room, Some("principal"), TrustLevel::Full);
+    quick_exec_row(&conn, "by-step", true, true);
+    grant(
+        &conn,
+        &TrustOrigin::room("step-room"),
+        TrustApproval::QuickExecLine,
+        "s",
+        None,
+        Some(TrustObject::quick_exec("by-step")),
+    )
+    .unwrap()
+    .expect("granted while the opener is Full");
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("principal"),
+        TrustLevel::Standard,
+    );
+    assert_eq!(approved(&conn, "by-step"), (None, None));
+}
+
+/// An agent whose launch names no room, run or workflow (a host CLI
+/// known by its marker only) is never granted by a level; the panel still
+/// shows the instance level.
+#[test]
+fn a_launch_that_names_nothing_is_never_granted_by_a_level() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    let unknown = TrustOrigin {
+        project_id: Some("p".into()),
+        ..TrustOrigin::default()
+    };
+    assert!(level_grants(&conn, &unknown, TrustApproval::QuickExecLine)
+        .unwrap()
+        .is_none());
+    assert_eq!(effective(&conn, &unknown).unwrap().level, TrustLevel::Full);
+}
+
+fn room_row(conn: &Connection, room: &str) {
+    conn.execute(
+        "INSERT INTO discussions (id, title, created_at, updated_at) VALUES (?1, ?1, 'now', 'now')",
+        [room],
+    )
+    .unwrap();
+}
+
+/// A launch that names no room or run (an audit step agent, a host
+/// CLI seen by its marker) holds what it opens to Standard: nothing it was
+/// held to can be read back, so nothing it opens runs at the instance level.
+#[test]
+fn what_a_launch_naming_nothing_opens_is_held_to_standard() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    let unnamed = TrustOrigin {
+        project_id: Some("p".into()),
+        ..TrustOrigin::default()
+    };
+    record_opener(&conn, Opened::Room("opened-room"), &unnamed).unwrap();
+    record_opener(&conn, Opened::Run("opened-run"), &unnamed).unwrap();
+    let room = effective(&conn, &TrustOrigin::room("opened-room")).unwrap();
+    assert_eq!(
+        (room.level, room.source_id.as_deref()),
+        (TrustLevel::Standard, Some(UNNAMED_OPENER))
+    );
+    let step = TrustOrigin {
+        workflow_run_id: Some("opened-run".into()),
+        ..TrustOrigin::default()
+    };
+    assert_eq!(effective(&conn, &step).unwrap().level, TrustLevel::Standard);
+    assert!(level_grants(&conn, &step, TrustApproval::QuickExecLine)
+        .unwrap()
+        .is_none());
+}
+
+/// A lender that is deleted holds what it lent to Standard instead
+/// of freeing it: a principal room (its task rows go with it), a room that
+/// opened another, and a run (its rooms, the runs it started, what it opened).
+#[test]
+fn a_deleted_lender_holds_what_it_lent_to_standard() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["principal", "opener"] {
+        room_row(&conn, room);
+    }
+    delegate(&conn, "principal", "worker");
+    record_opener(&conn, Opened::Room("opened"), &TrustOrigin::room("opener")).unwrap();
+    run_room(&conn, "wf", "run-gone", "run-room");
+    conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    conn.execute(
+        "INSERT INTO workflow_runs (id, workflow_id, started_at, parent_run_id) \
+         VALUES ('child-run', 'wf', 'now', 'run-gone')",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    let opened_by_run = TrustOrigin {
+        workflow_run_id: Some("run-gone".into()),
+        ..TrustOrigin::default()
+    };
+    record_opener(&conn, Opened::Room("run-opened"), &opened_by_run).unwrap();
+    let child = TrustOrigin {
+        workflow_run_id: Some("child-run".into()),
+        ..TrustOrigin::default()
+    };
+    let held = |conn: &Connection, origin: &TrustOrigin| effective(conn, origin).unwrap().level;
+    for origin in [
+        TrustOrigin::room("worker"),
+        TrustOrigin::room("opened"),
+        TrustOrigin::room("run-room"),
+        TrustOrigin::room("run-opened"),
+        child.clone(),
+    ] {
+        assert_eq!(held(&conn, &origin), TrustLevel::Full, "{origin:?}");
+    }
+    for room in ["principal", "opener"] {
+        conn.execute("DELETE FROM discussions WHERE id = ?1", [room])
+            .unwrap();
+    }
+    conn.execute("DELETE FROM workflow_runs WHERE id = 'run-gone'", [])
+        .unwrap();
+    for origin in [
+        TrustOrigin::room("worker"),
+        TrustOrigin::room("opened"),
+        TrustOrigin::room("run-room"),
+        TrustOrigin::room("run-opened"),
+        child,
+    ] {
+        assert_eq!(held(&conn, &origin), TrustLevel::Standard, "{origin:?}");
+    }
+}
+
+/// A grant a run's step got is judged again by that run's lenders:
+/// lowering the room that started the run takes it back.
+#[test]
+fn lowering_the_opener_of_a_run_takes_back_what_its_steps_were_granted() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    run_room(&conn, "wf", "run-y", "run-y-room");
+    record_opener(&conn, Opened::Run("run-y"), &TrustOrigin::room("opener")).unwrap();
+    let step = TrustOrigin {
+        workflow_run_id: Some("run-y".into()),
+        ..TrustOrigin::default()
+    };
+    quick_exec_row(&conn, "by-run", true, true);
+    grant(
+        &conn,
+        &step,
+        TrustApproval::QuickExecLine,
+        "s",
+        None,
+        Some(TrustObject::quick_exec("by-run")),
+    )
+    .unwrap()
+    .expect("granted while the opener is Full");
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("opener"),
+        TrustLevel::Standard,
+    );
+    assert_eq!(approved(&conn, "by-run"), (None, None));
+}
+
+/// The validation room of an audit an agent launched is held to
+/// that agent's level; one a human launched keeps the instance level.
+#[test]
+fn the_validation_room_of_an_agent_s_audit_is_held_to_its_level() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    set(&conn, TrustScope::Room, Some("held"), TrustLevel::Standard);
+    conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    for (run, room) in [
+        ("audit-agent", "validate-agent"),
+        ("audit-human", "validate-human"),
+    ] {
+        crate::db::audit_runs::insert_running(&conn, run, "p", "Full", "ClaudeCode", Utc::now())
+            .unwrap();
+        room_row(&conn, room);
+        crate::db::audit_runs::set_validation_discussion(&conn, run, room).unwrap();
+    }
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    record_opener(
+        &conn,
+        Opened::Audit("audit-agent"),
+        &TrustOrigin::room("held"),
+    )
+    .unwrap();
+    let agent = effective(&conn, &TrustOrigin::room("validate-agent")).unwrap();
+    assert_eq!(
+        (agent.level, agent.source_id.as_deref()),
+        (TrustLevel::Standard, Some("held"))
+    );
+    let human = effective(&conn, &TrustOrigin::room("validate-human")).unwrap();
+    assert_eq!(human.level, TrustLevel::Full);
+}
+
+/// A deleted audit run an agent opened holds its validation room
+/// to Standard: a project deleted without its rooms takes its audit runs
+/// (cascade) and leaves the room. A human's audit room keeps its level.
+#[test]
+fn a_deleted_audit_keeps_its_validation_room_held() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("agent-room"),
+        TrustLevel::Standard,
+    );
+    conn.execute(
+        "INSERT INTO projects (id, name, path, created_at, updated_at) \
+         VALUES ('p', 'P', '/srv/p', 'now', 'now')",
+        [],
+    )
+    .unwrap();
+    for (run, room) in [
+        ("audit-agent", "validate-agent"),
+        ("audit-human", "validate-human"),
+    ] {
+        crate::db::audit_runs::insert_running(&conn, run, "p", "Full", "ClaudeCode", Utc::now())
+            .unwrap();
+        room_row(&conn, room);
+        crate::db::audit_runs::set_validation_discussion(&conn, run, room).unwrap();
+    }
+    // Agent audits whose room is gone or was never named: nothing to hold.
+    for (run, room) in [("audit-orphan", "gone-room"), ("audit-blank", "")] {
+        crate::db::audit_runs::insert_running(&conn, run, "p", "Full", "ClaudeCode", Utc::now())
+            .unwrap();
+        crate::db::audit_runs::set_validation_discussion(&conn, run, room).unwrap();
+    }
+    for run in ["audit-agent", "audit-orphan", "audit-blank"] {
+        record_opener(&conn, Opened::Audit(run), &TrustOrigin::room("agent-room")).unwrap();
+    }
+    let level =
+        |conn: &Connection, room: &str| effective(conn, &TrustOrigin::room(room)).unwrap().level;
+    assert_eq!(level(&conn, "validate-agent"), TrustLevel::Standard);
+    assert_eq!(level(&conn, "validate-human"), TrustLevel::Full);
+
+    assert!(crate::db::projects::delete_project(&conn, "p").unwrap());
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM audit_runs"),
+        0,
+        "the delete cascades to the audit runs"
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM discussions WHERE id IN ('validate-agent', 'validate-human')"),
+        2,
+        "the validation rooms survive"
+    );
+    assert_eq!(level(&conn, "validate-agent"), TrustLevel::Standard);
+    assert_eq!(level(&conn, "validate-human"), TrustLevel::Full);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM trust_lenders WHERE opened_kind = 'audit'"),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM trust_lenders \
+             WHERE opened_id IN ('validate-human', 'gone-room', '')"
+        ),
+        0
+    );
 }

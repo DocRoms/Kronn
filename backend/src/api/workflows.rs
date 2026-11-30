@@ -7104,11 +7104,17 @@ pub async fn resume_interrupted(
     marker: crate::core::bridge_token::AgentMark,
     payload: Bytes,
 ) -> Json<ApiResponse<ResumeRunResponse>> {
-    resume_interrupted_as(
+    // A run an agent resumes is held to that agent's level from now on,
+    // recorded only by a resume that wins the run.
+    let opener = bridge
+        .as_ref()
+        .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
+    resume_interrupted_held(
         state,
         run_id,
         WorkflowWriter::from_caller(&bridge, &marker),
         payload,
+        opener,
     )
     .await
 }
@@ -7118,6 +7124,16 @@ pub async fn resume_interrupted_as(
     run_id: String,
     caller: WorkflowWriter,
     payload: Bytes,
+) -> Json<ApiResponse<ResumeRunResponse>> {
+    resume_interrupted_held(state, run_id, caller, payload, None).await
+}
+
+async fn resume_interrupted_held(
+    state: AppState,
+    run_id: String,
+    caller: WorkflowWriter,
+    payload: Bytes,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Json<ApiResponse<ResumeRunResponse>> {
     let retry_uncertain_effect = match parse_resume_interrupted_request(&payload) {
         Ok(request) => request.retry_uncertain_effect,
@@ -7167,9 +7183,13 @@ pub async fn resume_interrupted_as(
 
     // Validation + atomic claim — awaited, so the caller's answer reflects
     // whether THIS call won the run.
-    if let Err(e) =
-        crate::workflows::runner::claim_interrupted_run(&state, &mut run, retry_uncertain_effect)
-            .await
+    if let Err(e) = crate::workflows::runner::claim_interrupted_run_opened(
+        &state,
+        &mut run,
+        retry_uncertain_effect,
+        opener,
+    )
+    .await
     {
         return Json(ApiResponse::err(e.to_string()));
     }

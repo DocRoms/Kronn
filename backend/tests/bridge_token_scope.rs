@@ -5687,3 +5687,361 @@ async fn a_worker_token_cannot_raise_its_own_review_round_limit() {
     assert_eq!(envelope["success"], true, "{envelope}");
     assert_eq!(limit().await, before + 2, "the principal's token extends");
 }
+
+/// A room an agent held to Standard creates lends nothing more: the
+/// Quick Exec line an agent launched there writes waits under a Full instance.
+#[tokio::test]
+async fn a_room_a_held_agent_creates_is_held_to_its_level() {
+    use kronn::models::{TrustLevel, TrustScope};
+    let (app, _repos, db) = fixture_with_db().await;
+    db.with_conn(|conn| {
+        kronn::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "Romu")?;
+        kronn::db::trust::set_level(
+            conn,
+            TrustScope::Room,
+            Some("room-a"),
+            TrustLevel::Standard,
+            "Romu",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let line = json!({"name": "aws", "command": "aws", "args": ["s3", "ls", "{{bucket}}"],
+                      "icon": null, "project_id": null, "timeout_secs": 60});
+    let write_from = |room: String| {
+        let (app, line) = (app.clone(), line.clone());
+        async move {
+            let launched = bridge_for(&room);
+            let (status, written) = call(
+                &app,
+                "POST",
+                "/api/quick-execs",
+                Some(launched.value()),
+                Some(line),
+            )
+            .await;
+            assert_eq!(status, 200, "{written}");
+            assert_eq!(written["success"], true, "{written}");
+            written["data"]["approved_by_trust"] == true
+        }
+    };
+    let create_from = |room: &str| {
+        let (app, creator) = (app.clone(), bridge_for(room));
+        async move {
+            let (status, created) = call(
+                &app,
+                "POST",
+                "/api/disc/create",
+                Some(creator.value()),
+                Some(json!({"title": "opened", "agent": "ClaudeCode"})),
+            )
+            .await;
+            assert_eq!(status, 200, "{created}");
+            created["data"]["disc_id"].as_str().unwrap().to_owned()
+        }
+    };
+    let held = create_from("room-a").await;
+    assert!(!write_from(held).await, "held to the room that opened it");
+    let free = create_from("room-a2").await;
+    assert!(
+        write_from(free).await,
+        "a room no held agent opened keeps the instance level"
+    );
+}
+
+/// The level in force for whatever runs in `room`, or as a step of `run`.
+async fn level_of(
+    db: &Arc<kronn::db::Database>,
+    room: Option<&str>,
+    run: Option<&str>,
+) -> kronn::models::TrustLevel {
+    let origin = kronn::db::trust::TrustOrigin {
+        discussion_ids: room.into_iter().map(str::to_owned).collect(),
+        workflow_run_id: run.map(str::to_owned),
+        ..Default::default()
+    };
+    db.with_conn(move |conn| Ok(kronn::db::trust::effective(conn, &origin)?.level))
+        .await
+        .unwrap()
+}
+
+/// A Full instance, `room-a` lowered to Standard by a human, and a media
+/// connection for `media/generate`.
+async fn held_fixture() -> (Router, tempfile::TempDir, Arc<kronn::db::Database>) {
+    use kronn::models::{TrustLevel, TrustScope};
+    let (app, repos, db) = fixture_with_db().await;
+    db.with_conn(|conn| {
+        kronn::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "Romu")?;
+        kronn::db::trust::set_level(
+            conn,
+            TrustScope::Room,
+            Some("room-a"),
+            TrustLevel::Standard,
+            "Romu",
+        )?;
+        kronn::db::external_api_connections::insert(
+            conn,
+            &kronn::models::ExternalApiConnection {
+                id: "media-conn".into(),
+                display_name: "Media".into(),
+                mention_alias: "media".into(),
+                endpoint: Some("http://127.0.0.1:1".into()),
+                credential_slug: "media".into(),
+                origin_preset: kronn::models::ExternalApiConnectionPreset::OpenRouter,
+                economy_model: None,
+                default_model: None,
+                reasoning_model: None,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+                image_model: Some("stub/image".into()),
+                video_model: None,
+                decision_model: None,
+                tools_enabled: None,
+                media_endpoint: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    (app, repos, db)
+}
+
+/// Every route a held agent opens a room or a run through records
+/// it as the opener: a workflow run, a Quick Prompt batch, a media room, a
+/// resumed run, and the room `disc/create` hands back for a bound session.
+#[tokio::test]
+async fn what_a_held_agent_opens_through_any_route_is_held_to_its_level() {
+    use kronn::models::TrustLevel;
+    let (app, _repos, db) = held_fixture().await;
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/mcp/workflow-trigger",
+        Some(&token),
+        Some(json!({"workflow_id": "wf-global"})),
+    )
+    .await;
+    assert_eq!((status, &body["success"]), (200, &json!(true)), "{body}");
+    let run = body["data"]["run_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        level_of(&db, None, Some(&run)).await,
+        TrustLevel::Standard,
+        "workflow-trigger"
+    );
+
+    // The batch is created and launched whatever the response scoping then
+    // shows of it: read it back from the database.
+    let _ = call(
+        &app,
+        "POST",
+        "/api/mcp/qp-batch-run",
+        Some(&token),
+        Some(json!({"qp_id": "qp-global", "items": [{}]})),
+    )
+    .await;
+    let batch = db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM workflow_runs WHERE run_type = 'batch'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        level_of(&db, None, Some(&batch)).await,
+        TrustLevel::Standard,
+        "qp-batch-run"
+    );
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/media/generate",
+        Some(&token),
+        Some(json!({"modality": "image", "prompt": "a lighthouse"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let media = body["data"]["discussion_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        level_of(&db, Some(&media), None).await,
+        TrustLevel::Standard,
+        "media/generate"
+    );
+
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO workflow_runs(id, workflow_id, project_id, status, started_at) \
+             VALUES ('run-paused', 'wf-global', 'p1', 'Interrupted', datetime('now'))",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        level_of(&db, None, Some("run-paused")).await,
+        TrustLevel::Full
+    );
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/workflow-runs/run-paused/resume",
+        Some(&token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!((status, &body["success"]), (200, &json!(true)), "{body}");
+    assert_eq!(
+        level_of(&db, None, Some("run-paused")).await,
+        TrustLevel::Standard,
+        "resume"
+    );
+
+    // A session bound to the token's other room: `disc/create` hands that room
+    // back, and it is held to the token's lowest room from then on.
+    db.with_conn(|conn| {
+        kronn::db::disc_source::bind_to_source(conn, "room-a2", "Codex", "sess-replay")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(level_of(&db, Some("room-a2"), None).await, TrustLevel::Full);
+    let both = mint(BridgeScope {
+        discussion_ids: vec!["room-a".into(), "room-a2".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/disc/create",
+        Some(both.value()),
+        Some(json!({"title": "again", "agent": "Codex",
+                    "source_agent": "Codex", "source_session_id": "sess-replay"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"],
+        json!({"disc_id": "room-a2", "created": false}),
+        "{body}"
+    );
+    assert_eq!(
+        level_of(&db, Some("room-a2"), None).await,
+        TrustLevel::Standard,
+        "replay"
+    );
+}
+
+/// A resume that is refused records nothing, and the HTTP route a
+/// human starts a workflow run with is not open to a token at all.
+#[tokio::test]
+async fn a_refused_resume_lends_nothing_and_a_token_cannot_start_a_run_by_the_ui_route() {
+    let (app, _repos, db) = held_fixture().await;
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO workflow_runs(id, workflow_id, project_id, status, started_at) \
+             VALUES ('run-done', 'wf-global', 'p1', 'Success', datetime('now'))",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/workflow-runs/run-done/resume",
+        Some(&token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!((status, &body["success"]), (200, &json!(false)), "{body}");
+    let recorded = query_one(
+        &db,
+        "SELECT lender_id FROM trust_lenders WHERE opened_kind = 'run' AND opened_id = ?1",
+        "run-done".into(),
+    )
+    .await;
+    assert_eq!(recorded, None, "a refused resume records no opener");
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/workflows/wf-global/trigger",
+        Some(&token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+}
+
+/// A room or a run is never created without its opener: when the
+/// opener cannot be recorded, nothing is created.
+#[tokio::test]
+async fn nothing_is_opened_when_its_opener_cannot_be_recorded() {
+    let (app, _repos, db) = held_fixture().await;
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+    let count = |sql: &'static str| {
+        let db = db.clone();
+        async move {
+            db.with_conn(move |conn| Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?))
+                .await
+                .unwrap()
+        }
+    };
+    let (rooms, runs, jobs) = (
+        count("SELECT COUNT(*) FROM discussions").await,
+        count("SELECT COUNT(*) FROM workflow_runs").await,
+        count("SELECT COUNT(*) FROM media_jobs").await,
+    );
+    db.with_conn(|conn| {
+        conn.execute_batch("DROP TABLE trust_lenders")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/disc/create",
+        Some(&token),
+        Some(json!({"title": "lost", "agent": "Codex"})),
+    )
+    .await;
+    assert_ne!(body["success"], true, "{body}");
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/mcp/workflow-trigger",
+        Some(&token),
+        Some(json!({"workflow_id": "wf-global"})),
+    )
+    .await;
+    assert_ne!(body["success"], true, "{body}");
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/media/generate",
+        Some(&token),
+        Some(json!({"modality": "image", "prompt": "lost"})),
+    )
+    .await;
+    assert_ne!(body["success"], true, "{body}");
+
+    assert_eq!(count("SELECT COUNT(*) FROM discussions").await, rooms);
+    assert_eq!(count("SELECT COUNT(*) FROM workflow_runs").await, runs);
+    assert_eq!(count("SELECT COUNT(*) FROM media_jobs").await, jobs);
+}

@@ -305,7 +305,7 @@ in Config before source images can be queued; an explicit zero refuses them.
 An unreadable catalogue is "unknown", never "no": it is not cached, a frame
 request goes to the provider as before, and a visual-reference request is
 refused naming the unreadable catalogue.
-[src: file: backend/src/api/media.rs:2021-2311#resolve_references]
+[src: file: backend/src/api/media.rs:2035-2325#resolve_references]
 
 Only the id is persisted, in `media_jobs.params_json`. The worker re-reads the
 file on each attempt, so a job resumed after a restart uses the same picture

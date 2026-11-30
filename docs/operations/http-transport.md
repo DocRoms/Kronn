@@ -87,8 +87,8 @@ paths and ranges still block validation. Retry usage is included in the step
 total (KT-952).
 [src: file: backend/src/api/audit/document_repair.rs:815-889#split_verified_citations]
 [src: file: backend/src/core/audit_state.rs:11#CITATION_ORIGINALS_DIR]
-[src: file: backend/src/api/audit/full.rs:2559-2589#check_attempt]
-[src: file: backend/src/api/audit/full.rs:1893-1897#max_attempts]
+[src: file: backend/src/api/audit/full.rs:2579-2609#check_attempt]
+[src: file: backend/src/api/audit/full.rs:1913-1917#max_attempts]
 [src: file: backend/src/api/audit/anti_hallu_enforce.rs:28#MAX_ATTEMPTS]
 [src: file: backend/src/api/audit/document_repair.rs:439-446#feedback]
 
@@ -99,12 +99,12 @@ recomputes the matrix failure from the current index before its first attempt.
 Invalid tables remain blocking, provider errors do not trigger this correction,
 and existing TD files and human sections remain protected (KT-956).
 [src: file: backend/src/api/audit/validation.rs:107-128#coverage_repair_feedback]
-[src: file: backend/src/api/audit/full.rs:2450-2469#coverage_repair_feedback]
+[src: file: backend/src/api/audit/full.rs:2470-2489#coverage_repair_feedback]
 
 A failed provider launch finalizes the step with its error and elapsed time.
 If a corrective attempt had already consumed tokens, that usage remains in the
 persisted step and its terminal SSE event; an unmeasured launch stays unknown.
-[src: file: backend/src/api/audit/full.rs:2988-3035#previous_attempt_usage]
+[src: file: backend/src/api/audit/full.rs:3008-3055#previous_attempt_usage]
 
 A provider error during a step also survives in its persisted warning and SSE
 recap. HTTP status 429 is identified as a rate limit or exhausted quota, not as
@@ -306,14 +306,14 @@ is the value for `media_generate`'s `reference_asset_ids`. `media_generate` also
 accepts the exact filename of exactly one image of the same discussion, and an
 unknown reference is refused with the list of this discussion's usable images.
 A refused generation is reported to the runner as a failed tool call.
-[src: file: backend/src/api/media.rs:2322-2338#unknown_reference_error]
+[src: file: backend/src/api/media.rs:2336-2352#unknown_reference_error]
 
 `read_file` accepts only file paths registered to the current discussion, even
 without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:3664-3696#read_attached_file]
+[src: file: backend/src/api/agent_tools.rs:3665-3697#read_attached_file]
 [src: file: backend/src/api/agent_workspace_tools.rs:1493-1537#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an

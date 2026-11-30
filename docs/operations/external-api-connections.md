@@ -321,7 +321,7 @@ those tokens ahead of the call.
   [src: file: backend/scripts/disc-introspection-mcp.py:6221-6236#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
-  [src: file: backend/src/api/media.rs:449-478#usable_connections]
+  [src: file: backend/src/api/media.rs:452-481#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.
   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:684-690#changeConnection]

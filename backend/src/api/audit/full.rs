@@ -272,9 +272,20 @@ pub(super) fn sse_refusal(payload: serde_json::Value) -> Sse<SseStream> {
 }
 
 pub async fn full_audit(
+    state: State<AppState>,
+    id: Path<String>,
+    req: Json<LaunchAuditRequest>,
+) -> Sse<SseStream> {
+    full_audit_opened(state, id, req, None).await
+}
+
+/// [`full_audit`] launched by an agent: the audit, and the validation room it
+/// opens, are held to `opener`'s level.
+pub async fn full_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<LaunchAuditRequest>,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Sse<SseStream> {
     // Look up project
     let project = state
@@ -707,11 +718,20 @@ pub async fn full_audit(
             let pid = project_id.clone();
             let agent_name = agent_label.clone();
             let connection = audit_connection_id.clone();
+            let opener = opener.clone();
             db.with_conn(move |conn| {
+                let tx = conn.unchecked_transaction()?;
                 crate::db::audit_runs::insert_running(
-                    conn, &run_id, &pid, kind_label, &agent_name, audit_started_at,
+                    &tx, &run_id, &pid, kind_label, &agent_name, audit_started_at,
                 )?;
-                crate::db::audit_runs::set_run_launch(conn, &run_id, audit_tier, connection.as_deref())
+                crate::db::audit_runs::set_run_launch(&tx, &run_id, audit_tier, connection.as_deref())?;
+                if let Some(opener) = &opener {
+                    crate::db::trust::record_opener(
+                        &tx, crate::db::trust::Opened::Audit(&run_id), opener,
+                    )?;
+                }
+                tx.commit()?;
+                Ok(())
             }).await
         };
         if let Err(e) = inserted {

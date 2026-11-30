@@ -147,7 +147,30 @@ pub async fn workflow_trigger(
     let (expected_duration_ms, samples) = avg_workflow_duration_ms(&history);
     let next_check = next_check_initial(expected_duration_ms, samples);
 
-    let (wf, run) = match crate::api::workflows::create_manual_run(
+    // A run an agent starts is held to that agent's level: the
+    // opener is recorded for the reserved id before the run row exists, and
+    // forgotten if the run is then not created.
+    let run_id = Uuid::new_v4().to_string();
+    let opener = bridge
+        .as_ref()
+        .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
+    if let Some(opener) = opener.clone() {
+        let opened = run_id.clone();
+        let recorded = state
+            .db
+            .with_conn(move |conn| {
+                crate::db::trust::record_opener(
+                    conn,
+                    crate::db::trust::Opened::Run(&opened),
+                    &opener,
+                )
+            })
+            .await;
+        if let Err(error) = recorded {
+            return Json(ApiResponse::err(format!("DB error: {error}")));
+        }
+    }
+    let created = crate::api::workflows::create_manual_run_with_id(
         &state,
         &req.workflow_id,
         req.variables,
@@ -157,11 +180,26 @@ pub async fn workflow_trigger(
             step_agents: req.step_agents.unwrap_or_default(),
             ..Default::default()
         },
+        run_id.clone(),
     )
-    .await
-    {
+    .await;
+    let (wf, run) = match created {
         Ok(created) => created,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            if opener.is_some() {
+                let opened = run_id.clone();
+                let _ = state
+                    .db
+                    .with_conn(move |conn| {
+                        crate::db::trust::forget_opener(
+                            conn,
+                            crate::db::trust::Opened::Run(&opened),
+                        )
+                    })
+                    .await;
+            }
+            return Json(ApiResponse::err(error));
+        }
     };
 
     tracing::info!(
@@ -453,16 +491,21 @@ pub async fn qp_run(
     Json(req): Json<McpQpRunRequest>,
 ) -> Json<ApiResponse<McpQpRunResponse>> {
     // A token's estimate counts only its project's launches.
-    qp_run_scoped(&state, bridge.map(|caller| caller.0.project), req).await
+    let opener = bridge
+        .as_ref()
+        .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0));
+    qp_run_scoped(&state, bridge.map(|caller| caller.0.project), req, opener).await
 }
 
 /// `qp_run` with the launches its estimate may count: `Some(project)` for an
 /// agent caller (`Some(None)`: a project-less one, which counts none),
-/// `None` for a human.
+/// `None` for a human. `opener` is the agent's launch, when an agent runs it:
+/// the run it opens is held to that launch's level.
 pub async fn qp_run_scoped(
     state: &AppState,
     metrics_scope: Option<Option<String>>,
     req: McpQpRunRequest,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Json<ApiResponse<McpQpRunResponse>> {
     let state = state.clone();
     if req.qp_id.is_empty() {
@@ -586,10 +629,15 @@ pub async fn qp_run_scoped(
         agent_override: None,
     }];
     let qp_for_create = qp.clone();
+    let batch_run_id = Uuid::new_v4().to_string();
     let outcome = match state
         .db
         .with_conn(move |conn| {
-            crate::db::workflows::create_batch_run_with_launch_settings(
+            let opened = crate::db::trust::Opened::Run(&batch_run_id);
+            if let Some(opener) = &opener {
+                crate::db::trust::record_opener(conn, opened, opener)?;
+            }
+            let created = crate::db::workflows::create_batch_run_with_launch_settings(
                 conn,
                 crate::db::workflows::CreateBatchRunInput {
                     quick_prompt: &qp_for_create,
@@ -605,10 +653,14 @@ pub async fn qp_run_scoped(
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },
-                None,
+                Some(batch_run_id.clone()),
                 std::slice::from_ref(&execution_id),
                 launch_model_tiers.as_ref(),
-            )
+            );
+            if created.is_err() && opener.is_some() {
+                crate::db::trust::forget_opener(conn, opened)?;
+            }
+            created
         })
         .await
     {
@@ -741,6 +793,9 @@ pub async fn qp_batch_run(
     Json(req): Json<McpQpBatchRunRequest>,
 ) -> Json<ApiResponse<McpQpBatchRunResponse>> {
     // A token's estimate counts only its project's launches.
+    let opener = bridge
+        .as_ref()
+        .map(|caller| crate::db::trust::TrustOrigin::from_caller(&caller.0));
     let metrics_scope = bridge.map(|caller| caller.0.project);
     if req.qp_id.is_empty() {
         return Json(ApiResponse::err("qp_id is required"));
@@ -866,10 +921,15 @@ pub async fn qp_batch_run(
     });
 
     let qp_for_create = qp.clone();
+    let batch_run_id = Uuid::new_v4().to_string();
     let outcome = match state
         .db
         .with_conn(move |conn| {
-            crate::db::workflows::create_batch_run_with_identities(
+            let opened = crate::db::trust::Opened::Run(&batch_run_id);
+            if let Some(opener) = &opener {
+                crate::db::trust::record_opener(conn, opened, opener)?;
+            }
+            let created = crate::db::workflows::create_batch_run_with_identities(
                 conn,
                 crate::db::workflows::CreateBatchRunInput {
                     quick_prompt: &qp_for_create,
@@ -885,9 +945,13 @@ pub async fn qp_batch_run(
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },
-                None,
+                Some(batch_run_id.clone()),
                 &assigned_discussion_ids,
-            )
+            );
+            if created.is_err() && opener.is_some() {
+                crate::db::trust::forget_opener(conn, opened)?;
+            }
+            created
         })
         .await
     {

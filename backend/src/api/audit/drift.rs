@@ -253,9 +253,20 @@ pub async fn acknowledge_citations(
 /// POST /api/projects/:id/partial-audit
 /// Re-run only specific audit steps and update checksums (merge, not overwrite).
 pub async fn partial_audit(
+    state: State<AppState>,
+    id: Path<String>,
+    req: Json<PartialAuditRequest>,
+) -> Sse<SseStream> {
+    partial_audit_opened(state, id, req, None).await
+}
+
+/// [`partial_audit`] launched by an agent: the refresh, and the validation
+/// room it opens, are held to `opener`'s level.
+pub async fn partial_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<PartialAuditRequest>,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Sse<SseStream> {
     // Look up project
     let project = state
@@ -430,6 +441,7 @@ pub async fn partial_audit(
         req.connection_id,
         None,
         req.accept_unverified_agents.unwrap_or(false),
+        opener,
     )
     .await
 }
@@ -447,6 +459,7 @@ pub async fn run_partial_pipeline(
     connection_id: Option<String>,
     revalidation: Option<super::revalidate::RevalidationRun>,
     accept_unverified_agents: bool,
+    opener: Option<crate::db::trust::TrustOrigin>,
 ) -> Sse<SseStream> {
     let id = project.id.clone();
     let project_path_str = project.path.clone();
@@ -616,10 +629,19 @@ pub async fn run_partial_pipeline(
             let run_id = audit_run_id.clone();
             let pid = project_id_for_progress.clone();
             let agent_name = format!("{:?}", agent_type);
+            let opener = opener.clone();
             state.db.with_conn(move |conn| {
+                let tx = conn.unchecked_transaction()?;
                 crate::db::audit_runs::insert_running(
-                    conn, &run_id, &pid, "Partial", &agent_name, Utc::now(),
-                )
+                    &tx, &run_id, &pid, "Partial", &agent_name, Utc::now(),
+                )?;
+                if let Some(opener) = &opener {
+                    crate::db::trust::record_opener(
+                        &tx, crate::db::trust::Opened::Audit(&run_id), opener,
+                    )?;
+                }
+                tx.commit()?;
+                Ok(())
             }).await
         };
         if let Err(e) = inserted {

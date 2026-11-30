@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2390-2469#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1590-1614#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:5432-5454#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:5468-5490#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 

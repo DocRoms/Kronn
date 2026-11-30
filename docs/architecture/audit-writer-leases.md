@@ -51,12 +51,12 @@ before launch and again while holding the lease. The UI also holds launches for
 this state, including already audited projects; the optional-offer bypass cannot
 skip accepted commits pending integration.
 [src: file: backend/src/api/projects/template_merge.rs:373-381#audit_launch_refusal]
-[src: file: backend/src/api/audit/full.rs:299-301#audit_launch_refusal]
-[src: file: backend/src/api/audit/full.rs:457-478#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:284-286#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:533-559#audit_launch_refusal]
+[src: file: backend/src/api/audit/full.rs:310-312#audit_launch_refusal]
+[src: file: backend/src/api/audit/full.rs:468-489#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:546-572#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:721-723#audit_launch_refusal]
-[src: file: backend/src/api/audit/revalidate.rs:797-810#audit_launch_refusal]
+[src: file: backend/src/api/audit/revalidate.rs:798-811#audit_launch_refusal]
 [src: file: frontend/src/hooks/useTemplateMergeOffer.ts:28-93#useTemplateMergeOffer]
 
 The regression suite exercises real HTTP refusals, cancellation before mutation,
