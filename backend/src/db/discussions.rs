@@ -4678,10 +4678,6 @@ pub fn list_attachment_files(
     Ok(rows)
 }
 
-#[cfg(any(all(test, feature = "full-tests"), feature = "test-support"))]
-#[path = "discussions_test.rs"]
-pub mod discussions_test;
-
 /// KT-251 DoD 3 — the id an in-flight answer already carries.
 ///
 /// Assigned on the first checkpoint (migration 109) and reused by the recovery,

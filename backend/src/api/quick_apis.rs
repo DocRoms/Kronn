@@ -319,7 +319,11 @@ pub async fn export_qa(
 
     let mut exported = qa.clone();
     let mut redacted_fields = Vec::new();
-    crate::core::export_secrets::redact_quick_api(&mut exported, &mut redacted_fields);
+    if let Err(error) =
+        crate::core::export_secrets::redact_quick_api(&mut exported, &mut redacted_fields)
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+    }
     let envelope = QuickApiExportEnvelope {
         kind: QA_EXPORT_KIND.to_string(),
         version: QA_EXPORT_VERSION,

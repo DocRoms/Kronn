@@ -1,6 +1,5 @@
 //! Tests of `crate::db::discussions::discussions_test` that reach into the layers above it.
 #![allow(unused_imports)]
-use crate::db::discussions::discussions_test::*;
 use crate::db::discussions::*;
 use crate::db::parse_dt;
 use crate::models::{ModelTier, *};

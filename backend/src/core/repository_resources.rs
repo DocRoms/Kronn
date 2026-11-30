@@ -267,10 +267,13 @@ fn replace_redacted_values(
 ) {
     match value {
         Value::String(text) => {
-            if let Some(name) = text
-                .strip_prefix("secret://")
-                .filter(|name| !name.is_empty())
-            {
+            // The name of a configured secret, which may be a lower-case MCP
+            // env key; a string that only starts with the scheme is a value.
+            if let Some(name) = text.strip_prefix("secret://").filter(|name| {
+                !name.is_empty()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && crate::core::redact::redact_for_audit_artifact(name).1 == 0
+            }) {
                 secrets.insert(name.to_string());
                 return;
             }
@@ -421,78 +424,105 @@ pub fn masked_text_memo_stats() -> MemoStats {
 /// What the masking writes in place of a secret value.
 const MASK: &str = "***REDACTED***";
 
-/// A `secret://NAME` reference in `text`, as the rendering writes it in place of
-/// a secret value: `NAME` is what the secret is called, not its value. A name
-/// that would itself be masked is someone's secret typed in the place of one,
-/// not a reference.
-fn references_shielded(text: &str) -> Option<String> {
+/// The spans of the `secret://NAME` references in `line`, as the rendering
+/// writes them in place of a secret value: `NAME` is what the secret is called,
+/// not its value. The name is read as the export reads it: an environment
+/// variable name the audit would not mask. Anything else is someone's secret
+/// typed in the place of one.
+fn reference_spans(line: &str) -> Vec<(usize, usize)> {
     const PREFIX: &str = "secret://";
-    let mut shielded = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut found = false;
-    while let Some(start) = rest.find(PREFIX) {
-        let after = &rest[start + PREFIX.len()..];
-        let name_len = after
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(found) = line[from..].find(PREFIX) {
+        let start = from + found;
+        let name_start = start + PREFIX.len();
+        let name_len = line[name_start..]
             .bytes()
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
             .count();
-        let name = &after[..name_len];
-        let is_reference =
-            !name.is_empty() && crate::core::redact::redact_for_audit_artifact(name).1 == 0;
-        shielded.push_str(&rest[..start]);
-        if is_reference {
-            // Already in the shape the masking writes, so the patterns leave
-            // it as it is: what is left to mask is what is not a reference.
-            shielded.push_str(MASK);
-            found = true;
-            rest = &after[name_len..];
-        } else {
-            shielded.push_str(PREFIX);
-            rest = after;
+        let name = &line[name_start..name_start + name_len];
+        if crate::core::export_secrets::env_name(name)
+            && crate::core::redact::redact_for_audit_artifact(name).1 == 0
+        {
+            spans.push((start, name_start + name_len));
         }
+        from = name_start + name_len;
     }
-    shielded.push_str(rest);
-    found.then_some(shielded)
+    spans
+}
+
+/// Whether `masked`, the masking of `line`, hid nothing but references: each
+/// mask starts inside a reference and stops at its end, or after the sentence
+/// punctuation that follows it. Anything else the masking hid stays hidden.
+fn only_references_masked(line: &str, masked: &str, spans: &[(usize, usize)]) -> bool {
+    let mut parts = masked.split(MASK);
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if !line.starts_with(first) {
+        return false;
+    }
+    let mut at = first.len();
+    let mut parts = parts.peekable();
+    // `at` only moves forward, and so does the walk over the sorted spans.
+    let mut spans = spans.iter();
+    while let Some(part) = parts.next() {
+        let Some(&(_, end)) = spans
+            .by_ref()
+            .find(|(_, end)| at < *end)
+            .filter(|(start, _)| *start <= at)
+        else {
+            return false;
+        };
+        let trailing = line[end..]
+            .bytes()
+            .take_while(|byte| b".,;:!?\r".contains(byte))
+            .count();
+        // The last part must take the line to its end.
+        let last = parts.peek().is_none();
+        let Some(next) = (end..=end + trailing).find(|&next| {
+            if last {
+                &line[next..] == part
+            } else {
+                line[next..].starts_with(part)
+            }
+        }) else {
+            return false;
+        };
+        at = next + part.len();
+    }
+    at == line.len()
 }
 
 /// `text` with every secret value masked. The references to a secret that
-/// Kronn's rendering writes stay readable on a line where they are all there is
-/// to hide: the masking patterns would take `password=secret://NAME` for a
-/// password, and the sheet would lose the name of the secret the resource needs.
-/// A line that holds anything else to mask is masked whole, references included.
+/// Kronn's rendering writes stay readable on a line where they are all the
+/// masking hid: it would take `password=secret://NAME` for a password, and the
+/// sheet would lose the name of the secret the resource needs. A line where it
+/// hid anything else is shown as masked, references included, so the result
+/// never shows more than the masking does, but the names of references.
 fn mask_secrets(text: &str) -> String {
-    use crate::core::redact::redact_for_audit_artifact as redact;
-    if !text.contains("secret://") {
-        return redact(text).0;
+    let masked = crate::core::redact::redact_for_audit_artifact(text).0;
+    if !text.contains("secret://") || masked == text {
+        return masked;
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let shielded: Vec<Option<String>> =
-        lines.iter().map(|line| references_shielded(line)).collect();
-    if shielded.iter().all(Option::is_none) {
-        return redact(text).0;
-    }
-    // One pass over the whole text, with the references of every line standing
-    // in as the mask: patterns that read across lines still see all of it.
-    let residual = lines
-        .iter()
-        .zip(&shielded)
-        .map(|(line, shielded)| shielded.as_deref().unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let masked = redact(&residual).0;
     let masked_lines: Vec<&str> = masked.split('\n').collect();
     if masked_lines.len() != lines.len() {
-        return redact(text).0;
+        return masked;
     }
-    // A line the pass left exactly as shielded had nothing else to hide: it
-    // gets its references back. Any other line stays as the pass wrote it.
     lines
         .iter()
-        .zip(&shielded)
         .zip(&masked_lines)
-        .map(|((line, shielded), masked)| match shielded {
-            Some(shielded) if shielded == masked => *line,
-            _ => *masked,
+        .map(|(line, masked)| {
+            if line == masked {
+                return *line;
+            }
+            let spans = reference_spans(line);
+            if !spans.is_empty() && only_references_masked(line, masked, &spans) {
+                *line
+            } else {
+                *masked
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -593,7 +623,11 @@ pub fn render_workflow(
             let mut exported = workflow.clone();
             exported.enabled = false;
             let mut redacted = Vec::new();
-            crate::core::export_secrets::redact_workflow(&mut exported, &mut redacted);
+            crate::core::export_secrets::redact_for_repository(
+                crate::core::export_secrets::RepositoryResource::Workflow(&mut exported),
+                &mut redacted,
+            )
+            .map_err(|error| error.to_string())?;
             let (document, secrets) = document(
                 ProjectRepositoryResourceKind::Workflow,
                 slug,
@@ -620,13 +654,20 @@ pub fn render_quick_prompt(
         slug,
         prompt.updated_at,
         source,
-        |source| {
+        |_| {
+            let mut exported = prompt.clone();
+            let mut redacted = Vec::new();
+            crate::core::export_secrets::redact_for_repository(
+                crate::core::export_secrets::RepositoryResource::QuickPrompt(&mut exported),
+                &mut redacted,
+            )
+            .map_err(|error| error.to_string())?;
             let (document, secrets) = document(
                 ProjectRepositoryResourceKind::QuickPrompt,
                 slug,
                 prompt.updated_at,
-                source,
-                Vec::new(),
+                serde_json::to_value(&exported).map_err(|error| error.to_string())?,
+                redacted,
             );
             let prompt_template = document
                 .resource
@@ -638,7 +679,7 @@ pub fn render_quick_prompt(
                 markdown_file(
                     &document,
                     &prompt.name,
-                    &prompt.description,
+                    &exported.description,
                     prompt_template,
                 )?,
             )]);
@@ -657,7 +698,11 @@ pub fn render_quick_api(api: &QuickApi, slug: &str) -> Result<RenderedRepository
         |_| {
             let mut exported = api.clone();
             let mut redacted = Vec::new();
-            crate::core::export_secrets::redact_quick_api(&mut exported, &mut redacted);
+            crate::core::export_secrets::redact_for_repository(
+                crate::core::export_secrets::RepositoryResource::QuickApi(&mut exported),
+                &mut redacted,
+            )
+            .map_err(|error| error.to_string())?;
             let (document, secrets) = document(
                 ProjectRepositoryResourceKind::QuickApi,
                 slug,
@@ -687,7 +732,11 @@ pub fn render_quick_exec(
         |_| {
             let mut exported = exec.clone();
             let mut redacted = Vec::new();
-            crate::core::export_secrets::redact_quick_exec(&mut exported, &mut redacted);
+            crate::core::export_secrets::redact_for_repository(
+                crate::core::export_secrets::RepositoryResource::QuickExec(&mut exported),
+                &mut redacted,
+            )
+            .map_err(|error| error.to_string())?;
             let (document, secrets) = document(
                 ProjectRepositoryResourceKind::QuickExec,
                 slug,
@@ -2429,12 +2478,114 @@ mod tests {
             "{disguised}"
         );
 
+        // A value that only starts like a reference is a value: what follows
+        // the name is hidden with it, and so is a name no rendering writes.
+        for (text, tail) in [
+            ("password=secret://hunter2!x", "hunter2"),
+            ("password=secret://NEEDED!x-typed", "x-typed"),
+            ("password=secret://NEEDED-typed-on", "typed-on"),
+            (r#""token": "secret://hunter2!x""#, "hunter2"),
+            (r#""token": "secret://pw.with.dots""#, "with.dots"),
+            ("--password secret://lower_case_pw", "lower_case_pw"),
+            ("password=secret://lower_case_pw", "lower_case_pw"),
+            ("url: secret://DB_URL:hunter2@db.internal", "hunter2"),
+            ("secret://API_KEY!hunter2", "hunter2"),
+            ("password=secret://NEEDED secret://OTHER!x-typed", "x-typed"),
+            ("note: secret://NEEDED.hunter2-typed", "hunter2-typed"),
+        ] {
+            let shown = masked_text(text.as_bytes());
+            assert!(!shown.contains(tail), "{text} -> {shown}");
+        }
+        // Whatever the masking hides on a line, the comparison hides too.
+        for text in [
+            "secret://API_KEY: hunter2-typed-x",
+            "secret://API_KEY: \"hunter2-typed-x\"",
+            "secret://API_KEY'hunter2-typed-x",
+            "secret://API_KEY,hunter2-typed-x",
+            "secret://API_KEY;hunter2-typed-x",
+            "secret://API_KEY)hunter2-typed-x",
+            "secret://API_KEY, hunter2-typed-x",
+            "secret://API_KEY\" hunter2-typed-x",
+            "password=secret://NEEDED secret://OTHER'hunter2-typed-x",
+            "password=secret://NEEDED secret://OTHER: hunter2-typed-x",
+            "password=secret://NEEDED secret://OTHER, hunter2-typed-x",
+            "password=secret://NEEDED, hunter2-typed-x",
+            "Server=db;Password=secret://DB_PASS;User=hunter2-typed-x",
+            "token: 'secret://NEEDED' hunter2-typed-x",
+            "secret://API_TOKEN: \"hunter2-typed-x\"",
+            "secret://DB_PASSWORD = \"hunter2-typed-x\"",
+            "secret://DB_PASSWORD\t= \"hunter2-typed-x\"",
+            "\"secret://API_TOKEN\": \"hunter2-typed-x\"",
+            "\"secret://API_TOKEN\" : \"hunter2-typed-x\"",
+            "secret://API_TOKEN=hunter2-typed-x",
+            "Cookie: secret://SESSION hunter2-typed-x",
+            "curl -H \"X-Api-Key: secret://K hunter2-typed-x\" https://x.test",
+            "--password \"secret://DB hunter2-typed-x\"",
+            "curl -d '{\"auth\": \"secret://K hunter2-typed-x\"}' https://x.test",
+            "[secret://DB_PASSWORD] = \"hunter2-typed-x\"",
+            "(secret://API_TOKEN): \"hunter2-typed-x\"",
+            "secret://DB_PASSWORD\n= \"hunter2-typed-x\"",
+            "\"secret://API_TOKEN\"\n: \"hunter2-typed-x\"",
+            "password: |\n  secret://NEEDED\n  hunter2-typed-x",
+        ] {
+            let plain = crate::core::redact::redact_for_audit_artifact(text).0;
+            let shown = masked_text(text.as_bytes());
+            if !plain.contains("hunter2-typed-x") {
+                assert!(
+                    !shown.contains("hunter2-typed-x"),
+                    "{text} -> {shown} (plain: {plain})"
+                );
+            }
+        }
+        // A reference that ends a sentence or a list item is still one.
+        for text in [
+            "Set the key to secret://NEEDED_ONE.",
+            "password=secret://NEEDED_ONE, then go",
+            "(\"token\": \"secret://NEEDED_ONE\")",
+            "password=secret://NEEDED_ONE\r",
+        ] {
+            assert_eq!(masked_text(text.as_bytes()).as_str(), text);
+        }
+
         // Masked once, then served from memory; invalid UTF-8 is read lossily.
         let before = masked_text_memo_stats();
         masked_text("password=memo-probe-once".as_bytes());
         masked_text("password=memo-probe-once".as_bytes());
         assert!(masked_text_memo_stats().hits > before.hits);
         assert!(!masked_text(&[b'a', 0xff, b'b']).is_empty());
+    }
+
+    /// Only a whole `secret://NAME` string is recorded as a required secret; a
+    /// string that merely starts with the scheme is masked like any other.
+    #[test]
+    fn a_string_that_only_starts_like_a_reference_is_masked_in_a_render() {
+        let token = ["sk-ant-", "api03-", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+        let mut secrets = BTreeSet::new();
+        for (text, kept) in [
+            ("secret://KRONN_DEPLOY_TOKEN", true),
+            ("secret://lower_mcp_key", true),
+        ] {
+            let mut value = Value::String(text.into());
+            replace_redacted_values(
+                &mut value,
+                ProjectRepositoryResourceKind::Artifact,
+                "a",
+                "html",
+                &mut secrets,
+            );
+            assert_eq!(value, Value::String(text.into()), "{text}");
+            assert_eq!(secrets.contains(&text["secret://".len()..]), kept, "{text}");
+        }
+        for text in [
+            format!("secret://x\n<script>fetch(u, {{headers: {{Authorization: 'Bearer {token}'}}}})</script>"),
+            format!("secret://{token}"),
+        ] {
+            let mut secrets = BTreeSet::new();
+            let mut value = Value::String(text.clone());
+            replace_redacted_values(&mut value, ProjectRepositoryResourceKind::Artifact, "a", "html", &mut secrets);
+            assert!(!value.to_string().contains(&token), "{value}");
+            assert!(secrets.iter().all(|name| !name.contains(&token)), "{secrets:?}");
+        }
     }
 
     #[test]

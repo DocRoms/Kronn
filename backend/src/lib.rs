@@ -4337,6 +4337,8 @@ mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod core__usage__tests;
     #[cfg(all(test, feature = "full-tests"))]
+    mod db__discussions__tests;
+    #[cfg(all(test, feature = "full-tests"))]
     mod db__discussions_test__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__external_api_connections__tests;

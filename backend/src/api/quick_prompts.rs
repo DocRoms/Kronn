@@ -420,11 +420,32 @@ pub async fn export_qp(
         }
     };
 
+    // A literal credential must not travel with a file meant to be shared.
+    let mut quick_prompt = qp.clone();
+    let mut redacted_fields = Vec::new();
+    if let Err(error) =
+        crate::core::export_secrets::redact_quick_prompt(&mut quick_prompt, &mut redacted_fields)
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+    }
     let envelope = QuickPromptExportEnvelope {
         kind: QP_EXPORT_KIND.to_string(),
         version: QP_EXPORT_VERSION,
         exported_at: Utc::now(),
-        quick_prompt: qp.clone(),
+        quick_prompt,
+    };
+    // The masked fields are listed beside the envelope, as in the other
+    // exports; an import ignores them.
+    #[derive(serde::Serialize)]
+    struct Export<'a> {
+        #[serde(flatten)]
+        envelope: &'a QuickPromptExportEnvelope,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        redacted_fields: Vec<crate::core::export_secrets::RedactedField>,
+    }
+    let envelope = Export {
+        envelope: &envelope,
+        redacted_fields,
     };
 
     let safe_name: String = qp

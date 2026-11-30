@@ -9349,7 +9349,7 @@ set_aside_files: Array<SetAsideFileView>, };
 
 export type RedactedField = {
 /**
- * `quick_api`, `quick_exec` or `workflow_step`.
+ * `workflow`, `workflow_step`, `quick_prompt`, `quick_api` or `quick_exec`.
  */
 kind: string, resource_id: string, name: string,
 /**

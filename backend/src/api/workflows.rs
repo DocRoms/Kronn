@@ -4633,20 +4633,36 @@ pub async fn export_workflow(
     // A literal credential must not travel with a file meant to be shared.
     let mut redacted_fields = Vec::new();
     let mut exported = wf.clone();
-    let (mut referenced_workflows, mut referenced_quick_apis, mut referenced_quick_execs) = (
+    let (
+        mut referenced_workflows,
+        mut referenced_quick_prompts,
+        mut referenced_quick_apis,
+        mut referenced_quick_execs,
+    ) = (
         referenced_workflows,
+        referenced_quick_prompts,
         referenced_quick_apis,
         referenced_quick_execs,
     );
-    crate::core::export_secrets::redact_workflow(&mut exported, &mut redacted_fields);
-    for workflow in &mut referenced_workflows {
-        crate::core::export_secrets::redact_workflow(workflow, &mut redacted_fields);
-    }
-    for api in &mut referenced_quick_apis {
-        crate::core::export_secrets::redact_quick_api(api, &mut redacted_fields);
-    }
-    for exec in &mut referenced_quick_execs {
-        crate::core::export_secrets::redact_quick_exec(exec, &mut redacted_fields);
+    let masked = (|| {
+        use crate::core::export_secrets as secrets;
+        secrets::redact_workflow(&mut exported, &mut redacted_fields)?;
+        for workflow in &mut referenced_workflows {
+            secrets::redact_workflow(workflow, &mut redacted_fields)?;
+        }
+        for prompt in &mut referenced_quick_prompts {
+            secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
+        }
+        for api in &mut referenced_quick_apis {
+            secrets::redact_quick_api(api, &mut redacted_fields)?;
+        }
+        for exec in &mut referenced_quick_execs {
+            secrets::redact_quick_exec(exec, &mut redacted_fields)?;
+        }
+        Ok::<_, secrets::RedactionError>(())
+    })();
+    if let Err(error) = masked {
+        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     let known = match state
