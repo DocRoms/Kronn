@@ -45,8 +45,11 @@ describe('off-scale values in a stylesheet', () => {
       '@media (max-width: 639px) { .e { font-size: inherit; } }',
       '@media (min-width: 900px) { .f { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); } }',
       '.g { animation: pulse-red 1s; background-image: url(#gradient); }',
+      '.h { border-radius: var(--kac-radius, var(--kr-radius-md)); }',
     ].join('\n');
     expect(kinds(css)).toEqual([]);
+    // Only the skin's own radius is let through, not any other custom property.
+    expect(kinds('.i { border-radius: var(--kac-border-width, var(--kr-radius-md)); }')).toEqual([['radius', 1]]);
   });
 
   it('reads no colour in the files that paint a theme', () => {

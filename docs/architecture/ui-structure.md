@@ -364,9 +364,9 @@ categories only temporarily.
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:2747-2752#isGroupCollapsed]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
-`[src: file: frontend/src/pages/PagesPage.tsx:86#PAGE_NAVIGATION_STORAGE_KEY]`
-`[src: file: frontend/src/pages/PagesPage.tsx:109-118#readPageNavigation]`
-`[src: file: frontend/src/pages/PagesPage.tsx:332-338#PAGE_COLLAPSED_STORAGE_KEY]`
+`[src: file: frontend/src/pages/PagesPage.tsx:87#PAGE_NAVIGATION_STORAGE_KEY]`
+`[src: file: frontend/src/pages/PagesPage.tsx:110-119#readPageNavigation]`
+`[src: file: frontend/src/pages/PagesPage.tsx:333-339#PAGE_COLLAPSED_STORAGE_KEY]`
 `[src: file: frontend/src/pages/PagesPage.tsx:398-440#refresh]`
 `[src: file: frontend/src/pages/PagesPage.tsx:899-902#isSectionCollapsed]`
 Project detail restores the last valid tab across project switches and falls back to Overview
@@ -598,7 +598,7 @@ is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&stat
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs:5926-5958#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:6570-6584#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:6586-6600#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1644-1680#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

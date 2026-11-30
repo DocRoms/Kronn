@@ -12585,6 +12585,11 @@ mock_previous_output?: string | null,
  */
 mock_variables?: { [key in string]: string } | null,
 /**
+ * The workflow's declared launch variables: a blank optional mock takes its
+ * `{{name ?? "text"}}` fallback, as the run does.
+ */
+variables?: Array<PromptVariable>,
+/**
  * Dry run: agent describes what it would do without executing any write actions
  */
 dry_run?: boolean, };

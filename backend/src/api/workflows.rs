@@ -6377,6 +6377,19 @@ fn empty_preview(step: &WorkflowStep, errors: Vec<String>) -> BatchPreview {
     }
 }
 
+/// Mock variables of a step test, set as a run sets its launch variables: a
+/// blank optional one takes its `??` fallback (`TemplateContext::set_launch_variables`).
+fn set_mock_variables(
+    ctx: &mut crate::workflows::template::TemplateContext,
+    declarations: &[crate::models::PromptVariable],
+    vars: &std::collections::HashMap<String, String>,
+) {
+    ctx.set_launch_variables(
+        declarations,
+        vars.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
+}
+
 /// POST /api/workflows/test-step — Test a single step with mock context (SSE)
 pub async fn test_step(
     State(state): State<AppState>,
@@ -6410,9 +6423,7 @@ pub async fn test_step(
         ctx.set_step_output("previous", prev_output);
     }
     if let Some(vars) = &req.mock_variables {
-        for (k, v) in vars {
-            ctx.set(k.clone(), v.clone());
-        }
+        set_mock_variables(&mut ctx, &req.variables, vars);
     }
 
     // Determine full_access from agent config
@@ -8505,6 +8516,35 @@ pub async fn test_api_call(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// A step test renders a blank optional mock variable through its `??` fallback, as the run does.
+    #[test]
+    fn a_step_test_blank_optional_mock_variable_takes_its_fallback() {
+        let declaration = |name: &str, required: bool| crate::models::PromptVariable {
+            name: name.into(),
+            label: name.into(),
+            placeholder: String::new(),
+            description: None,
+            required,
+            pattern: None,
+            source: Some(crate::models::PromptVariableSource::UserInput),
+            source_ref: None,
+            allow_manual_override: false,
+            control: None,
+        };
+        let declarations = [declaration("depot", false), declaration("ticket", true)];
+        let vars = std::collections::HashMap::from([
+            ("depot".to_string(), String::new()),
+            ("ticket".to_string(), "KT-1".to_string()),
+        ]);
+        let mut ctx = crate::workflows::template::TemplateContext::new();
+        set_mock_variables(&mut ctx, &declarations, &vars);
+        assert_eq!(
+            ctx.render(r#"{{depot ?? "main"}}/{{ticket ?? "x"}}"#)
+                .unwrap(),
+            "main/KT-1"
+        );
+    }
 
     /// KT-2100 — a run's test worktree whose folder is already gone still has its registration
     /// taken: the run's next test worktree is then made at the same path.

@@ -15,7 +15,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { DiscussionAction } from '../../src/types/generated';
 import { DashboardPage, SETTINGS_SUB_PAGES, type SettingsSubPage } from '../pages/DashboardPage';
 
-const DARK_THEMES = ['dark', 'arcade', 'gotham', 'matrix'] as const;
+import { DARK_THEMES } from '../../src/styles/darkThemes';
 const SECRET_THEMES = ['arcade', 'matrix', 'sakura', 'gotham', 'euronews'];
 
 interface Route {
