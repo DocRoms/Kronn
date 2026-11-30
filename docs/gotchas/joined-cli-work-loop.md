@@ -11,7 +11,7 @@ This is an instruction-order defect, not proof that a particular CLI host
 caused a reported stop or imposed a specific timeout.
 [src: file: backend/scripts/disc-introspection-mcp.py:7649-7657#call_disc_wait_for_peer]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13123-13142#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
-[src: file: backend/src/api/disc_invite.rs:7629-7638#join_protocol_reads_plan_before_substantive_first_reply]
+[src: file: backend/src/api/disc_invite.rs:7697-7706#join_protocol_reads_plan_before_substantive_first_reply]
 
 The join protocol now orders introduction, plan read, addressed initial turns,
 scope announcement, then repeated bounded work. Between real steps it requests
@@ -20,9 +20,9 @@ execution monitoring even in a quiet room. Idle listening remains unbounded
 when no actionable work or execution needs following. The bridge's wait,
 routing, cancellation and durable-cursor functions are unchanged.
 [src: file: backend/src/api/disc_invite.rs:604-667#plan_get]
-[src: file: backend/src/api/disc_invite.rs:728-734#max_total_secs]
-[src: file: backend/src/api/disc_invite.rs:743-748#disc_wait_for_peer]
-[src: file: backend/src/api/disc_invite.rs:7640-7649#join_protocol_does_not_put_unbounded_wait_before_ready_work]
+[src: file: backend/src/api/disc_invite.rs:730-736#max_total_secs]
+[src: file: backend/src/api/disc_invite.rs:746-751#disc_wait_for_peer]
+[src: file: backend/src/api/disc_invite.rs:7708-7717#join_protocol_does_not_put_unbounded_wait_before_ready_work]
 [src: file: backend/scripts/disc-introspection-mcp.py:10156-10192#ROOM_WORK_PROTOCOL]
 
 Each bounded step has a room announcement and an evidence/limits update.
@@ -31,7 +31,7 @@ another room must not silently become a native-provider dispatch. Addressed
 turns require reading; `awareness` is background context. An append receipt
 never substitutes for the durable read cursor.
 [src: file: backend/src/api/disc_invite.rs:721-752#attention_required]
-[src: file: backend/src/api/disc_invite.rs:7651-7672#join_protocol_reports_each_step_and_preserves_wait_ownership]
+[src: file: backend/src/api/disc_invite.rs:7719-7740#join_protocol_reports_each_step_and_preserves_wait_ownership]
 
 A host may move a tool call to the background. That call remains owned and
 must reach a terminal result before another wait starts. A queued MCP request
@@ -90,7 +90,7 @@ changed by these tests. The KT-619 owner confirmed the boundary on September 10
 at 05:53:21 UTC: KT-629 owns instruction text and its contract regressions;
 KT-619 owns credential/grant publication and preserves the isolated test-loader
 harness. These results do not qualify KT-619's authority changes.
-[src: file: backend/src/api/disc_invite.rs:7629-7672#join_protocol_reads_plan_before_substantive_first_reply]
+[src: file: backend/src/api/disc_invite.rs:7697-7740#join_protocol_reads_plan_before_substantive_first_reply]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:13031-13159#WaitOutsideLlmLoopTests]
 
 The unfiltered offline backend suite completed successfully (run 35315,

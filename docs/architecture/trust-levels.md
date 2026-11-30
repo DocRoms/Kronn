@@ -17,7 +17,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   lowest when several rooms delegated to it, Standard when the chain is too
   long to follow), when that level is lower than the one it would get. It is never raised by it, and
   a level set on the worker's own room is the one in force. Lowering a room
-  takes back what its workers were granted (KT-1964). A scope request is
+  takes back what its workers were granted. A scope request is
   decided at the level of the launch that files it (all its rooms, its run),
   and of the room it names: both have to grant it, so neither a room the
   agent just opened nor the workflow it runs in opens what the other would not.

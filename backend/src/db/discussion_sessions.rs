@@ -1188,6 +1188,15 @@ pub fn find_active_session_by_id(
     Ok(row)
 }
 
+/// A session a request names, keyed as rows store it: surrounding whitespace
+/// dropped, `None` when either part is empty. The bridge gate and every handler
+/// acting on a named session go through it, so both resolve the same row.
+pub fn named_session(agent_type: &str, session_id: &str) -> Option<(String, String)> {
+    let (agent_type, session_id) = (agent_type.trim(), session_id.trim());
+    (!agent_type.is_empty() && !session_id.is_empty())
+        .then(|| (agent_type.to_owned(), session_id.to_owned()))
+}
+
 pub fn find_active_session(
     conn: &Connection,
     agent_type: &str,

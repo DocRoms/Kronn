@@ -1239,7 +1239,7 @@ fn lowering_the_level_names_the_rooms_that_lost_a_code_grant() {
     assert!(crate::db::trust::rooms_losing_code(&[]).is_empty());
 }
 
-/// KT-1964: the level that decides a request is the asking launch's, so a room
+/// The level that decides a request is the asking launch's, so a room
 /// it opened itself, or a run of a lower workflow, lends it nothing.
 #[test]
 fn a_request_is_decided_at_the_level_of_the_launch_that_asks() {

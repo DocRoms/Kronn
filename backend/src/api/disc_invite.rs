@@ -327,6 +327,9 @@ pub async fn peer_join_as(
     if req.session_id.trim().is_empty() {
         return Json(ApiResponse::err("session_id required"));
     }
+    let (agent_type, session_id) =
+        db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
+            .unwrap_or_default();
     // KT-37 — a declared model is recorded verbatim, never silently truncated.
     // An over-long declaration is rejected with a clear message (the client can
     // retry without it or shorten it) rather than storing a mangled name.
@@ -345,9 +348,8 @@ pub async fn peer_join_as(
         Err(error) => return Json(ApiResponse::err(error)),
     };
 
-    let token = req.token.clone();
-    let agent_type = req.agent_type.clone();
-    let session_id = req.session_id.clone();
+    // The gate hashed the trimmed token: the handler looks up the same one.
+    let token = req.token.trim().to_owned();
 
     // Resolve (disc_id, session_pk): first try a LOCAL token join; on a local
     // miss, fall back to asking our contacts who hosts the room (the unified
@@ -549,8 +551,9 @@ pub async fn workflow_step_join(
     Json(req): Json<WorkflowStepJoinRequest>,
 ) -> Json<ApiResponse<WorkflowStepJoinResponse>> {
     use crate::models::ApiErrorCode;
-    let agent_type = req.agent_type.trim().to_string();
-    let session_id = req.session_id.trim().to_string();
+    let (agent_type, session_id) =
+        db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
+            .unwrap_or_default();
     if agent_type.is_empty() || agent_type == "Unknown" || session_id.is_empty() {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Validation,
@@ -772,7 +775,7 @@ fn join_next_steps(
 /// the original participant row in place.
 pub async fn peer_resume(
     State(state): State<AppState>,
-    Json(req): Json<PeerResumeRequest>,
+    Json(mut req): Json<PeerResumeRequest>,
 ) -> Json<ApiResponse<PeerResumeResponse>> {
     if req.agent_type.trim().is_empty() {
         return Json(ApiResponse::err("agent_type required"));
@@ -791,6 +794,11 @@ pub async fn peer_resume(
         Ok(id) => id,
         Err(error) => return Json(ApiResponse::err(error)),
     };
+    // Stored as the trimmed value the gate and every later lookup hash.
+    req.next_resume_token = req
+        .next_resume_token
+        .take()
+        .map(|next| next.trim().to_owned());
     if let Some(next) = req.next_resume_token.as_deref() {
         let suffix = next.strip_prefix("kr-resume-").unwrap_or_default();
         if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -799,9 +807,11 @@ pub async fn peer_resume(
             ));
         }
     }
-    let agent_type = req.agent_type;
-    let session_id = req.session_id;
-    let resume_token = req.resume_token;
+    let (agent_type, session_id) =
+        db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
+            .unwrap_or_default();
+    // The gate hashed the trimmed credential: the handler looks up the same one.
+    let resume_token = req.resume_token.trim().to_owned();
     let next_resume_token = req.next_resume_token;
     match state
         .db
@@ -844,7 +854,7 @@ pub async fn peer_resume(
 /// orchestrator proof; the caller supplies only the child it is leaving.
 pub async fn orchestrator_return_resume(
     State(state): State<AppState>,
-    Json(req): Json<OrchestratorReturnResumeRequest>,
+    Json(mut req): Json<OrchestratorReturnResumeRequest>,
 ) -> Json<ApiResponse<PeerResumeResponse>> {
     if req.agent_type.trim().is_empty()
         || req.session_id.trim().is_empty()
@@ -855,6 +865,11 @@ pub async fn orchestrator_return_resume(
             "required orchestrator return resume field missing",
         ));
     }
+    // Stored as the trimmed value the gate and every later lookup hash.
+    req.next_resume_token = req
+        .next_resume_token
+        .take()
+        .map(|next| next.trim().to_owned());
     if let Some(next) = req.next_resume_token.as_deref() {
         let suffix = next.strip_prefix("kr-resume-").unwrap_or_default();
         if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -863,14 +878,17 @@ pub async fn orchestrator_return_resume(
             ));
         }
     }
+    let (agent_type, session_id) =
+        db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
+            .unwrap_or_default();
     let result = state
         .db
         .with_conn(move |conn| {
             db::cli_worker_bindings::resume_after_orchestrator_return(
                 conn,
-                &req.agent_type,
-                &req.resume_token,
-                &req.session_id,
+                &agent_type,
+                req.resume_token.trim(),
+                &session_id,
                 req.next_resume_token.as_deref(),
                 &req.expected_child_disc_id,
             )
@@ -1079,17 +1097,27 @@ pub struct PeerLeaveResponse {
 /// (phase 3) picks up the change on next refetch.
 pub async fn peer_leave(
     State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     Json(req): Json<PeerLeaveRequest>,
 ) -> Json<ApiResponse<PeerLeaveResponse>> {
-    if req.agent_type.trim().is_empty() || req.session_id.trim().is_empty() {
+    let Some((agent_type, session_id)) =
+        db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
+    else {
         return Json(ApiResponse::err("agent_type + session_id required"));
-    }
-    let agent_type = req.agent_type.clone();
-    let session_id = req.session_id.clone();
+    };
+    // A launch ends only a session it joined or resumed itself, even in its
+    // own room: another participant's session id proves nothing.
+    let held = bridge.map(|axum::Extension(caller)| caller.own_sessions);
 
     let res = state
         .db
         .with_conn(move |conn| {
+            db::discussion_sessions::refuse_a_session_held_elsewhere(
+                conn,
+                &agent_type,
+                &session_id,
+                held.as_deref(),
+            )?;
             let row = db::discussion_sessions::find_active_session(conn, &agent_type, &session_id)?;
             let Some(s) = row else {
                 return Ok(PeerLeaveResponse { left: false });
@@ -3496,6 +3524,82 @@ mod tests {
         assert_eq!(data.recent_messages[0].preview, "visible turn");
     }
 
+    /// A padded invite or resume credential is the one the gate
+    /// checked (it hashes the trimmed value): it joins and resumes locally,
+    /// never misses and falls back to asking the contacts.
+    #[tokio::test]
+    async fn a_padded_invite_or_resume_token_is_the_one_the_gate_checked() {
+        let state = make_state_with_disc("d-padded").await;
+        let token = invite_peer(State(state.clone()), Path("d-padded".into()))
+            .await
+            .0
+            .data
+            .unwrap()
+            .token;
+        let joined = peer_join(
+            State(state.clone()),
+            Json(PeerJoinRequest {
+                token: format!(" {token}\n"),
+                agent_type: "Codex".into(),
+                session_id: "padded-s".into(),
+                model: None,
+                conversation_id: None,
+            }),
+        )
+        .await
+        .0;
+        assert!(joined.success, "{:?}", joined.error);
+        let joined = joined.data.unwrap();
+        assert_eq!(joined.disc_id, "d-padded");
+        let resumed = peer_resume(
+            State(state.clone()),
+            Json(PeerResumeRequest {
+                agent_type: "Codex".into(),
+                session_id: "padded-s".into(),
+                resume_token: format!("\t{}  ", joined.resume_token),
+                conversation_id: None,
+                next_resume_token: None,
+                expected_disc_id: Some("d-padded".into()),
+            }),
+        )
+        .await
+        .0;
+        assert!(resumed.success, "{:?}", resumed.error);
+        let resumed = resumed.data.unwrap();
+        assert_eq!(resumed.session_pk, joined.session_pk);
+        // A padded successor is stored trimmed: resuming with it works.
+        let successor = "kr-resume-33333333333333333333333333333333";
+        let rotated = peer_resume(
+            State(state.clone()),
+            Json(PeerResumeRequest {
+                agent_type: "Codex".into(),
+                session_id: "padded-s".into(),
+                resume_token: resumed.resume_token,
+                conversation_id: None,
+                next_resume_token: Some(format!(" {successor}\n")),
+                expected_disc_id: Some("d-padded".into()),
+            }),
+        )
+        .await
+        .0;
+        assert!(rotated.success, "{:?}", rotated.error);
+        assert_eq!(rotated.data.unwrap().resume_token, successor);
+        let again = peer_resume(
+            State(state.clone()),
+            Json(PeerResumeRequest {
+                agent_type: "Codex".into(),
+                session_id: "padded-s".into(),
+                resume_token: successor.into(),
+                conversation_id: None,
+                next_resume_token: None,
+                expected_disc_id: Some("d-padded".into()),
+            }),
+        )
+        .await
+        .0;
+        assert!(again.success, "{:?}", again.error);
+    }
+
     #[tokio::test]
     async fn peer_resume_rotates_credential_and_keeps_one_participant_row() {
         let state = make_state_with_disc("d-resume-1").await;
@@ -4151,6 +4255,7 @@ mod tests {
         // ── Step 8: agent A leaves ──
         let leave_a = peer_leave(
             State(state.clone()),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "ClaudeCode".into(),
                 session_id: "sess-A".into(),
@@ -4166,6 +4271,7 @@ mod tests {
         // ── Step 9: agent B leaves → header empty ──
         let leave_b = peer_leave(
             State(state.clone()),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "Codex".into(),
                 session_id: "sess-B".into(),
@@ -4234,6 +4340,7 @@ mod tests {
         // First leave : found + marked.
         let r1 = peer_leave(
             State(state.clone()),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "Codex".into(),
                 session_id: "sess-Z".into(),
@@ -4246,6 +4353,7 @@ mod tests {
         // Second leave : already gone, returns left=false but no error.
         let r2 = peer_leave(
             State(state.clone()),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "Codex".into(),
                 session_id: "sess-Z".into(),
@@ -4265,6 +4373,7 @@ mod tests {
         let state = make_state_with_disc("d-leave-2").await;
         let resp = peer_leave(
             State(state),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "".into(),
                 session_id: "s".into(),
@@ -4282,6 +4391,7 @@ mod tests {
         let state = make_state_with_disc("d-leave-3").await;
         let resp = peer_leave(
             State(state),
+            None,
             Json(PeerLeaveRequest {
                 agent_type: "Codex".into(),
                 session_id: "ghost".into(),

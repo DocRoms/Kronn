@@ -85,7 +85,7 @@ time, so any other Kronn call ends that wait; the call's result carries
 `wait_preempted` and the agent must re-arm. True zero-turn silence on such a
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1691-1760#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1154-1158#AWARENESS_MAX_MESSAGES]
+[src: file: backend/src/api/disc_invite.rs:1172-1176#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7447-7478#_WAIT_PREEMPTED_NOTICE]
 [src: file: backend/scripts/disc-introspection-mcp.py:12499-12506#_with_wait_preempted]
 
@@ -189,7 +189,7 @@ receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
 [src: file: backend/src/db/discussions.rs:1570-1589#insert_message_with_targets_and_dispatches]
-[src: file: backend/src/api/disc_invite.rs:1711-1730#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1730-1749#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
 `message_cli_authors`. This is local routing provenance, not portable transcript
@@ -210,7 +210,7 @@ loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:455-488#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:542-577#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1680-1738#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2062-2082#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs:2078-2098#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:515-528#reply_target]
 
 An untargeted live peer append in a native discussion deliberately addresses
@@ -227,7 +227,7 @@ nobody asked for. An explicit target (typed, legacy `target_agent`, connection
 mention, or the CLI author of a `reply_to`) keeps its route, and a failed
 lookup fails closed like the rest of the presence snapshot.
 [src: file: backend/src/api/discussions/routing.rs:42-69#route_joined_peer_turn]
-[src: file: backend/src/api/disc_source.rs:737-781#session_identity]
+[src: file: backend/src/api/disc_source.rs:782-826#session_identity]
 
 ### A burst of wake-ups is one turn (KT-1539)
 

@@ -218,7 +218,7 @@ fn masks_notify_and_gate_urls_in_workflows() {
     assert!(fields.contains(&"gate_notify_url".to_string()));
 }
 
-/// KT-1967 — an Exec step is a Quick Exec line by another name: its command,
+/// An Exec step is a Quick Exec line by another name: its command,
 /// arguments and stdin, the JSON a step carries and the variables it hands on
 /// are masked like the fields of the other step types.
 #[test]

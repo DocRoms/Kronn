@@ -1232,7 +1232,7 @@ fn every_session_keyed_request_is_reviewed() {
             "ClaimByTokenRequest",
             "remote peers only: refused for a token",
         ),
-        ("DiscCreateRequest", "only a fresh discussion is adopted"),
+        ("DiscCreateRequest", "/api/disc/create"),
         ("DiscAppendRequest", "Own route: disc_id"),
         ("DiscLinkRequest", "/api/disc/link"),
         ("DiscTransferSessionRequest", "/api/disc/transfer-session"),

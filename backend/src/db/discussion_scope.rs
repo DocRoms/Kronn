@@ -705,7 +705,7 @@ pub fn file_request_with_trust(
 
 /// [`file_request_with_trust`] for the launch that asks: the level is the one
 /// in force for every room and the run of `asker`, not for the room it names
-/// alone, so a room it just opened never lends it a higher level (KT-1964).
+/// alone, so a room it just opened never lends it a higher level.
 #[allow(clippy::too_many_arguments)]
 pub fn file_request_as(
     conn: &Connection,

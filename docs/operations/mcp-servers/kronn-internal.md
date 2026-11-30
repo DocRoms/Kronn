@@ -1278,7 +1278,7 @@ other visible timeline message.
 
 [src: file: backend/src/api/disc_introspection.rs:584-657#disc_note_list]
 [src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:439-444#note_count]
-[src: file: backend/src/api/disc_source.rs:1793-1880#disc_load_other]
+[src: file: backend/src/api/disc_source.rs:1812-1899#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:441-518#MessageChannel]
 [src: file: backend/src/db/discussions.rs:1452-1492#insert_note_message]
 
@@ -1372,7 +1372,7 @@ durable event id and retain the revised transcript id separately in
 `target_message_id`.
 [src: file: backend/scripts/disc-introspection-mcp.py:4041-4061#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7237-7254#delivered_message_ids]
 [src: file: backend/scripts/test_disc_introspection_mcp.py:10881-10929#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
-[src: file: backend/src/api/disc_invite.rs:1188-1250#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1295-1303#withheld_by_routing]
+[src: file: backend/src/api/disc_invite.rs:1195-1257#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1312-1320#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured
 native agent, `agent` means a punctual native invocation, and `cli` means one

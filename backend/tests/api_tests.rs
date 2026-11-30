@@ -8476,11 +8476,12 @@ async fn orchestrator_return_resume_route_authenticates_and_replays_exact_rotati
     .await
     .expect("review integration reaches Done");
 
+    // A padded successor is stored trimmed: the append below presents `next`.
     let request = serde_json::json!({
         "agent_type": "Codex",
         "session_id": "live-after",
         "resume_token": token,
-        "next_resume_token": next,
+        "next_resume_token": format!(" {next}\n"),
         "expected_child_disc_id": child_id
     });
     let (status, first) = post_json(
