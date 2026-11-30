@@ -94,7 +94,7 @@ current configuration.
 
 [src: file: backend/src/models/workflows.rs:2390-2498#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1590-1638#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:5415-5433#record_step_completion]
+[src: file: backend/src/workflows/runner.rs:5431-5449#record_step_completion]
 [src: file: backend/src/agents/provenance.rs:36-101#observe_model]
 [src: file: backend/src/agents/runner.rs:5501-5507#claude_observed_model]
 [src: file: backend/src/workflows/template.rs:191-232#set_step_provenance]
