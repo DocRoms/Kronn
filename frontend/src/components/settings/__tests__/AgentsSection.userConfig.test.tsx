@@ -1,11 +1,12 @@
 // AgentsSection — the RTK badge follows the effective « agents read the
 // machine's personal configuration » setting (Settings > Workers). The hook
 // lives in that configuration: with it kept out, an agent that has a switch
-// for it (Claude Code, Codex) does not run the hook; one without a switch
-// (Gemini CLI) still does.
+// for it and that skips the hook's file (Claude Code) does not run the hook;
+// Codex's --ignore-user-config leaves ~/.codex/AGENTS.md read, and Gemini CLI has
+// no switch: both still run it.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, waitFor, cleanup } from '@testing-library/react';
+import { render, waitFor, cleanup, screen } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { AgentDetection, AgentType } from '../../../types/generated';
 
@@ -55,9 +56,12 @@ describe('AgentsSection RTK badge and the personal configuration', () => {
     await waitFor(() => expect(states()).toEqual(['active', 'active', 'active']));
   });
 
-  it('shows the hook ignored for the agents that have the switch, and only those', async () => {
+  it('shows the hook ignored for Claude Code only: Codex still reads its AGENTS.md', async () => {
     getWorkersMock.mockResolvedValue({ agents_read_user_config: false });
     renderSection();
-    await waitFor(() => expect([...states()].sort()).toEqual(['active', 'ignored', 'ignored']));
+    await waitFor(() => expect([...states()].sort()).toEqual(['active', 'active', 'ignored']));
+    // The RTK card agrees with the badges: the ignored hooks are not configured.
+    expect(screen.queryByText('config.rtk.stateAll')).not.toBeInTheDocument();
+    expect(screen.getByText('config.rtk.statePartial')).toBeInTheDocument();
   });
 });

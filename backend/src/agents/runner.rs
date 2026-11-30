@@ -3083,6 +3083,10 @@ pub struct AgentStartConfig<'a> {
     /// The launch's project, when it has one. Decides whether the agent gets
     /// a GitHub token (`core::github_connection`, D2).
     pub project_id: Option<&'a str>,
+    /// The project whose own personal-settings value applies, for a launch that
+    /// deliberately carries no `project_id` (an audit: a project id would also
+    /// hand it the project's GitHub token). Falls back to `project_id`.
+    pub user_config_project_id: Option<&'a str>,
     /// Working directory for the agent. If `None`, defaults to `project_path`.
     pub work_dir: Option<&'a str>,
     pub read_only_repos: &'a [String],
@@ -3253,7 +3257,23 @@ pub struct AgentStartConfig<'a> {
     pub run_snapshot_id: Option<&'a str>,
 }
 
+/// Whether the adapted route (Claude Code and Codex) keeps the machine's personal
+/// configuration out of this launch: the owner's setting for the launch's
+/// project (else the global one), never for a task worker, which reads none.
+fn adapter_ignores_user_config(config: &AgentStartConfig<'_>, task_worker: bool) -> bool {
+    !task_worker
+        && crate::core::agent_user_config::ignored_for(
+            config.agent_type,
+            config.user_config_project(),
+        )
+}
+
 impl<'a> AgentStartConfig<'a> {
+    /// The project whose personal-settings value this launch follows.
+    pub fn user_config_project(&self) -> Option<&'a str> {
+        self.user_config_project_id.or(self.project_id)
+    }
+
     /// Base config from the 4 always-required fields. Every optional field
     /// (work_dir / skills / directives / profiles / mcp override / tier /
     /// model_tiers / context files / discussion_id) defaults to empty/None.
@@ -3286,6 +3306,7 @@ impl<'a> AgentStartConfig<'a> {
             activity: None,
             project_path,
             project_id: None,
+            user_config_project_id: None,
             prompt,
             tokens,
             work_dir: None,
@@ -5185,11 +5206,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 api_key: get_api_key(env_key, config.tokens),
                 step_tools: config.step_tools.cloned(),
                 github_env: crate::core::github_connection::env_for_launch(config.project_id).await,
-                ignore_user_config: !task_worker
-                    && crate::core::agent_user_config::ignored_for(
-                        config.agent_type,
-                        config.project_id,
-                    ),
+                ignore_user_config: adapter_ignores_user_config(&config, task_worker),
                 bridge_token: bridge_value.clone(),
                 priority: config.priority,
                 run_artifacts: read_only_repos
@@ -5251,7 +5268,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // worker already reads no source of its own.
     crate::core::agent_user_config::apply_to_launch(
         config.agent_type,
-        config.project_id,
+        config.user_config_project(),
         task_worker,
         &mut args,
     );
@@ -16708,6 +16725,10 @@ mod runner_idle_test;
 #[cfg(test)]
 #[path = "runner_model_id_guard_tests.rs"]
 mod model_id_guard_tests;
+
+#[cfg(test)]
+#[path = "runner_user_config_test.rs"]
+mod runner_user_config_test;
 
 /// KT-1495 — live, opt-in (`KRONN_LIVE_VAULT_PROBE=1`): see the module doc.
 #[cfg(all(test, feature = "full-tests"))]

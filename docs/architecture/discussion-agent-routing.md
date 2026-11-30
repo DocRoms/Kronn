@@ -298,7 +298,7 @@ the model its tier maps to.
   256 characters (`MAX_MODEL_ID_CHARS`), and not starting with `-`, because the CLI
   would read a leading dash as an option. Inner spaces are kept: each id is one argv
   token, not a shell line. A refused id returns an error and writes nothing.
-  [src: file: backend/src/models/setup.rs:1790] [src: file: backend/src/models/setup.rs:1804]
+  [src: file: backend/src/models/setup.rs:2039] [src: file: backend/src/models/setup.rs:2071]
 - **Every stored model id, and the runner as a last check (KT-1998).** The same rule,
   with the same 256-character limit as the manual catalogue, applies wherever a model id
   is saved: Quick Prompt `agent_settings.model` (create, update, JSON import, bundle,

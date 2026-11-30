@@ -50,10 +50,7 @@ import { isNativeAgent, isNativeEnabled, supportsAccessLevel } from '../../lib/a
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { AgentAccessLine } from './AgentAccessLine';
 import { NativeEnableSwitch } from './NativeEnableSwitch';
-
-/** The agents with a switch that keeps the machine's personal configuration out of a
- *  launch (`agent_user_config::honours` in the backend). */
-const USER_CONFIG_SWITCH_AGENTS: ReadonlySet<string> = new Set(['ClaudeCode', 'Codex']);
+import { RTK_HOOK_IGNORED_AGENTS } from '../../lib/agentUserConfig';
 import { isUpdateAvailable } from '../../lib/version';
 import {
   AGENT_LABELS,
@@ -200,8 +197,8 @@ export function AgentsSection({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelTierTarget]);
   // Settings > Workers: whether agents read the machine's personal configuration.
-  // Off, an agent that has a switch for it (`USER_CONFIG_SWITCH_AGENTS`, mirrors
-  // `agent_user_config::honours`) does not run its RTK hook either.
+  // Off, an agent whose hook the switch keeps out (`RTK_HOOK_IGNORED_AGENTS`, mirrors
+  // `agent_user_config::skips_rtk_hook`) does not run its RTK hook either.
   const [readsUserConfig, setReadsUserConfig] = useState(true);
   useEffect(() => {
     let live = true;
@@ -1245,7 +1242,7 @@ export function AgentsSection({
                     // The hook lives in the agent's personal configuration: when the
                     // owner keeps it out of the agents' launches, it does not run.
                     const ignored = !readsUserConfig
-                      && USER_CONFIG_SWITCH_AGENTS.has(agent.agent_type);
+                      && RTK_HOOK_IGNORED_AGENTS.has(agent.agent_type);
                     const state = !agent.rtk_available ? 'not-installed'
                       : agent.rtk_hook_configured ? (ignored ? 'ignored' : 'active')
                       : 'missing';
@@ -1631,7 +1628,7 @@ export function AgentsSection({
   // catalogue are sections of Settings of their own; with `sections` the page
   // places them, without it they stay inside this one, as before.
   const split = sections !== undefined;
-  const compressionPart = <CompressionSection agents={agents} onActivated={refetchAgents} toast={toast} t={t} />;
+  const compressionPart = <CompressionSection agents={agents} onActivated={refetchAgents} toast={toast} ignoredAgents={readsUserConfig ? undefined : RTK_HOOK_IGNORED_AGENTS} t={t} />;
   const localRows = localAgents.map(agent => (
               <div
                 key={agent.agent_type}

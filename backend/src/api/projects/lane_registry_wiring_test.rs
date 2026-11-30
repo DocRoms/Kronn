@@ -229,3 +229,43 @@ async fn a_project_added_through_the_api_gets_the_kronn_tools_at_once() {
     );
     forget_project(&absent);
 }
+
+/// The personal-settings value of a project reaches the process through the
+/// real workspace save, and a save without it hands the project back to the
+/// global value.
+#[tokio::test]
+#[serial_test::serial(agent_user_config)]
+async fn a_saved_personal_settings_value_reaches_the_process_and_is_removed() {
+    use crate::core::agent_user_config::{global_reads, reads_for, set_project};
+    // It reads the global value other tests flip (the serial key) and a snapshot
+    // rebuild would replace the project's value under it (the shared guard).
+    let _shared = test_guard::shared_async().await;
+    let root = tempfile::tempdir().unwrap();
+    let state = test_state();
+    seed(&state, "p-user-config-save", root.path()).await;
+    let save = |value: Option<bool>| {
+        set_project_workspace(
+            State(state.clone()),
+            Path("p-user-config-save".into()),
+            Json(Some(ProjectWorkspace {
+                agents_read_user_config: value,
+                lane_warm: LaneWarmConfig {
+                    validation_executables: Some(vec!["tool".into()]),
+                    ..LaneWarmConfig::default()
+                },
+                ..ProjectWorkspace::default()
+            })),
+        )
+    };
+    let saved = save(Some(!global_reads())).await;
+    assert!(saved.0.success, "{:?}", saved.0.error);
+    let own = reads_for(Some("p-user-config-save"));
+    let saved = save(None).await;
+    assert!(saved.0.success, "{:?}", saved.0.error);
+    let back = reads_for(Some("p-user-config-save"));
+    let global = global_reads();
+    set_project("p-user-config-save", None);
+    crate::core::task_worker_lane_settings::forget_project(root.path());
+    assert_eq!(own, !global, "the save did not publish the project's value");
+    assert_eq!(back, global, "removing the value did not unpublish it");
+}

@@ -19,10 +19,10 @@ Sources:
 
 - The lease is the single gate of every launch. [src: file: backend/src/api/audit/full.rs:444-451#try_acquire_lease]
 - The row is inserted `Running`. [src: file: backend/src/db/audit_runs.rs:17-19#insert_running]
-- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3472-3478#baseline_ok] [src: file: backend/src/api/audit/full.rs:3777-3782#baseline_ok] [src: file: backend/src/api/audit/full.rs:4535-4541#should_write_full_baseline]
+- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3474-3480#baseline_ok] [src: file: backend/src/api/audit/full.rs:3779-3784#baseline_ok] [src: file: backend/src/api/audit/full.rs:4537-4543#should_write_full_baseline]
 - `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4242-4248#write_terminal_state]
 - `Interrupted` only moves a `Running` row. [src: file: backend/src/db/audit_runs.rs:893-900#mark_interrupted]
-- The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1423-1475#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
+- The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1424-1476#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
 - At boot, every `Running` row is a zombie and becomes `Interrupted`. [src: file: backend/src/db/audit_runs.rs:1745-1752#reconcile_stale_runs] [src: file: backend/src/db/audit_runs.rs:910-941#reconcile_stale_runs]
 - A run is resumable when it is the project's latest, `Interrupted`, with at least one done step. [src: file: backend/src/db/audit_runs.rs:1006-1008#latest_resumable]
 
@@ -108,7 +108,7 @@ this degrades and continues.
   gate: it demotes where it fails a step for the citations left on its target,
   that is the enforce gate (enforce mode) and the stale-target check of a
   revalidation.
-  [src: file: backend/src/api/audit/full.rs:2708-2710#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1610#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1666#demote_last_attempt]
+  [src: file: backend/src/api/audit/full.rs:2708-2710#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1611#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1667#demote_last_attempt]
 
 ## Recovering from failed steps
 
@@ -124,7 +124,7 @@ this degrades and continues.
   refuses any bridge caller. It is refused when the target is missing, empty
   or still holds template placeholders. It is also refused when the run is not
   the latest `Interrupted` run, or while the audit lease is held.
-  [src: file: backend/src/lib.rs:1919-1924#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:174-184#latest] [src: file: backend/src/api/audit/accept.rs:280-282#DocsWriteLease]
+  [src: file: backend/src/lib.rs:1922-1927#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:174-184#latest] [src: file: backend/src/api/audit/accept.rs:280-282#DocsWriteLease]
 - Once no failed step is left, the resume runs no agent step and only
   finalizes the run. It goes to `Completed`, writes its validation discussion,
   which lists the accepted steps apart, and makes the project validatable.
@@ -148,7 +148,7 @@ this degrades and continues.
   bring it, so the blocker stays pre-existing. Only a step *handed* the blocker
   to fix is charged with it afterwards (`release`), and is then retried and
   redone like any other.
-  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3350#split_preexisting]
+  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3352#split_preexisting]
 - **The exemption is the run's, not the ledger's** (KT-1353). The ledger stores
   the content hash of each pre-existing blocker's document as the run last left
   it (`seal`, after every step and after the final gate's own write). The
@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:793-795#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2095-2098#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2095-2098#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2100-2121#progress] [src: file: backend/src/api/audit/full.rs:3896-3899#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:794-796#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2095-2098#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2095-2098#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2100-2121#progress] [src: file: backend/src/api/audit/full.rs:3898-3901#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -233,7 +233,7 @@ this degrades and continues.
   re-verification prompt (KT-1132). A documented repository that never had the
   template v2 merge is offered that merge before its first launch from the
   card (KT-1181), and never before a resume.
-  [src: file: backend/src/api/audit/full.rs:914-926#template_installed] [src: file: backend/src/api/audit/full.rs:413-444#sse_refusal] [src: file: backend/src/api/audit/full.rs:1577#reverifies_target]
+  [src: file: backend/src/api/audit/full.rs:914-926#template_installed] [src: file: backend/src/api/audit/full.rs:413-444#sse_refusal] [src: file: backend/src/api/audit/full.rs:1578#reverifies_target]
 - **Unknown is not "nothing to resume".** When the card cannot read whether a
   run is resumable, it says so and offers "Retry". Every launch button stays
   disabled until it knows. A step retried alone never falls back to a whole
@@ -298,7 +298,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   write to human-validated text applies the correction and marks that text
   “to reconfirm”; it does not silently replace the human decision.
   [src: file: backend/src/api/audit/drift.rs:459-487#briefing_notes]
-  [src: file: backend/src/api/audit/drift.rs:1376-1384#mark_validated_doc_writes]
+  [src: file: backend/src/api/audit/drift.rs:1377-1385#mark_validated_doc_writes]
 - **One explanation, three doors.** The header summary and primary action, the
   timeline's doc-state block and launch entry, and the banner of a stale
   document all open the same dialog: why the sections are stale, each doc
@@ -342,7 +342,7 @@ sections.
   unchanged step re-verified its section. The drift baseline is merged for
   the done steps, whatever the run's status, after the terminal commit. A
   failed step's section stays stale.
-  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2380-2388#compute_merged_baseline]
+  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2381-2389#compute_merged_baseline]
 - **Status.** Without a failed step the run is `Completed`. The SSE `done`
   reads `complete` when a step rewrote its target, `no_change` when none did.
   With a failed step it is `Interrupted`.
@@ -352,7 +352,7 @@ sections.
   validate gate still refuses that run. A run that rewrote nothing, every
   step unchanged or stopped before its first write, restores the
   `validated_at` it revoked at launch, and then opens no discussion.
-  [src: file: backend/src/api/audit/drift.rs:2070-2076#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2117#pending_validation] [src: file: backend/src/api/audit/drift.rs:2454-2469#Interrupted]
+  [src: file: backend/src/api/audit/drift.rs:2070-2076#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2118#pending_validation] [src: file: backend/src/api/audit/drift.rs:2454-2469#Interrupted]
 - **Citations.** A section with recorded citations is judged by them. A
   normal refresh re-fingerprints both rewritten and re-verified unchanged
   sections after the terminal commit; failed sections keep their previous
@@ -365,7 +365,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:1821-1824#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/api/audit/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:864-895#acknowledge_sections]
+  [src: file: backend/src/lib.rs:1824-1827#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:102-107#bridge] [src: file: backend/src/api/audit/drift.rs:112-116#DocsWriteLease] [src: file: backend/src/api/audit/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:864-895#acknowledge_sections]
 
 ## The action offered in each state
 

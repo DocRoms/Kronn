@@ -10,7 +10,9 @@
 //!
 //! Only the CLIs that have a switch for it honour it ([`honours`]): Claude Code
 //! (`--setting-sources project,local`) and Codex (`exec --ignore-user-config`,
-//! credentials stay in `CODEX_HOME`). Gemini CLI, OpenCode and the others have
+//! credentials stay in `CODEX_HOME`). The two do not cover the same files: Codex
+//! drops `config.toml` only and still reads `~/.codex/AGENTS.md`, where its RTK
+//! hook lives ([`skips_rtk_hook`]). Gemini CLI, OpenCode and the others have
 //! no such switch: they keep reading their own configuration, and the settings
 //! page says so. On the direct route (`KRONN_ACP_ADAPTER_CODEX=0`) Codex is not
 //! switched either, see [`apply_to_launch`].
@@ -28,8 +30,11 @@ use crate::models::AgentType;
 
 /// The `--setting-sources` value of a Claude launch that ignores the user's.
 pub const CLAUDE_SETTING_SOURCES: &str = "project,local";
-/// The `codex exec` switch that skips `$CODEX_HOME/config.toml` (and the
-/// `AGENTS.md` next to it), keeping the credentials.
+/// The `codex exec` switch that skips `$CODEX_HOME/config.toml`, keeping the
+/// credentials. It does NOT skip `$CODEX_HOME/AGENTS.md`: the CLI help only names
+/// `config.toml`, and Codex's own loader reads `AGENTS.md` from `CODEX_HOME` with no
+/// reference to the flag (openai/codex, `codex-rs/config/src/loader/mod.rs`
+/// `load_user_config_layer`; `codex-rs/codex-home/src/instructions/mod.rs`).
 pub const CODEX_IGNORE_USER_CONFIG: &str = "--ignore-user-config";
 
 static GLOBAL_READS: AtomicBool = AtomicBool::new(true);
@@ -38,6 +43,14 @@ static PROJECTS: RwLock<Option<HashMap<String, bool>>> = RwLock::new(None);
 /// Whether `agent` has a switch that keeps the user's configuration out.
 pub fn honours(agent: &AgentType) -> bool {
     matches!(agent, AgentType::ClaudeCode | AgentType::Codex)
+}
+
+/// Whether the switch keeps `agent`'s RTK hook from running. Only Claude Code: its hook
+/// is in `~/.claude/settings.json`, which `--setting-sources project,local` skips;
+/// Codex's is in `~/.codex/AGENTS.md`, which `--ignore-user-config` leaves loaded.
+/// The settings page mirrors it (`RTK_HOOK_IGNORED_AGENTS`).
+pub fn skips_rtk_hook(agent: &AgentType) -> bool {
+    matches!(agent, AgentType::ClaudeCode)
 }
 
 /// The project's own value over the global one.
@@ -146,7 +159,10 @@ pub fn apply_to_args(agent: &AgentType, args: &mut Vec<String>) {
             // Ahead of everything: the prompt may be the last positional.
             args.splice(
                 0..0,
-                ["--setting-sources".to_string(), CLAUDE_SETTING_SOURCES.to_string()],
+                [
+                    "--setting-sources".to_string(),
+                    CLAUDE_SETTING_SOURCES.to_string(),
+                ],
             );
         }
         AgentType::Codex if !args.iter().any(|arg| arg == CODEX_IGNORE_USER_CONFIG) => {
@@ -181,6 +197,9 @@ mod tests {
     fn only_claude_and_codex_have_a_switch() {
         assert!(honours(&AgentType::ClaudeCode));
         assert!(honours(&AgentType::Codex));
+        // Codex drops config.toml only: its RTK hook (AGENTS.md) still runs.
+        assert!(skips_rtk_hook(&AgentType::ClaudeCode));
+        assert!(!skips_rtk_hook(&AgentType::Codex));
         for other in [AgentType::GeminiCli, AgentType::OpenCode, AgentType::Vibe] {
             assert!(!honours(&other), "{other:?}");
         }
@@ -218,14 +237,21 @@ mod tests {
         assert_eq!(args, argv(&["run", "prompt"]));
     }
 
+    // Reads the global value other tests flip: serialized with them.
     #[test]
+    #[serial_test::serial(agent_user_config)]
     fn a_launch_of_a_project_that_turned_it_off_carries_the_switch() {
         // A snapshot rebuild replaces every project value: stay out of its way.
         let _shared = crate::core::task_worker_lane_settings::test_guard::shared();
         set_project("p-launch-off", Some(false));
         let direct = || argv(&["--print", "prompt"]);
         let mut off = direct();
-        apply_to_launch(&AgentType::ClaudeCode, Some("p-launch-off"), false, &mut off);
+        apply_to_launch(
+            &AgentType::ClaudeCode,
+            Some("p-launch-off"),
+            false,
+            &mut off,
+        );
         assert_eq!(off[..2], argv(&["--setting-sources", "project,local"])[..]);
         // Another project, no project, a task worker, an agent without a switch:
         // each keeps its own argv.

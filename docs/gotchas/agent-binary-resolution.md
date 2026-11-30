@@ -12,13 +12,13 @@ the resolved npx executable and arguments. The version comes from that command's
 successful `--version` output; failed or empty output leaves it unknown. Settings
 shows the command and explicitly warns about npx fallback. Refreshing detection
 also clears cached fallback versions.
-[src: file: backend/src/models/setup.rs:2289-2292#fallback_command]
+[src: file: backend/src/models/setup.rs:2299-2302#fallback_command]
 [src: file: backend/src/agents/mod.rs:757#fallback_command]
 [src: file: backend/src/agents/mod.rs:1228-1298#probe_npx_invocation]
 [src: file: backend/src/agents/mod.rs:1593-1620#version_from_output]
 [src: file: backend/src/agents/mod.rs:441-448#detect_all_cached]
 [src: file: backend/src/agents/mod.rs:623-631#invalidate_detect_cache]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1268-1281#fallback_command]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1286-1299#fallback_command]
 
 A direct CLI spawn failure can also trigger npx. The launch records the fallback
 command and measured version in runtime provenance and emits a warning log;

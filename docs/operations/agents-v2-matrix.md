@@ -128,7 +128,7 @@ the same job.
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
   [src: file: backend/src/acp.rs:1484-1506#usage_from_prompt_result]
-  [src: file: backend/src/acp/claude_adapter.rs:491-508#Cost]
+  [src: file: backend/src/acp/claude_adapter.rs:497-514#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
   tokens separately. A mixed total is partial; an existing recorded amount is
@@ -151,7 +151,7 @@ the same job.
   nor the worker permission scope. `task_worker_route_policy` decides this for
   worker preparation and for every launch route; an exact joined CLI session
   of the same agent stays eligible.
-  [src: file: backend/src/agents/runner.rs:4086-4104#task_worker_route_policy]
+  [src: file: backend/src/agents/runner.rs:4107-4125#task_worker_route_policy]
   The direct Copilot worker preflight keeps a four-second deadline and awaits
   process collection on timeout. Its [timeout regression](../gotchas/copilot-preflight-timeout.md)
   uses controlled time and an owned child, not a startup PID-file race.
@@ -171,8 +171,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:6623-6633#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:17014-17295#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:6657-6667#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:17052-17333#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2923-3460#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
@@ -189,8 +189,8 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:235-236#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:920-932#SearchableSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:249-250#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:936-948#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-194#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs:420-430#discover_inner]

@@ -356,7 +356,10 @@ impl AcpTransport for ClaudeAcpAdapter {
         });
         crate::agents::runner::hold_claude_setting_sources(&mut args, self.broker.full_access());
         if self.launch.ignore_user_config {
-            crate::core::agent_user_config::apply_to_args(&crate::models::AgentType::ClaudeCode, &mut args);
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::ClaudeCode,
+                &mut args,
+            );
         }
         args.push(if resuming {
             "--resume".into()

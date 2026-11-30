@@ -79,22 +79,22 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 1. Both pipelines register a cancellation token per step **before** the agent
    starts (the handshake and a cold model's first answer can take long), and
    register a PID only for a direct CLI agent. `stops_with_token()` says which
-   [src: file: backend/src/api/audit/agent_launch.rs:260-268#stops_with_token].
+   [src: file: backend/src/api/audit/agent_launch.rs:269-277#stops_with_token].
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6108-6110#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6557-6576#task_cancel] [src: file: backend/src/agents/runner.rs:6637-6643#shutdown].
+   [src: file: backend/src/agents/runner.rs:6142-6144#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6591-6610#task_cancel] [src: file: backend/src/agents/runner.rs:6671-6677#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
    with it [src: file: backend/src/acp.rs:1087-1091#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1885-1893#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:6645-6648#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:6679-6682#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
-Full audit [src: file: backend/src/api/audit/drift.rs:830-872#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1413-1478#mark_cancelled_at_step]. A partial refresh that
+Full audit [src: file: backend/src/api/audit/drift.rs:831-873#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1413-1478#mark_cancelled_at_step]. A partial refresh that
 was cancelled does not refresh the baseline, so its sections stay reported as
 stale.
 
@@ -144,7 +144,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15976-15982#total_cost_usd] [src: file: backend/src/agents/runner.rs:6541-6543#usd_micros] [src: file: backend/src/agents/runner.rs:11101-11107#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:16010-16016#total_cost_usd] [src: file: backend/src/agents/runner.rs:6575-6577#usd_micros] [src: file: backend/src/agents/runner.rs:11135-11141#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost
@@ -204,7 +204,7 @@ The broker auto-approves `fetch`-kind tool calls, so an ACP runtime may well
 reach the web; Kronn has no declaration of which runtimes expose such a tool,
 so it does not claim it. A `[src: deps: …]` citation is checked against the
 injected watch by the enforce gate (`lint_step_file_with_deps`).
-`[src: file: backend/src/api/audit/agent_launch.rs:390-421#version_reach]`
+`[src: file: backend/src/api/audit/agent_launch.rs:400-431#version_reach]`
 
 ## What this does not cover
 
