@@ -66,9 +66,9 @@ The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the
 disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
-it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1379-1442#backup_before_migration]`
+it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1387-1450#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1536-1577#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1544-1585#has_pending]`
 
 ## Run retention and compaction
 
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:453-455#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1367-1370#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1375-1378#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

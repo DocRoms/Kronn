@@ -10,7 +10,7 @@ directly to the CLI. A bridge reload therefore resumes the principal room instea
 of the child.
 [src: file: backend/src/api/orchestration.rs:9599-9619#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:9744-9748#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:21426-21427#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:21423-21424#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6472-6507#call_task_exec_accept_worker_offer]
 
 The terminal return path remains compatibility code for offers accepted by older
