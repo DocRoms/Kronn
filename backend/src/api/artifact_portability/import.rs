@@ -510,6 +510,7 @@ fn execution_requirements(
     conn: &Connection,
     resources: &[PlannedResource],
     bundled_skills: &BTreeSet<String>,
+    project_id: Option<&str>,
 ) -> Result<Vec<ArtifactImportWarning>> {
     let mut references = BTreeSet::new();
     let mut collect = |value: &Value| {
@@ -557,6 +558,27 @@ fn execution_requirements(
         }
     }
     let mut warnings = Vec::new();
+    // A repository skill is the import project's own once bound (#790): the
+    // catalog never knows it, the project's repository does.
+    let (repository, references): (Vec<_>, Vec<_>) =
+        references.into_iter().partition(|(kind, id)| {
+            kind == "skill_ids"
+                && crate::core::repository_skills::repository_skill_slug(id).is_some()
+        });
+    let repository_ids: Vec<String> = repository.into_iter().map(|(_, id)| id).collect();
+    for id in crate::core::repository_skills::rebind_repository_skills(
+        conn,
+        repository_ids.iter(),
+        project_id,
+        false,
+    )?
+    .missing
+    {
+        warnings.push(ArtifactImportWarning {
+            kind: "skill".into(),
+            id,
+        });
+    }
     for (kind, id) in references {
         let (available, warning_kind) = match kind.as_str() {
             // A bundled skill is reused or created by the import itself.
@@ -843,7 +865,12 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             _ => {}
         }
     }
-    let warnings = execution_requirements(conn, &planned, &bundled_skill_ids)?;
+    let warnings = execution_requirements(
+        conn,
+        &planned,
+        &bundled_skill_ids,
+        request.project_id.as_deref(),
+    )?;
     let digest = Sha256::digest(serde_json::to_vec(&json!({
         "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills
     }))?).iter().fold(String::with_capacity(64), |mut result, byte| {
@@ -916,13 +943,52 @@ fn record_origin(conn: &Connection, project_key: &str, resource: &PlannedResourc
     )
 }
 
+/// The repository skill ids the bundle's workflows (steps and shadows) and
+/// prompts name.
+fn named_repository_skills(resources: &[PlannedResource]) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    let mut take = |value: &Value| {
+        if let Some(id) = value
+            .as_str()
+            .filter(|id| crate::core::repository_skills::repository_skill_slug(id).is_some())
+        {
+            named.insert(id.to_owned());
+        }
+    };
+    for item in resources {
+        let value = &item.source.value;
+        for id in value["skill_ids"].as_array().into_iter().flatten() {
+            take(id);
+        }
+        for step in ["steps", "on_failure"]
+            .iter()
+            .flat_map(|group| value[*group].as_array().into_iter().flatten())
+        {
+            for id in step["skill_ids"].as_array().into_iter().flatten() {
+                take(id);
+            }
+            for shadow in step["shadows"].as_array().into_iter().flatten() {
+                for (from, to) in shadow["skills"].as_object().into_iter().flatten() {
+                    take(&Value::String(from.clone()));
+                    take(to);
+                }
+            }
+        }
+    }
+    named
+}
+
 /// Drop workflow-step skill/profile/directive references that don't resolve
 /// on this instance instead of silently carrying a dangling id into the new
 /// local copy — `execution_requirements` already warns about the same gap,
-/// this is what makes the created step act on it (ADR-005 slice 3).
+/// this is what makes the created step act on it (ADR-005 slice 3). A
+/// repository skill is never dropped: bound to the import project, it loads
+/// once that project uses it, and a run stops by its name until then (#790).
 fn resolve_step_requirements(step: &mut WorkflowStep) {
-    step.skill_ids
-        .retain(|id| crate::core::skills::get_skill(id).is_some());
+    step.skill_ids.retain(|id| {
+        crate::core::repository_skills::repository_skill_slug(id).is_some()
+            || crate::core::skills::get_skill(id).is_some()
+    });
     step.profile_ids
         .retain(|id| crate::core::profiles::get_profile(id).is_some());
     step.directive_ids
@@ -1026,12 +1092,22 @@ fn commit_plan(
         crate::db::resource_identities::project_key(tx, request.project_id.as_deref())?;
     // Skills are files, written first: a later failure leaves them, and the
     // next import of this bundle reuses them.
-    let skill_ids = crate::core::skill_bundle::apply(
+    let mut skill_ids = crate::core::skill_bundle::apply(
         &plan.bundled_skills,
         &plan.skills,
         request.project_id.as_deref(),
     )
     .map_err(anyhow::Error::msg)?;
+    let named = named_repository_skills(&plan.resources);
+    skill_ids.extend(
+        crate::core::repository_skills::rebind_repository_skills(
+            tx,
+            named.iter(),
+            request.project_id.as_deref(),
+            true,
+        )?
+        .ids,
+    );
     let bundled_skill_ids: BTreeSet<String> = plan
         .bundled_skills
         .iter()

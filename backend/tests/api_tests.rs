@@ -34834,3 +34834,421 @@ async fn a_step_saves_the_merge_of_its_shadows_and_refuses_a_bad_one() {
         "{alone}"
     );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// #790 — an import binds repository skills to the import project
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// A project whose checkout holds `.agents/skills/review` and that uses it.
+async fn project_using_review(state: &AppState, id: &str, root: &std::path::Path) {
+    let dir = root.join(".agents/skills/review");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "---\nname: review\n---\nReview it.\n").unwrap();
+    let now = chrono::Utc::now();
+    let project = kronn::models::Project {
+        id: id.into(),
+        name: id.into(),
+        path: root.to_string_lossy().to_string(),
+        repo_url: None,
+        token_override: None,
+        ai_config: kronn::models::AiConfigStatus {
+            detected: false,
+            configs: vec![],
+        },
+        audit_status: kronn::models::AiAuditStatus::NoTemplate,
+        ai_todo_count: 0,
+        tech_debt_count: 0,
+        needs_docs_migration: false,
+        path_exists: true,
+        write_access: None,
+        mcp_sync_report: None,
+        default_skill_ids: vec![],
+        default_profile_id: None,
+        briefing_notes: None,
+        linked_repos: vec![],
+        workspace: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let id = id.to_string();
+    state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::projects::insert_project(conn, &project)?;
+            kronn::db::project_skill_references::upsert(
+                conn,
+                &id,
+                "review",
+                ".agents/skills/review/SKILL.md",
+                "Review",
+                "2026-10-09T00:00:00Z",
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// A project that neither uses nor holds the skill: its checkout is gone once
+/// the temporary directory drops.
+async fn bare_project(state: &AppState, id: &str) {
+    let root = tempfile::tempdir().unwrap();
+    project_using_review(state, id, root.path()).await;
+    let id = id.to_string();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "DELETE FROM project_skill_references WHERE project_id = ?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+const SOURCE_REVIEW: &str = "repository:source-project:review";
+
+fn with_repository_skill(step: &mut Value) {
+    step["skill_ids"] = serde_json::json!([SOURCE_REVIEW, "rust"]);
+    step["shadows"] = serde_json::json!([
+        {"id": "strict", "skills": {SOURCE_REVIEW: "ref:skill:review", "rust": ""}}
+    ]);
+}
+
+#[tokio::test]
+async fn workflow_import_binds_repository_skills_to_the_import_project() {
+    let source = test_state();
+    let app = build_router_with_auth(source, false);
+    let workflow = skill_workflow(app.clone(), serde_json::json!(["rust"])).await;
+    let (_, mut exported) = get_json(app, &format!("/api/workflows/{workflow}/export")).await;
+    with_repository_skill(&mut exported["workflow"]["steps"][0]);
+    let file = serde_json::to_string(&exported).unwrap();
+
+    let state = test_state();
+    let root = tempfile::tempdir().unwrap();
+    project_using_review(&state, "target-project", root.path()).await;
+    bare_project(&state, "bare-project").await;
+    let target = build_router_with_auth(state, false);
+    let request = |project: &str| serde_json::json!({"content": file, "project_id": project, "skill_choices": []});
+
+    let (_, preview) = post_json(
+        target.clone(),
+        "/api/workflows/import/preview",
+        request("target-project"),
+    )
+    .await;
+    assert_eq!(
+        preview["data"]["missing_skills"],
+        serde_json::json!([]),
+        "{preview}"
+    );
+    let (_, imported) = post_json(
+        target.clone(),
+        "/api/workflows/import",
+        request("target-project"),
+    )
+    .await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let step = &imported["data"]["steps"][0];
+    assert_eq!(
+        step["skill_ids"],
+        serde_json::json!(["repository:target-project:review", "rust"]),
+        "{imported}"
+    );
+    assert_eq!(
+        step["shadows"][0]["skills"],
+        serde_json::json!({
+            "repository:target-project:review": "repository:target-project:review",
+            "rust": ""
+        }),
+        "{imported}"
+    );
+
+    let (_, preview) = post_json(
+        target.clone(),
+        "/api/workflows/import/preview",
+        request("bare-project"),
+    )
+    .await;
+    assert_eq!(
+        preview["data"]["missing_skills"],
+        serde_json::json!(["repository:bare-project:review"]),
+        "a project that lacks the skill is told before the import: {preview}"
+    );
+    let (_, imported) = post_json(target, "/api/workflows/import", request("bare-project")).await;
+    assert_eq!(imported["success"], true, "{imported}");
+    assert_eq!(
+        imported["data"]["steps"][0]["skill_ids"][0], "repository:bare-project:review",
+        "the id is kept, bound to the import project: {imported}"
+    );
+    assert!(
+        imported["notice"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("repository:bare-project:review"),
+        "{imported}"
+    );
+}
+
+#[tokio::test]
+async fn artifact_import_keeps_and_binds_repository_skills_to_the_import_project() {
+    let (source, _) = workflow_portability_fixture().await;
+    let (_, exported) = get_json(
+        build_router_with_auth(source, false),
+        "/api/pages/page-portable/export",
+    )
+    .await;
+    let mut bundle = exported["data"].clone();
+    with_repository_skill(&mut bundle["referenced_workflows"][0]["steps"][0]);
+    let content = bundle.to_string();
+
+    for (project, uses_it) in [("target-project", true), ("bare-project", false)] {
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        if uses_it {
+            project_using_review(&state, project, root.path()).await;
+        } else {
+            bare_project(&state, project).await;
+        }
+        let app = build_router_with_auth(state.clone(), false);
+        let bound = format!("repository:{project}:review");
+        let (_, preview) = post_json(
+            app.clone(),
+            "/api/pages/import/preview",
+            serde_json::json!({
+                "content": content, "project_id": project,
+                "approved_quick_exec_ids": ["qe-portable"]
+            }),
+        )
+        .await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        let warnings = preview["data"]["warnings"].as_array().unwrap();
+        let warned = |id: &str| {
+            warnings
+                .iter()
+                .any(|w| w["kind"] == "skill" && w["id"] == id)
+        };
+        assert!(
+            !warned(SOURCE_REVIEW),
+            "the source id is never what lands: {warnings:?}"
+        );
+        assert_eq!(warned(&bound), !uses_it, "{project}: {warnings:?}");
+        let (_, imported) = post_json(
+            app,
+            "/api/pages/import",
+            serde_json::json!({
+                "content": content, "project_id": project,
+                "approved_quick_exec_ids": ["qe-portable"],
+                "preview_digest": preview["data"]["digest"]
+            }),
+        )
+        .await;
+        assert_eq!(imported["success"], true, "{imported}");
+        let bound_for_check = bound.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let workflows = kronn::db::workflows::list_workflows(conn)?;
+                let copy = workflows
+                    .iter()
+                    .find(|w| w.id != "workflow-portable")
+                    .unwrap();
+                let step = &copy.steps[0];
+                assert_eq!(
+                    step.skill_ids,
+                    vec![bound_for_check.clone(), "rust".to_string()],
+                    "kept and bound, never dropped"
+                );
+                let skills = &step.shadows[0].skills;
+                assert_eq!(
+                    skills.get(&bound_for_check),
+                    Some(&bound_for_check),
+                    "{skills:?}"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+/// A workflow published to `kronn/workflows/` names its repository skill by
+/// slug, and a teammate's project that imports the file binds it to itself.
+#[tokio::test]
+async fn a_published_workflow_binds_its_repository_skill_to_the_importing_project() {
+    let state = test_state();
+    state.config.write().await.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    let source_root = tempfile::tempdir().unwrap();
+    let target_root = tempfile::tempdir().unwrap();
+    project_using_review(&state, "source-project", source_root.path()).await;
+    project_using_review(&state, "teammate-project", target_root.path()).await;
+    // The teammate never clicked "Use in Kronn": the import does it.
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM project_skill_references WHERE project_id = 'teammate-project'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let app = build_router_with_auth(state.clone(), false);
+    let (_, created) = post_json(
+        app.clone(),
+        "/api/workflows",
+        serde_json::json!({
+            "name": "Reviewed", "project_id": "source-project", "trigger": {"type": "Manual"},
+            "steps": [{"name": "review", "step_type": {"type": "Agent"},
+                       "prompt_template": "Review", "skill_ids": [SOURCE_REVIEW, "rust"]}],
+        }),
+    )
+    .await;
+    assert_eq!(created["success"], true, "{created}");
+    let id = created["data"]["id"].as_str().unwrap().to_string();
+    let (_, published) = post_json(
+        app.clone(),
+        "/api/projects/source-project/repository-resources/publish",
+        serde_json::json!({"kind": "workflow", "id": id, "overwrite_repository_changes": false}),
+    )
+    .await;
+    assert_eq!(published["success"], true, "{published}");
+    let file =
+        std::fs::read_to_string(source_root.path().join("kronn/workflows/reviewed.yaml")).unwrap();
+    assert!(file.contains("ref:skill:review"), "{file}");
+    assert!(!file.contains("source-project:review"), "{file}");
+
+    // The teammate pulls the repository: the same `kronn/` lands in their checkout.
+    let copy = |from: &std::path::Path, to: &std::path::Path| {
+        for entry in walkdir::WalkDir::new(from) {
+            let entry = entry.unwrap();
+            let target = to.join(entry.path().strip_prefix(from).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+            } else {
+                std::fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    };
+    copy(
+        &source_root.path().join("kronn"),
+        &target_root.path().join("kronn"),
+    );
+    let (_, imported) = post_json(
+        app,
+        "/api/projects/teammate-project/repository-resources/import",
+        serde_json::json!({"kind": "workflow", "slug": "reviewed"}),
+    )
+    .await;
+    assert_eq!(imported["success"], true, "{imported}");
+    state
+        .db
+        .with_conn(|conn| {
+            let workflows = kronn::db::workflows::list_workflows(conn)?;
+            let copy = workflows
+                .iter()
+                .find(|w| w.project_id.as_deref() == Some("teammate-project"))
+                .expect("imported workflow");
+            assert_eq!(
+                copy.steps[0].skill_ids,
+                vec![
+                    "repository:teammate-project:review".to_string(),
+                    "rust".to_string()
+                ]
+            );
+            let used =
+                kronn::db::project_skill_references::list_for_project(conn, "teammate-project")?;
+            assert_eq!(
+                used.len(),
+                1,
+                "the import uses the skill the checkout holds"
+            );
+            assert_eq!(used[0].relative_path, ".agents/skills/review/SKILL.md");
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Two projects of one Kronn import the same repository's Artifact: the second
+/// gets a free Page slug, and its own `{{ref:artifact:<slug>}}` still names
+/// its own Page.
+#[tokio::test]
+async fn a_second_project_imports_the_same_repository_artifact() {
+    let state = test_state();
+    state.config.write().await.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    let source_root = tempfile::tempdir().unwrap();
+    let target_root = tempfile::tempdir().unwrap();
+    project_using_review(&state, "source-project", source_root.path()).await;
+    project_using_review(&state, "teammate-project", target_root.path()).await;
+    let app = build_router_with_auth(state.clone(), false);
+    let (_, page) = post_json(
+        app.clone(),
+        "/api/pages",
+        serde_json::json!({
+            "title": "Board", "slug": "board", "project_id": "source-project",
+            "html": "<main>Board</main>", "created_by_agent": null, "discussion_id": null,
+        }),
+    )
+    .await;
+    assert_eq!(page["success"], true, "{page}");
+    let page_id = page["data"]["id"].as_str().unwrap().to_string();
+    let (_, published) = post_json(
+        app.clone(),
+        "/api/projects/source-project/repository-resources/publish",
+        serde_json::json!({"kind": "artifact", "id": page_id, "overwrite_repository_changes": false}),
+    )
+    .await;
+    assert_eq!(published["success"], true, "{published}");
+    let copy = |from: &std::path::Path, to: &std::path::Path| {
+        for entry in walkdir::WalkDir::new(from) {
+            let entry = entry.unwrap();
+            let target = to.join(entry.path().strip_prefix(from).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+            } else {
+                std::fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    };
+    copy(
+        &source_root.path().join("kronn"),
+        &target_root.path().join("kronn"),
+    );
+    let (_, imported) = post_json(
+        app,
+        "/api/projects/teammate-project/repository-resources/import",
+        serde_json::json!({"kind": "artifact", "slug": "board"}),
+    )
+    .await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let teammate_page = imported["data"]["id"].as_str().unwrap().to_string();
+    assert_ne!(teammate_page, page_id);
+    state
+        .db
+        .with_conn(move |conn| {
+            let page = kronn::db::live_pages::get_live_page_summary(conn, &teammate_page)?
+                .expect("teammate page");
+            assert!(page.slug.starts_with("board-"), "{}", page.slug);
+            for (project, expected) in [
+                ("teammate-project", &teammate_page),
+                ("source-project", &page_id),
+            ] {
+                assert_eq!(
+                    kronn::db::resource_identities::resolve_symbolic_reference(
+                        conn,
+                        "artifact:board",
+                        Some(project),
+                    )?
+                    .as_deref(),
+                    Some(expected.as_str()),
+                    "{project}"
+                );
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
