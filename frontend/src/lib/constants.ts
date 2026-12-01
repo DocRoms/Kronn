@@ -5,7 +5,10 @@ import type {
   AgentsConfig,
   ModelTier,
   ModelTiersConfig,
+  TrustScopeView,
 } from '../types/generated';
+import { ACCESS_AGENT_KEYS, isNativeAgent, isNativeEnabled } from './agentFullAccess';
+import { agentLevel } from './accessRows';
 
 export const AGENT_COLORS: Record<string, string> = {
   ClaudeCode: '#D4714E',
@@ -223,28 +226,24 @@ export const agentTextColor = (
 };
 
 /**
- * Check if an agent has full_access disabled (restricted mode).
- *
- * HTTP agents do not expose Kronn's host-filesystem full-access toggle: their
- * access boundary is the HTTP tool/runtime contract instead. Treating their
- * defaulted `full_access: false` as a restriction produced a permanent warning
- * whose Config CTA could never be satisfied.
+ * KT-2103 — whether an agent runs held back, as the access line in Settings
+ * shows it: a native agent until it is enabled; Claude Code and Codex below
+ * Accès complet in the scope that `access` resolves (a room, or the default
+ * access). Without that view, nothing is claimed. HTTP agents have no host
+ * access to hold back.
  */
-export function isAgentRestricted(agentAccess: AgentsConfig | undefined, agentType: AgentType): boolean {
-  if (!agentAccess) return false;
-  const map: Record<string, boolean | undefined> = {
-    ClaudeCode: agentAccess.claude_code?.full_access,
-    Codex: agentAccess.codex?.full_access,
-    OpenCode: agentAccess.open_code?.full_access,
-    GeminiCli: agentAccess.gemini_cli?.full_access,
-    Vibe: agentAccess.vibe?.full_access,
-    Kiro: agentAccess.kiro?.full_access,
-    CopilotCli: agentAccess.copilot_cli?.full_access,
-    Ollama: undefined,
-    LiteLlm: undefined,
-    Nvidia: undefined,
-  };
-  return map[agentType] === false;
+export function isAgentRestricted(
+  agentAccess: AgentsConfig | undefined,
+  agentType: AgentType,
+  access?: TrustScopeView | null,
+): boolean {
+  if (isNativeAgent(agentType)) {
+    const key = ACCESS_AGENT_KEYS[agentType];
+    return key && agentAccess?.[key] ? !isNativeEnabled(agentAccess, agentType) : false;
+  }
+  if (agentType !== 'ClaudeCode' && agentType !== 'Codex') return false;
+  const row = agentLevel(access, agentType);
+  return row != null && row.level !== 'full';
 }
 
 /** Extract org/owner from a project's repo_url for grouping.
@@ -286,24 +285,6 @@ export function getProjectGroup(p: { repo_url: string | null }, localLabel = 'Lo
  *  block` is closed. */
 export function agentSupportsIntrospection(_agentType: AgentType): boolean {
   return true;
-}
-
-/** Check if an agent has full_access enabled. */
-export function hasAgentFullAccess(agentAccess: AgentsConfig | undefined, agentType: AgentType): boolean {
-  if (!agentAccess) return false;
-  const map: Record<string, boolean | undefined> = {
-    ClaudeCode: agentAccess.claude_code?.full_access,
-    Codex: agentAccess.codex?.full_access,
-    OpenCode: agentAccess.open_code?.full_access,
-    GeminiCli: agentAccess.gemini_cli?.full_access,
-    Vibe: agentAccess.vibe?.full_access,
-    Kiro: agentAccess.kiro?.full_access,
-    CopilotCli: agentAccess.copilot_cli?.full_access,
-    Ollama: undefined,
-    LiteLlm: undefined,
-    Nvidia: undefined,
-  };
-  return map[agentType] === true;
 }
 
 // ─── Shared predicates (used by Dashboard, DiscussionsPage, McpPage) ────────

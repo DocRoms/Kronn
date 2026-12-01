@@ -5,10 +5,10 @@ import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string) => key }),
+  useT: () => ({ t: (key: string) => key, tp: (key: string, count: number) => `${key}:${count}` }),
 }));
 
-import { discussions as discussionsApi } from '../../lib/api';
+import { discussions as discussionsApi, trust as trustApi } from '../../lib/api';
 import { ChatHeader } from '../ChatHeader';
 import { AgentSwitchPicker } from '../AgentSwitchPicker';
 import type { AgentDetection, AgentType, Discussion, ModelTiersConfig } from '../../types/generated';
@@ -682,18 +682,51 @@ describe('ChatHeader — shared agent switcher', () => {
       const sub = document.querySelector('.disc-chat-header-sub')!;
       // KT-1936 review round 2 — row 2 is one HeaderScrollLine: what scrolls
       // starts with the main agent's control, then the participants, then the
-      // trust chip; the end slot (the « +N » counter) is outside what scrolls.
+      // access chip; the end slot (the « +N » counter) is outside what scrolls.
       const line = sub.firstElementChild!;
       expect(line).toHaveClass('kr-header-line');
       const track = line.querySelector('.kr-header-line-scroller > .kr-header-line-track')!;
       await waitFor(() => {
         expect(track.firstElementChild?.classList.contains('disc-native-agent-control')).toBe(true);
       });
-      // (The trust chip, last, shows only above Standard: not in this room.)
+      // (The access chip, last, shows once the room's level is read: not in this room.)
       const order = Array.from(track.children).map(child => child.className);
       expect(order.indexOf('disc-participants-row')).toBeGreaterThan(0);
       expect(line.lastElementChild).toHaveClass('kr-header-line-end');
       expect(line.querySelector('.kr-header-line-scroller')!.contains(line.lastElementChild)).toBe(false);
+    });
+
+    it('shows ONE access chip pinned at the line end: the level in force and the requests waiting (KT-2103)', async () => {
+      vi.mocked(trustApi.get).mockResolvedValue({
+        setting: { scope: 'room', scope_id: 'disc-1', grants: true },
+        effective: { level: 'trusted', source: 'instance', explicit: true },
+        agents: [],
+        instance_level_explicit: true,
+        migration_rows: [],
+      });
+      vi.mocked(discussionsApi.scope).mockResolvedValue({
+        discussion_id: 'disc-1', primary_project_id: null, grants: [], revoked: [], fingerprint: 'fp', requestable: [],
+        requests: [{
+          id: 'r1', discussion_id: 'disc-1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'read',
+          reason: 'docs', requested_by: '@Codex', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
+          created_at: '2026-11-29T10:00:00Z',
+        }],
+      });
+      const onOpenDetails = vi.fn();
+      renderHeader({ onOpenDetails });
+      const chips = await screen.findAllByTestId('access-chip');
+      expect(chips).toHaveLength(1);
+      // Pinned in the end slot, outside what scrolls: never faded or cut off.
+      expect(chips[0].closest('.kr-header-line-end')).not.toBeNull();
+      expect(within(chips[0]).getByText('trust.level.trusted')).toBeTruthy();
+      expect((await within(chips[0]).findByTestId('access-chip-pending')).textContent).toBe('access.chip.pending:1');
+      // The scope chip and the separate trust badge are gone.
+      expect(screen.queryByTestId('disc-scope-chip')).toBeNull();
+      expect(screen.queryByTestId('trust-badge-room')).toBeNull();
+      fireEvent.click(chips[0]);
+      expect(onOpenDetails).toHaveBeenCalledTimes(1);
+      vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
+      vi.mocked(discussionsApi.scope).mockReset().mockResolvedValue(null as never);
     });
 
     it('has one Details button, on the title row, with the open-side-panel icon', () => {

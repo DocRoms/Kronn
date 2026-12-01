@@ -66,6 +66,15 @@ const FOLD_BUTTONS: Record<string, number> = {
  */
 const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 1, 'settings-database': 3 };
 
+/**
+ * KT-2103: the per-agent access switch became a read-only level line with a link to the
+ * default access, and the default access is set with one select instead of three level buttons.
+ */
+const ACCESS_REWORK: Record<string, ControlCount> = {
+  'settings-agent-config': { buttons: -1, fields: 0, links: 1 },
+  'settings-trust': { buttons: -3, fields: 1, links: 0 },
+};
+
 /** The sections of each sub-page, as the owner validated the grouping on 2026-11-21. */
 const GROUPING: Record<SettingsSubPage, readonly string[]> = {
   you: ['settings-identity', 'settings-appearance', 'settings-voice', 'settings-user-context'],
@@ -183,7 +192,10 @@ describe('Settings sub-pages — the inventory against the single page of the ba
       for (const [index, id] of expected.entries()) {
         const [buttons, fields, links] = BASE[id];
         expect({ id, ...countControls(sections[index]) }).toEqual({
-          id, buttons: buttons + (FOLD_BUTTONS[id] ?? 0), fields: fields + (ADDED_FIELDS[id] ?? 0), links,
+          id,
+          buttons: buttons + (FOLD_BUTTONS[id] ?? 0) + (ACCESS_REWORK[id]?.buttons ?? 0),
+          fields: fields + (ADDED_FIELDS[id] ?? 0) + (ACCESS_REWORK[id]?.fields ?? 0),
+          links: links + (ACCESS_REWORK[id]?.links ?? 0),
         });
       }
       // Outside the sections, the sub-page holds only the links to them.
@@ -313,7 +325,7 @@ describe('Settings sub-pages — the search', () => {
     ['suivi des tokens', 'settings-usage'],
     ['remplacer', 'settings-recovery'],
     ['code actuel', 'settings-authenticator'],
-    ['accordé', 'settings-trust'],
+    ['journal des accès', 'settings-trust'],
     ["activer l'apprentissage", 'settings-continual-learning'],
     ['ollama', 'settings-local-models'],
     ['codex', 'settings-agent-config'],

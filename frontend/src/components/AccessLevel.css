@@ -1,0 +1,196 @@
+/* KT-2103 — the one "Accès" setting and the header chip. The control lays
+   out on its own width, not the viewport's: a side panel is narrow at 1440. */
+.access-control {
+  container: access-control / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  min-width: 0;
+}
+
+.access-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.access-control-select {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+/* Narrow: the select alone on its line, so its label shows in full. */
+@container access-control (width < 640px) {
+  .access-control-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .access-control-select {
+    flex: none;
+    align-self: stretch;
+  }
+}
+
+.access-control-origin,
+.access-agents-hint,
+.access-raise-note {
+  margin: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.access-agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  min-width: 0;
+}
+
+.access-agents-title {
+  margin: 0;
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
+}
+
+/* Narrow control: name, level and menu on a line, the origin on the full
+   width under them. */
+.access-agents-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+}
+
+.access-agent {
+  display: grid;
+  /* The name takes its width first; the level keeps at least its longest word. */
+  grid-template-columns: auto minmax(min-content, 1fr) auto;
+  grid-template-areas:
+    "name level menu"
+    "origin origin origin";
+  align-items: center;
+  column-gap: var(--kr-space-2);
+  row-gap: var(--kr-space-1);
+  min-width: 0;
+}
+
+.access-agent-name {
+  grid-area: name;
+  font-size: var(--kr-type-md);
+  color: var(--kr-text-primary);
+}
+
+.access-agent-level {
+  grid-area: level;
+  min-width: 0;
+}
+
+/* A long level ("not confined (former setting)") wraps inside its badge. */
+.access-agent-level .ui-status-badge {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.access-agent-menu {
+  grid-area: menu;
+}
+
+.access-agent-origin {
+  grid-area: origin;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+  overflow-wrap: break-word;
+}
+
+/* Wide control: every row on the same columns (name, level, origin, menu);
+   the origin column never narrower than a readable line. */
+@container access-control (width >= 640px) {
+  .access-agents-list {
+    display: grid;
+    grid-template-columns: fit-content(12rem) fit-content(18rem) minmax(12rem, 1fr) auto;
+    column-gap: var(--kr-space-3);
+    row-gap: var(--kr-space-2);
+    align-items: center;
+  }
+
+  .access-agent {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-areas: none;
+  }
+
+  .access-agent-name,
+  .access-agent-level,
+  .access-agent-origin,
+  .access-agent-menu {
+    grid-area: auto;
+  }
+
+  .access-agent-menu {
+    justify-self: end;
+  }
+}
+
+.access-raise {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-3);
+}
+
+.access-raise-effects {
+  margin: 0;
+  padding-inline-start: var(--kr-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  font-size: var(--kr-type-md);
+  color: var(--kr-text-primary);
+}
+
+/* The header chip: the level in force, a wide reach, the requests waiting. */
+.access-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: var(--kr-radius-pill);
+}
+
+.access-chip > * {
+  flex: 0 0 auto;
+}
+
+/* A narrow screen keeps the shield and the requests in the header; the
+   level stays in the button's name. */
+@media (width < 768px) {
+  .kr-header-line-end .access-chip-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.access-chip-pending {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--kr-control-h-sm);
+  padding: 0 var(--kr-space-2);
+  border: 1px solid var(--kr-status-warning);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-bg-elevated);
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-primary);
+}

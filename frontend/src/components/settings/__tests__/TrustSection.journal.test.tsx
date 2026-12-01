@@ -1,0 +1,193 @@
+/**
+ * KT-2103 — the access journal in the reader's language: each line is worded
+ * from the fields the server returns, a line written before them keeps its
+ * English text, and the marker of the switch migration is never an agent.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import type { TrustAuditEntry, TrustOverview, TrustScopeView } from '../../../types/generated';
+import { dictionaries } from '../../../lib/i18n/testing';
+
+const { trustMock, agentsMock } = vi.hoisted(() => ({
+  trustMock: {
+    overview: vi.fn(),
+    audit: vi.fn(),
+    instance: vi.fn(),
+    setInstance: vi.fn(),
+    get: vi.fn(),
+    set: vi.fn(),
+    clear: vi.fn(),
+  },
+  agentsMock: { set: vi.fn(), clear: vi.fn() },
+}));
+vi.mock('../../../lib/api', async () => {
+  const real = await vi.importActual<Record<string, object>>('../../../lib/api');
+  return { ...real, trust: trustMock, trustAgents: agentsMock };
+});
+// The French dictionary itself, interpolated as the app does.
+vi.mock('../../../lib/I18nContext', async () => {
+  const { dictionaries: dicts } = await import('../../../lib/i18n/testing');
+  const fr: Record<string, string> = dicts.fr;
+  const t = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), fr[key] ?? key);
+  return { useT: () => ({ t, tp: t, locale: 'fr' }) };
+});
+
+import { TrustSection } from '../TrustSection';
+
+const OVERVIEW: TrustOverview = {
+  instance: { scope: 'instance', grants: true },
+  effects: [],
+  never_covered: [],
+  sandbox: { available: true, protect_vault: true, protected: true },
+  proof: { enrolled: true, pending: false, recovery_codes_left: 0, locked_for_secs: 0, admin_secret_path: '', data_dir: '', in_docker: false },
+};
+
+const INSTANCE: TrustScopeView = {
+  setting: { scope: 'instance', level: 'standard', grants: true },
+  effective: { level: 'standard', source: 'instance', explicit: true },
+  agents: [],
+  instance_level_explicit: true,
+  migration_rows: [],
+};
+
+const entry = (over: Partial<TrustAuditEntry>): TrustAuditEntry => ({
+  id: 'e1',
+  at: '2026-11-28T09:12:00Z',
+  event: 'setting',
+  level: 'full',
+  source: 'instance',
+  subject: 'English subject',
+  detail: 'English detail',
+  active: false,
+  cleared: false,
+  confines_only: false,
+  switch_migration: false,
+  ...over,
+});
+
+/** The words of one line, its date aside. */
+async function lineText(over: Partial<TrustAuditEntry>): Promise<string> {
+  trustMock.audit.mockResolvedValue([entry(over)]);
+  render(<TrustSection />);
+  const line = await screen.findByTestId(`trust-audit-${over.id ?? 'e1'}`);
+  const date = line.querySelector('time')?.textContent ?? '';
+  return (line.textContent ?? '').slice(date.length);
+}
+
+beforeEach(() => {
+  [...Object.values(trustMock), ...Object.values(agentsMock)].forEach(mock => mock.mockReset());
+  trustMock.overview.mockResolvedValue(OVERVIEW);
+  trustMock.instance.mockResolvedValue(INSTANCE);
+});
+afterEach(cleanup);
+
+describe('TrustSection — the access journal, in French', () => {
+  it('words a level the migration of the old switch gave an agent', async () => {
+    const text = await lineText({
+      agent: 'Codex', set_by: 'migration',
+      subject: 'Codex access level set to full', detail: 'by migration; was inherited',
+    });
+    expect(text).toBe("Codex : niveau Accès complet (avant : hérité) — par la migration de l'ancien interrupteur");
+  });
+
+  it('names the human, the level before, and a write that only confines', async () => {
+    const text = await lineText({
+      level: 'trusted', previous_level: 'standard', set_by: 'human', set_by_name: 'Romu', confines_only: true,
+    });
+    expect(text).toBe('Accès par défaut : niveau Confiance (avant : Standard) — par Romu · ne peut que restreindre (écrit sans confirmation)');
+  });
+
+  it('names the owner\'s session when the instance has no name for its owner, and words a removal', async () => {
+    const text = await lineText({ agent: 'ClaudeCode', source: 'room', set_by: 'human', cleared: true, previous_level: 'full' });
+    expect(text).toBe('Claude Code (discussion) : niveau propre retiré (avant : Accès complet) — par la session du propriétaire');
+  });
+
+  it('names the old switch turned after the migration', async () => {
+    const text = await lineText({ agent: 'Codex', set_by: 'old_switch' });
+    expect(text).toBe("Codex : niveau Accès complet (avant : hérité) — par l'ancien interrupteur « Accès complet »");
+  });
+
+  it('never calls a confirmation alone « code accepté »', async () => {
+    const text = await lineText({
+      event: 'proof', level: 'standard', proof_kind: 'confirmation_only', channel: 'http',
+      route: 'POST /api/config/agent-access', proof_object: 'Codex',
+    });
+    expect(text).toBe('Confirmation seule acceptée (aucun authentificateur) · POST /api/config/agent-access · Codex · par HTTP');
+    expect(text.toLowerCase()).not.toContain('code accepté');
+  });
+
+  it('words an accepted code and a refusal that locks the confirmation', async () => {
+    expect(await lineText({
+      event: 'proof', proof_kind: 'code', channel: 'ui', route: 'PUT /api/trust/instance', proof_object: 'instance',
+    })).toBe('Code accepté · PUT /api/trust/instance · instance · depuis un navigateur');
+    cleanup();
+    expect(await lineText({
+      event: 'proof_refused', proof_kind: 'code', proof_refusal: 'locked', locked_secs: 60, channel: 'bridge',
+      route: 'PUT /api/trust/instance', proof_object: 'instance',
+    })).toBe("Code erroné — ALERTE : échecs répétés, la confirmation est verrouillée 60 s · PUT /api/trust/instance · instance · par le bridge d'un agent");
+  });
+
+  it('words an enrolment step the admin secret authorised', async () => {
+    const text = await lineText({ event: 'proof', proof_kind: 'admin_secret', channel: 'http', route: 'POST /api/trust/proof/enrol' });
+    expect(text).toBe("Étape d'enrôlement autorisée par le secret administrateur · POST /api/trust/proof/enrol · par HTTP");
+  });
+
+  it('words a grant from its level and scope', async () => {
+    const text = await lineText({ event: 'grant', level: 'trusted', subject: 'Collect AWS', detail: 'granted by trust level trusted (instance)' });
+    expect(text).toBe('Collect AWS — accordé par le niveau Confiance (accès par défaut)');
+  });
+
+  it('shows the switch migration as an event, never its marker as an agent', async () => {
+    const text = await lineText({
+      switch_migration: true, level: 'standard', set_by: 'migration',
+      subject: '__switch_migration__ access level set to standard', detail: 'by migration; was inherited',
+    });
+    expect(text).toBe("Migration de l'ancien interrupteur « Accès complet » par agent vers les niveaux d'accès");
+    expect(text).not.toContain('__switch_migration__');
+  });
+
+  it('keeps the English text of a line written before the journal kept its facts', async () => {
+    expect(await lineText({
+      agent: 'Codex', subject: 'Codex access level set to full', detail: 'by migration; was inherited',
+    })).toBe('Codex access level set to full — by migration; was inherited');
+    cleanup();
+    // An older proof line may be a confirmation alone: its label never says « code ».
+    const proof = await lineText({
+      event: 'proof', subject: 'PUT /api/trust/instance · instance',
+      detail: 'no authenticator enrolled: the explicit confirmation alone was accepted through the http channel',
+    });
+    expect(proof).toBe('confirmation acceptée · PUT /api/trust/instance · instance — no authenticator enrolled: the explicit confirmation alone was accepted through the http channel');
+  });
+});
+
+describe('the migration card says what choosing the default does', () => {
+  it('says the listed agents take the chosen level, in every locale', () => {
+    expect(dictionaries.fr['access.migration.pick']).toBe(
+      'Choisissez ci-dessous le niveau que prennent tous les agents, ou gardez celui en vigueur. '
+      + 'Ce choix vaut aussi pour les agents listés ci-dessous : ceux qui tournent sans confinement passent à ce niveau, '
+      + 'et leur ligne ne peut plus que les restreindre.',
+    );
+    expect(dictionaries.en['access.migration.pick']).toContain('move to this level');
+    expect(dictionaries.es['access.migration.pick']).toContain('pasan a este nivel');
+    expect(dictionaries.zh['access.migration.pick']).toContain('将改为此级别');
+    for (const dict of Object.values(dictionaries)) {
+      expect(dict['access.migration.pick']).not.toMatch(/removes none|ne retire aucune|no retira ninguna|不会移除/);
+    }
+  });
+
+  it('shows that wording on the card', async () => {
+    trustMock.audit.mockResolvedValue([]);
+    trustMock.instance.mockResolvedValue({
+      ...INSTANCE,
+      setting: { scope: 'instance', grants: true },
+      effective: { level: 'standard', source: 'instance', explicit: false },
+      instance_level_explicit: false,
+      agents: [{ agent: 'Codex', level: 'full', source: 'instance', exception: true, migrated: true, reach_level: 'standard', grants: true }],
+      migration_rows: [{ scope: 'instance', agent: 'Codex', level: 'full', effective: 'full', grants: true }],
+    });
+    render(<TrustSection />);
+    const card = await screen.findByTestId('access-migration-card');
+    expect(card.textContent).toContain('passent à ce niveau, et leur ligne ne peut plus que les restreindre.');
+  });
+});

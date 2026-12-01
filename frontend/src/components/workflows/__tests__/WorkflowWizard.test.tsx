@@ -67,7 +67,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 import { WorkflowWizard } from '../WorkflowWizard';
 import { jsonPathToTarget } from '../../../lib/workflowUiUtils';
 import { buildBlankStep } from '../../../lib/workflowUiUtils';
-import { config as configApi, pages as pagesApi, projects as projectsApi, workflows as workflowsApi } from '../../../lib/api';
+import { config as configApi, pages as pagesApi, projects as projectsApi, trust as trustApi, workflows as workflowsApi } from '../../../lib/api';
 
 // ── Fixtures ────────────────────────────────────────────────────────
 
@@ -321,6 +321,23 @@ describe('WorkflowWizard — navigation', () => {
     renderWizard();
     expect(screen.getByRole('button', { name: /wiz\.summary/ })).toBeDisabled();
     expect(screen.queryByText('wiz.create')).toBeNull();
+  });
+
+  it('shows the « Accès » control of an existing workflow in the summary (KT-2103)', async () => {
+    vi.mocked(trustApi.get).mockResolvedValue({
+      setting: { scope: 'workflow', scope_id: 'wf-1', level: 'trusted', grants: true },
+      effective: { level: 'trusted', source: 'workflow', explicit: true },
+      agents: [],
+      instance_level_explicit: true,
+      migration_rows: [],
+    });
+    renderWizard({ editWorkflow: mkWorkflow() });
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.summary/ }));
+    const row = screen.getByTestId('wf-wiz-access');
+    expect(within(row).getByText('access.title')).toBeInTheDocument();
+    expect(await within(row).findByTestId('access-control-workflow')).toBeInTheDocument();
+    expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
+    vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
   });
 
   it('lets an existing workflow jump directly to any wizard step', () => {

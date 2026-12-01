@@ -911,10 +911,22 @@ describe('MessageBubble — footer chips', () => {
     expect(badge?.textContent).toContain('🧠');
   });
 
-  it('renders the full-access badge when hasFullAccess is true', () => {
+  it('renders the Accès complet badge when the agent runs at that level here', () => {
     const { container } = renderBubble(makeMessage({ role: 'Agent' }), { hasFullAccess: true });
     const badge = container.querySelector('.disc-full-access-badge');
-    expect(badge?.textContent).toContain('config.fullAccessBadge');
+    expect(badge?.textContent).toContain('trust.level.full');
+  });
+
+  it('reads a level from the old switch as « not confined (former setting) » (KT-2103)', () => {
+    const { container } = renderBubble(makeMessage({ role: 'Agent' }), { hasFullAccess: true, fullAccessMigrated: true });
+    const badge = container.querySelector('.disc-full-access-badge');
+    expect(badge?.textContent).toContain('access.agent.migrated');
+    expect(badge?.textContent).not.toContain('trust.level.full');
+  });
+
+  it('shows no access badge below Accès complet', () => {
+    const { container } = renderBubble(makeMessage({ role: 'Agent' }), { hasFullAccess: false });
+    expect(container.querySelector('.disc-full-access-badge')).toBeNull();
   });
 });
 

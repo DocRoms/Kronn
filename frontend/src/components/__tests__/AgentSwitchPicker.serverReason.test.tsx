@@ -64,13 +64,13 @@ beforeEach(() => { list.mockReset(); });
 afterEach(() => { cleanup(); setUILocale('fr'); });
 
 describe('the reason under an unavailable agent, in French (KT-2003)', () => {
-  it('writes the full-access refusal from the French locale, with the interface’s own menu path', async () => {
+  it('writes the enable refusal from the French locale, with the interface’s own menu path', async () => {
     list.mockResolvedValue(catalog(refused({ detail: ENGLISH, detail_code: FULL_ACCESS })));
     await openInFrench();
     const path = [fr['nav.config'], fr['config.agents'], 'GitHub Copilot', fr['config.fullAccessName']].join(' › ');
     const reason = reasonOf('GitHub Copilot');
     expect(reason).toHaveTextContent(
-      `GitHub Copilot ne fonctionne qu'avec l'accès complet. Activez-le dans ${path}, ou choisissez un autre agent.`,
+      `GitHub Copilot ne fonctionne qu'une fois activé. Activez-le dans ${path}, ou choisissez un autre agent.`,
     );
     expect(reason.textContent).not.toContain('runs only');
     expect(reason.textContent).not.toContain('Full access');

@@ -9,7 +9,7 @@ import type {
 } from '../types/generated';
 import type { DocProvenanceReport } from '../types/generated';
 import type {
-  SetTrustRequest, TrustAuditEntry, TrustEnrolment, TrustOverview, TrustProofView, TrustRecoveryCodes,
+  ClearAgentTrustRequest, SetTrustRequest, TrustAuditEntry, TrustEnrolment, TrustOverview, TrustProofView, TrustRecoveryCodes,
   TrustScopeView,
 } from '../types/generated';
 import type { TemplateReinstallRequest, TemplateReinstallPlan, TemplateReinstallReport, MergeBase, TemplateMergeAccepted, TemplateMergeAcceptRequest, TemplateMergeRequest, TemplateMergeView } from '../types/generated';
@@ -442,6 +442,11 @@ export function getApiBase(): string {
   return _apiBase;
 }
 
+/** `/trust` and the routes under it, never a sibling such as `/trusted-…`. */
+export function isTrustRoute(path: string): boolean {
+  return path === '/trust' || path.startsWith('/trust/') || path.startsWith('/trust?');
+}
+
 // ─── Shared SSE stream parser ────────────────────────────────────────────────
 
 /**
@@ -862,6 +867,9 @@ async function api<T>(
     );
   }
   if (method !== 'GET') clearSharedGets();
+  // The trust routes take their code in the body, from their own dialog: a
+  // grant would not reach them (`protection` leaves `/api/trust` open).
+  if (isTrustRoute(path)) return execute();
   // KT-1496: a route that returns a secret or destroys data asks for the strong
   // confirmation when one is enrolled; the owner types the code in a dialog and
   // the same request is sent again with it.
@@ -4542,9 +4550,10 @@ export const trust = {
   get: (scope: 'room' | 'workflow', id: string) => api<TrustScopeView>('GET', trustScopePath(scope, id)),
   set: (scope: 'room' | 'workflow', id: string, request: SetTrustRequest) =>
     api<TrustScopeView>('PUT', trustScopePath(scope, id), request),
-  /** The room or workflow follows the wider setting again. */
-  clear: (scope: 'room' | 'workflow', id: string) =>
-    api<TrustScopeView>('DELETE', trustScopePath(scope, id)),
+  /** The room or workflow follows the wider setting again; `gates` when the
+   *  server measured that this raises an agent. */
+  clear: (scope: 'room' | 'workflow', id: string, gates?: ClearAgentTrustRequest) =>
+    api<TrustScopeView>('DELETE', trustScopePath(scope, id), gates),
   /** The strong confirmation (authenticator) raising a level needs. */
   proof: () => api<TrustProofView>('GET', '/trust/proof'),
   /** Issue a seed. The first enrolment needs the Kronn admin secret (the human-admin-secret file);
@@ -4559,4 +4568,23 @@ export const trust = {
   /** Disable the enrolment with a proof of it; a pending one (no first code yet) is cancelled with the admin secret. */
   disableProof: (proof?: string, adminSecret?: string) =>
     api<TrustProofView>('POST', '/trust/proof/disable', { proof, admin_secret: adminSecret }),
+};
+
+// ─── KT-2103 per-agent access ───────────────────────────────────────────────
+
+/** The scope an agent's exception is set in. */
+export type TrustAgentScope = { scope: 'instance' } | { scope: 'room' | 'workflow'; id: string };
+
+const trustAgentPath = (target: TrustAgentScope, agent: AgentType) => {
+  const base = target.scope === 'instance' ? '/trust/instance' : trustScopePath(target.scope, target.id);
+  return `${base}/agents/${encodeURIComponent(agent)}`;
+};
+
+export const trustAgents = {
+  /** An exception for one agent in this scope; same body and gates as the scope PUT. */
+  set: (target: TrustAgentScope, agent: AgentType, request: SetTrustRequest) =>
+    api<TrustScopeView>('PUT', trustAgentPath(target, agent), request),
+  /** The agent follows the scope again; `gates` when that raises it. */
+  clear: (target: TrustAgentScope, agent: AgentType, gates?: ClearAgentTrustRequest) =>
+    api<TrustScopeView>('DELETE', trustAgentPath(target, agent), gates),
 };

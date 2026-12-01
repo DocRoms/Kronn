@@ -21,6 +21,8 @@ import { agentSettingsForSelection } from '../../lib/agentSelection';
 import { SearchableSelect } from '../SearchableSelect';
 import { ModelCatalogPicker } from '../ModelCatalogPicker';
 import { FallbackOverride } from '../settings/FallbackOverride';
+import { AccessLevelControl } from '../AccessLevel';
+import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { modeOfTier } from '../../lib/fallbackChain';
 import { MarkdownEditor } from '../MarkdownComposerTools';
 import { buildQuickStartCatalogue, type UnifiedQuickStart } from '../../lib/workflow-quick-start';
@@ -69,7 +71,6 @@ import { watchDraftFrom, buildWatchTrigger, buildCronTrigger } from '../../lib/w
 import '../../pages/WorkflowsPage.css';
 import { SkillVariablesBadge } from '../SkillVariablesBadge';
 
-const checkAgentRestricted = isAgentRestricted;
 
 function jsonPathForSource(alias: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)
@@ -312,6 +313,10 @@ export type WorkflowWizardSection = 'shadow';
 
 export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings }: WorkflowWizardProps) {
   const { t } = useT();
+  // The access a step runs under: the workflow's once saved, the default before.
+  const { view: workflowAccess } = useAccessLevel(
+    editWorkflow?.id ? { scope: 'workflow', id: editWorkflow.id } : { scope: 'instance' },
+  );
   const availableAgents = (installedAgentTypes && installedAgentTypes.length > 0
     ? installedAgentTypes
     : ALL_AGENT_TYPES
@@ -2429,7 +2434,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {hasShadowBlock(step) && renderStepFallback(step, i)}
                   </div>
                 )}
-                {step.step_type?.type !== 'BatchQuickPrompt' && (checkAgentRestricted(agentAccess, step.agent) || requiresFullAccessToRun(agentAccess, step.agent)) && (
+                {step.step_type?.type !== 'BatchQuickPrompt' && (isAgentRestricted(agentAccess, step.agent, workflowAccess) || requiresFullAccessToRun(agentAccess, step.agent)) && (
                   <div className="wf-restricted-warning">
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
@@ -5487,6 +5492,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               {t(requireIsolation ? 'wiz.workspaceModeIsolated' : 'wiz.workspaceModeMain')}
             </div>
           )}
+          {/* KT-2103 — the same « Accès » control as the workflow's page; a new workflow sets it once saved. */}
+          <div className="wf-summary-row wf-access-row" data-testid="wf-wiz-access">
+            <span className="wf-summary-label">{t('access.title')}</span>
+            {editWorkflow?.id
+              ? <AccessLevelControl target={{ scope: 'workflow', id: editWorkflow.id }} />
+              : <span>{t('access.wizard.afterSave')}</span>}
+          </div>
           <div className="wf-summary-row"><span className="wf-summary-label">Steps</span> {steps.length}</div>
           {steps.map((s, i) => {
             const typeKind = s.step_type?.type ?? 'Agent';

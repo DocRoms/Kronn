@@ -24,7 +24,7 @@ import { I18nProvider } from '../../../lib/I18nContext';
 import { TrustSection } from '../TrustSection';
 
 const OVERVIEW: TrustOverview = {
-  instance: { scope: 'instance', level: 'standard' },
+  instance: { scope: 'instance', level: 'standard', grants: true },
   effects: [],
   never_covered: [],
   sandbox: { available: true, protect_vault: true, protected: true },

@@ -3715,6 +3715,11 @@
   display: none;
 }
 
+.set-icon-btn-slot {
+  visibility: hidden;
+  cursor: default;
+}
+
 .set-agent-panel {
   min-width: 0;
   padding: var(--kr-sp-4) var(--kr-sp-5);
@@ -3772,13 +3777,6 @@
   font: inherit;
   cursor: pointer;
   font-size: var(--kr-fs-xs);
-}
-
-.set-agent-panel-access p {
-  margin: var(--kr-sp-3) 0 0;
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-xs);
-  line-height: 1.4;
 }
 
 .set-agent-panel-auth .set-key-row {
@@ -7046,17 +7044,6 @@
   gap: var(--kr-sp-2) var(--kr-sp-4);
   padding: var(--kr-sp-3) var(--kr-sp-7) var(--kr-sp-4);
 }
-.set-agent-access-what {
-  display: flex;
-  flex: 1 1 16rem;
-  flex-wrap: wrap;
-  gap: 0 var(--kr-sp-2);
-  min-width: 0;
-  margin: 0;
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-sm);
-}
-.set-agent-access-what strong { color: var(--kr-text-primary); }
 
 .set-desktop-port {
   display: grid;

@@ -72,7 +72,7 @@ describe('serverReasonText (KT-2003)', () => {
   it('follows a rename of the tab without touching the sentence', () => {
     const base = translator('fr');
     const renamed = (key: string, ...args: (string | number)[]) => key === 'nav.config' ? 'Réglages' : base(key, ...args);
-    expect(serverReasonText(renamed, { code: EVERY_CODE[0] })).toContain('Activez-le dans Réglages › Agents › GitHub Copilot › Accès complet');
+    expect(serverReasonText(renamed, { code: EVERY_CODE[0] })).toContain('Activez-le dans Réglages › Agents › GitHub Copilot › Activé');
   });
 
   it('quotes a third-party text as received under the sentence of its reason', () => {
@@ -116,8 +116,9 @@ describe('serverReasonText (KT-2003)', () => {
     expect(agentsSettingsLinkLabel(t)).toContain(`${dict['nav.config']} › ${dict['config.agents']}`);
     expect(agentsSettingsLinkLabel(t)).not.toMatch(/\{\d\}/);
     if (locale === 'zh') {
-      // The word for « agent » in that sentence is the Settings section's own.
-      expect(fullAccessRequiredText(t, 'GitHub Copilot')).toMatch(new RegExp(`选择其他${dict['config.agents']}。$`));
+      // KT-2103 — the sentence was rewritten, so it takes the glossary's word
+      // for « agent » (代理); the Settings section still has the older one.
+      expect(fullAccessRequiredText(t, 'GitHub Copilot')).toMatch(/选择其他代理。$/);
     }
   });
 
@@ -125,7 +126,7 @@ describe('serverReasonText (KT-2003)', () => {
     const base = translator('fr');
     const renamed = (key: string, ...args: (string | number)[]) => key === 'nav.config' ? 'Réglages' : base(key, ...args);
     expect(agentsSettingsLinkLabel(renamed)).toBe('Ouvrir Réglages › Agents');
-    expect(fullAccessRequiredText(renamed, 'OpenCode')).toContain('Activez-le dans Réglages › Agents › OpenCode › Accès complet');
+    expect(fullAccessRequiredText(renamed, 'OpenCode')).toContain('Activez-le dans Réglages › Agents › OpenCode › Activé');
   });
 
   it('falls back to the English sentence for an unknown code, and says nothing when the server said nothing', () => {

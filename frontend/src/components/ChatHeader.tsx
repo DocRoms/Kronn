@@ -20,8 +20,7 @@ import { MatrixText } from './MatrixText';
 import { LearningsBadge } from './LearningsBadge';
 import { HeaderScrollLine } from './HeaderScrollLine';
 import { DiscParticipantsHeader } from './DiscParticipantsHeader';
-import { DiscussionScopeChip } from './DiscussionScope';
-import { TrustBadge } from './TrustLevel';
+import { DiscussionAccessChip } from './DiscussionScope';
 import { DiscInviteButton } from './DiscInviteButton';
 import { DiscussionIdPill } from './DiscussionIdPill';
 import { DetailHeaderShell } from './DetailHeaderShell';
@@ -418,15 +417,8 @@ export function ChatHeader({
           t={t}
           refreshKey={participantsRefresh}
         />
-        {/* KT-1270 — never folded away: what the room reaches beyond its project. */}
-        <DiscussionScopeChip
-          discussionId={discussion.id}
-          hasProject={!!discussion.project_id}
-          onOpen={onOpenDetails}
-          t={t}
-        />
-        {/* KT-1492 — never folded away: the trust level in force for this room. */}
-        <TrustBadge target={{ scope: 'room', id: discussion.id }} />
+        {/* KT-2103 — never folded away: the access in force for this room and the requests waiting. */}
+        <DiscussionAccessChip discussionId={discussion.id} onOpen={onOpenDetails} />
       </HeaderScrollLine>}
       // Before the pair, same baseline: « Détails » stays the rightmost control.
       status={<LearningsBadge t={t} toast={toast} />}

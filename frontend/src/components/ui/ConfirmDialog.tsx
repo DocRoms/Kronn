@@ -15,6 +15,9 @@ export interface ConfirmDialogProps<L extends string = string> {
   title: ReactNode;
   /** What happens, and what does not; line breaks are kept. */
   message?: ReactNode;
+  /** What the answer needs besides the question (a code field, a list of
+   *  effects), in the body under the message. */
+  children?: ReactNode;
   /** The action, with the verb and the object: "Delete 3 projects", never
    *  "OK" or "Yes". Required and not empty. */
   confirmLabel: NonEmptyLabel<L>;
@@ -32,7 +35,7 @@ export interface ConfirmDialogProps<L extends string = string> {
  *  on Cancel (Enter right away answers no), the action last. It sits above a
  *  dialog or a drawer it is opened from. For a promise, see useConfirm. */
 export function ConfirmDialog<L extends string>({
-  open, title, message, confirmLabel, cancelLabel, tone = 'danger', onConfirm, onCancel, size = 'sm',
+  open, title, message, children, confirmLabel, cancelLabel, tone = 'danger', onConfirm, onCancel, size = 'sm',
 }: ConfirmDialogProps<L>) {
   const { t } = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -53,6 +56,8 @@ export function ConfirmDialog<L extends string>({
           <Button variant={tone} onClick={onConfirm}>{confirmLabel}</Button>
         </>
       )}
-    />
+    >
+      {children}
+    </Dialog>
   );
 }

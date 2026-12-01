@@ -1,12 +1,19 @@
-// KT-1492 — Settings › Trust levels: the instance's default trust level, and the
-// journal of what a level granted on its own.
+// KT-1492, KT-2103 — Settings › Accès par défaut: the level every agent takes
+// unless set apart (the one AccessLevelControl, with its per-agent list), the
+// one-time migration card, and the journal of what a level granted on its own.
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
+import { formatResourceDate } from '../../lib/formatResourceDate';
+import { auditLine } from '../../lib/trustAuditLine';
+import { useAccessLevel } from '../../hooks/useAccessLevel';
 import type { ToastFn } from '../../hooks/useToast';
 import type { TrustAuditEntry, TrustOverview } from '../../types/generated';
-import { TRUST_PROOF_SECTION, TRUST_SETTINGS_SECTION, TrustBadge, TrustLevelControl, TrustSectionLink } from '../TrustLevel';
+import { AccessLevelControl } from '../AccessLevel';
+import { TRUST_PROOF_SECTION, TRUST_SETTINGS_SECTION, TrustSectionLink } from '../TrustLevel';
+import { AccessMigrationCard } from './AccessMigrationCard';
+import './AccessSettings.css';
 
 const CHANGED = 'kronn:trust-changed';
 
@@ -24,10 +31,12 @@ function VaultStatus({ sandbox }: { sandbox: TrustOverview['sandbox'] | null }) 
 }
 
 export function TrustSection({ toast }: { toast?: ToastFn }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [audit, setAudit] = useState<TrustAuditEntry[]>([]);
   const [sandbox, setSandbox] = useState<TrustOverview['sandbox'] | null>(null);
   const [enrolled, setEnrolled] = useState<boolean | null>(null);
+  const { view } = useAccessLevel({ scope: 'instance' });
+  const onError = useCallback((message: string) => toast?.(message, 'error'), [toast]);
   const load = useCallback(() => {
     Promise.resolve()
       .then(() => trustApi.audit(50))
@@ -53,33 +62,45 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
         <div className="flex-row gap-4 set-section-header-lg">
           <ShieldAlert size={14} className="text-accent" />
           <span className="font-semibold text-lg">{t('trust.section.title')}</span>
-          <TrustBadge target={{ scope: 'instance' }} toast={toast} />
         </div>
         <p className="set-meta">{t('trust.section.hint')}</p>
         <VaultStatus sandbox={sandbox} />
         {enrolled === false && (
           <p className="set-meta" data-testid="trust-need-proof">
-            {t('trust.section.needProof')}{' '}
+            {t('access.default.noAuthenticator')}{' '}
             <TrustSectionLink section={TRUST_PROOF_SECTION} data-testid="trust-need-proof-link">
               {t('trust.panel.proofEnrolLink')}
             </TrustSectionLink>
           </p>
         )}
-        <TrustLevelControl target={{ scope: 'instance' }} toast={toast} />
-        <h4 className="mt-8">{t('trust.audit.title')}</h4>
+        <AccessMigrationCard view={view} onError={onError} />
+        <div className="access-default-control">
+          <AccessLevelControl target={{ scope: 'instance' }} toast={toast} />
+        </div>
+        <h4 className="access-journal-title">{t('trust.audit.title')}</h4>
         {audit.length === 0 ? (
           <p className="set-meta" data-testid="trust-audit-empty">{t('trust.audit.empty')}</p>
         ) : (
           <ul className="trust-audit" data-testid="trust-audit">
-            {audit.map(entry => (
-              <li key={entry.id}>
-                <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time>
-                {entry.event === 'withdrawn' && <em>{t('trust.audit.withdrawn')} · </em>}
-                {entry.event === 'proof' && <em>{t('trust.audit.proof')} · </em>}
-                {entry.event === 'proof_refused' && <em>{t('trust.audit.proofRefused')} · </em>}
-                <strong>{entry.subject}</strong> — {entry.detail}
-              </li>
-            ))}
+            {audit.map(entry => {
+              const line = auditLine(entry, t);
+              return (
+                <li key={entry.id} data-testid={`trust-audit-${entry.id}`}>
+                  <time dateTime={entry.at}>{formatResourceDate(entry.at, locale)}</time>
+                  {line ? (
+                    <><strong>{line.lead}</strong>{line.rest}</>
+                  ) : (
+                    // A line written before the journal kept its facts: its English text.
+                    <>
+                      {entry.event === 'withdrawn' && <em>{t('trust.audit.withdrawn')} · </em>}
+                      {entry.event === 'proof' && <em>{t('trust.audit.proof')} · </em>}
+                      {entry.event === 'proof_refused' && <em>{t('trust.audit.proofRefused')} · </em>}
+                      <strong>{entry.subject}</strong> — {entry.detail}
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

@@ -168,4 +168,22 @@ describe('useConfirm', () => {
     await act(async () => {});
     expect(onAnswer).toHaveBeenCalledWith(false);
   });
+
+  it('holds what the answer needs in its body, the focus still on Cancel (KT-2103)', () => {
+    render(
+      <ConfirmDialog
+        open
+        title="Raise the level?"
+        message="It applies to every agent."
+        confirmLabel="Raise the level"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      >
+        <label>Code<input /></label>
+      </ConfirmDialog>,
+    );
+    const dialog = screen.getByRole('alertdialog', { name: 'Raise the level?' });
+    expect(within(dialog).getByRole('textbox', { name: 'Code' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' })).toHaveFocus();
+  });
 });

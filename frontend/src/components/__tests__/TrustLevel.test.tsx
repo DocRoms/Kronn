@@ -27,10 +27,9 @@ vi.mock('../../lib/api', async () => {
 
 import { I18nProvider } from '../../lib/I18nContext';
 import { TrustBadge, TrustLevelControl } from '../TrustLevel';
-import { TrustSection } from '../settings/TrustSection';
 
 const OVERVIEW: TrustOverview = {
-  instance: { scope: 'instance', level: 'standard' },
+  instance: { scope: 'instance', level: 'standard', grants: true },
   effects: [
     { approval: 'quick_exec_line', from_level: 'trusted', enforced: true },
     { approval: 'exec_step_line', from_level: 'trusted', enforced: true },
@@ -54,6 +53,9 @@ function view(level: TrustLevel, source: TrustScope = 'instance', own: TrustLeve
   return {
     setting: { scope: source, level: own, set_by: 'Romu', set_at: '2026-10-28T00:00:00Z' } as TrustScopeView['setting'],
     effective,
+    agents: [],
+    instance_level_explicit: own !== null,
+    migration_rows: [],
   };
 }
 
@@ -395,26 +397,5 @@ describe('TrustBadge', () => {
     wrap(<TrustBadge target={{ scope: 'workflow', id: 'w1' }} />);
     await waitFor(() => expect(trustMock.get).toHaveBeenCalled());
     expect(screen.queryByTestId('trust-badge-workflow')).toBeNull();
-  });
-});
-
-describe('TrustSection', () => {
-  it('sends the owner to the authenticator card before Trusted or Full can be chosen', async () => {
-    trustMock.overview.mockResolvedValue({ ...OVERVIEW, proof: { ...OVERVIEW.proof, enrolled: false } });
-    trustMock.instance.mockResolvedValue(view('standard', 'instance', null));
-    wrap(<TrustSection />);
-    expect((await screen.findByTestId('trust-need-proof')).textContent).toMatch(/configurez d'abord l'authentificateur/);
-    expect(screen.getByTestId('trust-need-proof-link').getAttribute('href')).toBe('/config/security#settings-authenticator');
-    // The authenticator has its own card now.
-    expect(screen.queryByTestId('trust-proof-section')).toBeNull();
-    expect(await screen.findByTestId('trust-control-instance')).toBeTruthy();
-  });
-
-  it('says nothing about the authenticator once it is enrolled', async () => {
-    trustMock.instance.mockResolvedValue(view('standard', 'instance', null));
-    wrap(<TrustSection />);
-    await screen.findByTestId('trust-control-instance');
-    await waitFor(() => expect(trustMock.overview).toHaveBeenCalled());
-    expect(screen.queryByTestId('trust-need-proof')).toBeNull();
   });
 });

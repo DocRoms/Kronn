@@ -28,6 +28,9 @@ class MockUtterance {
 
 // Mock API — DiscussionsPage uses discussions, projects, and skills APIs
 vi.mock('../../lib/api', () => ({
+  // KT-2103 — the room's access level per agent: the terminal gate and the
+  // message badge read it.
+  trust: { get: vi.fn().mockResolvedValue(null), instance: vi.fn().mockResolvedValue(null), overview: vi.fn().mockResolvedValue(null) },
   // KT-1111 — the sidebar files assistant conversations apart.
   assistantConversations: { list: vi.fn().mockResolvedValue([]) },
   // KT-1107 — a multi-agent start checks its agents first.
@@ -241,6 +244,7 @@ import {
   publicationCredentials,
   projects as projectsApi,
   runsApi,
+  trust as trustApi,
 } from '../../lib/api';
 import { DiscussionsPage } from '../DiscussionsPage';
 import { clearImportantMessages } from '../../lib/importantMessages';
@@ -254,9 +258,18 @@ import { ApiRequestError } from '../../lib/apiRequestError';
 const noop = () => {};
 const toastFn: ToastFn = vi.fn();
 
+/** KT-2103 — a room where Claude Code runs at the given level. */
+const roomAccess = (level: 'standard' | 'trusted' | 'full', migrated = false) => ({
+  setting: { scope: 'room' },
+  effective: { level: 'standard', source: 'instance', explicit: false },
+  agents: [{ agent: 'ClaudeCode', level, source: 'instance', exception: true, migrated }],
+});
+
 beforeEach(() => {
   for (const id of ['d-no-native-provider', 'd-important-queued', 'd-important-other']) discardImportantDraft(id);
   vi.mocked(discussionsApi.nativeAgentMode).mockReset();
+  vi.mocked(trustApi.get).mockReset();
+  vi.mocked(trustApi.get).mockResolvedValue(null as never);
   vi.mocked(discussionsApi.nativeAgentMode).mockResolvedValue({ disabled: false });
   vi.mocked(discussionsApi.get).mockReset();
   // The periodic refresh reads the same detail through `poll`; a fresh revision
@@ -826,9 +839,39 @@ describe('DiscussionsPage', () => {
     expect(body).toContain('Hello');
   });
 
+  // KT-2103 — the terminal reads the room's effective level, not the stored switch.
+  it('offers no terminal while no agent runs at Accès complet in the room, whatever the old switch says', async () => {
+    const discussion = makeListDiscussion('d-terminal-off', 0);
+    vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    vi.mocked(trustApi.get).mockResolvedValue(roomAccess('trusted') as never);
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[discussion]}
+        configLanguage="fr"
+        agentAccess={{ claude_code: { full_access: true } } as unknown as AgentsConfig}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        initialActiveDiscussionId="d-terminal-off"
+        {...liftedProps()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByTestId('disc-header-details-btn'));
+    await screen.findByRole('tab', { name: 'Git' });
+    expect(vi.mocked(trustApi.get)).toHaveBeenCalledWith('room', 'd-terminal-off');
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull();
+  });
+
   it('opens and closes the dedicated terminal panel from the discussion header', async () => {
     const discussion = makeListDiscussion('d-terminal', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    // The stored switch is off: the room's level alone opens the terminal.
+    vi.mocked(trustApi.get).mockResolvedValue(roomAccess('full') as never);
 
     await wrap(
       <DiscussionsPage
@@ -837,7 +880,7 @@ describe('DiscussionsPage', () => {
         allDiscussions={[discussion]}
         configLanguage="fr"
         agentAccess={{
-          claude_code: { full_access: true },
+          claude_code: { full_access: false },
         } as unknown as AgentsConfig}
         refetchDiscussions={noop}
         refetchProjects={noop}
@@ -910,6 +953,7 @@ describe('DiscussionsPage', () => {
   it('shows a single close button on every panel: the shell\'s own', async () => {
     const discussion = makeListDiscussion('d-one-close', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    vi.mocked(trustApi.get).mockResolvedValue(roomAccess('full') as never);
 
     await wrap(
       <DiscussionsPage
@@ -943,6 +987,7 @@ describe('DiscussionsPage', () => {
   it('shows one header above the tabs on every panel, the panel drawing none of its own (KT-1884)', async () => {
     const discussion = makeListDiscussion('d-one-header', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    vi.mocked(trustApi.get).mockResolvedValue(roomAccess('full') as never);
 
     await wrap(
       <DiscussionsPage

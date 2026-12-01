@@ -21,6 +21,8 @@ vi.mock('../../lib/api', () => ({
   modelCatalogApi: { list: vi.fn().mockResolvedValue({ targets: [] }) },
   // KT-1107 — a multi-agent start checks its agents first.
   agents: { readiness: vi.fn().mockResolvedValue([]) },
+  // KT-2103 — a new discussion starts at the default access.
+  trust: { instance: vi.fn().mockResolvedValue({ setting: { scope: 'instance' }, effective: { level: 'standard', source: 'instance', explicit: true }, agents: [] }) },
   media: {
     capabilities: vi.fn().mockResolvedValue({ model: 'image-model', capabilities: null }),
     estimate: vi.fn().mockResolvedValue({ model: 'image-model', estimated_usd: null, samples: 0 }),
@@ -1517,13 +1519,13 @@ describe('NewDiscussionForm — skill picker', () => {
   });
 });
 
-describe('NewDiscussionForm — native agents need full access', () => {
-  const renderWith = (fullAccess: boolean, onNavigate = vi.fn()) => render(
+describe('NewDiscussionForm — native agents need to be enabled', () => {
+  const renderWith = (fullAccess: boolean, onNavigate = vi.fn(), nativeEnabled = false) => render(
     <NewDiscussionForm
       projects={[]}
       agents={[OPENCODE_AGENT]}
       configLanguage="fr"
-      agentAccess={{ open_code: { full_access: fullAccess } } as unknown as AgentsConfig}
+      agentAccess={{ open_code: { full_access: fullAccess, native_enabled: nativeEnabled } } as unknown as AgentsConfig}
       onSubmit={vi.fn()}
       onClose={vi.fn()}
       onNavigate={onNavigate}
@@ -1543,7 +1545,17 @@ describe('NewDiscussionForm — native agents need full access', () => {
     expect(onNavigate).toHaveBeenCalledWith('settings');
   });
 
-  it('launches OpenCode once its full access is on', () => {
+  // KT-2103 — the enable alone lets it run; its level is the room's business.
+  it('launches OpenCode once it is enabled, without the old switch', () => {
+    renderWith(false, vi.fn(), true);
+    fireEvent.change(screen.getByRole('textbox', { name: 'disc.prompt' }), {
+      target: { value: 'Lance OpenCode.' },
+    });
+    expect(screen.queryByTestId('full-access-required')).toBeNull();
+    expect(document.querySelector('.disc-create-btn')).not.toBeDisabled();
+  });
+
+  it('launches OpenCode once the old switch is on (it counts as an enable)', () => {
     renderWith(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'disc.prompt' }), {
       target: { value: 'Lance OpenCode.' },
@@ -1951,12 +1963,33 @@ describe('NewDiscussionForm — Configuration links open in a new tab', () => {
     expectConfigLink('config.fullAccessRequiredLink', onClose, onNavigate);
   });
 
-  it('the restricted-agent warning links to /config', () => {
+  it('warns that an agent below Accès complet runs confined, and links to the default access (KT-2103)', async () => {
     const { onClose, onNavigate } = renderWith(
+      [{ ...AGENT, rtk_available: true, rtk_hook_configured: true }],
+      // The stored switch says on; the level in force (Standard) decides.
+      { claude_code: { full_access: true } } as unknown as AgentsConfig,
+    );
+    const link = await screen.findByText('access.restricted.link');
+    expect(link.parentElement?.textContent).toContain('access.restricted.agent');
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/config/security#settings-trust');
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onNavigate).toHaveBeenCalledWith('settings', { scrollTo: 'settings-trust' });
+  });
+
+  it('says nothing when the agent runs at Accès complet by default (KT-2103)', async () => {
+    const api = await import('../../lib/api');
+    vi.mocked(api.trust.instance).mockResolvedValueOnce({
+      setting: { scope: 'instance', level: 'full' }, effective: { level: 'full', source: 'instance', explicit: true }, agents: [],
+    } as never);
+    renderWith(
       [{ ...AGENT, rtk_available: true, rtk_hook_configured: true }],
       { claude_code: { full_access: false } } as unknown as AgentsConfig,
     );
-    expectConfigLink('config.restrictedAgentLink', onClose, onNavigate);
+    await waitFor(() => expect(api.trust.instance).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('access.restricted.link')).toBeNull();
   });
 
   it('a Ctrl-click on the collaboration settings button opens /config/agents#settings-agent-handoffs in a new tab', async () => {

@@ -1,16 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { setup as setupApi, agents as agentsApi, projects as projectsApi, config as configApi } from '../lib/api';
+import { setup as setupApi, agents as agentsApi, projects as projectsApi } from '../lib/api';
 import type { SetupStatus, AgentDetection, DetectedRepo } from '../types/generated';
 import { useT } from '../lib/I18nContext';
-import { userError } from '../lib/userError';
 import {
   Cpu, FolderSearch, Scan, ChevronRight, Check, Download, Loader2, RefreshCw,
   GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
 } from 'lucide-react';
 import { KronnMark } from '../components/KronnMark';
 import { FolderPicker } from '../components/setup/FolderPicker';
-import { AgentFullAccessSwitch } from '../components/settings/AgentFullAccessSwitch';
-import { FULL_ACCESS_AGENTS, supportsFullAccess } from '../lib/agentFullAccess';
+import { AccessLevelControl } from '../components/AccessLevel';
+import { isNativeAgent, supportsAccessLevel } from '../lib/agentFullAccess';
+import { agentsSettingsPath } from '../lib/serverReason';
 import './SetupWizard.css';
 
 interface Props {
@@ -54,11 +54,8 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
 
   const installedCount = agents.filter(a => a.installed || a.runtime_available).length;
   const accessAgents = agents.filter(a =>
-    (a.installed || a.runtime_available) && a.enabled && supportsFullAccess(a.agent_type));
-  // Missing entries mean "off": the backend default, and the cautious one.
-  const [fullAccess, setFullAccess] = useState<Record<string, boolean>>({});
-  // Agents whose launch forces full access whatever the setting (Codex in Docker).
-  const [forcedAccess, setForcedAccess] = useState<Set<string>>(() => new Set());
+    (a.installed || a.runtime_available) && a.enabled && supportsAccessLevel(a.agent_type));
+  const nativeAgents = accessAgents.filter(a => isNativeAgent(a.agent_type));
 
   const refreshAgents = useCallback(async () => {
     setDetecting(true);
@@ -102,26 +99,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     }
   };
 
+  // KT-2166 — the access step shows even with no agent yet, so the option is known.
   const handleAfterAgents = async () => {
-    if (accessAgents.length === 0) return handleGoToRepos();
     setStep(1);
-    try {
-      const current = await configApi.getAgentAccess();
-      setFullAccess(Object.fromEntries(accessAgents.map(a => {
-        const support = FULL_ACCESS_AGENTS[a.agent_type];
-        return [a.agent_type, support ? current[support.key]?.full_access ?? false : false];
-      })));
-    } catch {
-      // Unknown state reads as off, which is also what the backend holds by default.
-    }
-    try {
-      const effective = await configApi.getAgentAccessEffective();
-      setForcedAccess(new Set(effective
-        .filter(row => row.full_access && row.reason === 'forced_in_container')
-        .map(row => row.agent)));
-    } catch {
-      // Without it the switch simply shows the stored setting.
-    }
   };
 
   const handleGoToRepos = async () => {
@@ -421,34 +401,20 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
           {step === 1 && (
             <div>
               <h2 className="setup-h2">{t('setup.accessTitle')}</h2>
-              <p className="setup-desc">{t('setup.accessIntro')}</p>
-              <p className="setup-desc">{t('config.fullAccessRisk')}</p>
-              <div className="setup-agent-list">
-                {accessAgents.map(agent => (
-                  <div key={agent.agent_type} className="setup-agent-row">
-                    <div className="flex-1">
-                      <span className="setup-agent-name">{agent.name}</span>
-                      {FULL_ACCESS_AGENTS[agent.agent_type]?.flag && (
-                        <code className="code"> {FULL_ACCESS_AGENTS[agent.agent_type]?.flag}</code>
-                      )}
-                    </div>
-                    <AgentFullAccessSwitch
-                      agentName={agent.name}
-                      checked={fullAccess[agent.agent_type] ?? false}
-                      locked={forcedAccess.has(agent.agent_type) && !(fullAccess[agent.agent_type] ?? false)}
-                      testId={`setup-full-access-${agent.agent_type}`}
-                      onChange={async next => {
-                        try {
-                          await configApi.setAgentAccess({ agent: agent.agent_type, full_access: next });
-                          setFullAccess(prev => ({ ...prev, [agent.agent_type]: next }));
-                        } catch (e) {
-                          setError(t('common.actionFailed', userError(e)));
-                        }
-                      }}
-                    />
-                  </div>
-                ))}
+              <p className="setup-desc">{t('setup.accessIntro', [t('nav.config'), t('trust.section.title')].join(' › '))}</p>
+              {accessAgents.length === 0 && (
+                <p className="setup-desc" data-testid="setup-access-no-agents">{t('setup.accessNoAgents')}</p>
+              )}
+              {/* KT-2103 — the default level only, with the one access control:
+                  the confirmation, and the code only when an authenticator is enrolled. */}
+              <div className="setup-access-default" data-testid="setup-access-default">
+                <AccessLevelControl target={{ scope: 'instance' }} showAgents={accessAgents.length > 0} />
               </div>
+              {nativeAgents.length > 0 && (
+                <p className="setup-desc" data-testid="setup-access-native">
+                  {t('setup.accessNative', nativeAgents.map(agent => agent.name).join(', '), agentsSettingsPath(t))}
+                </p>
+              )}
               <p className="setup-desc">{t('setup.accessDefaultOff')}</p>
               <button className="setup-btn-primary" onClick={handleGoToRepos}>
                 {t('setup.continue')} <ChevronRight size={16} />

@@ -290,7 +290,11 @@ export interface MessageBubbleProps {
   language: string;
   sending: boolean;
   editingText: string;
+  /** KT-2103 — the agent's access level in force in this room is Accès complet. */
   hasFullAccess: boolean;
+  /** That level comes from a migrated row of the old switch: it reads
+   *  « sans confinement (ancien réglage) », never « Accès complet ». */
+  fullAccessMigrated?: boolean;
   onCopy: (msgId: string, content: string) => void;
   onTts: (msgId: string, content: string, lang: string) => void;
   onEditStart: (msgId: string, content: string) => void;
@@ -352,7 +356,7 @@ export interface MessageBubbleProps {
 
 export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
   const { msg, workflowStep, isLastUser, isLastAgent, isEditing, isCopied, isTtsActive, ttsState: tts, isExpandedSummary,
-    prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess,
+    prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
     onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, projectId, quotaResumed = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], t } = props;
   const [fileOpenRequest, setFileOpenRequest] = useState<{ assetId: string; nonce: number } | null>(null);
@@ -1461,8 +1465,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               </button>
             )}
             {msg.role === 'Agent' && hasFullAccess && (
-              <span className="disc-full-access-badge">
-                <AlertTriangle size={8} /> {t('config.fullAccessBadge')}
+              <span className="disc-full-access-badge" data-testid="msg-access-badge" data-migrated={fullAccessMigrated || undefined}>
+                <AlertTriangle size={8} /> {fullAccessMigrated ? t('access.agent.migrated') : t('trust.level.full')}
               </span>
             )}
             {msg.role === 'Agent' && msg.model_tier && (

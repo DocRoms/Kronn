@@ -51,7 +51,10 @@ function show(agentType: AgentType = 'ClaudeCode') {
   const toast = vi.fn();
   render(<AgentsSection agents={[agent(agentType)]} agentAccess={null} configLanguage="en"
     refetchAgents={vi.fn()} refetchAgentAccess={vi.fn()} toast={toast} t={t} />);
-  fireEvent.click(screen.getByTestId(`agent-configure-${agentType}`));
+  // The model pickers sit on the card; an agent with nothing else to set
+  // (OpenCode) has no Edit button to open.
+  const edit = screen.queryByTestId(`agent-configure-${agentType}`);
+  if (edit) fireEvent.click(edit);
   return toast;
 }
 

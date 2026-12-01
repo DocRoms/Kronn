@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AGENT_COLORS, AGENT_LABELS, AGENT_MENTIONS, ALL_AGENT_TYPES, MODEL_TIER_ICONS, agentColor, agentTextColor, agentMentionColors, mentionedAgents, getProjectGroup, isHiddenPath, isUsable, isValidationDisc, isBriefingDisc, isBootstrapDisc, agentSupportsIntrospection, isTrackerMcp, TRACKER_MCP_NEEDLES, parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl, RTK_APPLICABLE, isRtkActive, modelForAgentTier, isAgentRestricted, hasAgentFullAccess } from '../constants';
+import { AGENT_COLORS, AGENT_LABELS, AGENT_MENTIONS, ALL_AGENT_TYPES, MODEL_TIER_ICONS, agentColor, agentTextColor, agentMentionColors, mentionedAgents, getProjectGroup, isHiddenPath, isUsable, isValidationDisc, isBriefingDisc, isBootstrapDisc, agentSupportsIntrospection, isTrackerMcp, TRACKER_MCP_NEEDLES, parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl, RTK_APPLICABLE, isRtkActive, modelForAgentTier, isAgentRestricted } from '../constants';
 import { requiresFullAccessToRun } from '../agentFullAccess';
 
 describe('constants', () => {
@@ -242,31 +242,44 @@ describe('constants', () => {
     });
   });
 
-  describe('full-access capability', () => {
+  describe('held back (KT-2103)', () => {
     const access = {
       claude_code: { full_access: false },
+      codex: { full_access: true },
       ollama: { full_access: false },
       lite_llm: { full_access: false },
       nvidia: { full_access: false },
     } as never;
+    const view = (level: 'standard' | 'trusted' | 'full', agents: object[] = []) => ({
+      setting: { scope: 'instance' as const },
+      effective: { level, source: 'instance' as const, explicit: true },
+      agents,
+    }) as never;
 
-    it('keeps the restricted warning for agents that expose the toggle', () => {
-      expect(isAgentRestricted(access, 'ClaudeCode')).toBe(true);
-      expect(hasAgentFullAccess(access, 'ClaudeCode')).toBe(false);
+    it('reads Claude Code and Codex from the level in force, not the stored switch', () => {
+      expect(isAgentRestricted(access, 'ClaudeCode', view('standard'))).toBe(true);
+      expect(isAgentRestricted(access, 'Codex', view('trusted'))).toBe(true);
+      expect(isAgentRestricted(access, 'ClaudeCode', view('full'))).toBe(false);
+      // An agent set apart at Accès complet, under a lower default.
+      const codexFull = view('standard', [{ agent: 'Codex', level: 'full', source: 'instance', exception: true, migrated: true }]);
+      expect(isAgentRestricted(access, 'Codex', codexFull)).toBe(false);
+      expect(isAgentRestricted(access, 'ClaudeCode', codexFull)).toBe(true);
     });
 
-    it('reads OpenCode full_access from open_code, not a missing key (regression, KT-543)', () => {
-      const withOpenCode = { open_code: { full_access: true } } as never;
-      expect(hasAgentFullAccess(withOpenCode, 'OpenCode')).toBe(true);
-      expect(isAgentRestricted(withOpenCode, 'OpenCode')).toBe(false);
+    it('claims nothing for Claude Code or Codex before the level is read', () => {
+      expect(isAgentRestricted(access, 'ClaudeCode')).toBe(false);
+      expect(isAgentRestricted(access, 'ClaudeCode', null)).toBe(false);
+    });
 
-      const restricted = { open_code: { full_access: false } } as never;
-      expect(hasAgentFullAccess(restricted, 'OpenCode')).toBe(false);
-      expect(isAgentRestricted(restricted, 'OpenCode')).toBe(true);
+    it('reads a native agent from its enable, whatever the level', () => {
+      expect(isAgentRestricted({ open_code: { full_access: true } } as never, 'OpenCode', view('standard'))).toBe(false);
+      expect(isAgentRestricted({ open_code: { full_access: false } } as never, 'OpenCode', view('full'))).toBe(true);
+      expect(isAgentRestricted({ open_code: { full_access: false, native_enabled: true } } as never, 'OpenCode')).toBe(false);
+      expect(isAgentRestricted(undefined, 'OpenCode')).toBe(false);
     });
 
     it.each(['OpenCode', 'Vibe', 'CopilotCli', 'GeminiCli', 'Kiro'] as const)(
-      'warns for %s, a native agent that needs its full access to run',
+      'warns for %s, a native agent that needs its enable to run',
       agentType => {
         const key = { OpenCode: 'open_code', Vibe: 'vibe', CopilotCli: 'copilot_cli', GeminiCli: 'gemini_cli', Kiro: 'kiro' }[agentType];
         expect(isAgentRestricted({ [key]: { full_access: false } } as never, agentType)).toBe(true);
@@ -279,8 +292,7 @@ describe('constants', () => {
     it.each(['Ollama', 'LiteLlm', 'Nvidia'] as const)(
       'does not advertise an impossible full-access setting for %s',
       agentType => {
-        expect(isAgentRestricted(access, agentType)).toBe(false);
-        expect(hasAgentFullAccess(access, agentType)).toBe(false);
+        expect(isAgentRestricted(access, agentType, view('standard'))).toBe(false);
       },
     );
   });

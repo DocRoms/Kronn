@@ -1,0 +1,112 @@
+/* KT-2103 — Settings › Accès par défaut, the agent access line, the native
+   enable switch and the one-time migration card. Design-system tokens only. */
+
+.agent-access-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+  min-width: 0;
+  font-size: var(--kr-type-sm);
+}
+
+.agent-access-line .kr-inline-link {
+  color: var(--kr-text-secondary);
+}
+
+.agent-access-label {
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
+}
+
+.agent-access-origin {
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.agent-access-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.access-default-control {
+  margin-top: var(--kr-space-3);
+}
+
+/* Same level as F1's « Par agent » sub-heading. */
+.access-journal-title {
+  margin: var(--kr-space-5) 0 0;
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
+}
+
+.access-migration {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-3);
+  margin-top: var(--kr-space-4);
+  padding: var(--kr-space-4);
+  color: var(--kr-text-primary);
+  background-color: rgba(var(--kr-info-rgb), 0.08);
+  border: 1px solid rgba(var(--kr-info-rgb), 0.32);
+  border-inline-start: var(--kr-space-1) solid var(--kr-status-info);
+  border-radius: var(--kr-radius-surface);
+}
+
+.access-migration-head {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+  color: var(--kr-status-info);
+}
+
+.access-migration-title {
+  margin: 0;
+  font-size: var(--kr-type-md);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
+}
+
+.access-migration-text,
+.access-migration-note {
+  margin: 0;
+  font-size: var(--kr-type-md);
+  line-height: 1.45;
+}
+
+.access-migration-note {
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.access-migration-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.access-migration-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+  min-width: 0;
+}
+
+.access-migration-agent {
+  min-width: 8rem;
+  font-size: var(--kr-type-md);
+  font-weight: var(--kr-weight-medium);
+  color: var(--kr-text-primary);
+}
+
+.native-enable {
+  margin-top: var(--kr-space-1);
+}

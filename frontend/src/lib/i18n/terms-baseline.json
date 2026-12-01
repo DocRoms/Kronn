@@ -5,23 +5,23 @@
     "en": {
       "discussion": {
         "conversations?": 36,
-        "rooms?": 22
+        "rooms?": 14
       },
       "plugin": {
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 51,
+        "Quick APIs?": 49,
         "Quick Execs?": 44
       },
       "repository": {
         "repos?": 30
       },
       "run": {
-        "executions?": 36
+        "executions?": 35
       },
       "settings": {
-        "configs?": 73,
+        "configs?": 70,
         "configurations?": 50
       },
       "task": {
@@ -36,11 +36,11 @@
     },
     "fr": {
       "credentials": {
-        "credentials?": 17
+        "credentials?": 14
       },
       "discussion": {
         "conversations?": 40,
-        "rooms?": 18
+        "rooms?": 10
       },
       "plugin": {
         "MCPs?": 60
@@ -49,25 +49,25 @@
         "providers?": 1
       },
       "quick-action": {
-        "Quick APIs?": 51,
+        "Quick APIs?": 49,
         "Quick Execs?": 44
       },
       "repository": {
         "repos?": 10
       },
       "run": {
-        "exécutions?": 72,
+        "exécutions?": 71,
         "lancements?": 50
       },
       "settings": {
-        "configs?": 72,
+        "configs?": 69,
         "configurations?": 57
       },
       "step": {
         "steps?": 124
       },
       "task": {
-        "planification": 14
+        "planification": 11
       },
       "token": {
         "jetons?": 61
@@ -82,14 +82,14 @@
     "es": {
       "discussion": {
         "conversaci(?:ón|ones)": 133,
-        "rooms?": 2,
-        "salas?": 19
+        "rooms?": 1,
+        "salas?": 12
       },
       "plugin": {
         "MCPs?": 64
       },
       "quick-action": {
-        "Quick APIs?": 51,
+        "Quick APIs?": 49,
         "Quick Execs?": 44
       },
       "repository": {
@@ -101,13 +101,13 @@
       },
       "settings": {
         "configs?": 54,
-        "configuraci(?:ón|ones)": 80
+        "configuraci(?:ón|ones)": 75
       },
       "step": {
         "steps?": 76
       },
       "task": {
-        "planificaci(?:ón|ones)": 18
+        "planificaci(?:ón|ones)": 15
       },
       "workflow": {
         "automatizaci(?:ón|ones)": 23,
@@ -119,7 +119,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 181
+        "智能体": 174
       },
       "credentials": {
         "凭证": 10
@@ -127,7 +127,7 @@
       "discussion": {
         "会话": 28,
         "对话": 61,
-        "房间": 20
+        "房间": 13
       },
       "plugin": {
         "MCPs?": 54
@@ -136,17 +136,17 @@
         "提供方": 19
       },
       "quick-action": {
-        "Quick APIs?": 26,
+        "Quick APIs?": 24,
         "Quick Execs?": 38
       },
       "settings": {
-        "配置": 205
+        "配置": 202
       },
       "step": {
         "steps?": 1
       },
       "task": {
-        "规划": 23
+        "规划": 20
       },
       "worktree": {
         "worktrees?": 42,
@@ -190,7 +190,6 @@
       "config.executionVariableRetention": ["31d7d41e","term:run:executions?"],
       "config.executionVariableRetention.activeRun": ["15fcdb5d","term:run:executions?"],
       "config.externalMcps": ["b3b0e977","term:plugin:MCPs?"],
-      "config.fullAccess": ["4afcbc96","term:run:executions?"],
       "config.mcpGroup": ["89127e12","term:plugin:MCPs?"],
       "config.mcpGroupHint": ["6ec920ce","term:plugin:MCPs?"],
       "config.reset": ["1317cbd2","term:settings:configurations?"],
@@ -235,13 +234,6 @@
       "disc.modelErrorSummary": ["90fb7f1b","term:settings:configs?"],
       "disc.portability.exportHint": ["95c9edfe","term:discussion:conversations?"],
       "disc.rtkWarnLink": ["2cd6676e","term:settings:configs?"],
-      "disc.scopeAllTitle": ["6069528a","term:discussion:rooms?"],
-      "disc.scopeAllWriteWarning": ["4d289696","term:discussion:rooms?","term:settings:configs?"],
-      "disc.scopeGeneralHint": ["90896827","term:discussion:rooms?","term:quick-action:Quick APIs?"],
-      "disc.scopeGeneralTitle": ["11989948","term:discussion:rooms?"],
-      "disc.scopeGeneralWarning": ["da828686","term:discussion:rooms?","term:settings:configs?","term:quick-action:Quick APIs?"],
-      "disc.scopeHint": ["c2b4e5f4","term:discussion:rooms?","term:settings:configs?"],
-      "disc.scopeNeedsProject": ["93884f0a","term:discussion:rooms?"],
       "disc.scopeReadAllows": ["9a4ed6b3","term:discussion:rooms?"],
       "disc.session.reason.no_stored_id": ["9b9788ac","term:discussion:conversations?"],
       "disc.session.reason.session_expired": ["e5e8b2b3","term:discussion:conversations?"],
@@ -477,7 +469,6 @@
       "trust.panel.vaultOff": ["2d2efcc5","term:settings:configs?","term:settings:configurations?"],
       "trust.panel.vaultUnavailable": ["da185181","term:settings:configurations?"],
       "trust.risk.room_scope_read": ["a03c98b1","term:discussion:rooms?"],
-      "trust.section.hint": ["39ad6ec0","term:discussion:rooms?"],
       "trust.source.room": ["37fd327a","term:discussion:rooms?"],
       "trust.vault.active": ["2b70407d","term:settings:configurations?"],
       "trust.vault.off": ["40d098eb","term:settings:configs?"],
@@ -637,7 +628,6 @@
       "config.executionVariableRetention": ["b8994dad","term:run:exécutions?"],
       "config.executionVariableRetention.activeRun": ["cab43e3f","term:run:exécutions?"],
       "config.externalMcps": ["adff1936","term:plugin:MCPs?"],
-      "config.fullAccess": ["586a2a23","term:run:exécutions?"],
       "config.mcpGroup": ["5245c4b5","term:plugin:MCPs?"],
       "config.mcpGroupHint": ["815c9ef7","term:plugin:MCPs?"],
       "config.outputLanguageInfoNewDiscussions": ["37cdeb10","term:run:exécutions?","term:step:steps?"],
@@ -705,15 +695,6 @@
       "disc.portability.exportHint": ["2ec78032","term:discussion:conversations?"],
       "disc.rtkWarnLink": ["a3b5789a","term:settings:configs?"],
       "disc.running": ["f1993a64","term:run:exécutions?"],
-      "disc.scopeAllTitle": ["a0cdd6a0","term:discussion:rooms?"],
-      "disc.scopeAllWrite": ["98db95fb","term:task:planification"],
-      "disc.scopeAllWriteWarning": ["033a0321","term:discussion:rooms?","term:settings:configs?","term:credentials:credentials?"],
-      "disc.scopeApprovePlan": ["93c3bb70","term:task:planification"],
-      "disc.scopeGeneralHint": ["ac693c82","term:discussion:rooms?","term:quick-action:Quick APIs?"],
-      "disc.scopeGeneralTitle": ["2ad0ccde","term:discussion:rooms?"],
-      "disc.scopeGeneralWarning": ["d7ad5085","term:discussion:rooms?","term:settings:configs?","term:quick-action:Quick APIs?","term:credentials:credentials?"],
-      "disc.scopeHint": ["46f91356","term:discussion:rooms?","term:task:planification","term:settings:configs?","term:credentials:credentials?"],
-      "disc.scopeNeedsProject": ["6848b449","term:discussion:rooms?"],
       "disc.scopePlan": ["4b19bd0a","term:task:planification"],
       "disc.scopePlanAllows": ["64dfe7c6","term:credentials:credentials?"],
       "disc.scopeReadAllows": ["78bfabca","term:discussion:rooms?","term:credentials:credentials?"],
@@ -998,7 +979,6 @@
       "trust.panel.vaultOff": ["2c887e10","term:settings:configs?","term:settings:configurations?"],
       "trust.panel.vaultUnavailable": ["b4ac46dd","term:settings:configurations?"],
       "trust.risk.room_scope_read": ["e8e7c4eb","term:discussion:rooms?"],
-      "trust.section.hint": ["8a9ade94","term:discussion:rooms?"],
       "trust.source.room": ["37fd327a","term:discussion:rooms?"],
       "trust.vault.active": ["2a12a0dd","term:settings:configurations?"],
       "trust.vault.off": ["7ff72f3d","term:settings:configurations?"],
@@ -1383,15 +1363,6 @@
       "disc.routingHelpDiscussionAgent": ["5217a8bb","term:discussion:conversaci(?:ón|ones)"],
       "disc.routingNativeTier": ["375c6362","term:discussion:conversaci(?:ón|ones)"],
       "disc.rtkWarnLink": ["c7d24e74","term:settings:configs?"],
-      "disc.scopeAllTitle": ["f05a90f4","term:discussion:salas?","term:settings:configuraci(?:ón|ones)"],
-      "disc.scopeAllWrite": ["bf20882f","term:task:planificaci(?:ón|ones)"],
-      "disc.scopeAllWriteWarning": ["0808687d","term:discussion:salas?","term:settings:configuraci(?:ón|ones)"],
-      "disc.scopeApprovePlan": ["47f10594","term:task:planificaci(?:ón|ones)"],
-      "disc.scopeGeneralHint": ["a50f55c5","term:discussion:salas?","term:quick-action:Quick APIs?"],
-      "disc.scopeGeneralTitle": ["f8d64403","term:discussion:salas?","term:settings:configuraci(?:ón|ones)"],
-      "disc.scopeGeneralWarning": ["2f9f7164","term:discussion:salas?","term:settings:configuraci(?:ón|ones)","term:quick-action:Quick APIs?"],
-      "disc.scopeHint": ["7e224ee9","term:discussion:salas?","term:task:planificaci(?:ón|ones)","term:settings:configuraci(?:ón|ones)"],
-      "disc.scopeNeedsProject": ["ba507cdc","term:discussion:salas?"],
       "disc.scopePlan": ["821697af","term:task:planificaci(?:ón|ones)"],
       "disc.scopeReadAllows": ["4bb1e805","term:discussion:salas?"],
       "disc.session.reason.no_stored_id": ["a48de2e0","term:discussion:conversaci(?:ón|ones)"],
@@ -1660,7 +1631,6 @@
       "trust.panel.vaultOff": ["c09d10f6","term:settings:configuraci(?:ón|ones)"],
       "trust.panel.vaultUnavailable": ["387eefdd","term:settings:configuraci(?:ón|ones)"],
       "trust.risk.room_scope_read": ["b0a16819","term:discussion:salas?"],
-      "trust.section.hint": ["14481430","term:discussion:rooms?"],
       "trust.source.room": ["b50e630a","term:discussion:salas?"],
       "trust.vault.active": ["8f3b40d3","term:settings:configuraci(?:ón|ones)"],
       "trust.vault.off": ["283c9f87","term:settings:configuraci(?:ón|ones)"],
@@ -1933,9 +1903,6 @@
       "config.extApi.mediaUnknownWarning": ["af5c92ba","term:provider:提供方"],
       "config.externalApiHelp": ["ac1890cc","term:provider:提供方"],
       "config.externalMcps": ["f4ebd796","term:plugin:MCPs?"],
-      "config.fullAccessAcp": ["dda8b43f","term:agent:智能体"],
-      "config.fullAccessNoticeTitle": ["de57fcb3","term:agent:智能体"],
-      "config.fullAccessRisk": ["cd4c03c0","term:agent:智能体"],
       "config.languagesHint": ["49e3c01a","term:agent:智能体"],
       "config.maxAgentsHint": ["f3947ff4","term:settings:配置"],
       "config.mcpGroup": ["55ebc160","term:plugin:MCPs?"],
@@ -1949,9 +1916,7 @@
       "config.reset": ["6a791d89","term:settings:配置"],
       "config.resetConfirm": ["2cb3ae26","term:settings:配置"],
       "config.resetHint": ["79f988a8","term:settings:配置"],
-      "config.restrictedAgent": ["20971e56","term:agent:智能体"],
       "config.restrictedAgentLink": ["42600880","term:agent:智能体","term:settings:配置"],
-      "config.restrictedDebate": ["82bf780a","term:agent:智能体"],
       "config.restrictedStep": ["02acc350","term:agent:智能体"],
       "config.rtk.activateAll": ["053a638c","term:agent:智能体"],
       "config.rtk.activateNoTarget": ["2491054e","term:settings:配置"],
@@ -2034,15 +1999,6 @@
       "disc.routingHelpDiscussionAgent": ["8c51db49","term:settings:配置"],
       "disc.routingHelpDiscussionAgentDisabled": ["00e53618","term:settings:配置"],
       "disc.rtkWarnLink": ["7b78f2e6","term:settings:配置"],
-      "disc.scopeAllTitle": ["d7807ae8","term:discussion:房间"],
-      "disc.scopeAllWrite": ["aba15d8a","term:task:规划"],
-      "disc.scopeAllWriteWarning": ["ddf58873","term:discussion:房间","term:settings:配置"],
-      "disc.scopeApprovePlan": ["bb425e17","term:task:规划"],
-      "disc.scopeGeneralHint": ["98be82b3","term:discussion:房间","term:quick-action:Quick APIs?"],
-      "disc.scopeGeneralTitle": ["cc010db2","term:discussion:房间"],
-      "disc.scopeGeneralWarning": ["ee64eba7","term:discussion:房间","term:settings:配置","term:quick-action:Quick APIs?"],
-      "disc.scopeHint": ["53aa7c53","term:discussion:房间","term:task:规划","term:settings:配置"],
-      "disc.scopeNeedsProject": ["55e5d080","term:discussion:房间"],
       "disc.scopePlan": ["677f8f8f","term:task:规划"],
       "disc.scopePlanAllows": ["e84df4d2","term:task:规划"],
       "disc.scopeReadAllows": ["c8d098e9","term:discussion:房间"],
@@ -2318,7 +2274,6 @@
       "readiness.title": ["9a455e32","term:agent:智能体"],
       "runProgress.phase.initializing": ["8f8479d9","term:discussion:会话"],
       "runProgress.phase.opening_session": ["d9dcb26c","term:discussion:会话"],
-      "serverReason.fullAccessRequired": ["d0848676","term:agent:智能体"],
       "settings.clHint": ["f76a508d","term:plugin:MCPs?"],
       "settings.discussionNotesHint": ["e310b16a","term:discussion:对话"],
       "settings.disk.confirmStalled": ["8cad8042","term:worktree:worktrees?"],
@@ -2333,7 +2288,6 @@
       "settings.worktrees.hint": ["ae360a95","term:worktree:worktrees?"],
       "settings.worktrees.saved": ["67d8f007","term:worktree:worktrees?"],
       "settings.worktrees.title": ["7610fc41","term:worktree:worktrees?"],
-      "setup.accessIntro": ["a1a14f4c","term:agent:智能体"],
       "setup.accessTitle": ["c12729fa","term:agent:智能体"],
       "setup.completingStep1": ["ab6b1a97","term:settings:配置"],
       "setup.repoPerimeterDesc": ["ede16d08","term:settings:配置"],

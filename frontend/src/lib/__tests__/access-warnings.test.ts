@@ -4,11 +4,12 @@ import { t } from '../i18n';
 // ─── i18n keys for access warnings ──────────────────────────────────────────
 
 const ACCESS_KEYS = [
-  'config.restrictedAgent',
+  'access.restricted.agent',
+  'access.restricted.link',
+  'access.restricted.debate',
   'config.restrictedAgentLink',
-  'config.restrictedDebate',
   'config.restrictedStep',
-  'config.fullAccessBadge',
+  'access.agent.migrated',
   'disc.agentDisabled',
   'disc.agentDisabledLink',
 ] as const;
@@ -31,14 +32,14 @@ describe('access warning i18n keys', () => {
 
   it('restrictedAgent supports interpolation in all locales', () => {
     for (const locale of locales) {
-      const val = t(locale, 'config.restrictedAgent', 'Codex');
+      const val = t(locale, 'access.restricted.agent', 'Codex');
       expect(val).toContain('Codex');
     }
   });
 
-  it('fullAccessBadge resolves in all locales', () => {
+  it('the migrated badge never reads as the full-access level (KT-2103)', () => {
     for (const locale of locales) {
-      expect(t(locale, 'config.fullAccessBadge')).not.toBe('config.fullAccessBadge');
+      expect(t(locale, 'access.agent.migrated')).not.toBe(t(locale, 'trust.level.full'));
     }
   });
 

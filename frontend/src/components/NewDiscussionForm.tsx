@@ -1,6 +1,8 @@
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { AppLink } from './AppLink';
 import { PAGE_PATHS, settingsSectionPath } from '../lib/routes';
+import { useAccessLevel } from '../hooks/useAccessLevel';
+import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import '../pages/DiscussionsPage.css';
 import { ProfileTooltip } from './ProfileTooltip';
@@ -276,8 +278,8 @@ export function NewDiscussionForm({
     : (newDiscAgent ? [newDiscAgent] : []);
   const promptModeReady = agentLaunchMode !== 'prompt'
     || (promptLaunchTargets.length > 0 && unavailablePromptTargets.length === 0);
-  // A native agent without its full-access setting cannot run: say so here,
-  // before launch, rather than refuse at run time.
+  // A native agent that is not enabled cannot run (KT-2103: its « Activé »
+  // switch, not a level): say so here, before launch, rather than refuse at run time.
   const fullAccessRequiredAgents = effectiveLaunchAgents.filter(agent =>
     requiresFullAccessToRun(agentAccess, agent));
   const launchReady = Boolean(newDiscPrompt.trim())
@@ -290,8 +292,10 @@ export function NewDiscussionForm({
     [mediaSources],
   );
 
+  // KT-2103 — a new discussion starts at the default access.
+  const { view: defaultAccess } = useAccessLevel({ scope: 'instance' });
   const isAgentRestricted = (agentType: AgentType): boolean =>
-    isAgentRestrictedUtil(agentAccess ?? undefined, agentType)
+    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess)
     && !requiresFullAccessToRun(agentAccess, agentType);
 
   // ─── Effects ─────────────────────────────────────────────────────────────
@@ -1395,14 +1399,18 @@ export function NewDiscussionForm({
             <AlertTriangle size={11} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
             <span className="disc-restricted-warn-text">
               {t(
-                'config.restrictedAgent',
+                'access.restricted.agent',
                 effectiveLaunchAgents
                   .filter(agent => isAgentRestricted(agent))
                   .map(agent => AGENT_LABELS[agent] ?? agent)
                   .join(', '),
               )}
               {' — '}
-              <AppLink className="kr-inline-link" to={PAGE_PATHS.settings} onNavigate={() => { dismiss(); onNavigate('settings'); }}>{t('config.restrictedAgentLink')}</AppLink>
+              <AppLink
+                className="kr-inline-link"
+                to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
+                onNavigate={() => { dismiss(); onNavigate('settings', { scrollTo: TRUST_SETTINGS_SECTION }); }}
+              >{t('access.restricted.link')}</AppLink>
             </span>
           </div>
         )}
