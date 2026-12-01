@@ -231,9 +231,10 @@ impl ActivitySource for AgentTurnSource {
 // ─── Workflow runs ──────────────────────────────────────────────────────────
 
 /// A top-level workflow run that is running, queued, or paused on a provider
-/// quota. A run waiting for an approval is a decision (KT-334's next
-/// compartment); a sub-workflow child shows through its parent; a batch
-/// placeholder shows through the discussions it fans out.
+/// quota, or stopped on a Gate. A Gate waits for a person, so its run sits in
+/// the "needs a decision" compartment and the bell counts it; a sub-workflow
+/// child shows through its parent; a batch placeholder shows through the
+/// discussions it fans out.
 pub struct WorkflowRunSource;
 
 impl ActivitySource for WorkflowRunSource {
@@ -278,12 +279,21 @@ impl ActivitySource for WorkflowRunSource {
                             &[("run_id", &run.run_id)],
                         )],
                     ),
+                    // The decision is taken on the run itself, where the Gate
+                    // shows what it asks: the row links there, with no action.
+                    RunStatus::WaitingApproval => (ActivityState::Paused, Vec::new()),
                     _ => return None,
+                };
+                let awaits_gate = run.status == RunStatus::WaitingApproval;
+                let row_type = if awaits_gate {
+                    "workflow_gate"
+                } else {
+                    "workflow_run"
                 };
                 let mut row = running_row(
                     self.name(),
                     &run.run_id,
-                    "workflow_run",
+                    row_type,
                     state,
                     run.workflow_name.clone(),
                     run.started_at,
@@ -299,6 +309,9 @@ impl ActivitySource for WorkflowRunSource {
                     .as_ref()
                     .and_then(|id| projects.get(id).cloned());
                 row.last_activity_at = run.last_activity_at;
+                if awaits_gate {
+                    row.compartment = ActivityCompartment::NeedsDecision;
+                }
                 if let Some(quota) = run.quota {
                     row.wake_at = quota.wake_at;
                     if !quota.step_name.is_empty() {

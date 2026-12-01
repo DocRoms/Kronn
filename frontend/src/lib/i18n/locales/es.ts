@@ -559,6 +559,7 @@ const es: TranslationDict = {
   'activity.type.audit': 'Auditoría',
   'activity.type.task_worker': 'Worker de tarea',
   'activity.type.workflow_approval': 'Aprobación',
+  'activity.type.workflow_gate': 'Gate',
   'activity.detail.workflowApproval.one': '{0} línea',
   'activity.detail.workflowApproval.other': '{0} líneas',
   'activity.detail.workflowApprovalNone': 'Desactivado tras una modificación de un agente',

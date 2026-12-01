@@ -557,6 +557,7 @@ const zh: TranslationDict = {
   "activity.type.audit": "审计",
   "activity.type.task_worker": "任务执行器",
   "activity.type.workflow_approval": "审批",
+  "activity.type.workflow_gate": "网关",
   "activity.detail.workflowApproval.one": "{0} 行",
   "activity.detail.workflowApproval.other": "{0} 行",
   "activity.detail.workflowApprovalNone": "因代理修改而被禁用",

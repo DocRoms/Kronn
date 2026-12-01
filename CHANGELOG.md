@@ -128,6 +128,12 @@ Release notes for 0.9.3 and earlier are available in the
   fills in itself (`refs.*`, `run.*`, `time.*`, `now*`, `project.*`), as the
   backend does. A backend test compares the frontend copy of these lists with
   its own.
+- Activity bell: a workflow run stopped on a Gate now shows as "Waiting for
+  you", is counted on the bell's badge and opens the run where the decision is
+  taken. The overview used to drop these runs, so a Gate stayed unseen unless
+  that workflow's page was open. The bell also reads the overview as soon as a
+  run update is pushed over the WebSocket, and again on each reconnection,
+  instead of waiting up to 15 s for the idle poll.
 - Discussions: deleting a discussion never destroys work (KT-2084). The delete
   is refused while the discussion is the room or the sub-discussion of an
   unfinished task execution, and every refusal is decided before anything is

@@ -8,6 +8,11 @@ import { withDashboardRoutes } from '../../test/routerWrapper';
 vi.mock('../../hooks/useWebSocket', () => ({
   useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })),
 }));
+// The activity bell subscribes to the socket too; it is not under test here,
+// and it would take the place of Dashboard's handler as the latest subscriber.
+vi.mock('../../hooks/useActivityOverview', () => ({
+  useActivityOverview: () => ({ overview: null, failed: false, updatedAt: null, refetch: vi.fn() }),
+}));
 
 // Mock ALL API modules used by Dashboard and its children
 vi.mock('../../lib/api', () => ({
