@@ -6,12 +6,19 @@ import {
   isAnythingRunning,
   sameActivity,
 } from '../lib/activity';
-import type { ActivityOverview } from '../types/generated';
+import type { ActivityOverview, WsMessage } from '../types/generated';
+import { useWebSocket } from './useWebSocket';
+
+/** Run updates come in bursts (each step flip): one read per burst. */
+export const ACTIVITY_PUSH_COALESCE_MS = 300;
 
 /**
  * What is running in Kronn, read from the aggregation endpoint (KT-1658). It
  * polls quickly while something moves and slowly when idle; a failed poll keeps
  * the last good view and flags `failed` so the panel can say it may be stale.
+ * A workflow run update pushed over the WebSocket reads it at once, so a run
+ * that stops on a Gate reaches the bell without waiting for the idle poll; each
+ * (re)connection reads it again for what was pushed while the socket was down.
  */
 export function useActivityOverview() {
   const [overview, setOverview] = useState<ActivityOverview | null>(null);
@@ -34,6 +41,18 @@ export function useActivityOverview() {
   }, []);
 
   const busy = isAnythingRunning(overview);
+
+  const pushTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onPush = useCallback((message: WsMessage) => {
+    if (message.type !== 'workflow_run_updated' || pushTimer.current !== undefined) return;
+    pushTimer.current = setTimeout(() => {
+      pushTimer.current = undefined;
+      void refetch();
+    }, ACTIVITY_PUSH_COALESCE_MS);
+  }, [refetch]);
+  const onReconnect = useCallback(() => { void refetch(); }, [refetch]);
+  useWebSocket(onPush, onReconnect);
+  useEffect(() => () => clearTimeout(pushTimer.current), []);
 
   // One read on mount, and again whenever the tab comes back to the front.
   useEffect(() => {

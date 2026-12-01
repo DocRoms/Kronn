@@ -247,10 +247,8 @@ fn a_quota_paused_run_is_paused_with_its_wake_time_and_resumes_through_its_paren
     seed_workflow(&conn);
     seed_run(&conn, "run-running", "Running", None);
     seed_run(&conn, "run-paused", "WaitingQuota", None);
-    // Left out: a child shows through its parent, an approval is a decision,
-    // a finished run is history.
+    // Left out: a child shows through its parent, a finished run is history.
     seed_run(&conn, "run-child", "Running", Some("run-running"));
-    seed_run(&conn, "run-approval", "WaitingApproval", None);
     seed_run(&conn, "run-done", "Success", None);
 
     let overview = overview(&conn, &[]);
@@ -282,6 +280,33 @@ fn a_quota_paused_run_is_paused_with_its_wake_time_and_resumes_through_its_paren
     assert_eq!(paused.actions[0].kind, ActivityActionKind::ResumeNow);
     assert_eq!(paused.actions[0].args["run_id"], "run-paused");
     assert!(!paused.stalled, "a paused run is waiting, not stuck");
+}
+
+#[test]
+fn a_run_stopped_on_a_gate_waits_for_a_decision_and_links_to_the_run() {
+    let conn = db();
+    seed_workflow(&conn);
+    seed_run(&conn, "run-gate", "WaitingApproval", None);
+    // A child's Gate shows through its parent, as for every other child state.
+    seed_run(&conn, "run-child-gate", "WaitingApproval", Some("run-gate"));
+
+    let overview = overview(&conn, &[]);
+    let ids: Vec<_> = overview.rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["workflow_runs:run-gate"], "{ids:?}");
+
+    let gate = row(&overview, "workflow_runs:run-gate");
+    assert_eq!(gate.compartment, ActivityCompartment::NeedsDecision);
+    assert_eq!(gate.row_type, "workflow_gate");
+    assert_eq!(gate.state, ActivityState::Paused);
+    assert_eq!(gate.title, "Nightly review");
+    assert_eq!(gate.project_name.as_deref(), Some("Kronn"));
+    assert!(gate.actions.is_empty(), "the decision is taken on the run");
+    let link = gate.link.as_ref().unwrap();
+    assert_eq!(
+        (link.target, link.id.as_str(), link.run_id.as_deref()),
+        (ActivityLinkTarget::Workflow, "wf-1", Some("run-gate"))
+    );
+    assert!(!gate.stalled, "a Gate waits for a person, it is not stuck");
 }
 
 #[test]

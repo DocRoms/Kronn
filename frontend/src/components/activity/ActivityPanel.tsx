@@ -297,8 +297,9 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
     : row.detail;
   const silentFor = row.last_activity_at ? formatDuration(now - new Date(row.last_activity_at).getTime()) : null;
 
-  // A workflow awaiting approval waits for a person: no generic pause wording.
-  const awaitingApproval = row.type === 'workflow_approval';
+  // A row that needs a decision (a workflow awaiting approval, a run stopped
+  // on a Gate) waits for a person: no generic pause wording.
+  const awaitingApproval = row.compartment === 'needs_decision';
   const wake = row.state === 'paused' && !awaitingApproval
     ? (row.wake_at
       ? t('activity.resumesAt', new Date(row.wake_at).toLocaleString())
