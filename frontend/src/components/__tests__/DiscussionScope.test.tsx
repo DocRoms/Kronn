@@ -49,7 +49,7 @@ function request(overrides: Partial<DiscussionScopeRequest>): DiscussionScopeReq
 function scope(overrides: Partial<DiscussionScope> = {}): DiscussionScope {
   return {
     discussion_id: 'd1', primary_project_id: 'p1', grants: [], revoked: [], requests: [], fingerprint: 'fp-1', requestable: [],
-    ...overrides,
+    code_access: [], ...overrides,
   };
 }
 
@@ -246,5 +246,56 @@ describe('DiscussionScopeSection', () => {
     expect(within(line).getByText('access.projects.general')).toBeTruthy();
     fireEvent.click(within(line).getByRole('button', { name: 'access.projects.removeNamed:access.projects.general' }));
     await waitFor(() => expect(api.revokeScope).toHaveBeenCalledWith('d1', 'gg', { reason: null }));
+  });
+  // KT-2102 — a project opened in Modification says which agents of the room
+  // really edit it, and for the others why not and where to change it.
+  it('says under a Modification line who of the room edits the project, and why the others do not', async () => {
+    api.scope.mockResolvedValue(scope({
+      grants: [
+        grant({ id: 'g-code', project_id: 'p3', project_name: 'infra', access: 'code' }),
+        grant({ id: 'g-read', project_id: 'p2', access: 'read' }),
+      ],
+      code_access: [
+        { agent: 'ClaudeCode', edit: 'opened' },
+        { agent: 'Codex', edit: 'codex_sandbox' },
+        { agent: 'GeminiCli', edit: 'native_broker' },
+      ],
+    }));
+    renderSection();
+    const line = await screen.findByTestId('disc-scope-grant-g-code');
+    const agents = within(line).getByTestId('disc-scope-agents') as HTMLDetailsElement;
+    expect(within(agents).getByText('access.projects.agents.some:1|3')).toBeTruthy();
+    // Someone cannot edit it: the detail is open from the start.
+    expect(agents.open).toBe(true);
+    expect(within(agents).getByTestId('disc-scope-agent-ClaudeCode').dataset.edit).toBe('opened');
+    const codex = within(agents).getByTestId('disc-scope-agent-Codex');
+    expect(codex.textContent).toContain('access.projects.agents.codex_sandbox');
+    const settings = within(codex).getByRole('link', { name: 'access.projects.agents.openSettings:Codex' });
+    expect(settings.getAttribute('href')).toContain('settings-agent-config');
+    expect(within(agents).getByTestId('disc-scope-agent-GeminiCli').textContent).toContain('access.projects.agents.native_broker');
+    // Only Codex's line points at a setting.
+    expect(within(agents).getAllByRole('link')).toHaveLength(1);
+    // A read line names nobody: no agent edits it.
+    expect(within(screen.getByTestId('disc-scope-grant-g-read')).queryByTestId('disc-scope-agents')).toBeNull();
+  });
+
+  it('says in red when no agent of the room can edit a Modification project, and stays closed when all can', async () => {
+    api.scope.mockResolvedValue(scope({
+      grants: [grant({ id: 'g-code', project_id: 'p3', access: 'code' })],
+      code_access: [{ agent: 'Ollama', edit: 'http_tools' }],
+    }));
+    const { unmount } = renderSection();
+    const none = await screen.findByTestId('disc-scope-agents');
+    expect(within(none).getByText('access.projects.agents.none').closest('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
+    unmount();
+
+    api.scope.mockResolvedValue(scope({
+      grants: [grant({ id: 'g-code', project_id: 'p3', access: 'code' })],
+      code_access: [{ agent: 'ClaudeCode', edit: 'opened' }, { agent: 'Codex', edit: 'unconfined' }],
+    }));
+    renderSection();
+    const all = await screen.findByTestId('disc-scope-agents') as HTMLDetailsElement;
+    expect(within(all).getByText('access.projects.agents.some:2|2').closest('[data-tone]')?.getAttribute('data-tone')).toBe('success');
+    expect(all.open).toBe(false);
   });
 });

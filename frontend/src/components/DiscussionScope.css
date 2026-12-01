@@ -106,6 +106,57 @@
   white-space: normal;
 }
 
+/* KT-2102 — who edits a project opened in Modification, under its line. */
+.disc-scope-grant .disc-scope-agents {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-width: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.disc-scope-agents summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.disc-scope-agents ul {
+  list-style: none;
+  margin: var(--kr-space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+}
+
+.disc-scope-agents li {
+  display: grid;
+  grid-template-columns: var(--kr-space-3) minmax(0, 1fr);
+  gap: var(--kr-space-1);
+  overflow-wrap: anywhere;
+}
+
+.disc-scope-agents strong {
+  color: var(--kr-text-primary);
+}
+
+.disc-scope-agent-dot {
+  width: var(--kr-space-2);
+  height: var(--kr-space-2);
+  margin-top: 0.35em;
+  border-radius: 50%;
+  background: var(--kr-status-neutral);
+}
+
+.disc-scope-agents li[data-edit='opened'] .disc-scope-agent-dot,
+.disc-scope-agents li[data-edit='unconfined'] .disc-scope-agent-dot {
+  background: var(--kr-status-success);
+}
+
+.disc-scope-agent-link {
+  color: var(--kr-accent);
+}
+
 .disc-scope-actions {
   order: 2;
   display: inline-flex;

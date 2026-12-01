@@ -1443,7 +1443,7 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
     let note = cannot_edit_yet(&connection(), "general", "@Ollama").unwrap_or_default();
     assert!(
         note.contains("Ollama cannot edit it yet")
-            && note.contains("ask Claude Code, or Codex with full access"),
+            && note.contains("reaches this room's own project only, or ask an agent that edits it"),
         "{note}"
     );
     // An asker that names no agent type adds nothing.
@@ -1482,4 +1482,101 @@ fn only_a_code_grant_answers_the_agent_that_asked() {
         )
         .unwrap();
     assert!(!line.contains("cannot edit it yet"), "{line}");
+}
+
+/// KT-2102 — the panel and the receipt say what a `code` grant gives each agent
+/// of the room, decided as its launch decides it.
+#[test]
+fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
+    use crate::core::config::test_saved_access;
+    use crate::models::{AgentType, TrustLevel, TrustScope};
+    let conn = connection();
+    trust(&conn, TrustScope::Instance, None, TrustLevel::Standard);
+    let _codex_off = test_saved_access::set(&AgentType::Codex, false);
+    conn.execute(
+        "UPDATE discussions SET agent = 'ClaudeCode', participants_json = ?1 WHERE id = 'room'",
+        [r#"["ClaudeCode","Codex","Ollama"]"#],
+    )
+    .unwrap();
+    let codex = if codex_edits_at_standard() {
+        CodeEdit::Opened
+    } else {
+        CodeEdit::CodexSandbox
+    };
+    let access = scope_of(&conn, "room").unwrap().unwrap().code_access;
+    assert_eq!(
+        access
+            .iter()
+            .map(|each| (each.agent.clone(), each.edit))
+            .collect::<Vec<_>>(),
+        [
+            (AgentType::ClaudeCode, CodeEdit::Opened),
+            (AgentType::Codex, codex),
+            // Kronn's file tools open what the room grants.
+            (AgentType::Ollama, CodeEdit::Opened),
+        ]
+    );
+    let granted = grant(
+        &conn,
+        "room",
+        Some("p2"),
+        ScopeAccess::Code,
+        ScopeGrantSource::Link,
+        "romu",
+    )
+    .unwrap();
+    let line: String = conn
+        .query_row(
+            "SELECT content FROM messages WHERE id = ?1",
+            [format!("scope-grant:{}", granted.id)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let codex_line = if codex == CodeEdit::Opened {
+        "Codex yes".to_owned()
+    } else {
+        "Codex no, its full access is off; enable Config › Agents › Codex › Full access".to_owned()
+    };
+    assert!(
+        line.contains(&format!(
+            "Who edits it now: Claude Code yes; {codex_line}; Ollama yes"
+        )) && line.ends_with(']')
+            && line.matches(']').count() == 1,
+        "{line}"
+    );
+    // A room without a project opens no grant to an HTTP model: it says so.
+    conn.execute(
+        "UPDATE discussions SET participants_json = '[\"Ollama\"]', agent = 'Ollama' WHERE id = 'general'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        scope_of(&conn, "general").unwrap().unwrap().code_access[0].edit,
+        CodeEdit::HttpTools
+    );
+}
+
+/// A read or plan grant names nobody: no agent edits it.
+#[test]
+fn only_a_code_grant_lists_who_edits_it() {
+    let conn = connection();
+    for (project, access) in [("p2", ScopeAccess::Read), ("p3", ScopeAccess::Plan)] {
+        let granted = grant(
+            &conn,
+            "room",
+            Some(project),
+            access,
+            ScopeGrantSource::Link,
+            "romu",
+        )
+        .unwrap();
+        let line: String = conn
+            .query_row(
+                "SELECT content FROM messages WHERE id = ?1",
+                [format!("scope-grant:{}", granted.id)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!line.contains("Who edits it now"), "{line}");
+    }
 }

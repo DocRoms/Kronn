@@ -2600,6 +2600,11 @@ export type CloneProjectRequest = { url: string, name?: string | null, agent: Ag
 
 export type CloneProjectResponse = { project_id: string, discussion_id: string | null, };
 
+/**
+ * [`EditAccess`] on the wire, for one agent of the room and a `code` grant.
+ */
+export type CodeEdit = "opened" | "unconfined" | "codex_sandbox" | "native_broker" | "http_tools";
+
 export type CollectApiDataConfig = { sources: Array<CollectApiDataSource>,
 /**
  * Nombre maximal d'appels simultanés. Défaut 5, maximum 20.
@@ -4636,7 +4641,12 @@ fingerprint: string,
  * none granted, never the primary, and none for a room without a project.
  * The only place an agent learns them, on demand: the prompt names none.
  */
-requestable: Array<string>, };
+requestable: Array<string>,
+/**
+ * What a project opened in `code` gives each agent of the room as it runs
+ * now (KT-2102): the panel shows who really edits it, and why not.
+ */
+code_access: Array<RoomAgentCodeAccess>, };
 
 export type DiscussionScopeRequest = { id: string, discussion_id: string,
 /**
@@ -10046,6 +10056,8 @@ project_id?: string | null,
  * Withdraw only the every-project entry.
  */
 all?: boolean, };
+
+export type RoomAgentCodeAccess = { agent: AgentType, edit: CodeEdit, };
 
 export type RotateAdminRequest = {
 /**

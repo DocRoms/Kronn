@@ -9,10 +9,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use crate::models::discussion_scope::{
-    edit_access_with, CheckoutState, DiscussionProjectGrant, DiscussionScope,
-    DiscussionScopeRequest, EditAccess, EditBlock, ScopeAccess, ScopeGrantSource,
-    ScopeRequestStatus, WorkflowScope, WorkflowScopeEntry,
+    edit_access_with, CheckoutState, CodeEdit, DiscussionProjectGrant, DiscussionScope,
+    DiscussionScopeRequest, RoomAgentCodeAccess, ScopeAccess, ScopeGrantSource, ScopeRequestStatus,
+    WorkflowScope, WorkflowScopeEntry,
 };
+use crate::models::AgentType;
 
 use super::discussion_scope_grants::{
     grant_by_id, grant_from_row, grant_target, receipt, GRANT_COLUMNS,
@@ -324,6 +325,7 @@ pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<Discuss
         .collect::<rusqlite::Result<_>>()?;
     let fingerprint = fingerprint(&grants);
     let requestable = room_reach(conn, discussion_id)?.requestable;
+    let code_access = room_code_access(conn, discussion_id)?;
     Ok(Some(DiscussionScope {
         discussion_id: discussion_id.to_owned(),
         primary_project_id: primary,
@@ -332,7 +334,94 @@ pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<Discuss
         requests,
         fingerprint,
         requestable,
+        code_access,
     }))
+}
+
+/// The agents Kronn launches in the room: its agent, then its participants.
+fn room_agents(conn: &Connection, discussion_id: &str) -> Result<Vec<AgentType>> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT agent, participants_json FROM discussions WHERE id = ?1",
+            [discussion_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((agent, participants)) = row else {
+        return Ok(Vec::new());
+    };
+    let mut agents: Vec<AgentType> = crate::db::discussions::parse_agent_type(&agent)
+        .ok()
+        .into_iter()
+        .collect();
+    let others: Vec<AgentType> = serde_json::from_str(&participants).unwrap_or_default();
+    for other in others {
+        if !agents.contains(&other) {
+            agents.push(other);
+        }
+    }
+    Ok(agents)
+}
+
+/// KT-2102 — what a project opened in `code` gives each agent of the room at
+/// its next launch, decided as its scope block decides it.
+pub fn room_code_access(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<RoomAgentCodeAccess>> {
+    Ok(room_agents(conn, discussion_id)?
+        .into_iter()
+        .map(|agent| {
+            let edit = code_edit(conn, discussion_id, &agent);
+            RoomAgentCodeAccess { agent, edit }
+        })
+        .collect())
+}
+
+/// A checkout is looked at by a launch only: asked before one, it is openable.
+fn code_edit(conn: &Connection, discussion_id: &str, agent: &AgentType) -> CodeEdit {
+    let (full_access, confined) = launch_confinement(conn, discussion_id, agent);
+    edit_access_with(
+        agent,
+        full_access,
+        confined,
+        ScopeAccess::Code,
+        CheckoutState::Openable,
+    )
+    .into()
+}
+
+/// Why an agent cannot edit a `code` grant as it runs now, and what to do.
+fn cannot_edit_because(agent: &AgentType, edit: CodeEdit) -> Option<String> {
+    let label = crate::agents::runner::agent_settings_label(agent);
+    match edit {
+        CodeEdit::Opened | CodeEdit::Unconfined => None,
+        CodeEdit::CodexSandbox => Some(format!(
+            "its full access is off; enable Config › Agents › {label} › Full access"
+        )),
+        CodeEdit::NativeBroker | CodeEdit::HttpTools => {
+            Some("it reaches this room's own project only".to_string())
+        }
+    }
+}
+
+/// The receipt's line on who edits a `code` grant: every agent of the room.
+fn who_edits(conn: &Connection, discussion_id: &str) -> String {
+    let agents = room_code_access(conn, discussion_id).unwrap_or_default();
+    if agents.is_empty() {
+        return String::new();
+    }
+    let each: Vec<String> = agents
+        .iter()
+        .map(|access| {
+            let label = crate::agents::runner::agent_settings_label(&access.agent);
+            match cannot_edit_because(&access.agent, access.edit) {
+                None => format!("{label} yes"),
+                Some(why) => format!("{label} no, {why}"),
+            }
+        })
+        .collect();
+    format!(". Who edits it now: {}", each.join("; "))
 }
 
 fn invalid<T>(message: &str) -> Result<T> {
@@ -427,29 +516,17 @@ fn insert_grant(
 /// cannot edit the project as it runs now: without it the grant read as usable
 /// and the agent worked on a copy. `asked_by` is a request's `requested_by`.
 fn cannot_edit_yet(conn: &Connection, discussion_id: &str, asked_by: &str) -> Option<String> {
-    let agent = crate::db::discussions::parse_agent_type(asked_by.strip_prefix('@')?).ok()?;
-    let (full_access, confined) = launch_confinement(conn, discussion_id, &agent);
+    let agent = asker(asked_by)?;
+    let why = cannot_edit_because(&agent, code_edit(conn, discussion_id, &agent))?;
     let label = crate::agents::runner::agent_settings_label(&agent);
-    // A checkout is looked at by a launch only: one it cannot open says so there.
-    let why = match edit_access_with(
-        &agent,
-        full_access,
-        confined,
-        ScopeAccess::Code,
-        CheckoutState::Openable,
-    ) {
-        EditAccess::Blocked(EditBlock::CodexSandbox) => format!(
-            "with its full access off it edits no project; enable Config › Agents › {label} › \
-             Full access, or ask another agent"
-        ),
-        EditAccess::Blocked(EditBlock::NativeBroker | EditBlock::HttpTools) => {
-            "it reaches the files of this room's own project only; ask Claude Code, or Codex \
-             with full access"
-                .to_string()
-        }
-        _ => return None,
-    };
-    Some(format!(". {label} cannot edit it yet: {why}"))
+    Some(format!(
+        ". {label} cannot edit it yet: {why}, or ask an agent that edits it"
+    ))
+}
+
+/// The agent type a request's `requested_by` names, if it names one.
+fn asker(asked_by: &str) -> Option<AgentType> {
+    crate::db::discussions::parse_agent_type(asked_by.strip_prefix('@')?).ok()
 }
 
 /// KT-2103 — what the next launch of `agent` in the room runs with: the level of
@@ -533,10 +610,20 @@ fn grant_receipt(
     asked_by: Option<&str>,
 ) -> Result<()> {
     let target = grant_target(conn, grant)?;
-    let blocked = asked_by
-        .filter(|_| grant.access == ScopeAccess::Code && grant.source != ScopeGrantSource::General)
-        .and_then(|asked_by| cannot_edit_yet(conn, &grant.discussion_id, asked_by))
-        .unwrap_or_default();
+    let code = grant.access == ScopeAccess::Code && grant.source != ScopeGrantSource::General;
+    // Every agent of the room, then the one that asked when it is not among them.
+    let mut edits = String::new();
+    if code {
+        edits = who_edits(conn, &grant.discussion_id);
+        let room = room_agents(conn, &grant.discussion_id).unwrap_or_default();
+        if let Some(asked_by) =
+            asked_by.filter(|asked_by| asker(asked_by).is_some_and(|agent| !room.contains(&agent)))
+        {
+            edits.push_str(
+                &cannot_edit_yet(conn, &grant.discussion_id, asked_by).unwrap_or_default(),
+            );
+        }
+    }
     let what = match (grant.source, grant.access) {
         (ScopeGrantSource::General, _) => "write",
         (_, ScopeAccess::Read) => "read",
@@ -548,7 +635,7 @@ fn grant_receipt(
         &grant.discussion_id,
         format!("scope-grant:{}", grant.id),
         format!(
-            "{} granted {what} access to {target} — {}{blocked}",
+            "{} granted {what} access to {target} — {}{edits}",
             grant.granted_by,
             if grant.source == ScopeGrantSource::General {
                 "no project's credentials or API configs"
