@@ -3004,3 +3004,137 @@ fn an_agents_exception_in_the_opener_follows_it_into_the_room_it_opened() {
         TrustLevel::Standard
     );
 }
+
+fn launch_level(conn: &Connection, origin: &TrustOrigin, switch_on: bool) -> TrustLevel {
+    crate::core::access_launch::level_for(
+        conn,
+        origin,
+        &crate::models::AgentType::ClaudeCode,
+        switch_on,
+    )
+    .unwrap()
+    .0
+}
+
+/// Argon merge review, finding 1: an old-switch row at Full in a lender whose
+/// human level is Standard never lifts what that lender opened.
+#[test]
+fn an_old_switch_row_in_a_lender_never_lifts_what_it_opened() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    room_row(&conn, "lender");
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("lender"),
+        TrustLevel::Standard,
+    );
+    set_agent_level(
+        &conn,
+        TrustScope::Room,
+        Some("lender"),
+        CLAUDE,
+        TrustLevel::Full,
+        AgentLevelOrigin::Migration,
+        "migration",
+    )
+    .unwrap();
+    record_opener(&conn, Opened::Room("opened"), &TrustOrigin::room("lender")).unwrap();
+    set(&conn, TrustScope::Room, Some("opened"), TrustLevel::Full);
+    let opened = TrustOrigin::room("opened");
+    for switch_on in [false, true] {
+        assert_eq!(
+            launch_level(&conn, &opened, switch_on),
+            TrustLevel::Standard
+        );
+    }
+}
+
+/// Argon merge review, finding 2: a room level that only confines leaves its
+/// run's workflow capping the room, as the rooms' walk and a launch read it.
+#[test]
+fn a_confining_room_level_leaves_the_run_workflow_capping_its_room() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    bare_workflow(&conn, "wf");
+    run_with_room(&conn, "wf", "run", "r");
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("r"),
+        TrustLevel::Trusted,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    assert!(
+        !get_setting(&conn, TrustScope::Room, Some("r"))
+            .unwrap()
+            .grants
+    );
+    let room = TrustOrigin::room("r");
+    assert_eq!(effective(&conn, &room).unwrap().level, TrustLevel::Standard);
+    assert_eq!(for_agent(&conn, &room, CLAUDE).level, TrustLevel::Standard);
+    assert_eq!(launch_level(&conn, &room, false), TrustLevel::Standard);
+}
+
+/// Argon merge review, finding 3: a room a parent will delegate to is capped by
+/// the parent's run as it will be once it exists, even when the parent's own
+/// level grants.
+#[test]
+fn a_room_not_created_yet_is_capped_by_its_parents_run() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    bare_workflow(&conn, "wf");
+    run_with_room(&conn, "wf", "run", "p");
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Trusted);
+    assert_eq!(
+        effective_under(&conn, "p").unwrap().level,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        effective_for_agent_under(&conn, "p", CODEX).unwrap().level,
+        TrustLevel::Standard
+    );
+    // Once the room exists, it reads the same.
+    delegate(&conn, "p", "c");
+    assert_eq!(
+        effective(&conn, &TrustOrigin::room("c")).unwrap().level,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        for_agent(&conn, &TrustOrigin::room("c"), CODEX).level,
+        TrustLevel::Standard
+    );
+}
+
+/// Argon merge review, finding 4: two rooms with the same rows but different
+/// lenders are not twins for the judge.
+#[test]
+fn rooms_with_the_same_rows_but_other_lenders_are_measured_apart() {
+    let conn = connection();
+    bare_workflow(&conn, "wf");
+    run_with_room(&conn, "wf", "run", "with-run");
+    room_row(&conn, "plain");
+    room_row(&conn, "opened");
+    room_row(&conn, "opener");
+    record_opener(&conn, Opened::Room("opened"), &TrustOrigin::room("opener")).unwrap();
+    for room in ["with-run", "plain", "opened"] {
+        set(&conn, TrustScope::Room, Some(room), TrustLevel::Full);
+    }
+    let mut kept = scopes_by_rows(&conn, TrustScope::Room, None).unwrap();
+    kept.sort();
+    assert_eq!(kept, vec!["opened", "plain", "with-run"]);
+}
