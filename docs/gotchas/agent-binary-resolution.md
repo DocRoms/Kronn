@@ -12,7 +12,7 @@ the resolved npx executable and arguments. The version comes from that command's
 successful `--version` output; failed or empty output leaves it unknown. Settings
 shows the command and explicitly warns about npx fallback. Refreshing detection
 also clears cached fallback versions.
-[src: file: backend/src/models/setup.rs:2239-2242#fallback_command]
+[src: file: backend/src/models/setup.rs:2289-2292#fallback_command]
 [src: file: backend/src/agents/mod.rs:757#fallback_command]
 [src: file: backend/src/agents/mod.rs:1228-1298#probe_npx_invocation]
 [src: file: backend/src/agents/mod.rs:1593-1620#version_from_output]
@@ -27,11 +27,11 @@ five-minute cache keyed by command and working directory. Workflow attempts reta
 facts separately from the output, including through serialization and templates.
 Settings detection is a cached backend-level probe, not a record of a particular
 project's run. A missing version remains unknown.
-[src: file: backend/src/agents/runner.rs:4994-5027#record_npx_fallback]
+[src: file: backend/src/agents/runner.rs:5343-5378#record_npx_fallback]
 [src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
 [src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
 [src: file: backend/src/models/workflows.rs:2487-2521#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/steps.rs:1611-1632#npx_fallback_command]
+[src: file: backend/src/workflows/steps.rs:1632-1653#npx_fallback_command]
 [src: file: backend/src/workflows/template.rs:191-232#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:44-45#RUNTIME_CACHE]
 [src: file: backend/src/agents/mod.rs:1257#cache_key]

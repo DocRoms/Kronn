@@ -62,8 +62,8 @@ hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
 [src: file: backend/src/db/discussions.rs:962-981#set_disc_no_agent_within_tx]
-[src: file: backend/src/db/agent_dispatch.rs:989-1077#claim_with_limits]
-[src: file: backend/src/db/agent_dispatch.rs:1361-1379#mark_agent_started]
+[src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
+[src: file: backend/src/db/agent_dispatch.rs:1408-1426#mark_agent_started]
 
 Current bridges send their durable session id on every wait (resolved by
 session id alone when the provider is unknown). Waking and seeing are separate
@@ -122,10 +122,10 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
 [src: file: backend/src/db/discussions.rs:1332-1352#insert_user_message_with_dispatches]
-[src: file: backend/src/db/agent_dispatch.rs:1178-1352#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:3601-3603#DispatchInProgress]
+[src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
+[src: file: backend/src/db/discussions.rs:3610-3612#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1105-1113#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:3551-3813#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:3560-3822#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:126-171#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1206-1214#resolved_targets]
@@ -243,7 +243,7 @@ exactly one follow-up, and the rest fold into that one. Jobs under any other
 dedupe key (execution workers, resume completions, human turns, question
 answers) are neither absorbed nor absorbing. Server-authored orchestration
 events post with zero dispatch; they do not queue a turn.
-[src: file: backend/src/db/agent_dispatch.rs:343-410#enqueue_coalescing_peer_wake]
+[src: file: backend/src/db/agent_dispatch.rs:390-457#enqueue_coalescing_peer_wake]
 [src: file: backend/src/db/discussions.rs:1612-1690#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
@@ -342,7 +342,7 @@ the model its tier maps to.
   names the elapsed deadline and offers an explicit retry.
 [src: file: backend/src/db/discussions.rs:1525-1568#insert_message_with_targeted_dispatch]
   [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
-[src: file: backend/src/db/agent_dispatch.rs:1178-1352#recover_after_restart]
+[src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
 [src: file: backend/src/api/discussions/streaming.rs:764-780#timeout_notice]
 
 The pure zero/single-target decision table remains in

@@ -46,8 +46,8 @@ an empty directory on Linux) for the data directory.
 | Codex, full access and audits (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
 | Codex, default `read-only` sandbox, and the task worker's `workspace-write` | **closed** | Kronn **replaces** Codex's sandbox (a Seatbelt profile cannot be applied inside another: `sandbox_apply: Operation not permitted`): Codex runs `--sandbox=danger-full-access` inside a Kronn-generated profile equivalent to the mode, with the data directory denied on top (see below). The model's commands get the host network, which Codex's own modes withheld |
 | ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox (they exist only with full access) |
-| ACP adapters of Claude and Codex | as the CLI above | same detection of the CLI's own sandbox |
-| HTTP / Ollama agents | not applicable | no shell; confined by `resolve_in_workspace` |
+| ACP adapters of Claude and Codex | as the CLI above | same detection of the CLI's own sandbox; every Claude launch that is no task worker hands the adapter the CLI's own command line, the vault `--settings` included, even with no other policy (`LaunchPolicy::Vault`, KT-2103; test `both_claude_launch_routes_carry_the_same_policy`) |
+| HTTP / Ollama agents | not applicable | no shell; a room turn is confined by the access level's roots (below), any other caller by `resolve_in_workspace` |
 | Any of the above on a host with no sandbox, or with the setting off | **open** | reported in Settings › Security; nothing is refused |
 
 How the choice is made, in one place: every native agent process goes through
@@ -55,8 +55,8 @@ How the choice is made, in one place: every native agent process goes through
 own OS sandbox. A Claude launch whose `--settings` enable it keeps it (and tells
 it the data directory); a Codex launch that did not turn its sandbox off has it
 replaced; everything else is wrapped as it is.
-[src: file: backend/src/core/vault_guard.rs:166-176#launch_sandbox]
-[src: file: backend/src/core/vault_guard.rs:357-376#wrap_launch]
+[src: file: backend/src/core/vault_guard.rs:248-258#launch_sandbox]
+[src: file: backend/src/core/vault_guard.rs:585-604#wrap_launch]
 
 - macOS wraps with `sandbox-exec` (allow by default, one deny on the data
   directory). Linux wraps with `bwrap`: the data directory is replaced by an empty
@@ -69,7 +69,7 @@ replaced; everything else is wrapped as it is.
 - Claude's rules name the directory as `Read(//abs/path/**)` (two slashes: a path
   from the filesystem root), for `Read`, `Edit` and `Write`. A deny rule is checked
   before the permission mode, so the bypass flag does not lift it.
-  [src: file: backend/src/core/vault_guard.rs:472-481#claude_vault_permission_deny]
+  [src: file: backend/src/core/vault_guard.rs:700-709#claude_vault_permission_deny]
   `sandbox.filesystem.denyRead` is a documented field of Claude Code's sandbox
   settings ("paths to deny reading within the sandbox, merged with paths from
   `Read(...)` deny permission rules", read from the installed 2.1.285 binary's
@@ -107,7 +107,145 @@ therefore starts Codex with `--sandbox=danger-full-access` (dropping any
 | `read-only` (Codex's default for `exec`) | the temp directories, `CODEX_HOME` (else `~/.codex`), `/dev`; `~/.npm` for an `npx` launch | everything | denied, read and write |
 | `workspace-write` (the task worker) | the same, plus the worktree; the worktree's `.git` stays read-only | everything | denied, read and write |
 
-[src: file: backend/src/core/vault_guard.rs:276-309#codex_seatbelt_profile]
+[src: file: backend/src/core/vault_guard.rs:402-480#codex_seatbelt_profile]
+
+A discussion turn at Standard or Confiance (KT-2103) runs the `workspace-write` row
+with a typed room policy (never read back from the arguments, so a resumed turn
+keeps it): the work directory and the projects opened for editing are writable,
+in the `.git` of the room's own main checkout only what a commit on its current branch
+writes is open (an allow-list: `objects` minus `objects/info`, that branch's ref and reflog
+and their locks, `logs/HEAD`, `index`, `HEAD.lock`, `ORIG_HEAD`, `COMMIT_EDITMSG`, `MERGE_MSG`;
+a commit on the current branch never rewrites `HEAD`, which stays closed;
+never `commondir`, `gitdir`, `worktrees`, `rebase-*`, `sequencer`, `packed-refs`, another
+ref, config, hooks, info or modules), an opened project's `.git` is read-only, and a linked
+worktree keeps its `.git` file read-only and opens, in the common Git directory, only what a
+commit on its own branch writes (`objects`, that branch's ref and reflog and their locks, its
+private worktree directory minus `commondir`, `gitdir`, `config.worktree`, hooks, info,
+`rebase-*`, `sequencer`; one policy for Claude Code and Codex), and hook paths, hook managers,
+`.envrc`, `.vscode`, agent files and the secrets found in those roots are read-only
+or hidden. A linked worktree's `HEAD` stays read-only, detached too, and a nested `.git` (a
+submodule pointer included) is closed whole, at any depth and in any letter case, also one
+created during the turn (Seatbelt; Claude's sandbox and its permission rules by name).
+Codex and Claude Code read the whole disk (KT-2103, N8): the secrets of a project opened only
+for reading, of every registered project the room does not open, and of a folder reached
+through a link (walked where it leads, once) are hidden by path, found by the launch scan. On
+macOS the secret names (`SECRET_FILE_GLOBS`, `SECRET_DIR_NAMES`) are also denied across the
+whole disk, in any letter case, including `node_modules` and `target`: a regex rule in
+Kronn's Codex profile, and `/**/` globs in Claude's `denyRead`; an environment template
+(`.env.example`...), the CA bundles toolchains read (`cacert.pem`, `ca-bundle*.pem`) and the
+system and package-manager trees (`/System`, `/usr`, `/opt/homebrew`, `/etc`...) are allowed
+back (`allowRead`, which Claude's sandbox ranks above `denyRead`). Claude's sandbox ignores
+globs on Linux, and `bwrap` has no pattern: there the scan also walks `node_modules` and
+`target`, every secret it finds is a must, and a walk cut short (more entries or depth than
+Kronn scans) refuses the launch. On macOS a root with more files than Kronn scans refuses the
+Codex launch as before; a registered project's cut-short walk is covered by the name rule.
+Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
+names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
+agent could still create, and tells it not to (residual risk; a mount point would be created in
+the user's tree). Claude's own sandbox masks missing deny paths with temporary placeholders, and
+a missing `allowWrite` path has no effect on Linux, so a linked-worktree commit needs its ref lock
+file to exist there; Seatbelt matches paths and has neither limit. Kronn's Seatbelt profile
+closes the main checkout's `.git` whole and reopens the allow-list below it (the last matching
+rule wins). Claude's sandbox and `bwrap` cannot reopen below a deny, so they close by name the
+fixed list above and every entry existing at the launch outside the allow-list (another ref,
+`packed-refs`, a planted `commondir`...); a ref name created during the turn stays possible
+there. On Linux the own `.git` (and a linked worktree's Git directory) is therefore sealed
+read-only whole, for Codex (`--ro-bind`) and Claude (`denyWrite`): no commit inside a confined
+turn there (residual limit: Git creates `index.lock` in `.git` itself), and no name Git obeys
+can be planted either. A nested `.git` that does not exist at the launch cannot be closed by
+`bwrap`; the scope block tells the agent not to create one (residual risk). The broker and the HTTP tools apply the allow-list
+itself (`read_only_repos::write_is_closed`), with the branch read at the launch. Without
+Kronn's sandbox on the host the turn keeps Codex's read-only default.
+
+A native ACP agent (OpenCode, Gemini CLI, Copilot, Kiro, Vibe) is enabled once in
+the config (an agent whose old full-access switch is on stays enabled) and then runs at
+every level, never confined by the system: Kronn's permission broker answers what the
+runtime asks, not what its shell does. At Standard and Confiance the broker allows every
+kind in the room's own repository and the projects opened for modification, safe kinds in
+the projects opened for reading, and refuses every other location. At Accès complet it no
+longer limits locations. At every level it refuses Kronn's data and backups, secret
+files (reads and writes), and writes to Git hooks and config, the own `.git` outside a
+commit on its branch, hook managers, `.envrc`,
+`.vscode`, agent settings and MCP configs (`read_only_repos::write_is_closed`, the same
+names as the two policies above); the agents' instruction files (`CLAUDE.md`, `AGENTS.md`...)
+are closed to it except at Accès complet. A location is judged where the filesystem
+resolves it: a link to a secret is the secret, a relative location is read in the session's
+project, and a `..` or a link with nothing behind it is refused. At Accès complet a repository
+no root names has its hooks path read at the call.
+
+The file tools of an HTTP agent (Ollama, LiteLLM, NVIDIA, Custom) in a room follow the same
+roots, read at every call so a lowered level applies at once (`HttpRoots`,
+`api/agent_workspace_tools/roots.rs`): a relative path stays in the room's own repository, an
+absolute path works only inside an opened root, and only a `code` root is written. At Accès
+complet every registered project is a root, and never anything else. The refusals are the
+broker's (Kronn's data, secret files, the closed names of `write_is_closed`, instruction files
+except at Accès complet), and `search_text` skips secret files. A workflow step, an audit and a
+task worker room keep the single root, held by the same rules as a room's own root
+(`roots::single_root`): secret files and links to them, the closed names of
+`write_is_closed` (Git hooks and config, hook managers, `.envrc`, agent settings, a nested
+`.git`), the hooks path, Kronn's data; a step's instruction files are closed too, an audit and
+a worker deliver them. A shared directory (the home, the temp dir) is read, never written. An
+environment template such as `.env.example` stays readable and listing a name is allowed. At Accès complet the room's bridge token also reaches
+planning in every project, like a human's « every project » grant; credentials and effects stay the bound project's.
+
+#### One access model for every launch (KT-2103)
+
+In plain words: one level decides how an agent is held in, whoever starts it.
+
+- **Where the level comes from.** For an agent, the first that exists of: its own row in the
+  room, the room's level, its row in the workflow, the workflow's level, its row for the whole
+  instance, the instance level, then Standard. A human writes the room, workflow and instance
+  levels through the trust routes (raising one asks for the confirmation, and the authenticator
+  code when one is enrolled); an agent never does. An agent's own row is written by the human
+  routes `PUT|DELETE /api/trust/{scope}/agents/{agent}` (origin `human`, the same gates), and
+  by the old switch below and its boot carry, as migration rows. A level a human set always
+  decides: the switch and its migration rows only lower it, and lift an agent to Accès complet
+  only where no human level exists. Once the boot migration ran, Claude Code's and Codex's
+  switch speaks through its rows alone: removing a migration row closes it.
+- **Workflow steps.** An Agent step, a shadow, a shadow merge, a delegated review, a debate
+  reviewer and the quota re-check launch with the level of their workflow (the instance level
+  when no run is known); the reach stays the workflow's project. A step is never held less than
+  the old per-agent switch held it: with no level row, the switch (its rows, once migrated)
+  decides as it did, and a
+  step whose level cannot be read launches confined.
+- **Fallback.** An agent that takes over a room turn or a step is launched with the access its
+  own type gets at that level, never with the confinement of the agent it replaces. A link that
+  would run with no confinement where the agent it replaces is confined is skipped, and the
+  room or step says so. Codex in a container counts as unconfined, and a level that cannot be
+  read skips the link.
+- **What a turn ran with.** Each agent reply stores the level, the confinement, where the level
+  came from and the reasons, so the interface and an audit can show it later. A launch with no
+  level decision (a task worker, an HTTP agent with no project) stores the old switch or the
+  worker lane as its origin. A Claude Code or Codex turn in a project-less room runs unconfined
+  only when the room's level is Accès complet; one whose work directory overlaps Kronn's data
+  never does.
+- **No system sandbox.** A Claude Code room turn on a host without one (Restricted) still
+  passes the CLI's own rules: the project's settings are not loaded, and the own repository's
+  secrets, hooks, hook managers and agent settings are denied to its file tools. Codex in a
+  container with a read policy (a room that opened projects for reading) is Restricted too,
+  never unconfined. At Accès complet a project the room opened for reading stays read (the
+  other registered projects are written); an own repository whose hooks path is its root stays
+  read.
+- **Lowering.** A running Claude Code or Codex process cannot be narrowed in flight. When a
+  human lowers the level of a room, or of the instance, every running turn it tightens is
+  stopped (its dispatched reply and a stream started without one) and the room says that the next
+  turn starts at the new level. Lowering a workflow, or the instance, stops the running runs it
+  tightens (cancelled, with the reason; a rerun starts at the new level). An HTTP agent also
+  reads the level at every tool call. When the affected turns or runs cannot be read, every
+  running process is stopped instead (fail closed).
+- **The old switch.** The per-agent « full access » switch of Claude Code and Codex now writes
+  the level rows it stands for (never over a row a human wrote) and reads back from them; for a
+  native agent it is the enable. Raising it is a trust write: it asks the confirmation
+  (`acknowledged_risks`), and the authenticator code when one is enrolled (decision 7); from the
+  bridge it always needs a code, so an agent's own call to the API cannot lift its level while no
+  authenticator is enrolled (lowering asks nothing, except from the bridge). Turning it off, for any agent, saves `config.toml` first, then stops that agent's
+  running turns and the running runs whose steps or fallbacks name it (a step with no agent
+  runs Claude Code; steps that cannot be read count as naming it); if its rows cannot be
+  written, every running process is stopped and the switch says it must be turned off again.
+  Turning it on writes the rows first: a failure leaves it off. A debate participant and an
+  agent fallback follow the same level as a room turn, never the switch alone. A native agent with no access decision (an audit, a
+  project-less room, a level that could not be read) gets the Standard reach, never the
+  shared credential stores.
 
 macOS is allow-by-default with a broad `file-write*` deny, the allowed roots, the
 `.git` deny, and the data-directory deny last (the last matching rule wins). Linux
@@ -168,12 +306,12 @@ exist on the host, as given and with their links resolved, in two tiers:
   adapter's broker; the one `spawn_native` verified). Every other launch,
   including a restricted Gemini, Kiro, Copilot or Vibe CLI launch and a
   restricted ACP adapter, is `Reach::Sandboxed`. A native ACP runtime starts only
-  with its full-access setting on, so it is always a full-access launch, unless it
-  carries read-only grants (`NativeLaunchEnv::read_only_grants`): every route asks
+  once enabled, and keeps the shared stores only at Accès complet
+  (`runner::native_launch_reach`), unless it carries read-only grants (`NativeLaunchEnv::read_only_grants`): every route asks
   `runner::reach_is_full_access(launch_full_access, has_read_only_grants)`. No
   native agent can hold such grants today (`read_only_repos` is refused for any
   agent but Claude Code and Codex), so on that route it is defense in depth.
-  [src: file: backend/src/core/vault_guard.rs:649-656#launch_reach]
+  [src: file: backend/src/core/vault_guard.rs:929-936#launch_reach]
 - Owner decision (2026-11-10): the owner's rule above holds for an agent in full
   access: `~/.ssh`, `~/.aws`, `gh` stay reachable, as in the owner's terminal.
   Only the restricted launches lose them. The validations keep the shared files
@@ -182,7 +320,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `trust_sandbox::credential_confinement` still builds a confinement, which hides
   the stores and no Kronn data; it is `None` only when the host has no sandbox, or
   when the setting is off and there is no store to hide.
-  [src: file: backend/src/core/vault_guard.rs:665-680#launch_confinement_for]
+  [src: file: backend/src/core/vault_guard.rs:945-960#launch_confinement_for]
 - A path that does not exist is not listed (bubblewrap cannot mount over it);
   a store created after the launch is not covered until the next one. A `HOME`
   other than the user's is not followed.
@@ -438,7 +576,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   [src: file: backend/src/core/strong_confirm.rs:126-137#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1028-1050#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs:1049-1071#DESTRUCTIVE_POSTS]
 
 ## Files
 

@@ -12,12 +12,34 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   narrowest explicit setting wins: room, then workflow, then instance, then
   Standard. An explicit Standard on a room beats a Full instance. When one
   launch belongs to several rooms that disagree, the lowest level wins.
+  A task worker's room has no setting of its own: it is held to the level a
+  human gave the room that delegated to it, for each agent. An agent's row in
+  the principal holds that agent in its workers, and that cap holds the old
+  switch too. A principal's level equal to the one the worker would get still
+  decides, so an old-switch row on the worker does not lift it
+  (`a_worker_room_follows_its_principals_row_for_each_agent`,
+  `a_worker_room_follows_the_principals_level_for_each_agent`,
+  `a_principal_at_the_default_level_still_holds_its_worker_room`,
+  `the_switch_on_stays_under_the_principals_level_in_a_worker_room`).
+  **Old-switch rows stay under every cap.** A row the old switch wrote (origin
+  `migration`) never lifts a launch past a cap human rows see: a confining row
+  or level, and the principal's cap for that agent up the whole chain. When a
+  human row decides, the old switch can only take the launch lower; when none
+  does, the switch's rows decide under those caps
+  (`core::access_launch::decide`). An old-switch row that only confines is a
+  cap human rows are read under too
+  (`an_old_switch_row_on_a_worker_room_stays_under_its_principal`,
+  `a_worker_room_stays_under_its_principals_old_switch_row`).
   A launch is also capped by everything that lent it its level: the room that
   delegated a task to it, the launch that opened its room or its run (a room an
   agent creates, a Quick Prompt run, a media room, a workflow run it starts or
   resumes, an audit and so its validation room, kept in `trust_lenders`,
   migration 306), the run its room belongs to and the run that started that
-  run, all the way up. The lowest explicit level found there wins when it is
+  run, all the way up. Each lender is read as the launch's own rooms are, for
+  each agent: an agent's row in a lender counts, an exception the owner gave
+  it there included, so an agent gets in what a lender opened no more than the
+  owner gave it in that lender (owner decision, 01/12). That cap holds the old
+  switch too. The lowest explicit level found there wins when it is
   lower than the one the launch would get, even over a level set on the
   launch's own room; it never raises one, and more than 64 rooms and runs on
   the way hold the launch to Standard. An opener that names no room or run, and
@@ -31,14 +53,14 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   decided at the level of the launch that files it (all its rooms, its run),
   and of the room it names: both have to grant it, so neither a room the
   agent just opened nor the workflow it runs in opens what the other would not.
-  [src: file: backend/src/db/trust.rs:481-514#effective]
+  [src: file: backend/src/db/trust.rs:697-765#effective_from]
 - **The workflow's level is for its own runs.** A workflow's level applies to the
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
   [src: file: backend/src/api/workflows.rs:2638-2653#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
-  `trust_audit_log` (migrations 278 to 282), and two marks on the objects a
+  `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
   `exec_approved_by_trust`. Deleting a room or a workflow deletes its setting
   and takes back what its level approved at once, on every path that deletes
@@ -58,7 +80,77 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   a grant carrying several rooms). A grant such a delete left behind stays
   active and is judged, then withdrawn, by the next `withdraw` against the level
   then in force for its origin (`deleting_a_room_takes_its_setting_with_it_whatever_deleted_it`,
-  `deleting_one_of_several_rooms_keeps_the_grant_the_others_still_justify`). The
+  `deleting_one_of_several_rooms_keeps_the_grant_the_others_still_justify`).
+  A deletion never lifts what the deleted scope capped (migration 308, two
+  `BEFORE DELETE` triggers, so every path is covered, cascades included).
+  Above these copies, a deleted lender holds what it lent to Standard (its
+  `held` row in `trust_lenders`), so the rooms of a deleted principal, run or
+  workflow are at Standard for every agent, even over their own level; the
+  copied caps below only ever confine further.
+  - **Deleted room.** Each room it delegated to receives its delegation cap as
+    a confine-only setting (`grants = 0`). A room with no level gets the cap;
+    a confining level is lowered to it; a granting level is kept. Each
+    agent's cap, when lower, is handed on as a confine-only agent row
+    (migration 309). Because a trigger cannot recurse, the cap is exact one
+    room up; a branch further up is held to Standard (view
+    `trust_room_agent_delegation_cap`).
+  - **Deleted run.** This covers a workflow's deletion, whose runs cascade, as
+    well as `delete_run` and `delete_all_runs`. The rooms of the run receive
+    the workflow's own level and each of its agent rows as confine-only rows.
+    A room whose own level grants decided before the workflow, so it is
+    skipped. A workflow's deletion removes its row before its runs cascade,
+    so the workflow's caps are read from its trust rows alone, which its own
+    delete trigger drops only afterwards (migration 311): deleting the
+    workflow caps its runs' rooms exactly as deleting the run does.
+    `delete_workflow` does not delete its runs first; the cascade path is
+    the one every delete takes, raw ones included.
+  - **Why the run rooms need it.** Only a run's launches read the workflow; a
+    room launch never does. Once the run is gone, its rooms carried nothing
+    of the workflow.
+  - **Rows above the cap.** Every existing agent row on a worker or run room
+    that is above the cap handed on is lowered to it, the old switch's rows
+    that grant included; an agent row a human gave the room that grants is
+    left, as is everything in a room whose own level grants. An old-switch
+    row the cap reaches keeps its origin and only confines from then on
+    (`grants = 0`), even when it was already at or below the cap: a granting
+    old-switch row is invisible to human rows, so the cap would not hold for
+    them. Human rows are then read under it, and turning the switch on or off
+    never removes it. The cap handed on is the lower of what the walk of
+    every row and the walk of human rows read (an old-switch row that grants
+    stops the first, not the second). A
+    run's rooms are held to the workflow's cap for each agent: its row, and
+    its level unless a human row grants (migration 310, view
+    `trust_workflow_agent_cap`).
+  - **Provenance.** Every row a deletion writes or lowers says so in
+    `set_by`: `Kronn (room X was deleted)`, `Kronn (run X was deleted)` or
+    `Kronn (workflow X was deleted)`, with its origin kept. A row the deletion
+    leaves as it is keeps its writer (migration 311).
+  - **Intended.**
+    - A worker room's own granting level is capped by its principal like any
+      lender's: the level of whatever lent the launch its level wins over it.
+    - In a cycle of delegations, a deletion lowers more than the cycle held
+      before it: the branch further up is held to Standard.
+    - Deleting a run lowers its room read alone to the workflow's cap, not
+      only the run's launches.
+  - **Bridge tokens.** A token naming a deleted room or run is refused on its
+    next call (`resolve_scope_project` → `Dead`), so no combined origin of a
+    token outlives the room.
+
+  Tests: `deleting_a_principal_room_keeps_its_worker_rooms_at_its_level`,
+  `deleting_a_room_that_only_passed_a_cap_on_holds_its_workers_to_standard`,
+  `deleting_a_projects_rooms_holds_the_rooms_they_capped_to_standard`,
+  `deleting_a_workflow_holds_the_rooms_of_its_runs_to_standard`,
+  `deleting_a_run_holds_its_rooms_to_standard_for_every_agent`,
+  `deleting_a_principal_room_holds_its_worker_rooms_to_standard_for_every_agent`,
+  `deleting_a_principal_lowers_the_old_switch_row_of_its_worker`,
+  `deleting_a_middle_room_lowers_the_old_switch_row_below_it`,
+  `deleting_a_standard_principal_keeps_the_old_switch_row_of_its_worker_at_standard`,
+  `deleting_a_run_lowers_the_old_switch_rows_of_its_rooms`,
+  `deleting_a_middle_room_keeps_the_cap_an_old_switch_row_put_above_it`,
+  `deleting_a_principal_turns_an_old_switch_row_at_its_cap_into_a_cap`,
+  `the_switch_keeps_an_old_switch_row_that_only_confines`,
+  `deleting_a_workflow_caps_its_run_rooms_as_deleting_the_run_does`,
+  `a_row_a_deletion_lowers_names_the_deletion`. The
   marks are the server's even though the models (de)serialize them (exports
   carry and seal them): an unsealed import and a bundle clear them, create and
   update overwrite them from the stored object
@@ -161,7 +253,8 @@ returns `sandbox` (`available`, `reason`, `protect_vault`, `protected`,
 machine (no sandbox-exec or bubblewrap)" (or "turned off in the config"), the risk
 panel repeats it, and a raise while the vault is unprotected needs its own
 acknowledgement: the PUT answers 400 unless `acknowledged_vault_unprotected` is
-true, and the panel adds a checkbox for it. The raise still needs the TOTP proof.
+true, and the panel adds a checkbox for it. The raise still needs the TOTP proof
+when an authenticator is enrolled.
 [src: file: backend/src/core/trust_sandbox.rs:405-412#vault_protection]
 
 ## Raising a level needs a proof an agent cannot produce
@@ -169,9 +262,26 @@ true, and the panel adds a checkbox for it. The raise still needs the TOTP proof
 Raising a level (to Trusted or Full, at any scope) and changing or disabling the
 confirmation itself need a TOTP code (RFC 6238: SHA-1, 6 digits, 30 s, ±1 step)
 from any authenticator app, or one of ten single-use recovery codes
-(`core::totp`, `core::trust_proof`). It is enforced in the handler, not the
-screen, and loopback does not lift it: a command an agent approved that sends
-`PUT 127.0.0.1:3140/api/trust/instance` is refused for want of a code.
+(`core::totp`, `core::trust_proof`), **once an authenticator is enrolled**. It is
+enforced in the handler, not the screen, and loopback does not lift it: a command
+an agent approved that sends `PUT 127.0.0.1:3140/api/trust/instance` is refused
+for want of a code.
+
+**Decision 7 (KT-2103, owner, 29/11).** With no authenticator enrolled, the
+explicit confirmation alone raises a level, turns the old per-agent switch on
+(the setup wizard included) and writes an agent's own level: the code is asked
+only when an authenticator is enrolled (`code_required`, `require_raise_proof`
+in `api/trust.rs`). The confirmation itself is always required
+(`acknowledged_risks`, and `acknowledged_vault_unprotected` where the vault is
+unprotected). The journal writes a `proof` line saying the confirmation alone was
+accepted. An unreadable enrolment record asks for the code (fail closed), and the
+bridge channel always needs one, so an agent's own call raises nothing while no
+authenticator is enrolled. What this leaves open, by the owner's choice: before
+an enrolment, a process on the host that is neither the bridge nor marked as an
+agent can raise a level with the confirmation fields alone; enrolling closes it.
+Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
+`with_an_enrolment_the_confirmation_alone_does_not_raise`,
+`the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes`.
 [src: file: backend/src/core/trust_proof.rs:518-568#check_inner]
 
 - **The code is the proof, whatever the channel.** It is accepted from:
@@ -180,8 +290,10 @@ screen, and loopback does not lift it: a command an agent approved that sends
     (the body wins when both are present);
   - a bridge-token call, so the owner may give a code to an agent for that one
     action. A bridge token reaches a trust write only through
-    `PUT /api/trust/instance`, `PUT|DELETE /api/trust/{rooms|workflows}/{id}` and
-    `POST /api/trust/proof/disable` (`bridge_token::TRUST_CONFIRM_ROUTES`), and
+    `PUT /api/trust/instance`, `PUT|DELETE /api/trust/{rooms|workflows}/{id}`,
+    the per-agent routes `PUT|DELETE /api/trust/{instance|rooms/{id}|workflows/{id}}/agents/{agent}`
+    and `POST /api/trust/proof/disable` (`bridge_token::TRUST_CONFIRM_ROUTES`;
+    a source-scan test fails when a trust write of the router is missing from it), and
     only when the request carries a code (`lib.rs`, `trust_confirm_gate`).
     There is **no new MCP tool and no `BRIDGE_ROUTES` entry**: the agent calls the
     HTTP route with the code. Without a valid code, a bridge token is refused. The
@@ -300,23 +412,206 @@ Tests: `each_lockout_lasts_twice_as_long_up_to_an_hour`,
 `a_wrong_recovery_code_during_a_lockout_counts_toward_the_daily_cap`,
 `a_wrong_recovery_code_during_a_lockout_is_journalled`,
 `a_lockout_writes_an_alert_to_the_journal`.
-- **No enrolment, no raise**: the PUT answers 403 and the panel links to the
-  enrolment. **Lowering never needs it** (off the bridge channel): setting a lower
+- **No enrolment, the confirmation alone** (decision 7): the PUT raises on
+  `acknowledged_risks` without a code; on the bridge channel it answers 403 and
+  says where to enrol. **Lowering never needs it** (off the bridge channel): setting a lower
   level, an explicit Standard (the badge's revoke), and dropping an override that
   does not raise the level. Dropping an override that would fall back to a higher
   instance level is refused with a 403: that is a raise, made with a PUT and a code.
+  Dropping a room's or a workflow's row below Full is not refused, but it is a
+  raise and asks for the gates (the confirmation, and the code when one is
+  enrolled): it lifts the cap that row puts on what the scope opens, now or
+  later (the judge, below).
+- **A scope write is judged per agent.** A `PUT` or `DELETE` of a scope's level is
+  measured before and after (the "after" in a rolled-back transaction,
+  `db::trust::with_change`, which stores the row a write without the gates would
+  store, so a level below the one in force is judged as the confining row it
+  becomes) for every CLI agent, in each context that can decide against the
+  scope's rows (the contribution rule, below) — the same for one agent's row.
+  - **The contribution rule.** A launch's level is the lowest level among
+    its rooms that grant. Only when no room grants does it read its workflow,
+    then the instance. Every confining row and every delegating room's cap
+    then lowers it.
+    - That level never rises unless one scope's part rises. A scope's part is
+      what it grants, what it caps, and the cap it passes to the rooms it
+      delegated to.
+    - So a write is measured on the scope it touches, never on every
+      combination of origins. Each kind of context is measured once: no
+      other row, each workflow, each room (rooms with the same rows and the
+      same delegating rooms count once: a worker room and its undelegated
+      twin are measured apart) (`Reach::probes`, `trust::scopes_by_rows`).
+    - A room's workers need no probe of their own: a room passes them the
+      cap it puts on itself in any origin it sits in, so a worker rises only
+      if the room's own origin, read in that context, rises.
+    - The instance is measured alone, under each kind of workflow and with
+      each kind of room; a workflow, on its own launch and with each kind of
+      room. Once no human row grants, a room's rows from the old switch
+      decide, so a wider write must be read where those rows sit.
+    - What a scope lends is measured on the scope itself. A room caps by its
+      rows what it opens or delegates to, a workflow what its runs open (the
+      lender chain). The cap each of them lends, as the rooms' walk and each
+      agent's walk read it, is compared before and after, whether the scope
+      lends anything yet or not, since what it opens later is capped by the
+      rows it has then: a cap that rises, or one below Full that goes away, is
+      a raise (`trust::lent_caps`). So dropping a room's or a workflow's row
+      below Full asks for the gates even where its own level stays the same.
+      The probes alone missed this for the rooms of a workflow's runs, which
+      no workflow probe names.
+    - A write that lowers a granting row (a human's, for an agent's row) is
+      never a pin: it pins less than the row already did, even when a lender
+      holds the scope below that row.
+    - There is no bound and no fallback.
+    - `judge_write` asks the question before the gates and again inside the
+      write's transaction, so a 409 only comes from a concurrent change.
+    - The old switch's rows are judged apart. Turning it off only drops the
+      rows that left the agent unconfined and confines under Full. Turning it
+      on needs its gates whenever it changes any of the agent's rows.
+    - The property test `a_change_never_raises_what_it_was_not_judged_to`
+      checks the rule against every origin a launch can form from random
+      configurations: six rooms delegating in any direction (cycles
+      included), half the agent rows the old switch's, a run room, and a
+      palette mode where a worker room and its undelegated twin carry the
+      same rows. A level write judged not to raise must raise nothing; a
+      deleted room, run or workflow must raise no origin that outlives it,
+      and once the run is gone, its room read alone may not rise above what
+      the run's launch from that room read. With a second room the run's
+      launch can read lower than both rooms alone do afterwards: the
+      workflow's granting level let the other room's old-switch row cap it,
+      and the copied caps only confine. That origin dies with the run's
+      tokens, and both rooms stay under the workflow's cap.
+      CI reads up to two rooms per origin; the ignored
+      `a_change_never_raises_what_it_was_not_judged_to_with_three_rooms`
+      reads three.
+  Measured: the level reach follows, each agent's launch level and the level
+  human rows alone give it. Any of them rising is a raise and passes
+  `gate_raise`, even when the scope's own level does not rise (a room set at the
+  level in force lifts an agent an exception held lower; dropping a room's
+  Standard hands an agent back to its instance row or to the old switch). The
+  scope `DELETE` then takes the raise fields as an optional body, like the
+  per-agent one. A scope pinned at or above the level in force is a raise too
+  (Standard and the level it already holds excepted): it would keep that level
+  when the owner lowers a wider scope. The write itself runs in one transaction
+  that measures again, the level in force and each agent's running launches
+  included; one that now raises what the gates were told it would not is rolled
+  back with a 409 (`error_code: access_changed`). After it, every agent whose
+  launch level dropped has its running turns and runs stopped. Tests:
+  `a_scope_put_that_lifts_one_agent_needs_the_code`,
+  `a_scope_delete_that_lifts_one_agent_needs_the_code`,
+  `a_scope_delete_that_hands_an_agent_back_to_the_old_switch_needs_the_code`,
+  `pinning_a_level_at_the_one_in_force_needs_the_code`,
+  `a_write_that_raises_without_the_gates_is_rolled_back`,
+  `dropping_a_room_level_that_capped_its_worker_rooms_needs_the_code`,
+  `a_room_with_hundreds_of_worker_rooms_lowers_freely_and_raises_with_the_code`,
+  `past_the_origins_measured_an_instance_lowering_is_free_and_a_raise_is_gated`,
+  `past_three_hundred_rooms_the_owners_lowerings_ask_nothing`,
+  `past_three_hundred_rooms_dropping_a_level_above_the_instance_asks_nothing`,
+  `dropping_a_principals_agent_row_that_held_its_worker_room_needs_the_confirmation`,
+  `a_worker_room_read_with_another_room_stays_under_its_principal`,
+  `dropping_the_instance_row_over_a_rooms_switch_row_needs_the_confirmation`,
+  `a_room_twin_of_a_worker_room_is_measured_apart`,
+  `dropping_a_confining_room_read_with_a_worker_rooms_twin_needs_the_confirmation`,
+  `a_level_changed_after_the_gates_answers_a_conflict`.
+- **A row written without the gates only confines.** A scope's level or an
+  agent's row stored by a write that did not pass `gate_raise` (no raise, and no
+  `acknowledged_risks` with a code, or with none needed) is stored with
+  `grants = 0` (`trust_settings.grants`, `trust_agent_levels.grants`, migration
+  307): it resolves to the lower of its own level and what the scope or agent
+  would get without it, the old switch included. Only a gated write stores a row
+  that grants; Standard always grants (the floor), and lowering a human row that
+  granted keeps it granting (it cannot give more than the owner confirmed). Rows
+  stored before 307 were the owner's screen writes and keep granting. A gated
+  write of the same level upgrades a confining row. A level that only confines
+  does not shield its room or workflow when the instance is lowered, and a
+  room's level that only confines caps the rooms it delegated to while the
+  delegation walk goes on to the rooms that delegated to it. Turning the old
+  switch off replaces an agent row that only confines with the switch's
+  Standard row where the scope is at Full. The view
+  says which rows grant: `setting.grants`, and per agent `row_level` and
+  `grants`. Tests: `an_agent_row_written_without_the_gates_follows_a_lowered_instance`,
+  `an_agent_row_written_through_the_gates_holds_when_the_instance_drops`,
+  `every_row_written_without_the_gates_follows_a_lowered_instance`,
+  `a_row_written_without_the_gates_only_confines`,
+  `a_row_that_only_confines_holds_the_old_switch`,
+  `a_room_that_only_confines_does_not_stop_the_delegation_walk`,
+  `a_row_written_without_the_gates_does_not_outlast_the_switch_off`,
+  `lowering_a_room_under_an_agent_held_lower_asks_nothing`,
+  `an_unmarked_room_delete_does_not_lift_the_room_with_its_workflow`,
+  `an_unmarked_room_delete_does_not_lift_the_room_with_another_room`,
+  `an_unmarked_room_agent_row_delete_does_not_lift_a_combined_origin`.
+- **Refusal codes.** `raise_confirmation_required` (400, no `acknowledged_risks`),
+  `vault_unprotected_acknowledgement_required` (400),
+  `strong_confirmation_required` (403, code missing, wrong or used),
+  `not_enrolled` (403, a code is needed and none is enrolled),
+  `confirmation_locked` (429), `enrolment_pending` (409), `access_changed` (409).
+  Test: `the_raise_refusals_carry_stable_codes`.
 - `db::trust::set_level` / `clear_level` are called by `api/trust.rs` alone (a test
-  walks the source).
+  walks the source), and every handler there that stores a level, a scope's or one
+  agent's, passes `gate_raise` first (another source-scan test).
+- **One agent's exception (KT-2103).** `PUT|DELETE /api/trust/{instance|rooms/{id}|workflows/{id}}/agents/{agent}`,
+  `{agent}` being the serialized agent type (`ClaudeCode`, `Codex`, `GeminiCli`,
+  `CopilotCli`, `OpenCode`, `Kiro`, `Vibe`; any other name, the migration marker
+  or an HTTP agent, answers 404). The PUT body is the scope's (`level`,
+  `acknowledged_risks`, `acknowledged_vault_unprotected`, `proof`); the DELETE
+  takes the same fields but `level`, optional. A write is judged as a launch reads
+  it (`core::access_launch::level_for`, the old switch included) and against the
+  rows a human wrote alone: at or above either, it is a raise and passes the same gates
+  as a scope (`gate_raise`: the confirmation, the vault acknowledgement, the code
+  when an authenticator is enrolled). Only a row strictly lower than both, a
+  Standard row or the human row already stored asks nothing: a row pinned at the
+  level in force would keep it when the owner lowers the scope or removes the old
+  switch's rows. A DELETE that would let the agent follow a
+  higher scope is a raise too (measured in a rolled-back transaction,
+  `db::trust::with_change`), and both writes are measured again in their own
+  transaction (a 409 when they now raise). A write that lowers stops that agent's running
+  turns and runs whose launch level dropped, and only those; when they cannot be
+  read again, everything running is stopped. The owner removes a migration row of
+  the old switch this way; removing one that left the agent unconfined is a
+  lowering. Once the boot migration ran, the switch of Claude Code and Codex
+  grants nothing its rows do not (`db::trust::switch_carried`): a removed row
+  stays removed though `config.toml` still has the switch on; an install the
+  migration has not carried keeps the switch as it was; Codex in a container
+  follows the same rule (`codex_container_full_access`). The switch shim writes
+  its rows through the same measured write: turning it on raises only with the
+  token its gates mint (`SwitchGated`), and turning it off removes only the rows
+  that left the agent unconfined, never the Standard ones that confine it. The routes write `trust_agent_levels` with origin `human` and never
+  touch Kronn's own protections (they decide confinement only). Tests:
+  `an_agent_raise_without_an_authenticator_needs_only_the_confirmation`,
+  `an_agent_raise_with_an_authenticator_needs_its_code`,
+  `lowering_an_agent_stops_its_running_turns_and_spares_the_others`,
+  `removing_a_migration_row_is_a_lowering_that_stops_the_agent`,
+  `dropping_an_exception_that_would_raise_the_agent_asks_the_raise_gates`,
+  `pinning_an_agent_under_the_old_switch_rows_needs_the_code`,
+  `removing_the_migration_row_closes_the_old_switch_too`,
+  `turning_the_old_switch_off_keeps_the_rows_that_confine`,
+  `the_switch_rows_raise_only_with_its_gates_token`,
+  `codex_in_a_container_follows_its_rows_once_the_switch_is_carried`,
+  `an_unreadable_enrolment_record_asks_for_the_code`,
+  `the_agent_routes_reach_nothing_but_an_agents_level`,
+  `an_agent_access_exception_is_written_through_its_routes_behind_the_trust_gate`.
+- **Each agent's access in the scope view (KT-2103).** `TrustScopeView.agents`
+  lists every CLI agent, read only: `level` (what its launches from this scope
+  run under, `level_for`), `source` (`room | workflow | instance | default`, plus
+  `source_id` for a room or workflow), `exception`, `migrated` and
+  `reach_level` (the scope's own level, which project reach and approvals
+  follow), `row_level` and `grants` (this scope's own row for the agent, and
+  whether it grants). A `migrated` entry came from the old switch: the screen reads it
+  « sans confinement (ancien réglage) », never Accès complet, since it lifts the
+  launch's confinement and nothing else. `instance_level_explicit` and
+  `migration_rows` (every stored migration row, any scope, with `effective`, the
+  level the agent's launches from that scope get now, and `grants`) feed the one-time
+  card; choosing the instance level never removes those rows. Test:
+  `the_scope_view_lists_each_agents_level_and_where_it_comes_from`.
 - **Emergency reset** (nothing inside Kronn can do it for an agent): with host
   access outside Kronn, stop Kronn and delete `trust-proof.json` and
-  `trust-proof-lock.json` from the data directory. Raising a level then needs a
-  new enrolment (with the admin secret). Levels already set stay.
+  `trust-proof-lock.json` from the data directory. A level then rises on the
+  confirmation alone until a new enrolment (decision 7). Levels
+  already set stay.
 - **Agent marker (KT-1490)**: a request the MCP bridge marked as an agent's, with no
   bridge token (a host-launched CLI), is the `bridge` channel on the trust routes:
   a code is required on every write, even a lowering, and no secret is handed
   back. The marker is read before `Origin`, which a script can set. Test:
   `an_agent_marked_request_is_the_agent_channel_on_the_trust_routes`.
-  [src: file: backend/src/api/trust.rs:84-95#AgentMarker]
+  [src: file: backend/src/api/trust.rs:89-100#AgentMarker]
 - The passkey (WebAuthn) factor of the owner's decision B is **not delivered
   yet**: TOTP and recovery codes only.
 
@@ -330,7 +625,7 @@ the level now in force for the room or workflow it came from (`effective` on the
 origin the journal stores), and when that level no longer grants it the approval
 is removed from the object (a Quick Exec's, a step's, a scope grant is revoked) and
 a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
-[src: file: backend/src/db/trust.rs:716-813#withdraw]
+[src: file: backend/src/db/trust.rs:1849-1945#withdraw]
 
 - A grant is judged by its **origin**, not by the scope that first gave it. The
   room badge writes an explicit Standard: a grant the room got from the instance
@@ -351,8 +646,35 @@ a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
   what its steps were granted.
 - An object a human has since re-approved (no `approved_by_trust` mark) is left
   alone. Validations' reach has no object: it ends with the level, per run.
-- The journal keeps 10 000 rows and 180 days (`AUDIT_MAX_ROWS`, `AUDIT_MAX_DAYS`).
-  A grant that can still be withdrawn is never pruned.
+- The journal keeps lines 180 days (`AUDIT_MAX_DAYS`), and caps each class of
+  line on its own, so a flood of one class never pushes another out:
+  lines that needed the owner's proof or the gates (accepted codes and
+  single-use grants, confirmation-only raises, admin-secret steps, gated level
+  writes, the boot carry and the old switch turned on) under 50 000
+  (`AUDIT_MAX_OWNER`, a disk bound only: confirmation alone passes when no
+  authenticator is enrolled); refused codes and lockout alerts under 1 000
+  (`AUDIT_MAX_REFUSALS`, bounded by the lockout's daily cap); lines anyone can
+  write without the owner's proof (refused grants, no-enrolment refusals, level
+  writes and clears that passed no gate, `facts.gated` false) under 1 000
+  (`AUDIT_MAX_UNPROVEN`). A lowering asks nothing, so the owner's own lowerings
+  and the old switch turned off are kept in that class too. What a level granted, its withdrawals and
+  lines written before `facts` under 10 000 (`AUDIT_MAX_ROWS`). A grant that can
+  still be withdrawn is never pruned. A level write that changes nothing (same
+  level, origin and grant state), the old switch turned on again, or a clear of
+  an absent row writes no line.
+- Each line also stores what it says as data (`facts`, JSON, migration
+  `312_trust_audit_facts`): for a level line who wrote it (`human` with their
+  name, `migration` for the boot carry of the old switch, `old_switch` for the
+  switch turned after it), the level before (none = inherited), whether the row
+  only confines, whether it removed a level; for a proof line its kind (`code`,
+  `grant`, `confirmation_only` when no authenticator is enrolled, `admin_secret`
+  for an enrolment step), the refusal and lockout, the channel, the route and
+  the object. `GET /api/trust/audit` returns them as fields with the `agent`, and
+  Settings › Accès par défaut words each line in the reader's language; a line
+  written before 312 shows its English `subject` and `detail`. The marker row of
+  the boot carry is returned as a `switch_migration` event with no agent, never
+  as an agent named `__switch_migration__`: it is a real event, so it stays in
+  the journal.
 - A development database that ran this branch before its migrations were renumbered
   (`277_trust_levels`, `278_trust_withdraw`, `279_trust_proof_events`) keeps its
   receipts: `RENAMED_MIGRATIONS` maps them to 278, 279 and 280, so nothing replays

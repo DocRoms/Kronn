@@ -97,5 +97,5 @@ holds the same 4.5:1 as the added and removed text.
   `[src: file: frontend/src/styles/tokens.css:89]`
   `[src: file: frontend/src/styles/tokens.css:523]`
   `[src: file: frontend/src/styles/themeAudit.ts:42#AGENT_TEXT_TOKENS]`
-  `[src: file: frontend/src/lib/constants.ts:216#agentTextColor]`
+  `[src: file: frontend/src/lib/constants.ts:219#agentTextColor]`
   `[src: file: frontend/src/styles/__tests__/themeContrast.test.ts:86]`
