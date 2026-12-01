@@ -53,7 +53,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   decided at the level of the launch that files it (all its rooms, its run),
   and of the room it names: both have to grant it, so neither a room the
   agent just opened nor the workflow it runs in opens what the other would not.
-  [src: file: backend/src/db/trust.rs:697-765#effective_from]
+  [src: file: backend/src/db/trust.rs:707-775#effective_from]
 - **The workflow's level is for its own runs.** A workflow's level applies to the
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
@@ -438,8 +438,9 @@ Tests: `each_lockout_lasts_twice_as_long_up_to_an_hour`,
     - So a write is measured on the scope it touches, never on every
       combination of origins. Each kind of context is measured once: no
       other row, each workflow, each room (rooms with the same rows and the
-      same delegating rooms count once: a worker room and its undelegated
-      twin are measured apart) (`Reach::probes`, `trust::scopes_by_rows`).
+      same lenders count once: a worker room, a run's room, an audit's room
+      or an opened room is measured apart from its twin without that lender)
+      (`Reach::probes`, `trust::scopes_by_rows`).
     - A room's workers need no probe of their own: a room passes them the
       cap it puts on itself in any origin it sits in, so a worker rises only
       if the room's own origin, read in that context, rises.

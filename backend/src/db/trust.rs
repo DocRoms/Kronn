@@ -479,9 +479,12 @@ fn lender_level(
 /// a room with no setting, which is held to the workflow of its run. More
 /// lenders than can be read hold it to Standard. An agent's walk reads its row
 /// before each scope's level, so an exception the owner gave it in a lender counts.
+/// `under` is the room that delegates to a room not created yet: a lender, as
+/// it will be once that room exists, so its run caps it whatever its own rows.
 fn lent_level(
     conn: &Connection,
     origin: &TrustOrigin,
+    under: Option<&str>,
     walker: Walker<'_>,
 ) -> Result<Option<(TrustLevel, TrustScope, String)>> {
     let mut lowest: Option<(TrustLevel, TrustScope, String)> = None;
@@ -512,6 +515,13 @@ fn lent_level(
         let run = Lender::Run(run.clone());
         if !seen.contains(&run) {
             seen.push(run);
+        }
+    }
+    if let Some(parent) = under {
+        let parent = Lender::Room(parent.to_owned());
+        if !seen.contains(&parent) {
+            lower(lender_level(conn, &parent, walker)?);
+            seen.push(parent);
         }
     }
     let mut frontier = seen.clone();
@@ -740,29 +750,15 @@ fn effective_from(
         _ => resolved,
     };
     // Whatever lent the launch its level caps it, even over its own room's.
-    Ok(
-        match lent_level(conn, &lent_origin(origin, under), Walker::Rooms)? {
-            Some((level, source, id)) if level < resolved.level => EffectiveTrust {
-                level,
-                source,
-                source_id: Some(id),
-                explicit: true,
-            },
-            _ => resolved,
+    Ok(match lent_level(conn, origin, under, Walker::Rooms)? {
+        Some((level, source, id)) if level < resolved.level => EffectiveTrust {
+            level,
+            source,
+            source_id: Some(id),
+            explicit: true,
         },
-    )
-}
-
-/// The origin whose lenders cap a launch: `origin`, plus for a room only
-/// `parent` delegated to, that parent as a room it sits in.
-fn lent_origin(origin: &TrustOrigin, under: Option<&str>) -> TrustOrigin {
-    let mut lent = origin.clone();
-    if let Some(parent) = under {
-        if !lent.discussion_ids.iter().any(|id| id == parent) {
-            lent.discussion_ids.push(parent.to_owned());
-        }
-    }
-    lent
+        _ => resolved,
+    })
 }
 
 /// A resolved level, whichever resolution found it.
@@ -1429,26 +1425,33 @@ fn changed_then_read<T>(
 }
 
 /// One scope of `scope`'s kind for each distinct set of level rows, `except`
-/// left out: two scopes with the same rows and the same delegating rooms give
-/// a launch the same levels. The first id of each set.
+/// left out: two scopes with the same rows and the same lenders give a launch
+/// the same levels. The first id of each set.
 pub fn scopes_by_rows(
     conn: &Connection,
     scope: TrustScope,
     except: Option<&str>,
 ) -> Result<Vec<String>> {
-    // A room's delegating rooms are part of what it gives: twins with the same
-    // rows under different principals are measured apart.
+    // What lends a room its level is part of what it gives: twins with the same
+    // rows under different principals, runs, audits or openers are measured apart.
     let mut statement = conn.prepare_cached(
-        "SELECT scope_id, '=' || level || grants FROM trust_settings WHERE scope = ?1 \
+        "WITH rated(id) AS ( \
+           SELECT scope_id FROM trust_settings WHERE scope = 'room' \
+           UNION SELECT scope_id FROM trust_agent_levels WHERE scope = 'room') \
+         SELECT scope_id, '=' || level || grants FROM trust_settings WHERE scope = ?1 \
          UNION ALL SELECT scope_id, agent || '=' || level || grants || origin \
            FROM trust_agent_levels WHERE scope = ?1 \
          UNION ALL SELECT DISTINCT t.sub_discussion_id, '<' || t.parent_discussion_id \
            FROM task_executions t \
           WHERE ?1 = 'room' AND t.sub_discussion_id != t.parent_discussion_id \
-            AND (EXISTS (SELECT 1 FROM trust_settings s \
-                          WHERE s.scope = 'room' AND s.scope_id = t.sub_discussion_id) \
-                 OR EXISTS (SELECT 1 FROM trust_agent_levels a \
-                             WHERE a.scope = 'room' AND a.scope_id = t.sub_discussion_id)) \
+            AND t.sub_discussion_id IN rated \
+         UNION ALL SELECT d.id, '@' || d.workflow_run_id FROM discussions d \
+          WHERE ?1 = 'room' AND d.workflow_run_id IS NOT NULL AND d.id IN rated \
+         UNION ALL SELECT a.validation_discussion_id, '!' || a.id FROM audit_runs a \
+          WHERE ?1 = 'room' AND a.validation_discussion_id IN rated \
+         UNION ALL SELECT l.opened_id, '^' || l.lender_kind || ':' || l.lender_id \
+           FROM trust_lenders l WHERE ?1 = 'room' AND l.opened_kind = 'room' \
+            AND l.opened_id IN rated \
          ORDER BY 1, 2",
     )?;
     let rows: Vec<(String, String)> = statement
@@ -1611,7 +1614,7 @@ fn resolve_for_agent(
     };
     // Whatever lent the launch its level caps it, even over its own room's, and
     // holds the old switch as the other caps do.
-    let lent = lent_level(conn, &lent_origin(origin, under), walker)?;
+    let lent = lent_level(conn, origin, under, walker)?;
     let capped = match (capped, &lent) {
         (Some(cap), Some((up, _, _))) => Some(cap.min(*up)),
         (cap, up) => cap.or(up.as_ref().map(|(level, _, _)| *level)),
