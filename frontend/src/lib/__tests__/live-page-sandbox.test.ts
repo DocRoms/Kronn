@@ -440,6 +440,28 @@ describe('Live Page sandbox', () => {
     await frame.happyDOM.close();
   });
 
+  it('hands the Page the runs the host posts, through KronnRuns and an event', async () => {
+    const { Window } = await import('happy-dom');
+    const frame = new Window();
+    frame.document.write(buildSandboxDocument('<html><head></head><body>x</body></html>', 'channel-1'));
+    for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
+      (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
+    }
+    const seen: unknown[] = [];
+    frame.addEventListener('kronn:page-runs', event => seen.push((event as unknown as CustomEvent).detail));
+    const run = { run_id: 'r1', status: 'WaitingApproval', awaits_decision: true };
+    const post = (data: unknown) => frame.dispatchEvent(new frame.MessageEvent('message', { data }));
+    post({ type: 'kronn:page-runs', version: 1, channel_id: 'other', runs: [run], changed: null });
+    post({ type: 'kronn:page-runs', version: 1, channel_id: 'channel-1', runs: 'nope' });
+    post({ type: 'kronn:page-runs', version: 1, channel_id: 'channel-1', runs: [run], changed: run });
+    expect(seen).toEqual([{ runs: [run], changed: run }]);
+    const exposed = (frame as unknown as { KronnRuns: unknown[] }).KronnRuns;
+    expect(exposed).toEqual([run]);
+    exposed.length = 0;
+    expect((frame as unknown as { KronnRuns: unknown[] }).KronnRuns).toEqual([run]);
+    await frame.happyDOM.close();
+  });
+
   it('opens the collapse over exactly the row\'s columns', async () => {
     // A colspan larger than the row adds phantom columns: a table-layout:fixed table then
     // shares its free width with them and its auto column collapses to a few pixels.

@@ -417,6 +417,7 @@ export function buildSandboxDocument(
     const parseJson=JSON.parse;
     const objectEntries=Object.entries;
     let latest=null;
+    let runs=[];
     let linkPort=null;
     let actionStates=new Map();
     // The CTA that opened a card, so its anchor can be re-sent while this
@@ -555,6 +556,7 @@ export function buildSandboxDocument(
       else if(anchored&&!anchored.isConnected)queueAnchor();
     }).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['data-kronn-action','data-kronn-bindings']});
     Object.defineProperty(window,'KronnPageData',{configurable:false,get:()=>latest});
+    Object.defineProperty(window,'KronnRuns',{configurable:false,get:()=>runs.slice()});
     const materializedRoot=()=>{
       const root=document.documentElement.cloneNode(true);
       const sourceCanvases=document.querySelectorAll('canvas');
@@ -764,6 +766,13 @@ export function buildSandboxDocument(
       if(message.type==='kronn:page-data'){
         latest=message.data;
         dispatchEvent(new CustomEvent('kronn:page-data',{detail:latest}));
+        return;
+      }
+      if(message.type==='kronn:page-runs'){
+        if(!Array.isArray(message.runs))return;
+        runs=message.runs.slice();
+        const changed=message.changed&&typeof message.changed==='object'?message.changed:null;
+        dispatchEvent(new CustomEvent('kronn:page-runs',{detail:{runs:runs.slice(),changed}}));
         return;
       }
       if(message.type==='kronn:page-theme'){
