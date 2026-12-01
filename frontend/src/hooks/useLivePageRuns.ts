@@ -3,9 +3,12 @@ import { workflows as workflowsApi } from '../lib/api';
 import {
   isFinishedRunStatus,
   liveRunFromSummary,
+  pageDecidesGates,
   pageWantsRuns,
+  postLivePageGateResult,
   postLivePageRuns,
   runLink,
+  type LivePageGateRequest,
   type LivePageRun,
 } from '../lib/live-page-runs';
 import type { LivePageDetail, RunStatus, WsMessage } from '../types/generated';
@@ -24,16 +27,21 @@ interface KnownWorkflow { name: string; projectId: string | null }
  * The list is read from `GET /workflows/active-runs` on open and on each
  * WebSocket (re)connection; each `workflow_run_updated` frame then updates it
  * at once. A frame for a workflow not seen yet triggers one read, which tells
- * its name and project. Returns the iframe `onLoad` callback: `onLoad`, then
- * the current list for the fresh document.
+ * its name and project.
+ *
+ * Returns the iframe `onLoad` callback (`onLoad`, then the current list for
+ * the fresh document) and `decideGate`, for the relay's `onGate`. A decision
+ * goes through only for a Page that declares `content="decide"`, on a run of
+ * its list that waits for one; the Page gets `kronn:page-gate-result`.
  */
 export function useLivePageRuns(
   iframeRef: { readonly current: HTMLIFrameElement | null },
   channelId: string,
   detail: LivePageDetail | null,
   onLoad: () => void,
-): () => void {
+): { onFrameLoad: () => void; decideGate: (request: LivePageGateRequest) => void } {
   const enabled = Boolean(detail && pageWantsRuns(detail.revision.html));
+  const decides = Boolean(enabled && detail && pageDecidesGates(detail.revision.html));
   const pageId = detail?.id ?? null;
   const projectId = detail?.project_id ?? null;
   const runsRef = useRef(new Map<string, LivePageRun>());
@@ -103,15 +111,19 @@ export function useLivePageRuns(
     }
     if (!inScope(workflow.projectId)) return;
     const status = message.status as RunStatus;
+    const previous = runsRef.current.get(message.run_id);
+    // The Gate's own push names no step: keep the name the step's start gave.
+    const currentStep = message.current_step
+      ?? (previous && previous.step_index === message.step_index ? previous.current_step : null);
     const run: LivePageRun = {
       run_id: message.run_id,
       workflow_id: message.workflow_id,
       workflow_name: workflow.name,
       status,
-      started_at: runsRef.current.get(message.run_id)?.started_at ?? null,
+      started_at: previous?.started_at ?? null,
       step_index: message.step_index < 0 ? null : message.step_index,
       total_steps: message.total_steps,
-      current_step: message.current_step ?? null,
+      current_step: currentStep,
       awaits_decision: status === 'WaitingApproval',
       link: runLink(message.workflow_id, message.run_id),
     };
@@ -122,8 +134,40 @@ export function useLivePageRuns(
 
   useWebSocket(onMessage, scheduleRefresh, enabled);
 
-  return useCallback(() => {
+  const onFrameLoad = useCallback(() => {
     onLoad();
     if (enabled) post();
   }, [enabled, onLoad, post]);
+
+  const decideGate = useCallback((request: LivePageGateRequest) => {
+    const reply = (result: { ok: boolean; status?: RunStatus; error?: string }) => {
+      const target = iframeRef.current?.contentWindow ?? null;
+      if (target) postLivePageGateResult(target, channelId, { request_id: request.requestId, run_id: request.runId, ...result });
+    };
+    if (!decides) {
+      reply({ ok: false, error: 'This Artifact does not decide Gates: it needs <meta name="kronn-runs" content="decide">.' });
+      return;
+    }
+    const run = runsRef.current.get(request.runId);
+    if (!run || !run.awaits_decision) {
+      reply({ ok: false, error: 'This run is not waiting for a decision.' });
+      return;
+    }
+    const comment = request.comment?.trim() || null;
+    if (request.decision === 'request_changes' && !comment) {
+      reply({ ok: false, error: 'Requesting changes needs a comment.' });
+      return;
+    }
+    workflowsApi.decideRun(run.workflow_id, run.run_id, {
+      decision: request.decision,
+      comment,
+      // Pins the decision to the Gate the Page showed: a later Gate is not decided by it.
+      gate_step: run.current_step,
+    }).then(
+      response => reply({ ok: true, status: response.new_status }),
+      (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+    );
+  }, [channelId, decides, iframeRef]);
+
+  return { onFrameLoad, decideGate };
 }

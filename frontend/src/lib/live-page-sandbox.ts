@@ -2,6 +2,7 @@ import type { LivePageAction, LivePageDetail } from '../types/generated';
 import { MAX_LIVE_PAGE_EMBED_REPORTS, MAX_LIVE_PAGE_EMBED_URL_CHARS } from './live-page-embeds';
 import { legacyHashToPath } from './legacyRoutes';
 import { navigateAppTab } from './live-page-navigation';
+import { LIVE_PAGE_GATE_DECISIONS, MAX_LIVE_PAGE_GATE_COMMENT, type LivePageGateRequest } from './live-page-runs';
 import { isAppPath } from './routes';
 
 export const LIVE_PAGE_CSP = [
@@ -85,6 +86,16 @@ interface LivePagePrefRequest {
   page_id: string;
   key: string;
   value: unknown;
+}
+
+interface LivePageGateMessage {
+  type: 'kronn:page-gate';
+  version: 1;
+  channel_id: string;
+  request_id: string;
+  run_id: string;
+  decision: string;
+  comment?: unknown;
 }
 
 interface LivePageOpenLinkRequest {
@@ -624,6 +635,22 @@ export function buildSandboxDocument(
         return true;
       }});
     }catch(_error){}
+    // A Gate decision, after a live click; the host checks the Page opted in
+    // (<meta name="kronn-runs" content="decide">) and that the run waits.
+    const gateWaits=new Map();
+    let gateSeq=0;
+    const gateDecisions=${JSON.stringify(LIVE_PAGE_GATE_DECISIONS)};
+    try{
+      Object.defineProperty(window,'KronnDecideGate',{configurable:false,writable:false,value:(runId,decision,comment)=>new Promise(resolve=>{
+        if(!linkPort||(userActivation&&!userActivation.isActive)){resolve({ok:false,error:'A Gate is decided from a click.'});return;}
+        if(typeof runId!=='string'||runId.length>128||gateDecisions.indexOf(decision)<0){resolve({ok:false,error:'Unknown run or decision.'});return;}
+        const note=typeof comment==='string'?comment.slice(0,${MAX_LIVE_PAGE_GATE_COMMENT}):null;
+        gateSeq+=1;
+        const id='gate-'+gateSeq;
+        gateWaits.set(id,resolve);
+        portPost.call(linkPort,{type:'kronn:page-gate',version:1,channel_id:channel,request_id:id,run_id:runId,decision,comment:note});
+      })});
+    }catch(_error){}
     try{
       Object.defineProperty(window,'open',{configurable:false,writable:false,value:url=>relayOpenLink(url)});
     }catch(_error){}
@@ -775,6 +802,13 @@ export function buildSandboxDocument(
         dispatchEvent(new CustomEvent('kronn:page-runs',{detail:{runs:runs.slice(),changed}}));
         return;
       }
+      if(message.type==='kronn:page-gate-result'){
+        const done=gateWaits.get(message.request_id);
+        if(!done)return;
+        gateWaits.delete(message.request_id);
+        done({ok:message.ok===true,run_id:message.run_id,status:typeof message.status==='string'?message.status:null,error:typeof message.error==='string'?message.error:null});
+        return;
+      }
       if(message.type==='kronn:page-theme'){
         const t=message.theme;
         if(typeof t!=='string'||t.length>64)return;
@@ -883,6 +917,8 @@ export interface LivePageOpenLinkRelayOptions {
   /** Follows a link to another Kronn screen, given its canonical address; same-tab history navigation by default. */
   navigateInternal?: (path: string) => unknown;
   onEmbeds?: (embeds: LivePageEmbedPlacement[]) => void;
+  /** A Gate decision the Page asked for after a live click. */
+  onGate?: (request: LivePageGateRequest) => void;
   /** The Page the frame shows now: a preference is stored only for it. */
   pageId?: () => string | null | undefined;
 }
@@ -896,6 +932,7 @@ export function createLivePageOpenLinkRelay(
     onHeight,
     navigateInternal = navigateAppTab,
     onEmbeds,
+    onGate,
     pageId,
   }: LivePageOpenLinkRelayOptions = {},
 ): LivePageOpenLinkRelay {
@@ -903,7 +940,7 @@ export function createLivePageOpenLinkRelay(
   const validAnchor = (anchor: LivePageActionAnchor | undefined): anchor is LivePageActionAnchor => (
     Boolean(anchor) && [anchor?.left, anchor?.top, anchor?.width, anchor?.height].every(Number.isFinite)
   );
-  const onMessage = (message: LivePageOpenLinkRequest | LivePageActionRequest | LivePageActionAnchorRequest | LivePageEmbedsRequest | LivePagePrefRequest) => {
+  const onMessage = (message: LivePageOpenLinkRequest | LivePageActionRequest | LivePageActionAnchorRequest | LivePageEmbedsRequest | LivePagePrefRequest | LivePageGateMessage) => {
     if (
       !message
       || message.version !== 1
@@ -937,6 +974,19 @@ export function createLivePageOpenLinkRelay(
       const key = (LIVE_PAGE_PREF_KEYS as readonly string[]).find(known => known === message.key) as LivePagePrefKey | undefined;
       if (!current || message.page_id !== current || !key || typeof message.value !== 'boolean') return;
       writeLivePagePref(current, key, message.value);
+      return;
+    }
+    if (message.type === 'kronn:page-gate') {
+      // Like a launch: only a proven live gesture decides a Gate.
+      if (navigator.userActivation?.isActive !== true) return;
+      const decision = LIVE_PAGE_GATE_DECISIONS.find(known => known === message.decision);
+      if (
+        typeof message.request_id !== 'string' || message.request_id.length > 64
+        || typeof message.run_id !== 'string' || message.run_id.length === 0 || message.run_id.length > 128
+        || !decision
+      ) return;
+      const comment = typeof message.comment === 'string' ? message.comment.slice(0, MAX_LIVE_PAGE_GATE_COMMENT) : null;
+      onGate?.({ requestId: message.request_id, runId: message.run_id, decision, comment });
       return;
     }
     if (message.type === 'kronn:page-action') {

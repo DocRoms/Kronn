@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActiveRunSummary, LivePageDetail, WsMessage } from '../../types/generated';
 
-vi.mock('../../lib/api', () => ({ workflows: { activeRuns: vi.fn() } }));
+vi.mock('../../lib/api', () => ({ workflows: { activeRuns: vi.fn(), decideRun: vi.fn() } }));
 
 let wsMessage: ((message: WsMessage) => void) | null = null;
 let wsConnect: (() => void) | undefined;
@@ -57,6 +57,7 @@ describe('useLivePageRuns', () => {
     vi.useFakeTimers();
     wsMessage = null;
     vi.mocked(workflows.activeRuns).mockReset();
+    vi.mocked(workflows.decideRun).mockReset();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -132,7 +133,7 @@ describe('useLivePageRuns', () => {
     expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(before + 1);
 
     const count = posted().length;
-    act(() => hook.result.current());
+    act(() => hook.result.current.onFrameLoad());
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(posted()).toHaveLength(count + 1);
     expect(posted().at(-1).runs).toHaveLength(1);
@@ -146,5 +147,54 @@ describe('useLivePageRuns', () => {
     const { posted } = setup(page(OPTED_IN, null));
     await flushRefresh();
     expect(posted().at(-1).runs).toHaveLength(2);
+  });
+
+  describe('decideGate', () => {
+    const DECIDES = '<html><head><meta name="kronn-runs" content="decide"></head></html>';
+    const gate = (overrides: Record<string, unknown> = {}) => ({
+      requestId: 'gate-1', runId: 'run-1', decision: 'approve' as const, comment: null, ...overrides,
+    });
+
+    async function waitingOnGate(html: string) {
+      vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+      const ctx = setup(page(html));
+      await flushRefresh();
+      act(() => wsMessage!(runUpdate({ step_index: 2, current_step: 'review' })));
+      act(() => wsMessage!(runUpdate({ status: 'WaitingApproval', step_index: 2, current_step: null })));
+      return ctx;
+    }
+
+    it('decides the Gate the Page showed, pinned to its step', async () => {
+      vi.mocked(workflows.decideRun).mockResolvedValue({ run_id: 'run-1', new_status: 'Running' });
+      const { hook, posted } = await waitingOnGate(DECIDES);
+      await act(async () => { hook.result.current.decideGate(gate({ comment: '  ok  ' })); });
+      expect(workflows.decideRun).toHaveBeenCalledWith('wf-1', 'run-1', { decision: 'approve', comment: 'ok', gate_step: 'review' });
+      expect(posted().at(-1)).toEqual({
+        type: 'kronn:page-gate-result', version: 1, channel_id: 'chan', request_id: 'gate-1', run_id: 'run-1', ok: true, status: 'Running',
+      });
+    });
+
+    it('refuses for a Page that only shows runs', async () => {
+      const { hook, posted } = await waitingOnGate(OPTED_IN);
+      act(() => hook.result.current.decideGate(gate()));
+      expect(workflows.decideRun).not.toHaveBeenCalled();
+      expect(posted().at(-1)).toMatchObject({ type: 'kronn:page-gate-result', ok: false });
+    });
+
+    it('refuses a run that does not wait, and changes without a comment', async () => {
+      const { hook, posted } = await waitingOnGate(DECIDES);
+      act(() => hook.result.current.decideGate(gate({ runId: 'run-unknown' })));
+      expect(posted().at(-1)).toMatchObject({ ok: false, run_id: 'run-unknown' });
+      act(() => hook.result.current.decideGate(gate({ decision: 'request_changes', comment: '   ' })));
+      expect(posted().at(-1)).toMatchObject({ ok: false, error: 'Requesting changes needs a comment.' });
+      expect(workflows.decideRun).not.toHaveBeenCalled();
+    });
+
+    it('hands the backend refusal back to the Page', async () => {
+      vi.mocked(workflows.decideRun).mockRejectedValue(new Error('stale decision rejected'));
+      const { hook, posted } = await waitingOnGate(DECIDES);
+      await act(async () => { hook.result.current.decideGate(gate()); });
+      expect(posted().at(-1)).toMatchObject({ ok: false, error: 'stale decision rejected' });
+    });
   });
 });

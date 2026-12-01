@@ -83,8 +83,11 @@ Release notes for 0.9.3 and earlier are available in the
   `workflow_run_updated` the backend pushes, so a run's step, a Gate waiting for
   a decision or a finished run reaches the page within the second instead of
   the next cron publication. The page reads `window.KronnRuns` and the
-  `kronn:page-runs` event; each run carries a `link` that opens it in Kronn,
-  where the Gate is decided. An Artifact without the tag receives nothing.
+  `kronn:page-runs` event; each run carries a `link` that opens it in Kronn.
+  With `content="decide"`, the page can also approve, request changes on or
+  reject a waiting Gate from a click, through `window.KronnDecideGate`; the
+  decision is pinned to the Gate the page showed. An Artifact without the tag
+  receives nothing.
 
 - Live Pages: a Page can dress its own action card with a `kronn-action-skin`
   JSON block of validated tokens (colours, radius, border width, one of three
