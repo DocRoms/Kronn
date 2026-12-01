@@ -632,6 +632,50 @@ async fn a_paused_run_whose_provider_still_refuses_is_offered_the_same_chain() {
     );
 }
 
+/// A step that drives the owner's browser stays on Claude Code, the only agent
+/// with the adapter: a fallback link is never applied to it, like declared tools.
+#[tokio::test]
+async fn a_step_that_drives_the_owners_browser_is_never_moved_off_claude_code() {
+    let (state, agents) = state_with(Some(link(AgentType::Codex)));
+    let mut browser = step();
+    browser.agent_settings.as_mut().unwrap().owner_browser = Some(true);
+    let failed = outcome(
+        RunStatus::Failed,
+        "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)",
+    );
+    let next = continue_after_among(
+        &state,
+        &agents,
+        &AgentType::ClaudeCode,
+        &browser,
+        &failed,
+        Some(everyone()),
+    )
+    .await;
+    assert!(
+        !matches!(next, Next::Rerun { .. }),
+        "no rerun on an agent without the browser"
+    );
+    assert_eq!(
+        link_for_waiting_step_among(&state, &agents, &browser, Some(everyone())).await,
+        None,
+        "a waiting browser step is offered no other agent"
+    );
+    // The same step without the browser is moved, so the refusal is the browser's.
+    assert!(matches!(
+        continue_after_among(
+            &state,
+            &agents,
+            &AgentType::ClaudeCode,
+            &step(),
+            &failed,
+            Some(everyone())
+        )
+        .await,
+        Next::Rerun { .. }
+    ));
+}
+
 /// KT-2124 — a step result served by Codex after Claude Code was rate limited.
 fn served_by_fallback() -> (StepResult, WorkflowAgentFallback) {
     use crate::models::{WorkflowAgentAttempt, WorkflowAgentAttemptRole as Role};

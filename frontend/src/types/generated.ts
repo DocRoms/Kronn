@@ -12813,7 +12813,7 @@ step_agents?: { [key in string]: StepAgentOverride }, };
  * An approval a trust level may grant on its own. Anything that is not here
  * is never covered by any level (see [`NeverCovered`]).
  */
-export type TrustApproval = "quick_exec_line" | "exec_step_line" | "room_scope_read" | "room_scope_plan" | "validations_docker" | "code_write_other_project" | "validations_unconfined" | "host_access";
+export type TrustApproval = "quick_exec_line" | "exec_step_line" | "room_scope_read" | "room_scope_plan" | "validations_docker" | "code_write_other_project" | "validations_unconfined" | "host_access" | "owner_browser";
 
 /**
  * One journal line.

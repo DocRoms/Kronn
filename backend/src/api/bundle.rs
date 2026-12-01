@@ -730,12 +730,8 @@ mod owner_browser_tests {
             },
         }))
         .unwrap();
-        let Json(refused) = create_bundle_as(
-            state,
-            request,
-            crate::api::workflows::WorkflowWriter::Agent,
-        )
-        .await;
+        let Json(refused) =
+            create_bundle_as(state, request, crate::api::workflows::WorkflowWriter::Agent).await;
         assert_eq!(
             refused.error.as_deref(),
             Some(crate::api::workflows::AGENT_OWNER_BROWSER_REFUSAL)

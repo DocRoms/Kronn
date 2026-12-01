@@ -3075,6 +3075,20 @@ pub fn render_codex_task_worker_mcp_override(launch: Option<InternalMcpCommand>)
 /// never drive the same tabs at once.
 pub static OWNER_BROWSER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Why a launch that asks for the owner's browser cannot start on this agent
+/// and route: only Claude Code through its adapter applies `--chrome`.
+pub fn owner_browser_route_refusal(
+    agent: &AgentType,
+    route: crate::acp::AcpProductionRoute,
+) -> Option<String> {
+    (!(*agent == AgentType::ClaudeCode && route == crate::acp::AcpProductionRoute::AdaptedAcp))
+        .then(|| {
+            format!(
+                "{agent:?}: `agent_settings.owner_browser` needs Claude Code through its adapter; it is not applied by this route"
+            )
+        })
+}
+
 /// Configuration for starting an agent process.
 pub struct AgentStartConfig<'a> {
     pub agent_type: &'a AgentType,
@@ -5081,14 +5095,10 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     let bridge_value = bridge.as_ref().map(|guard| guard.value().to_owned());
     // Only the Claude adapter knows `--chrome`: any other route would launch
     // without the browser the step was written for.
-    if config.owner_browser
-        && !(*config.agent_type == AgentType::ClaudeCode
-            && acp_route == crate::acp::AcpProductionRoute::AdaptedAcp)
-    {
-        return Err(format!(
-            "{:?}: `agent_settings.owner_browser` needs Claude Code through its adapter; it is not applied by this route",
-            config.agent_type
-        ));
+    if config.owner_browser {
+        if let Some(refusal) = owner_browser_route_refusal(config.agent_type, acp_route) {
+            return Err(refusal);
+        }
     }
     match acp_route {
         crate::acp::AcpProductionRoute::NativeAcp => {
@@ -17661,5 +17671,36 @@ mod argv_log_tests {
     #[test]
     fn counts_unicode_prompts_in_chars() {
         assert_eq!(loggable_argv(&argv(&["-p", "résumé 🙂"])), "-p <8 chars>");
+    }
+}
+
+#[cfg(test)]
+mod owner_browser_route_tests {
+    use super::*;
+    use crate::acp::AcpProductionRoute as Route;
+
+    /// `--chrome` exists only on the Claude adapter: every other agent or
+    /// route is refused rather than launched without the browser.
+    #[test]
+    fn the_owner_browser_is_applied_by_claude_code_through_its_adapter_only() {
+        assert_eq!(
+            owner_browser_route_refusal(&AgentType::ClaudeCode, Route::AdaptedAcp),
+            None
+        );
+        for route in [
+            Route::NativeAcp,
+            Route::DirectCliMigration,
+            Route::HttpModelProvider,
+        ] {
+            let refusal = owner_browser_route_refusal(&AgentType::ClaudeCode, route)
+                .unwrap_or_else(|| panic!("{route:?} must be refused"));
+            assert!(refusal.contains("through its adapter"), "{refusal}");
+        }
+        for agent in [AgentType::Codex, AgentType::GeminiCli, AgentType::LiteLlm] {
+            assert!(
+                owner_browser_route_refusal(&agent, Route::AdaptedAcp).is_some(),
+                "{agent:?}"
+            );
+        }
     }
 }

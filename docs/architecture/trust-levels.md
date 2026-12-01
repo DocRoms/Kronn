@@ -173,8 +173,9 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
 | `validations_unconfined` | Full | same |
 | `code_write_other_project` | Full | `db::discussion_scope::file_request_with_trust` (a room's `code` request on a registered project, KT-1491: the checkout is opened writable; its credentials stay closed) |
 | `host_access` | Full | **no gate yet** |
+| `owner_browser` | Full | `workflows::steps::owner_browser_refusal`, asked by the run preflight (a run below Full is refused before its first step) and again when each step starts. How to use it: [`guides/owner-browser-step.md`](../guides/owner-browser-step.md) |
 
-`enforced: false` on the last one is returned to the panel, which says so
+`enforced: false` on `host_access` is returned to the panel, which says so
 instead of promising an effect that does not exist yet.
 
 ## What a level grants runs in a sandbox

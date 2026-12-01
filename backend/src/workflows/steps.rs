@@ -65,6 +65,23 @@ fn with_runtime_notices(output: String, notices: &[String]) -> String {
 pub const OWNER_BROWSER_WAIT_NOTICE: &str =
     "Waiting for another step to finish with the owner's browser (one step at a time).\n";
 
+/// The owner's browser for one step: taken at once when free, else the step says
+/// it waits (it would look "running") and takes its turn when the holder is done.
+pub async fn take_owner_browser_turn<'a>(
+    lock: &'a tokio::sync::Mutex<()>,
+    progress_tx: Option<&ProgressSender>,
+) -> tokio::sync::MutexGuard<'a, ()> {
+    match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            if let Some(tx) = progress_tx {
+                let _ = tx.send(OWNER_BROWSER_WAIT_NOTICE.to_string()).await;
+            }
+            lock.lock().await
+        }
+    }
+}
+
 /// Optional sender for streaming partial agent output during step execution.
 pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 
@@ -1367,7 +1384,11 @@ pub async fn owner_browser_refusal(
         .with_read_conn(move |conn| crate::db::trust::effective(conn, &origin))
         .await
     {
-        Ok(trust) if trust.level >= crate::models::TrustLevel::Full => None,
+        Ok(trust)
+            if crate::core::trust::grants(trust.level, crate::models::TrustApproval::OwnerBrowser) =>
+        {
+            None
+        }
         Ok(trust) => Some(format!(
             "'{name}' drives the owner's browser, which needs the Full trust level; this run has {}. A human raises it in Kronn (trust level of the workflow or the instance)",
             trust.level.as_str()
@@ -1570,19 +1591,7 @@ async fn run_agent_with_timeout(
     // One Chrome step at a time across every run: the extension drives one browser.
     let chrome = crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref());
     let _chrome_turn = if chrome {
-        match runner::OWNER_BROWSER_LOCK.try_lock() {
-            Ok(guard) => Some(guard),
-            Err(_) => {
-                // Another step holds the browser: say so, the step would look
-                // "running" while it waits its turn.
-                if let Some(tx) = progress_tx {
-                    let _ = tx
-                        .send(OWNER_BROWSER_WAIT_NOTICE.to_string())
-                        .await;
-                }
-                Some(runner::OWNER_BROWSER_LOCK.lock().await)
-            }
-        }
+        Some(take_owner_browser_turn(&runner::OWNER_BROWSER_LOCK, progress_tx).await)
     } else {
         None
     };
@@ -2855,16 +2864,32 @@ mod tests {
         });
         let refusal = owner_browser_refusal(&step, Some(&db), None).await;
         assert!(
-            refusal.as_deref().is_some_and(|r| r.contains("Full trust level") && r.contains("standard")),
+            refusal
+                .as_deref()
+                .is_some_and(|r| r.contains("Full trust level") && r.contains("standard")),
             "{refusal:?}"
         );
-        assert!(owner_browser_refusal(&step, None, None).await.is_some(), "no database, no proof");
+        assert!(
+            owner_browser_refusal(&step, None, None).await.is_some(),
+            "no database, no proof"
+        );
         db.with_conn(|conn| {
-            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Trusted, "test")
+            crate::db::trust::set_level(
+                conn,
+                TrustScope::Instance,
+                None,
+                TrustLevel::Trusted,
+                "test",
+            )
         })
         .await
         .unwrap();
-        assert!(owner_browser_refusal(&step, Some(&db), None).await.is_some(), "Trusted is not Full");
+        assert!(
+            owner_browser_refusal(&step, Some(&db), None)
+                .await
+                .is_some(),
+            "Trusted is not Full"
+        );
         db.with_conn(|conn| {
             crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "test")
         })
@@ -2873,10 +2898,47 @@ mod tests {
         assert_eq!(owner_browser_refusal(&step, Some(&db), None).await, None);
         let mut other = step.clone();
         other.agent = AgentType::Codex;
-        assert!(owner_browser_refusal(&other, Some(&db), None).await.is_some(), "no adapter");
+        assert!(
+            owner_browser_refusal(&other, Some(&db), None)
+                .await
+                .is_some(),
+            "no adapter"
+        );
         let mut off = make_step("plain");
         off.agent_settings = None;
-        assert_eq!(owner_browser_refusal(&off, None, None).await, None, "off asks nothing");
+        assert_eq!(
+            owner_browser_refusal(&off, None, None).await,
+            None,
+            "off asks nothing"
+        );
+    }
+
+    /// One step at a time holds the owner's browser: a second step says it
+    /// waits, then takes the browser when the first lets go; a free browser
+    /// is taken without a word.
+    #[tokio::test]
+    async fn the_owner_browser_goes_to_one_step_at_a_time_and_the_waiter_says_so() {
+        let lock = tokio::sync::Mutex::new(());
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(4);
+        let first = take_owner_browser_turn(&lock, Some(&tx)).await;
+        assert!(rx.try_recv().is_err(), "a free browser is taken silently");
+        assert!(lock.try_lock().is_err(), "the holder keeps the browser");
+        let waiter = take_owner_browser_turn(&lock, Some(&tx));
+        tokio::pin!(waiter);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut waiter)
+                .await
+                .is_err(),
+            "the second step waits for the first"
+        );
+        assert_eq!(rx.try_recv().as_deref(), Ok(OWNER_BROWSER_WAIT_NOTICE));
+        drop(first);
+        let second = tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+            .await
+            .expect("it takes its turn once the first lets go");
+        assert!(lock.try_lock().is_err(), "now the second holds it");
+        drop(second);
+        assert!(lock.try_lock().is_ok(), "released at the end");
     }
 
     #[tokio::test]

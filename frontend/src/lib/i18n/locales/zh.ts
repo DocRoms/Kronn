@@ -8004,6 +8004,8 @@ const zh: TranslationDict = {
   "trust.risk.validations_unconfined": "验证以你的权限运行，可使用网络和你能写入的所有文件，但 Kronn 自己的数据目录除外。",
   "trust.effect.host_access": "代理的主机访问",
   "trust.risk.host_access": "代理以主机权限运行，而不是在受限会话中。",
+  "trust.effect.owner_browser": "工作流步骤驱动你的浏览器",
+  "trust.risk.owner_browser": "步骤通过 Claude in Chrome 扩展驱动你自己的 Chrome，可使用你已登录的所有账户。只有人工才能开启，并且需要 Full 级别。",
   "trust.never.credentials": "Kronn 自己的机密对级别批准的命令保持关闭：这些命令既不能读取也不能修改它的数据库、加密密钥、恢复密钥和配置，机密也永远不会发送给模型。",
   "trust.never.trust_settings": "任何代理都不能自行更改信任设置：需要只有你持有的验证器代码。如果你给它一个代码，该代码只对一次操作有效。",
   "trust.never.destructive_confirmations": "删除项目或工作流仍需确认。",

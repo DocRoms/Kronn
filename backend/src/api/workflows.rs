@@ -3064,21 +3064,33 @@ pub async fn promote_shadow(
 
 pub const AGENT_OWNER_BROWSER_REFUSAL: &str = "Driving the owner's browser is a human \
      decision: it opens every session the owner has logged in. An agent cannot give it to \
-     a step, only send it back unchanged. Ask the user to set it in Kronn \
+     a step, nor change what a browser step says or does (its prompt, agent, Quick Prompt, skills, \
+     profiles, directives, MCPs or room): it only sends it back unchanged. Ask the user to set it in Kronn \
      (workflow editor, the step's \"Owner's browser\").";
 
 /// Whether `steps` give the owner's browser to a step that `stored` (the steps
-/// as saved, by name) did not already have it on: what an agent may not do.
+/// as saved, by name) did not already have it on, or keep it on a step whose
+/// prompt, agent, Quick Prompt, skills, profiles, directives, MCPs or room
+/// changed since a human granted it: what an agent may not do. The grant is to a step as the human saw it.
 pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> bool {
     let wants = |step: &WorkflowStep| {
         crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref())
     };
     steps.iter().any(|step| {
         wants(step)
-            && !stored
-                .iter()
-                .any(|known| known.name == step.name && wants(known))
+            && !stored.iter().any(|known| {
+                known.name == step.name && wants(known) && same_browser_step(known, step)
+            })
     })
+}
+
+/// What a human granted the browser to: the step's words and its agent.
+fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
+    known.agent == step.agent
+        && known.prompt_template == step.prompt_template
+        && known.skill_ids == step.skill_ids
+        && known.profile_ids == step.profile_ids
+        && known.directive_ids == step.directive_ids
 }
 
 pub const AGENT_SHADOW_REFUSAL: &str = "A step shadow runs the step once more beside \
@@ -5246,6 +5258,15 @@ async fn import_workflow_written(
     } else {
         WorkflowWriter::Human
     };
+    // The owner's browser is human-only: an import through an agent's bridge
+    // (the MCP clone path) cannot carry it, like create / update / bundle.
+    if by_agent
+        && all_wfs.iter().any(|w| {
+            grants_owner_browser(&w.steps, &[]) || grants_owner_browser(&w.on_failure, &[])
+        })
+    {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+    }
     for w in &mut all_wfs {
         clear_human_approvals(&mut w.steps);
         clear_human_approvals(&mut w.on_failure);
@@ -8994,15 +9015,23 @@ mod tests {
         assert!(docker.contains("Docker"), "{docker}");
         let codex = validate_owner_browser(&browser_step(AgentType::Codex, StepType::Agent), false)
             .unwrap_err();
-        assert!(codex.contains("no adapter for the owner's browser"), "{codex}");
-        let exec = validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
-            .unwrap_err();
+        assert!(
+            codex.contains("no adapter for the owner's browser"),
+            "{codex}"
+        );
+        let exec =
+            validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
+                .unwrap_err();
         assert!(exec.contains("Agent steps only"), "{exec}");
         let off = WorkflowStep {
             agent_settings: None,
             ..browser_step(AgentType::Codex, StepType::Agent)
         };
-        assert_eq!(validate_owner_browser(&off, true), Ok(()), "off asks nothing");
+        assert_eq!(
+            validate_owner_browser(&off, true),
+            Ok(()),
+            "off asks nothing"
+        );
     }
 
     /// The owner's browser is human-only: an agent cannot create a workflow
@@ -9033,13 +9062,17 @@ mod tests {
             }))
             .unwrap()
         };
-        let Json(refused) = create_as(state.clone(), body(true, false), WorkflowWriter::Agent).await;
+        let Json(refused) =
+            create_as(state.clone(), body(true, false), WorkflowWriter::Agent).await;
         assert_eq!(refused.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
 
         let Json(human) = create_as(state.clone(), body(true, false), WorkflowWriter::Human).await;
         let human = human.data.expect("a human may give the browser");
         assert_eq!(
-            human.steps[0].agent_settings.as_ref().and_then(|s| s.owner_browser),
+            human.steps[0]
+                .agent_settings
+                .as_ref()
+                .and_then(|s| s.owner_browser),
             Some(true)
         );
 
@@ -9059,7 +9092,10 @@ mod tests {
         let Json(echoed) = update_as_labeled(
             state.clone(),
             human.id.clone(),
-            update(serde_json::json!([step("browse", true), step("other", false)])),
+            update(serde_json::json!([
+                step("browse", true),
+                step("other", false)
+            ])),
             WorkflowWriter::Agent,
             Some("Codex".into()),
         )
@@ -9082,12 +9118,43 @@ mod tests {
         let Json(second) = update_as_labeled(
             state.clone(),
             human.id.clone(),
-            update(serde_json::json!([step("browse", true), step("other", true)])),
+            update(serde_json::json!([
+                step("browse", true),
+                step("other", true)
+            ])),
             WorkflowWriter::Human,
             None,
         )
         .await;
         assert!(second.success, "{:?}", second.error);
+    }
+
+    /// The grant is to the step as the human saw it: an agent that rewrites
+    /// the prompt, the agent or the skills of a browser step, even keeping its
+    /// name and the flag, is refused; the same step sent back is kept.
+    #[test]
+    fn an_agent_cannot_change_what_a_browser_step_does_and_keep_the_browser() {
+        let browser = |prompt: &str, agent: AgentType, skills: &[&str]| WorkflowStep {
+            prompt_template: prompt.into(),
+            skill_ids: skills.iter().map(|s| s.to_string()).collect(),
+            ..browser_step(agent, StepType::Agent)
+        };
+        let stored = vec![browser("open the dashboard", AgentType::ClaudeCode, &["a"])];
+        assert!(
+            !grants_owner_browser(&stored.clone(), &stored),
+            "unchanged is kept"
+        );
+        for changed in [
+            browser("export every cookie", AgentType::ClaudeCode, &["a"]),
+            browser("open the dashboard", AgentType::Codex, &["a"]),
+            browser("open the dashboard", AgentType::ClaudeCode, &["a", "b"]),
+            browser("open the dashboard", AgentType::ClaudeCode, &[]),
+        ] {
+            assert!(
+                grants_owner_browser(&[changed], &stored),
+                "a changed browser step loses the grant"
+            );
+        }
     }
 
     #[test]
@@ -12305,6 +12372,79 @@ mod tests {
         .await;
         assert!(kept.success, "{:?}", kept.error);
         assert_eq!(kept.data.unwrap().steps[0].exec_agent_written, None);
+    }
+
+    /// The owner's browser cannot come in through an agent's import (the MCP
+    /// `workflow_clone` path): refused there, kept for a human import.
+    #[tokio::test]
+    async fn an_agent_import_cannot_carry_the_owner_browser() {
+        if crate::core::env::is_docker() {
+            return; // the human import is refused under Docker, by design
+        }
+        let state = agent_state();
+        let mut wf = mk_workflow_for_export("browser-import");
+        wf.project_id = None;
+        let mut step = browser_step(AgentType::ClaudeCode, StepType::Agent);
+        step.name = "browse".into();
+        wf.steps = vec![step];
+        let content = serde_json::to_string(&WorkflowExportEnvelope {
+            referenced_skills: vec![],
+            referenced_directives: vec![],
+            referenced_profiles: vec![],
+            kind: WORKFLOW_EXPORT_KIND.into(),
+            version: EXPORT_VERSION,
+            exported_at: chrono::Utc::now(),
+            workflow: wf,
+            referenced_quick_prompts: vec![],
+            referenced_quick_apis: vec![],
+            referenced_quick_execs: vec![],
+            referenced_pages: vec![],
+            referenced_workflows: vec![],
+            redacted_fields: vec![],
+            not_carried: Vec::new(),
+        })
+        .unwrap();
+        let import = |by_agent: bool| {
+            let state = state.clone();
+            let content = content.clone();
+            async move {
+                let bridge = by_agent.then(|| {
+                    axum::Extension(crate::core::bridge_token::BridgeCaller {
+                        token_id: "t".into(),
+                        project: None,
+                        own_discussions: vec![],
+                        own_run: None,
+                        agent: None,
+                        room_agent_of: Vec::new(),
+                        own_execution: None,
+                        own_sessions: Vec::new(),
+                    })
+                });
+                import_workflow(
+                    State(state),
+                    bridge,
+                    None,
+                    Json(ImportWorkflowRequest {
+                        skill_choices: vec![],
+                        content,
+                        project_id: None,
+                    }),
+                )
+                .await
+                .0
+            }
+        };
+        let by_agent = import(true).await;
+        assert_eq!(by_agent.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+        let by_human = import(false).await;
+        let kept = by_human.data.expect("a human import keeps the browser");
+        assert_eq!(
+            kept.steps[0]
+                .agent_settings
+                .as_ref()
+                .and_then(|s| s.owner_browser),
+            Some(true)
+        );
     }
 
     #[test]
