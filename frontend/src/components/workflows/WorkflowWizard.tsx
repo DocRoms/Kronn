@@ -44,6 +44,7 @@ import { ExecutionLimitsCard } from './ExecutionLimitsCard';
 import { RunRetentionCard } from './RunRetentionCard';
 import QuickPromptVersionPin from '../QuickPromptVersionPin';
 import { StepShadowsEditor } from './StepShadowsEditor';
+import { StepOwnerBrowser } from './StepOwnerBrowser';
 import { StepShadowRows } from './StepShadowRows';
 import { hasShadowBlock } from './shadowRowModel';
 import type { ShadowEdit } from '../../lib/shadowMerge';
@@ -4829,6 +4830,18 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           {t('wiz.externalEffectHint')}
                         </p>
                       </div>
+
+                      {/* The owner's browser: a human choice, confirmed when turned on. */}
+                      {(!step.step_type || step.step_type.type === 'Agent') && (
+                        <StepOwnerBrowser
+                          testId={`wf-step-owner-browser-${i}`}
+                          step={step}
+                          t={t}
+                          onChange={enabled => updateStep(i, {
+                            agent_settings: { ...step.agent_settings, owner_browser: enabled ? true : undefined } as WorkflowStep['agent_settings'],
+                          })}
+                        />
+                      )}
 
                       {/* KT-1459 — what this step re-runs beside its main execution. */}
                       {(!step.step_type || step.step_type.type === 'Agent') && (

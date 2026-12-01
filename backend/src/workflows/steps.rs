@@ -61,6 +61,10 @@ fn with_runtime_notices(output: String, notices: &[String]) -> String {
     }
 }
 
+/// Shown on a step that waits for another step to give the owner's browser back.
+pub const OWNER_BROWSER_WAIT_NOTICE: &str =
+    "Waiting for another step to finish with the owner's browser (one step at a time).\n";
+
 /// Optional sender for streaming partial agent output during step execution.
 pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 
@@ -310,6 +314,9 @@ pub async fn execute_step(
         Some(db) => runner::RegisteredProjects::read(db).await,
         None => runner::RegisteredProjects::Unknown("this step has no database to read".into()),
     };
+    if let Some(refusal) = owner_browser_refusal(step, catalog_db, run_id).await {
+        return refusal_outcome(step, refusal);
+    }
     if let Some(cfg) = step.multi_agent_review.as_ref() {
         let reviewer = reviewer_step_for(step, cfg);
         if let Some(refusal) = step_connection_refusal(&reviewer, catalog_db, tokens_config).await {
@@ -1198,6 +1205,7 @@ fn escalation_step(step: &WorkflowStep) -> WorkflowStep {
         reasoning_effort: None,
         max_tokens: None,
         connection_id: None,
+        owner_browser: None,
     });
     escalated
 }
@@ -1253,6 +1261,7 @@ pub fn reviewer_step_for(
         connection_id: reviewer_shares_step_connection(step, &cfg.reviewer_agent)
             .then(|| step_connection_id(step).map(str::to_string))
             .flatten(),
+        owner_browser: None,
     });
     s
 }
@@ -1321,6 +1330,51 @@ pub async fn named_connection_refusal(
                 )
             })
         }
+    }
+}
+
+/// Why a step that drives the owner's browser may not start: not under Docker
+/// (the browser is on the host), and only when a human gave the run the Full
+/// trust level. The save-time rules are not enough: the level can be lowered
+/// after the save, and a step may come from a copy or an import.
+pub async fn owner_browser_refusal(
+    step: &WorkflowStep,
+    catalog_db: Option<&crate::db::Database>,
+    run_id: Option<&str>,
+) -> Option<String> {
+    if !crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref()) {
+        return None;
+    }
+    let name = &step.name;
+    if crate::core::env::is_docker() {
+        return Some(format!(
+            "'{name}' drives the owner's browser, which is not available under Docker: the browser and its extension are on the host"
+        ));
+    }
+    if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&step.agent) {
+        return Some(format!("'{name}': {why}"));
+    }
+    let Some(database) = catalog_db else {
+        return Some(format!(
+            "'{name}' drives the owner's browser, and its trust level cannot be read without the workflow database"
+        ));
+    };
+    let origin = crate::db::trust::TrustOrigin {
+        workflow_run_id: run_id.map(str::to_owned),
+        ..Default::default()
+    };
+    match database
+        .with_read_conn(move |conn| crate::db::trust::effective(conn, &origin))
+        .await
+    {
+        Ok(trust) if trust.level >= crate::models::TrustLevel::Full => None,
+        Ok(trust) => Some(format!(
+            "'{name}' drives the owner's browser, which needs the Full trust level; this run has {}. A human raises it in Kronn (trust level of the workflow or the instance)",
+            trust.level.as_str()
+        )),
+        Err(error) => Some(format!(
+            "'{name}' drives the owner's browser, and its trust level could not be read: {error}"
+        )),
     }
 }
 
@@ -1513,6 +1567,25 @@ async fn run_agent_with_timeout(
     // (owned here so it outlives the borrow in AgentStartConfig below).
     let ollama_format = ollama_envelope_format(&step.output_format);
 
+    // One Chrome step at a time across every run: the extension drives one browser.
+    let chrome = crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref());
+    let _chrome_turn = if chrome {
+        match runner::OWNER_BROWSER_LOCK.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(_) => {
+                // Another step holds the browser: say so, the step would look
+                // "running" while it waits its turn.
+                if let Some(tx) = progress_tx {
+                    let _ = tx
+                        .send(OWNER_BROWSER_WAIT_NOTICE.to_string())
+                        .await;
+                }
+                Some(runner::OWNER_BROWSER_LOCK.lock().await)
+            }
+        }
+    } else {
+        None
+    };
     let result = async {
         let (catalog_skill_ids, repository_skills) =
             step_skills(&step.skill_ids, project_id, run_id)?;
@@ -1527,6 +1600,7 @@ async fn run_agent_with_timeout(
             read_only_repos: &step.read_only_repos,
             read_only_dirs,
             step_tools: step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()),
+            owner_browser: chrome,
             full_access,
             skill_ids: &catalog_skill_ids,
             repository_skills: &repository_skills,
@@ -2577,6 +2651,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             connection_id: None,
+            owner_browser: None,
         });
         let esc = escalation_step(&local);
         assert_eq!(
@@ -2637,6 +2712,7 @@ mod tests {
                 max_tokens: None,
                 connection_id: None,
                 tools: None,
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         };
@@ -2720,6 +2796,7 @@ mod tests {
             connection_id: Some("connection-b".into()),
             reasoning_effort: None,
             max_tokens: None,
+            owner_browser: None,
         });
         let connection_a = connection("connection-a", "model-a");
         let connection_b = connection("connection-b", "model-b");
@@ -2761,6 +2838,47 @@ mod tests {
         }
     }
 
+    /// A step that drives the owner's browser starts only when a human gave the
+    /// run the Full trust level; the level, not the step, is what allows it.
+    #[tokio::test]
+    async fn an_owner_browser_step_needs_the_full_trust_level_to_start() {
+        use crate::models::{TrustLevel, TrustScope};
+        if crate::core::env::is_docker() {
+            return;
+        }
+        let db = crate::db::Database::open_in_memory().unwrap();
+        let mut step = make_step("browse");
+        step.agent = AgentType::ClaudeCode;
+        step.agent_settings = Some(AgentSettings {
+            owner_browser: Some(true),
+            ..Default::default()
+        });
+        let refusal = owner_browser_refusal(&step, Some(&db), None).await;
+        assert!(
+            refusal.as_deref().is_some_and(|r| r.contains("Full trust level") && r.contains("standard")),
+            "{refusal:?}"
+        );
+        assert!(owner_browser_refusal(&step, None, None).await.is_some(), "no database, no proof");
+        db.with_conn(|conn| {
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Trusted, "test")
+        })
+        .await
+        .unwrap();
+        assert!(owner_browser_refusal(&step, Some(&db), None).await.is_some(), "Trusted is not Full");
+        db.with_conn(|conn| {
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "test")
+        })
+        .await
+        .unwrap();
+        assert_eq!(owner_browser_refusal(&step, Some(&db), None).await, None);
+        let mut other = step.clone();
+        other.agent = AgentType::Codex;
+        assert!(owner_browser_refusal(&other, Some(&db), None).await.is_some(), "no adapter");
+        let mut off = make_step("plain");
+        off.agent_settings = None;
+        assert_eq!(owner_browser_refusal(&off, None, None).await, None, "off asks nothing");
+    }
+
     #[tokio::test]
     async fn named_step_connection_resolves_the_exact_saved_target() {
         let db = crate::db::Database::open_in_memory().unwrap();
@@ -2784,6 +2902,7 @@ mod tests {
             connection_id: Some("connection-b".into()),
             reasoning_effort: None,
             max_tokens: None,
+            owner_browser: None,
         });
 
         let resolved = resolve_step_connection(&step, Some(&db))
@@ -2810,6 +2929,7 @@ mod tests {
             connection_id: Some("deleted-connection".into()),
             reasoning_effort: None,
             max_tokens: None,
+            owner_browser: None,
         });
 
         let error = resolve_step_connection(&step, Some(&db)).await.unwrap_err();
@@ -2827,6 +2947,7 @@ mod tests {
             connection_id: Some("connection-b".into()),
             reasoning_effort: None,
             max_tokens: None,
+            owner_browser: None,
         });
         assert_eq!(
             step_model_override(&step, None).as_deref(),
@@ -3695,6 +3816,7 @@ mod http_native_tool_step_tests {
                 reasoning_effort: None,
                 max_tokens: None,
                 connection_id: Some(connection_id.into()),
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         }
@@ -4060,6 +4182,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 reasoning_effort: None,
                 max_tokens: None,
                 connection_id: None,
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         };
@@ -4235,6 +4358,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 reasoning_effort: None,
                 max_tokens: None,
                 connection_id: None,
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         };
@@ -4300,6 +4424,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 reasoning_effort: None,
                 max_tokens: None,
                 connection_id: None,
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         };
@@ -4455,6 +4580,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 reasoning_effort: None,
                 max_tokens: None,
                 connection_id: None,
+                owner_browser: None,
             }),
             ..WorkflowStep::default()
         };

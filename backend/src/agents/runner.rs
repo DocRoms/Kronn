@@ -3070,6 +3070,11 @@ pub fn render_codex_task_worker_mcp_override(launch: Option<InternalMcpCommand>)
     ))
 }
 
+/// The Claude in Chrome extension is attached to one browser: a workflow step
+/// with `agent_settings.owner_browser` holds this for its whole launch, so two runs
+/// never drive the same tabs at once.
+pub static OWNER_BROWSER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Configuration for starting an agent process.
 pub struct AgentStartConfig<'a> {
     pub agent_type: &'a AgentType,
@@ -3114,6 +3119,9 @@ pub struct AgentStartConfig<'a> {
     pub room_scope_prompt: &'a str,
     /// KT-908 — the tools a workflow Agent step declared; `None` = unchanged.
     pub step_tools: Option<&'a crate::models::StepTools>,
+    /// The workflow step drives the owner's Chrome (`agent_settings.owner_browser`):
+    /// Claude Code through its adapter only. The caller holds [`OWNER_BROWSER_LOCK`].
+    pub owner_browser: bool,
     pub prompt: &'a str,
     pub tokens: &'a TokensConfig,
     pub full_access: bool,
@@ -3317,6 +3325,7 @@ impl<'a> AgentStartConfig<'a> {
             registered,
             room_scope_prompt: "",
             step_tools: None,
+            owner_browser: false,
             full_access: false,
             skill_ids: &[],
             repository_skills: &[],
@@ -5070,6 +5079,17 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // start, rather than leaving its bridge on loopback trust.
     let bridge = Some(mint_launch_bridge_token(&config)?);
     let bridge_value = bridge.as_ref().map(|guard| guard.value().to_owned());
+    // Only the Claude adapter knows `--chrome`: any other route would launch
+    // without the browser the step was written for.
+    if config.owner_browser
+        && !(*config.agent_type == AgentType::ClaudeCode
+            && acp_route == crate::acp::AcpProductionRoute::AdaptedAcp)
+    {
+        return Err(format!(
+            "{:?}: `agent_settings.owner_browser` needs Claude Code through its adapter; it is not applied by this route",
+            config.agent_type
+        ));
+    }
     match acp_route {
         crate::acp::AcpProductionRoute::NativeAcp => {
             let request = AcpSessionRequest {
@@ -5191,6 +5211,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 worker_args,
                 api_key: get_api_key(env_key, config.tokens),
                 step_tools: config.step_tools.cloned(),
+                chrome: config.owner_browser,
                 github_env: crate::core::github_connection::env_for_launch(config.project_id).await,
                 ignore_user_config: adapter_ignores_user_config(&config, task_worker),
                 bridge_token: bridge_value.clone(),
@@ -5653,6 +5674,8 @@ pub struct AdapterLaunchOptions {
     pub api_key: Option<String>,
     /// KT-908 — a workflow step's declared tools; `None` = today's argv.
     pub step_tools: Option<crate::models::StepTools>,
+    /// Claude only: `--chrome`, and the extension's tools allowed.
+    pub chrome: bool,
     /// `core::github_connection::env_for_launch` for this launch's project.
     pub github_env: Vec<(String, String)>,
     /// The machine's personal configuration stays out of every turn

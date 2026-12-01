@@ -758,6 +758,34 @@ pub fn validate_imported_sub_workflow_graph(
     validate_sub_workflow_parents(&imported.id, &imported.steps, workflows)
 }
 
+/// The owner's browser (`agent_settings.owner_browser`) is saved on an Agent
+/// step whose agent has an adapter for it, and not under Docker: the browser
+/// and its extension live on the host, out of a container's reach.
+fn validate_owner_browser(s: &WorkflowStep, in_docker: bool) -> Result<(), String> {
+    if !crate::models::AgentSettings::wants_owner_browser(s.agent_settings.as_ref()) {
+        return Ok(());
+    }
+    if !matches!(s.step_type, StepType::Agent) {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` applies to Agent steps only",
+            s.name
+        ));
+    }
+    if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&s.agent) {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` refused: {why}",
+            s.name
+        ));
+    }
+    if in_docker {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` is not available under Docker: the browser and its extension are on the host",
+            s.name
+        ));
+    }
+    Ok(())
+}
+
 /// Per-step required-field check, extracted from the loop above so the
 /// workflow-card "needs config" count reuses the EXACT same rules (no drift
 /// between what blocks a save and what the card flags). Exec/JsonData are
@@ -810,6 +838,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             .validate(&s.agent)
             .map_err(|error| format!("Step « {} »: {error}", s.name))?;
     }
+    validate_owner_browser(s, crate::core::env::is_docker())?;
     if !s.read_only_repos.is_empty() {
         if !matches!(s.step_type, StepType::Agent)
             || !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
@@ -3033,6 +3062,25 @@ pub async fn promote_shadow(
     }
 }
 
+pub const AGENT_OWNER_BROWSER_REFUSAL: &str = "Driving the owner's browser is a human \
+     decision: it opens every session the owner has logged in. An agent cannot give it to \
+     a step, only send it back unchanged. Ask the user to set it in Kronn \
+     (workflow editor, the step's \"Owner's browser\").";
+
+/// Whether `steps` give the owner's browser to a step that `stored` (the steps
+/// as saved, by name) did not already have it on: what an agent may not do.
+pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> bool {
+    let wants = |step: &WorkflowStep| {
+        crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref())
+    };
+    steps.iter().any(|step| {
+        wants(step)
+            && !stored
+                .iter()
+                .any(|known| known.name == step.name && wants(known))
+    })
+}
+
 pub const AGENT_SHADOW_REFUSAL: &str = "A step shadow runs the step once more beside \
      the main execution, and its merge condenses them into the step's output: an agent \
      cannot set or change either. Ask the user to set it in Kronn \
@@ -3222,6 +3270,11 @@ async fn create_written(
         if let Err(e) = validate_retention(retention) {
             return Json(ApiResponse::err(e));
         }
+    }
+    if writer == WorkflowWriter::Agent
+        && (grants_owner_browser(&req.steps, &[]) || grants_owner_browser(&req.on_failure, &[]))
+    {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
     }
     if carries_shadows(&req.steps) || carries_shadows(&req.on_failure) {
         if writer == WorkflowWriter::Agent {
@@ -3811,6 +3864,18 @@ async fn update_written(
             .is_some_and(|retention| retention != existing.retention)
     {
         return Json(ApiResponse::err(AGENT_RETENTION_REFUSAL));
+    }
+    // The owner's browser is human-only like the shadows: sent back as stored,
+    // it is kept; set or moved onto another step, it is refused.
+    if writer == WorkflowWriter::Agent {
+        let granted = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
+            steps
+                .as_ref()
+                .is_some_and(|steps| grants_owner_browser(steps, stored))
+        };
+        if granted(&req.steps, &existing.steps) || granted(&req.on_failure, &existing.on_failure) {
+            return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        }
     }
     // Shadows are human-only: an agent that sends the steps back with the
     // shadows it read keeps them, one that sets or changes them is refused.
@@ -8906,6 +8971,125 @@ mod tests {
         }
     }
 
+    fn browser_step(agent: AgentType, step_type: StepType) -> WorkflowStep {
+        WorkflowStep {
+            agent,
+            step_type,
+            prompt_template: "recette".into(),
+            agent_settings: Some(crate::models::AgentSettings {
+                owner_browser: Some(true),
+                ..Default::default()
+            }),
+            ..agent_step("recette")
+        }
+    }
+
+    /// `agent_settings.owner_browser` is saved on an Agent step whose agent has
+    /// an adapter for it (Claude Code today), and not under Docker.
+    #[test]
+    fn the_owner_browser_is_saved_on_an_agent_with_an_adapter_outside_docker_only() {
+        let claude = browser_step(AgentType::ClaudeCode, StepType::Agent);
+        assert_eq!(validate_owner_browser(&claude, false), Ok(()));
+        let docker = validate_owner_browser(&claude, true).unwrap_err();
+        assert!(docker.contains("Docker"), "{docker}");
+        let codex = validate_owner_browser(&browser_step(AgentType::Codex, StepType::Agent), false)
+            .unwrap_err();
+        assert!(codex.contains("no adapter for the owner's browser"), "{codex}");
+        let exec = validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
+            .unwrap_err();
+        assert!(exec.contains("Agent steps only"), "{exec}");
+        let off = WorkflowStep {
+            agent_settings: None,
+            ..browser_step(AgentType::Codex, StepType::Agent)
+        };
+        assert_eq!(validate_owner_browser(&off, true), Ok(()), "off asks nothing");
+    }
+
+    /// The owner's browser is human-only: an agent cannot create a workflow
+    /// with it, set it on a step, or move it to another step; it may send it
+    /// back unchanged. A human sets it.
+    #[tokio::test]
+    async fn the_owner_browser_is_given_by_a_human_only() {
+        if crate::core::env::is_docker() {
+            return; // the human save is refused under Docker, by design
+        }
+        let state = agent_state();
+        let body = |browser: bool, second_browser: bool| -> CreateWorkflowRequest {
+            let settings = |on: bool| {
+                if on {
+                    serde_json::json!({"owner_browser": true})
+                } else {
+                    serde_json::Value::Null
+                }
+            };
+            serde_json::from_value(serde_json::json!({
+                "name": "recette", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [
+                    {"name": "browse", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                     "prompt_template": "go", "agent_settings": settings(browser)},
+                    {"name": "other", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                     "prompt_template": "go", "agent_settings": settings(second_browser)}
+                ]
+            }))
+            .unwrap()
+        };
+        let Json(refused) = create_as(state.clone(), body(true, false), WorkflowWriter::Agent).await;
+        assert_eq!(refused.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+
+        let Json(human) = create_as(state.clone(), body(true, false), WorkflowWriter::Human).await;
+        let human = human.data.expect("a human may give the browser");
+        assert_eq!(
+            human.steps[0].agent_settings.as_ref().and_then(|s| s.owner_browser),
+            Some(true)
+        );
+
+        let update = |steps: serde_json::Value| -> UpdateWorkflowRequest {
+            serde_json::from_value(serde_json::json!({ "steps": steps })).unwrap()
+        };
+        let step = |name: &str, browser: bool| {
+            let mut step = serde_json::json!({
+                "name": name, "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                "prompt_template": "go"
+            });
+            if browser {
+                step["agent_settings"] = serde_json::json!({"owner_browser": true});
+            }
+            step
+        };
+        let Json(echoed) = update_as_labeled(
+            state.clone(),
+            human.id.clone(),
+            update(serde_json::json!([step("browse", true), step("other", false)])),
+            WorkflowWriter::Agent,
+            Some("Codex".into()),
+        )
+        .await;
+        assert!(echoed.success, "sent back unchanged: {:?}", echoed.error);
+        for steps in [
+            serde_json::json!([step("browse", true), step("other", true)]),
+            serde_json::json!([step("browse", false), step("other", true)]),
+        ] {
+            let Json(agent) = update_as_labeled(
+                state.clone(),
+                human.id.clone(),
+                update(steps),
+                WorkflowWriter::Agent,
+                Some("Codex".into()),
+            )
+            .await;
+            assert_eq!(agent.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+        }
+        let Json(second) = update_as_labeled(
+            state.clone(),
+            human.id.clone(),
+            update(serde_json::json!([step("browse", true), step("other", true)])),
+            WorkflowWriter::Human,
+            None,
+        )
+        .await;
+        assert!(second.success, "{:?}", second.error);
+    }
+
     #[test]
     fn subwf_graph_detects_direct_and_indirect_cycle() {
         let mut g = std::collections::HashMap::new();
@@ -12741,6 +12925,7 @@ mod tests {
                 cli: cli.iter().map(|name| name.to_string()).collect(),
                 kronn_internal: kronn.iter().map(|name| name.to_string()).collect(),
             }),
+            owner_browser: None,
         };
         step.agent_settings = Some(tools(&[], &[]));
         validate_step_required_fields(&step).expect("tools: none");

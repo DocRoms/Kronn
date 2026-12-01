@@ -8461,6 +8461,13 @@ const zh: TranslationDict = {
   "designSystem.demo.identity.compact": "紧凑（讨论列表）",
   "designSystem.demo.identity.unknown": "未知模型",
   "designSystem.demo.identity.strip": "参与者多于可用空间",
+  "wf.ownerBrowser.label": "驱动所有者的浏览器",
+  "wf.ownerBrowser.hint": "该步骤使用您自己的浏览器，包含您所有已登录的账号（邮箱、GitHub、银行等）。只有人类可以启用。仅当运行具有 Full 信任级别时才会执行，且一次只能有一个此类步骤。仅限 Claude Code（Claude in Chrome 扩展）。",
+  "wf.ownerBrowser.confirm": "此步骤每次运行工作流时都将驱动您的浏览器，包含您所有已登录的账号；若为计划任务，则无人在场。是否启用？",
+  "wf.ownerBrowser.confirmTitle": "允许此步骤驱动您的浏览器？",
+  "wf.ownerBrowser.confirmAction": "启用所有者的浏览器",
+  "wf.ownerBrowser.docker": "Docker 下不可用：浏览器及其扩展位于主机上。",
+  "wf.ownerBrowser.noAdapter": "目前只有 Claude Code 可以驱动所有者的浏览器。",
 };
 
 export default zh;

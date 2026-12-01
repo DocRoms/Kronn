@@ -41,6 +41,30 @@ use crate::agents::runner::{
     parse_claude_stream_line, AdapterLaunchOptions, SpawnIo, StreamJsonEvent,
 };
 
+/// The Claude in Chrome extension's tools, allowed for a `chrome` step.
+const CHROME_TOOLS: &str = "mcp__claude-in-chrome__*";
+
+/// Whether a stream-json line is the `init` event and, if so, whether it lists
+/// the Claude in Chrome extension as a connected MCP server.
+fn chrome_connected_in_init(line: &str) -> Option<bool> {
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    if event.get("type")?.as_str()? != "system" || event.get("subtype")?.as_str()? != "init" {
+        return None;
+    }
+    Some(
+        event
+            .get("mcp_servers")
+            .and_then(|servers| servers.as_array())
+            .is_some_and(|servers| {
+                servers.iter().any(|server| {
+                    server.get("name").and_then(|name| name.as_str()) == Some("claude-in-chrome")
+                        && server.get("status").and_then(|status| status.as_str())
+                            == Some("connected")
+                })
+            }),
+    )
+}
+
 pub struct ClaudeAcpAdapter {
     program: String,
     cwd: Mutex<Option<PathBuf>>,
@@ -374,7 +398,13 @@ impl AcpTransport for ClaudeAcpAdapter {
             args.push(self.project_mcp_config.lock().await.clone());
             args.push("--strict-mcp-config".into());
         }
-        let allowed_tools = self.allowed_tools.lock().await.clone();
+        let mut allowed_tools = self.allowed_tools.lock().await.clone();
+        if self.launch.chrome {
+            // The owner's browser through the Claude in Chrome extension; its
+            // MCP server comes with the flag, outside `--strict-mcp-config`.
+            args.push("--chrome".into());
+            allowed_tools.push(CHROME_TOOLS.into());
+        }
         if self.launch.worker_context.is_none() && !allowed_tools.is_empty() {
             // One `=` argument: the CLI refuses a separate value it could take for a prompt.
             args.push(format!("--allowedTools={}", allowed_tools.join(",")));
@@ -453,11 +483,15 @@ impl AcpTransport for ClaudeAcpAdapter {
         let mut lines = crate::agents::runner::lossy_lines(stdout);
         let mut failure: Option<crate::agents::runner::StreamJsonFailure> = None;
         let mut tool_calls: u64 = 0;
+        let mut chrome_connected = false;
         let mut text_blocks = crate::agents::runner::TextBlockJoiner::default();
         let mut traces = crate::agents::tool_trace::ClaudeTraceReader::default();
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
+                    if self.launch.chrome {
+                        chrome_connected |= chrome_connected_in_init(&line).unwrap_or(false);
+                    }
                     if let Some(report) =
                         crate::core::network_outage::claude_transport_failure(&line)
                     {
@@ -572,6 +606,16 @@ impl AcpTransport for ClaudeAcpAdapter {
             return Err(stderr
                 .into_error("claude", format!("claude exited with status {status}"))
                 .await);
+        }
+        if self.launch.chrome && !chrome_connected {
+            // The agent would answer that it cannot reach the browser and the
+            // step would end green without having opened a page.
+            return Err(AcpError::Transport(
+                "The owner's browser is not connected: Claude's init event does not list \
+                 `claude-in-chrome` as connected. Open Chrome with the Claude in Chrome \
+                 extension signed in, then run the step again."
+                    .into(),
+            ));
         }
         stderr.discard("claude").await;
         let _ = events.send(AcpSessionEvent::Completed).await;
@@ -1366,6 +1410,148 @@ exec sleep 30"#,
         assert_eq!(super::claude_tool_name("kronn-internal"), "kronn-internal");
         assert_eq!(super::claude_tool_name("github work"), "github_work");
         assert_eq!(super::claude_tool_name("docs.site/é"), "docs_site__");
+    }
+
+    /// A `chrome` step launches Claude with the owner's browser and its tools
+    /// allowed; any other launch never gets either.
+    #[tokio::test]
+    async fn a_chrome_step_launches_claude_with_the_extension_and_its_tools() {
+        for chrome in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let argv_file = dir.path().join("argv.txt");
+            let fixture = crate::acp::test_support::write_fixture_script(
+                dir.path(),
+                &format!(
+                    r#"printf '%s\n' "$*" > '{}'
+                    cat > /dev/null
+                    printf '%s\n' '{{"type":"system","subtype":"init","mcp_servers":[{{"name":"claude-in-chrome","status":"connected","source":"dynamic"}}]}}'
+                    printf '%s\n' '{{"type":"result","subtype":"success","usage":{{"input_tokens":1,"output_tokens":2}}}}'"#,
+                    argv_file.display(),
+                ),
+            );
+            let adapter = ClaudeAcpAdapter {
+                program: fixture.to_string_lossy().into_owned(),
+                launch: AdapterLaunchOptions {
+                    chrome,
+                    ..Default::default()
+                },
+                ..ClaudeAcpAdapter::new(
+                    None,
+                    None,
+                    false,
+                    Some("disc-chrome".into()),
+                    AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-chrome"),
+                )
+            };
+            let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+            host.negotiate(AcpInitialize {
+                protocol_version: 1,
+                cwd: dir.path().to_string_lossy().into_owned(),
+                mcp_servers: vec![],
+            })
+            .await
+            .unwrap();
+            let target = host.create_session().await.unwrap();
+            let (tx, rx) = mpsc::channel(16);
+            host.prompt(&target, "recette", tx).await.unwrap();
+            drain(rx).await;
+
+            let argv = std::fs::read_to_string(argv_file).unwrap();
+            assert_eq!(argv.contains("--chrome"), chrome, "{argv}");
+            assert_eq!(argv.contains(CHROME_TOOLS), chrome, "{argv}");
+            assert!(argv.contains("--strict-mcp-config"), "{argv}");
+        }
+    }
+
+    /// A `chrome` step whose `init` event does not list `claude-in-chrome` as
+    /// connected fails, whatever the agent then says; a launch without the
+    /// browser is not held to it.
+    #[tokio::test]
+    async fn a_chrome_step_fails_when_the_extension_is_not_connected() {
+        let init = |servers: &str| {
+            format!(r#"{{"type":"system","subtype":"init","mcp_servers":{servers}}}"#)
+        };
+        let cases: [(bool, Option<String>, bool); 7] = [
+            (
+                true,
+                Some(init(
+                    r#"[{"name":"claude-in-chrome","status":"connected","source":"dynamic"}]"#,
+                )),
+                true,
+            ),
+            (
+                true,
+                Some(init(r#"[{"name":"claude-in-chrome","status":"failed"}]"#)),
+                false,
+            ),
+            (
+                true,
+                Some(init(r#"[{"name":"claude-in-chrome","status":"pending"}]"#)),
+                false,
+            ),
+            (
+                true,
+                Some(init(r#"[{"name":"github","status":"connected"}]"#)),
+                false,
+            ),
+            (true, Some(init("[]")), false),
+            (true, None, false),
+            (false, None, true),
+        ];
+        for (chrome, init_line, ok) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let init_line = init_line
+                .map(|line| format!("printf '%s\\n' '{line}'"))
+                .unwrap_or_default();
+            let fixture = crate::acp::test_support::write_fixture_script(
+                dir.path(),
+                &format!(
+                    r#"cat > /dev/null
+                    {init_line}
+                    printf '%s\n' '{{"type":"result","subtype":"success","usage":{{"input_tokens":1,"output_tokens":2}}}}'"#
+                ),
+            );
+            let adapter = ClaudeAcpAdapter {
+                program: fixture.to_string_lossy().into_owned(),
+                launch: AdapterLaunchOptions {
+                    chrome,
+                    ..Default::default()
+                },
+                ..ClaudeAcpAdapter::new(
+                    None,
+                    None,
+                    false,
+                    Some("disc-chrome".into()),
+                    AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-chrome"),
+                )
+            };
+            let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+            host.negotiate(AcpInitialize {
+                protocol_version: 1,
+                cwd: dir.path().to_string_lossy().into_owned(),
+                mcp_servers: vec![],
+            })
+            .await
+            .unwrap();
+            let target = host.create_session().await.unwrap();
+            let (tx, rx) = mpsc::channel(16);
+            let outcome = host.prompt(&target, "recette", tx).await;
+            let events = drain(rx).await;
+            assert_eq!(outcome.is_ok(), ok, "{init_line:?}: {outcome:?}");
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, AcpSessionEvent::Completed)),
+                ok,
+                "{init_line:?}"
+            );
+            if !ok {
+                assert!(
+                    format!("{outcome:?}").contains("claude-in-chrome"),
+                    "{outcome:?}"
+                );
+            }
+        }
     }
 
     const OWN_RUN: &str = "3e7f4d85-af84-4c3b-8a0d-4a5b6c7d8e9f";
