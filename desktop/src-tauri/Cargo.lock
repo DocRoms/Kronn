@@ -2523,11 +2523,13 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-audit",
  "kronn-l0",
  "kronn-l1",
  "kronn-l2",
  "kronn-l3",
  "kronn-lanes",
+ "kronn-plugins",
  "libc",
  "open",
  "pdf-extract",
@@ -2561,6 +2563,24 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "kronn-audit"
+version = "0.15.3"
+dependencies = [
+ "chrono",
+ "inventory",
+ "kronn-l0",
+ "kronn-l1",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "toml 1.1.4+spec-1.1.0",
+ "tracing",
+ "ts-rs",
+ "walkdir",
 ]
 
 [[package]]
@@ -2735,6 +2755,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-audit",
  "kronn-l0",
  "kronn-l1",
  "kronn-lanes",
@@ -2799,10 +2820,12 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-audit",
  "kronn-l0",
  "kronn-l1",
  "kronn-l2",
  "kronn-lanes",
+ "kronn-plugins",
  "libc",
  "open",
  "pdf-extract",
@@ -2852,6 +2875,33 @@ dependencies = [
  "sha2 0.11.0",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "kronn-plugins"
+version = "0.15.3"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "inventory",
+ "kronn-audit",
+ "kronn-l0",
+ "kronn-l1",
+ "kronn-l2",
+ "kronn-lanes",
+ "regex-lite",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "tokio-util",
+ "toml 1.1.4+spec-1.1.0",
+ "tracing",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]
