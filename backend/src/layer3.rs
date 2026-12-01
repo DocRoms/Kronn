@@ -22,7 +22,7 @@ pub mod agents {
     pub mod room_reach;
 }
 pub mod api {
-    pub use kronn_l2::api::*;
+    pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
     pub mod agent_tools;
     pub mod artifact_portability;
     pub mod audit;
@@ -32,20 +32,17 @@ pub mod api {
     pub mod discussion_questions;
     pub mod discussion_scope;
     pub mod discussions;
-    pub mod mcps;
     pub mod ollama;
-    pub mod plugin_portability;
     pub mod projects;
     pub mod skills;
     pub mod trust;
 }
 pub mod core {
-    pub use kronn_l2::core::*;
+    pub use kronn_plugins::core::*; // kronn-l2's core and the token checks
     pub mod bridge_admit;
     pub mod default_todo;
     pub mod document_optimization;
     pub mod template_manifest;
-    pub mod token_checks;
 }
 pub mod db {
     pub use kronn_l2::db::*;

@@ -1,0 +1,56 @@
+//! The project audit (KT-2135): its detectors and the facts it checks, the
+//! tech-debt index, and the docs it writes with their provenance. A feature
+//! crate above kronn-l1 and below kronn-l2; modules keep their
+//! `crate::<top>::<name>` paths (docs/architecture/backend-crates.md).
+// Test fixtures may start processes directly; production code cannot (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+// Without `full-tests` (the macOS portability job) most unit-test modules are
+// configured out, so test-only helpers that remain `cfg(test)` go unused.
+// Built with `test-support`, the helpers of this crate's tests are compiled
+// without the tests that use them.
+#![cfg_attr(
+    feature = "test-support",
+    allow(dead_code, unused_imports, clippy::new_without_default)
+)]
+#![cfg_attr(
+    all(test, not(feature = "full-tests"), not(feature = "test-support")),
+    allow(dead_code, unused_imports)
+)]
+
+pub use kronn_l1::{
+    acp, agents, api, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+};
+pub mod core {
+    pub use kronn_l1::core::*;
+    pub mod audit_baseline;
+    pub mod audit_detectors;
+    pub mod audit_ecosystems;
+    pub mod audit_state;
+    pub mod ci_facts;
+    pub mod doc_provenance;
+    pub mod docs_folder;
+    pub mod docs_merge;
+    pub mod legacy_docs;
+    pub mod project_rules;
+    pub mod resolution_proof;
+    pub mod secret_facts;
+    pub mod td_index;
+}
+
+pub use crate::db::Database;
+pub use crate::models::AppConfig;
+pub use crate::state::*;
+
+/// The `backend/` folder: this crate's manifest sits two folders below it.
+pub const BACKEND_DIR: &str = {
+    let manifest = env!("CARGO_MANIFEST_DIR").as_bytes();
+    let (backend, _) = manifest.split_at(manifest.len() - "/crates/audit".len());
+    match std::str::from_utf8(backend) {
+        Ok(path) => path,
+        Err(_) => panic!("the manifest folder is not UTF-8"),
+    }
+};
+
+// This crate's test build is a unit-test binary for the crates below it.
+#[cfg(test)]
+inventory::submit! { crate::core::test_mode::UnitTestBinary }

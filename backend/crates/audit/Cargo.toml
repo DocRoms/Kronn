@@ -1,0 +1,36 @@
+[package]
+name = "kronn-audit"
+description = "Kronn backend, feature crate: the project audit, its facts and the docs it writes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_audit"
+path = "../../src/audit.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["kronn-l0/test-support", "kronn-l1/test-support"]
+
+[dependencies]
+kronn-l0 = { path = "../l0", default-features = false }
+kronn-l1 = { path = "../l1", default-features = false }
+chrono = { workspace = true }
+inventory = { workspace = true }
+regex-lite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+tempfile = { workspace = true }
