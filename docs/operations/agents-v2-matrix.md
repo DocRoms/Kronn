@@ -91,7 +91,7 @@ first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
 [src: file: backend/src/api/disc_prompts.rs:1123-1153#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
-[src: file: backend/src/acp.rs:1607-1646#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1621-1660#native_session_mcp_servers]
 
 The orchestration database must also read back every native provider name it
 writes. OpenCode launch, reload and idempotent replay are covered as one native
@@ -118,7 +118,7 @@ the same job.
   negotiated `session/resume` contract and exact proof boundaries.
   [src: file: backend/src/agents/runner.rs:2872-2932#load_completed_checkpoint]
   [src: file: backend/src/api/discussions/streaming.rs:2818-2949#resume_with_delta_if_possible]
-  [src: file: backend/src/api/discussions/streaming.rs:9300-9621#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+  [src: file: backend/src/api/discussions/streaming.rs:9500-9833#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 - **Kronn does not yet normalize ACP's optional session cost.** The current
   upstream v1 schema supports `usage_update.cost` as a cumulative amount with
   an explicit currency; this is not a per-turn USD price. Kronn's native ACP
@@ -127,7 +127,7 @@ the same job.
   reads Claude, Codex and Gemini logs. Missing cost therefore remains unknown,
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
-  [src: file: backend/src/acp.rs:1470-1492#usage_from_prompt_result]
+  [src: file: backend/src/acp.rs:1484-1506#usage_from_prompt_result]
   [src: file: backend/src/acp/claude_adapter.rs:491-508#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
@@ -151,7 +151,7 @@ the same job.
   nor the worker permission scope. `task_worker_route_policy` decides this for
   worker preparation and for every launch route; an exact joined CLI session
   of the same agent stays eligible.
-  [src: file: backend/src/agents/runner.rs:4074-4092#task_worker_route_policy]
+  [src: file: backend/src/agents/runner.rs:4086-4104#task_worker_route_policy]
   The direct Copilot worker preflight keeps a four-second deadline and awaits
   process collection on timeout. Its [timeout regression](../gotchas/copilot-preflight-timeout.md)
   uses controlled time and an owned child, not a startup PID-file race.
@@ -171,8 +171,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:6249-6259#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:16569-16850#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:6623-6633#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:17014-17295#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2923-3460#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
