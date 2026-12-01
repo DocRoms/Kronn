@@ -36,6 +36,8 @@ export interface LinkedToggle {
   removed: string[];
   /** Checked items that still need it: the toggle was refused. */
   blockedBy: string[];
+  /** Of `added`, the workflows that publish into the checked Artifact. */
+  feeders: string[];
 }
 
 /** Checked items that need `key` and cannot do without it. Two items that
@@ -58,11 +60,29 @@ function requirers(
   return { blockers, mates };
 }
 
+/** The workflows that publish into an Artifact, with what they need: sharing
+ *  an Artifact means sharing what fills it. Empty for any other kind. */
+export function artifactFeeders(graph: RowGraph, key: string): string[] {
+  return [...new Set(feedingWorkflows(graph, key).flatMap(feeder => [feeder, ...dependencyClosure(graph, feeder)]))]
+    .filter(dep => dep !== key);
+}
+
+/** The workflows that publish into an Artifact, without what they need. */
+function feedingWorkflows(graph: RowGraph, key: string): string[] {
+  const row = graph.get(key);
+  if (row?.kind !== 'artifact') return [];
+  return row.usedBy
+    .filter(link => link.kind === 'workflow' && !link.missing && graph.has(link.key))
+    .map(link => link.key);
+}
+
 /** Checks or unchecks `key` so the selection stays closed under "uses".
- *  Checking adds the whole dependency closure that can be checked. Unchecking
- *  is refused while a checked item still needs it — `blockedBy` names them —
- *  and takes its loop mates with it. `toggleable` says which items a person
- *  can check at all; the others are left as they are. */
+ *  Checking adds the whole dependency closure that can be checked, and for an
+ *  Artifact the workflows that feed it. Unchecking is refused while a checked
+ *  item still needs it — `blockedBy` names them — and takes its loop mates
+ *  with it; a feeder is a convenience, never a requirement, so it can be
+ *  unchecked on its own. `toggleable` says which items a person can check at
+ *  all; the others are left as they are. */
 export function toggleLinked(
   graph: RowGraph,
   checked: ReadonlySet<string>,
@@ -72,15 +92,19 @@ export function toggleLinked(
   const next = new Set(checked);
   if (!checked.has(key)) {
     next.add(key);
-    const added = dependencyClosure(graph, key).filter(dep => !next.has(dep) && toggleable(dep));
+    const own = dependencyClosure(graph, key);
+    const candidates = [...new Set([...own, ...artifactFeeders(graph, key)])];
+    const added = candidates.filter(dep => !next.has(dep) && toggleable(dep));
     added.forEach(dep => next.add(dep));
-    return { checked: next, added, removed: [], blockedBy: [] };
+    const feeding = new Set(feedingWorkflows(graph, key));
+    const feeders = added.filter(dep => feeding.has(dep) && !own.includes(dep));
+    return { checked: next, added, removed: [], blockedBy: [], feeders };
   }
   const { blockers, mates } = requirers(graph, checked, key, toggleable);
-  if (blockers.length > 0) return { checked: next, added: [], removed: [], blockedBy: blockers };
+  if (blockers.length > 0) return { checked: next, added: [], removed: [], blockedBy: blockers, feeders: [] };
   next.delete(key);
   mates.forEach(mate => next.delete(mate));
-  return { checked: next, added: [], removed: mates, blockedBy: [] };
+  return { checked: next, added: [], removed: mates, blockedBy: [], feeders: [] };
 }
 
 /** The names of the rows behind some keys, for a sentence. */
@@ -113,11 +137,19 @@ export function linkedToggleNote(
     };
   }
   if (toggle.added.length > 0) {
+    const added = toggle.added.length === 1
+      ? t('projects.repositoryResources.links.added.one')
+      : t('projects.repositoryResources.links.added.other', toggle.added.length);
+    const feeders = toggle.feeders.length;
     return {
       tone: 'info',
-      text: toggle.added.length === 1
-        ? t('projects.repositoryResources.links.added.one')
-        : t('projects.repositoryResources.links.added.other', toggle.added.length),
+      text: feeders === 0 ? added : t(
+        'projects.repositoryResources.links.addedWithFeeders',
+        added,
+        feeders === 1
+          ? t('projects.repositoryResources.links.feeders.one')
+          : t('projects.repositoryResources.links.feeders.other', feeders),
+      ),
     };
   }
   if (toggle.removed.length > 0) {
