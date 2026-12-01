@@ -33,7 +33,7 @@
     "@tanstack/react-virtual": "^3.14.10",
     "highlight.js": "^11.12.0",
     "lucide-react": "^1.37.0",
-    "mermaid": "^11.17.2",
+    "mermaid": "^12.4.0",
     "node-emoji": "^2.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

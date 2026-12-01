@@ -68,6 +68,20 @@ describe('MermaidDiagram (0.8.3 #289)', () => {
     }));
   });
 
+  it('draws with Mermaid dark theme on a dark app theme and redraws on a theme switch', async () => {
+    const mermaid = (await import('mermaid')).default;
+    document.documentElement.setAttribute('data-theme', 'gotham');
+    const src = 'sequenceDiagram\n  A->>B: hi';
+    wrap(<MermaidDiagram source={src} />);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+    expect(initializeConfigs.at(-1)).toMatchObject({ theme: 'dark', securityLevel: 'strict' });
+
+    await act(async () => { document.documentElement.setAttribute('data-theme', 'sakura'); });
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));
+    expect(initializeConfigs.at(-1)).toMatchObject({ theme: 'neutral', securityLevel: 'strict' });
+    document.documentElement.removeAttribute('data-theme');
+  });
+
   it('renders the SVG returned by mermaid for a valid source', async () => {
     const src = 'sequenceDiagram\n  actor User\n  User->>Server: hi';
     const { container } = wrap(<MermaidDiagram source={src} />);
