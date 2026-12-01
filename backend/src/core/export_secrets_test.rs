@@ -3550,17 +3550,45 @@ fn best_micros(make: &dyn Fn(usize) -> String, size: usize, run: &dyn Fn(&str)) 
     best
 }
 
-/// Fails when four times the input takes more than about six times as long.
+/// Fails when four times the input takes more than about six times as long,
+/// three measurements in a row: a quadratic pass (about x16) fails each one,
+/// a busy runner seldom slows the same check three times.
 pub(crate) fn assert_linear(
     label: &str,
     make: &dyn Fn(usize) -> String,
     size: usize,
     run: &dyn Fn(&str),
 ) {
-    let [one, four] = best_micros(make, size, run);
-    // A run too short to time is no evidence either way.
-    let ratio = four as f64 / one.max(500) as f64;
-    assert!(ratio < 6.0, "{label}: {one}us -> {four}us (x{ratio:.1})");
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let [one, four] = best_micros(make, size, run);
+        // A run too short to time is no evidence either way.
+        let ratio = four as f64 / one.max(500) as f64;
+        if ratio < 6.0 {
+            return;
+        }
+        seen.push(format!("{one}us -> {four}us (x{ratio:.1})"));
+    }
+    panic!("{label}: {}", seen.join(", "));
+}
+
+/// The check still catches a quadratic pass: this one rescans the rest of
+/// its input from every position.
+#[test]
+#[should_panic(expected = "quadratic rescan")]
+fn the_linearity_check_fails_a_quadratic_pass() {
+    assert_linear(
+        "quadratic rescan",
+        &|n| "x".repeat(n),
+        2_000,
+        &|text: &str| {
+            let bytes = text.as_bytes();
+            let total: usize = (0..bytes.len())
+                .map(|start| bytes[start..].iter().filter(|byte| **byte == b'x').count())
+                .sum();
+            std::hint::black_box(total);
+        },
+    );
 }
 
 /// Every pass of the export (and the private-key pass every
