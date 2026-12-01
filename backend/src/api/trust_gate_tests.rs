@@ -782,18 +782,63 @@ async fn raising_a_level_needs_a_proof_an_agent_cannot_drive_through_the_ui() {
     assert_eq!(status, StatusCode::FORBIDDEN, "a used recovery code");
 }
 
+// KT-2103, decision 7 — with no authenticator enrolled, the explicit
+// confirmation alone raises a level, and the journal says no code was asked.
 #[tokio::test]
 #[serial]
-async fn without_an_enrolment_raising_is_refused_and_says_where_to_enrol() {
+async fn without_an_enrolment_the_confirmation_alone_raises_a_level() {
     let (state, _dir) = unenrolled();
-    let (status, Json(refused)) = crate::api::trust::put_instance(
+    // No confirmation: refused, nothing stored.
+    let (status, _) = crate::api::trust::put_instance(
         State(state.clone()),
         Confirm::default(),
-        set(TrustLevel::Trusted, true, Some("123456")),
+        set(TrustLevel::Full, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(instance_level(&state).await, TrustLevel::Standard);
+    // An agent's bridge call has no code to give: refused, and says where to enrol.
+    let (status, Json(refused)) = crate::api::trust::put_instance(
+        State(state.clone()),
+        bridge(),
+        set_unprotected(TrustLevel::Full, Some("123456")),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(refused.error.unwrap().contains("Settings"));
+    assert_eq!(instance_level(&state).await, TrustLevel::Standard);
+    // The confirmation, no code: raised.
+    let (status, Json(raised)) = crate::api::trust::put_instance(
+        State(state.clone()),
+        Confirm::on(Channel::Ui),
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", raised.error);
+    assert_eq!(instance_level(&state).await, TrustLevel::Full);
+    assert!(
+        audit(&state).await.iter().any(|line| line.event == "proof"
+            && line.detail.contains("no authenticator enrolled")
+            && line.subject.contains("PUT /api/trust/instance")),
+        "the journal names the raise made on the confirmation alone"
+    );
+}
+
+// Decision 7 holds only while nothing is enrolled: once an authenticator is,
+// the confirmation alone no longer raises.
+#[tokio::test]
+#[serial]
+async fn with_an_enrolment_the_confirmation_alone_does_not_raise() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let (status, _) = crate::api::trust::put_instance(
+        State(state.clone()),
+        Confirm::on(Channel::Ui),
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(instance_level(&state).await, TrustLevel::Standard);
 }
 
 #[tokio::test]
@@ -816,6 +861,7 @@ async fn five_wrong_codes_lock_the_raise_for_sixty_seconds() {
     )
     .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(locked.error_code.as_deref(), Some("confirmation_locked"));
     assert!(locked.error.unwrap().contains("locked"));
 }
 
@@ -860,8 +906,13 @@ async fn a_bridge_call_without_a_valid_code_changes_nothing() {
     )
     .await;
     assert_ne!(status, StatusCode::OK);
-    let (status, _) =
-        crate::api::trust::delete_room(State(state.clone()), bridge(), Path("r".into())).await;
+    let (status, _) = crate::api::trust::delete_room(
+        State(state.clone()),
+        bridge(),
+        Path("r".into()),
+        Default::default(),
+    )
+    .await;
     assert_ne!(status, StatusCode::OK);
     let (status, _) = crate::api::trust::disable_proof(
         State(state.clone()),
@@ -1159,9 +1210,13 @@ async fn following_a_higher_instance_level_is_not_a_way_round_the_proof() {
         })
         .await
         .unwrap();
-    let (status, Json(refused)) =
-        crate::api::trust::delete_room(State(state.clone()), Confirm::default(), Path("r".into()))
-            .await;
+    let (status, Json(refused)) = crate::api::trust::delete_room(
+        State(state.clone()),
+        Confirm::default(),
+        Path("r".into()),
+        Default::default(),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", refused.error);
     let trust = state
         .db
@@ -1584,6 +1639,23 @@ async fn a_lockout_writes_an_alert_to_the_journal() {
     assert_eq!(alerts.len(), 1, "{entries:?}");
     assert_eq!(alerts[0].event, "proof_refused");
     assert!(alerts[0].detail.contains("locked for 60 s"));
+    // The screen reads the facts, not the detail: they carry the alert too.
+    assert_eq!(alerts[0].proof_kind, Some(TrustProofKind::Code));
+    assert_eq!(alerts[0].proof_refusal, Some(TrustProofRefusal::Locked));
+    assert_eq!(alerts[0].locked_secs, Some(60));
+    let wrong: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.event == "proof_refused" && !entry.detail.contains("ALERT"))
+        .collect();
+    assert_eq!(
+        wrong.len(),
+        crate::core::trust_proof::MAX_FAILURES as usize - 1
+    );
+    assert!(wrong
+        .iter()
+        .all(|entry| entry.proof_kind == Some(TrustProofKind::Code)
+            && entry.proof_refusal == Some(TrustProofRefusal::Invalid)
+            && entry.locked_secs.is_none()));
 }
 
 /// A guess at a recovery code while locked is journalled, not free.
@@ -1614,7 +1686,8 @@ async fn a_wrong_recovery_code_during_a_lockout_is_journalled() {
         .unwrap();
     assert!(
         entries.iter().any(|entry| entry.event == "proof_refused"
-            && entry.detail.contains("wrong recovery code while locked")),
+            && entry.detail.contains("wrong recovery code while locked")
+            && entry.proof_refusal == Some(TrustProofRefusal::RecoveryWhileLocked)),
         "{entries:?}"
     );
 }
@@ -1649,9 +1722,15 @@ async fn a_room_and_a_workflow_carry_their_own_level_and_revoke_in_one_call() {
     assert_eq!(view.effective.source, TrustScope::Room);
     assert_eq!(view.setting.set_by.as_deref(), Some("human"));
 
-    let (_, Json(off)) =
-        crate::api::trust::delete_room(State(state.clone()), Confirm::default(), Path("r".into()))
-            .await;
+    // Dropping the room's Trusted lifts the cap it puts on what it opens: a
+    // raise, with the code (a recovery code: the step's code is spent).
+    let (_, Json(off)) = crate::api::trust::delete_room(
+        State(state.clone()),
+        Confirm::default(),
+        Path("r".into()),
+        axum::body::Bytes::from(acknowledged(Some(&enrolled.recovery[0]))),
+    )
+    .await;
     let view = off.data.unwrap();
     assert_eq!(view.effective.level, TrustLevel::Standard);
     assert!(!view.effective.explicit);
@@ -2218,10 +2297,2552 @@ async fn dropping_the_override_through_the_api_stops_the_turn_holding_a_code_gra
         State(state.clone()),
         Confirm::default(),
         axum::extract::Path("room".to_owned()),
+        Default::default(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{:?}", dropped.error);
     assert!(token.is_cancelled(), "the running turn must be stopped");
+}
+
+/// The switch as the screen sends it: turning it on carries the dialog's confirmation.
+async fn switch(
+    state: &AppState,
+    confirm: Confirm,
+    agent: AgentType,
+    on: bool,
+) -> (StatusCode, ApiResponse<()>) {
+    switch_acknowledged(state, confirm, agent, on, on).await
+}
+
+async fn switch_acknowledged(
+    state: &AppState,
+    confirm: Confirm,
+    agent: AgentType,
+    on: bool,
+    acknowledged_risks: bool,
+) -> (StatusCode, ApiResponse<()>) {
+    let (status, Json(reply)) = crate::api::setup::set_agent_access(
+        State(state.clone()),
+        confirm,
+        Json(crate::models::SetAgentAccessRequest {
+            agent,
+            full_access: on,
+            acknowledged_risks,
+        }),
+    )
+    .await;
+    (status, reply)
+}
+
+// KT-2103 N2, decision 7 — the old switch is a trust write: raising it asks the
+// confirmation always, and the authenticator code when one is enrolled. An
+// agent's bridge call cannot lift it without a code. Lowering asks nothing,
+// except on the bridge channel.
+#[tokio::test]
+#[serial]
+async fn the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes() {
+    let codex = AgentType::Codex;
+    let level = |state: &AppState| {
+        let state = state.clone();
+        async move {
+            state
+                .db
+                .with_read_conn(|conn| {
+                    crate::core::access_launch::level_for(
+                        conn,
+                        &TrustOrigin::default(),
+                        &AgentType::Codex,
+                        false,
+                    )
+                })
+                .await
+                .unwrap()
+                .0
+        }
+    };
+    let (state, _dir) = unenrolled();
+    // Without the confirmation: refused, nothing written.
+    let (status, reply) = switch_acknowledged(
+        &state,
+        Confirm::on(Channel::Http),
+        codex.clone(),
+        true,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert!(!state.config.read().await.agents.full_access_for(&codex));
+    assert_eq!(level(&state).await, TrustLevel::Standard);
+    // An agent's bridge call has no code to give with no enrolment (N2).
+    let (status, reply) = switch(&state, bridge(), codex.clone(), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(reply.error_code.as_deref(), Some("not_enrolled"));
+    assert_eq!(level(&state).await, TrustLevel::Standard);
+    // Decision 7: with no authenticator enrolled, the confirmation alone turns
+    // it on — the setup wizard of a fresh install.
+    let (status, reply) = switch(&state, Confirm::on(Channel::Ui), codex.clone(), true).await;
+    assert!(
+        status == StatusCode::OK && reply.success,
+        "{:?}",
+        reply.error
+    );
+    assert!(state.config.read().await.agents.full_access_for(&codex));
+    assert_eq!(level(&state).await, TrustLevel::Full);
+    let (status, reply) = switch(&state, Confirm::on(Channel::Ui), codex.clone(), false).await;
+    assert!(
+        status == StatusCode::OK && reply.success,
+        "{:?}",
+        reply.error
+    );
+
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let (status, reply) = switch(&state, Confirm::on(Channel::Ui), codex.clone(), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The screen asks for the code, as for every protected route.
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("strong_confirmation_required")
+    );
+    let confirm = Confirm::on(Channel::Ui).with_header(&enrolled.next_code());
+    let (_, reply) = switch(&state, confirm, codex.clone(), true).await;
+    assert!(reply.success, "{:?}", reply.error);
+    assert!(state.config.read().await.agents.full_access_for(&codex));
+    assert_eq!(level(&state).await, TrustLevel::Full);
+    let (status, _) = switch(&state, Confirm::on(Channel::Bridge), codex.clone(), false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(state.config.read().await.agents.full_access_for(&codex));
+    // One gate: the handler's, as for the trust routes, and the bridge reaches it with a code.
+    assert_eq!(
+        crate::core::strong_confirm::protection("POST", "/api/config/agent-access"),
+        crate::core::strong_confirm::Protection::Open
+    );
+    assert!(crate::core::bridge_token::trust_confirm_route(
+        "POST",
+        "/api/config/agent-access"
+    ));
+}
+
+// KT-2103 RED-5.1 — turning a native agent off stops its running turns and runs
+// too, and writes no level row: its switch is its enable.
+#[tokio::test]
+#[serial]
+async fn turning_a_native_agent_off_stops_its_turns_and_runs() {
+    let (state, _dir) = unenrolled();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO discussions (id, title, agent, language, created_at, updated_at)
+                     VALUES ('d-open', 'Room', 'OpenCode', 'en', datetime('now'), datetime('now'));
+                 INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order)
+                     VALUES ('m-open', 'd-open', 'User', 'go', '2026-01-01T00:00:00Z', 1);
+                 INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id,
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status,
+                     available_at, created_at, updated_at)
+                     VALUES ('job-open', 'd-open', 'm-open', 1, 'job-open', '[]', 'Running',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                 INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+                     VALUES ('wf-open', 'w', '{}', '[{\"name\":\"s\",\"agent\":\"OpenCode\"}]',
+                     datetime('now'), datetime('now'));
+                 INSERT INTO workflow_runs (id, workflow_id, status, started_at)
+                     VALUES ('run-open', 'wf-open', 'Running', datetime('now'));",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    state
+        .cancel_registry
+        .lock()
+        .unwrap()
+        .insert("job-open".into(), token.clone());
+    let (_, reply) = switch(&state, Confirm::on(Channel::Ui), AgentType::OpenCode, false).await;
+    assert!(reply.success, "{:?}", reply.error);
+    assert!(token.is_cancelled());
+    let (run, rows): (String, i64) = state
+        .db
+        .with_read_conn(|conn| {
+            Ok((
+                conn.query_row(
+                    "SELECT status FROM workflow_runs WHERE id = 'run-open'",
+                    [],
+                    |row| row.get(0),
+                )?,
+                conn.query_row("SELECT COUNT(*) FROM trust_agent_levels", [], |row| {
+                    row.get(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((run.as_str(), rows), ("Cancelled", 0));
+}
+
+// ── KT-2103 — one agent's exception, through its routes ────────────────────
+
+async fn put_agent_route(
+    state: &AppState,
+    confirm: Confirm,
+    scope: TrustScope,
+    id: Option<&str>,
+    agent: &str,
+    body: Json<SetTrustRequest>,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (state, agent, id) = (
+        State(state.clone()),
+        agent.to_owned(),
+        id.map(str::to_owned),
+    );
+    let (status, Json(reply)) = match scope {
+        TrustScope::Instance => {
+            crate::api::trust::put_instance_agent(state, confirm, Path(agent), body).await
+        }
+        TrustScope::Room => {
+            crate::api::trust::put_room_agent(state, confirm, Path((id.unwrap(), agent)), body)
+                .await
+        }
+        TrustScope::Workflow => {
+            crate::api::trust::put_workflow_agent(state, confirm, Path((id.unwrap(), agent)), body)
+                .await
+        }
+    };
+    (status, reply)
+}
+
+async fn delete_agent_route(
+    state: &AppState,
+    confirm: Confirm,
+    scope: TrustScope,
+    id: Option<&str>,
+    agent: &str,
+    body: &str,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (state, agent, id) = (
+        State(state.clone()),
+        agent.to_owned(),
+        id.map(str::to_owned),
+    );
+    let body = axum::body::Bytes::from(body.to_owned());
+    let (status, Json(reply)) = match scope {
+        TrustScope::Instance => {
+            crate::api::trust::delete_instance_agent(state, confirm, Path(agent), body).await
+        }
+        TrustScope::Room => {
+            crate::api::trust::delete_room_agent(state, confirm, Path((id.unwrap(), agent)), body)
+                .await
+        }
+        TrustScope::Workflow => {
+            crate::api::trust::delete_workflow_agent(
+                state,
+                confirm,
+                Path((id.unwrap(), agent)),
+                body,
+            )
+            .await
+        }
+    };
+    (status, reply)
+}
+
+/// The level a launch of `agent` from `origin` runs under (the old switch off).
+async fn launch_level(state: &AppState, origin: TrustOrigin, agent: AgentType) -> TrustLevel {
+    state
+        .db
+        .with_read_conn(move |conn| {
+            crate::core::access_launch::level_for(conn, &origin, &agent, false)
+        })
+        .await
+        .unwrap()
+        .0
+}
+
+/// A room whose turn by `agent` is running, and the token that stops it.
+async fn running_turn(
+    state: &AppState,
+    room: &str,
+    agent: &str,
+) -> tokio_util::sync::CancellationToken {
+    let (id, agent) = (room.to_owned(), agent.to_owned());
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, created_at, updated_at)
+                 VALUES (?1, 'Room', ?2, 'en', datetime('now'), datetime('now'))",
+                rusqlite::params![id, agent],
+            )?;
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order)
+                 VALUES (?1, ?2, 'User', 'go', '2026-01-01T00:00:00Z', 1)",
+                rusqlite::params![format!("m-{id}"), id],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id,
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status,
+                     available_at, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 1, ?1, '[]', 'Running', '2026-01-01T00:00:00Z',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![format!("job-{id}"), id, format!("m-{id}")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    state
+        .cancel_registry
+        .lock()
+        .unwrap()
+        .insert(format!("job-{room}"), token.clone());
+    token
+}
+
+async fn agent_rows(state: &AppState) -> Vec<(String, String, String, String, String)> {
+    state
+        .db
+        .with_read_conn(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT scope, scope_id, agent, level, origin FROM trust_agent_levels \
+                 WHERE agent != '__switch_migration__' ORDER BY scope, scope_id, agent",
+            )?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap()
+}
+
+// Decision 7 on an agent's own level: with no authenticator enrolled, the
+// confirmation alone raises it; without the confirmation nothing is written.
+// The exception lifts that agent only, and is a human row.
+#[tokio::test]
+#[serial]
+async fn an_agent_raise_without_an_authenticator_needs_only_the_confirmation() {
+    let (state, _dir) = unenrolled();
+    let instance = TrustScope::Instance;
+    let (status, _) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        instance,
+        None,
+        "ClaudeCode",
+        set(TrustLevel::Full, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(agent_rows(&state).await.is_empty(), "nothing written");
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        instance,
+        None,
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let origin = TrustOrigin::default;
+    assert_eq!(
+        launch_level(&state, origin(), AgentType::ClaudeCode).await,
+        TrustLevel::Full
+    );
+    assert_eq!(
+        launch_level(&state, origin(), AgentType::Codex).await,
+        TrustLevel::Standard,
+        "another agent keeps the scope's level"
+    );
+    assert_eq!(
+        agent_rows(&state).await,
+        vec![(
+            "instance".into(),
+            String::new(),
+            "ClaudeCode".into(),
+            "full".into(),
+            "human".into()
+        )]
+    );
+    assert!(audit(&state).await.iter().any(|line| line.event == "proof"
+        && line.detail.contains("no authenticator enrolled")
+        && line.subject == "PUT /api/trust/instance/agents/{agent} · instance/ClaudeCode"));
+}
+
+// With an authenticator enrolled, an agent's raise needs its code: missing or
+// wrong is refused and nothing is written; the right code raises it.
+#[tokio::test]
+#[serial]
+async fn an_agent_raise_with_an_authenticator_needs_its_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+                     VALUES ('wf', 'w', '{}', '[]', datetime('now'), datetime('now'));",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for proof in [None, Some("000000")] {
+        let (status, _) = put_agent_route(
+            &state,
+            Confirm::on(Channel::Ui),
+            TrustScope::Workflow,
+            Some("wf"),
+            "Codex",
+            set_unprotected(TrustLevel::Trusted, proof),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{proof:?}");
+    }
+    assert!(agent_rows(&state).await.is_empty());
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Workflow,
+        Some("wf"),
+        "Codex",
+        set_unprotected(TrustLevel::Trusted, Some(&enrolled.next_code())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        launch_level(&state, TrustOrigin::workflow("wf"), AgentType::Codex).await,
+        TrustLevel::Trusted
+    );
+    assert_eq!(
+        launch_level(&state, TrustOrigin::default(), AgentType::Codex).await,
+        TrustLevel::Standard,
+        "the workflow's exception does not reach the instance"
+    );
+}
+
+// Lowering one agent in a room asks nothing and stops that agent's running
+// turn; another agent's turn keeps running. A bridge call needs a code even
+// to lower.
+#[tokio::test]
+#[serial]
+async fn lowering_an_agent_stops_its_running_turns_and_spares_the_others() {
+    let (state, _dir) = unenrolled();
+    let claude = running_turn(&state, "room-c", "ClaudeCode").await;
+    let codex = running_turn(&state, "room-x", "Codex").await;
+    for room in ["room-c", "room-x"] {
+        set_level(&state, TrustScope::Room, Some(room), TrustLevel::Full).await;
+    }
+    let (status, _) = put_agent_route(
+        &state,
+        bridge(),
+        TrustScope::Room,
+        Some("room-c"),
+        "ClaudeCode",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the bridge always needs a code"
+    );
+    assert!(!claude.is_cancelled());
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Room,
+        Some("room-c"),
+        "ClaudeCode",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        launch_level(&state, TrustOrigin::room("room-c"), AgentType::ClaudeCode).await,
+        TrustLevel::Standard
+    );
+    assert!(claude.is_cancelled(), "the lowered agent's turn is stopped");
+    assert!(!codex.is_cancelled(), "another agent's turn keeps running");
+}
+
+// KT-2103 E — the owner removes a migration row of the old switch explicitly.
+// The row left the agent unconfined: removing it is a lowering, asks nothing
+// and stops that agent's running turn.
+#[tokio::test]
+#[serial]
+async fn removing_a_migration_row_is_a_lowering_that_stops_the_agent() {
+    let (state, _dir) = unenrolled();
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), true)])
+        })
+        .await
+        .unwrap();
+    let turn = running_turn(&state, "room-m", "ClaudeCode").await;
+    assert_eq!(
+        launch_level(&state, TrustOrigin::room("room-m"), AgentType::ClaudeCode).await,
+        TrustLevel::Full
+    );
+    let (status, reply) = delete_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(
+        agent_rows(&state).await.is_empty(),
+        "the migration row is gone"
+    );
+    assert_eq!(
+        launch_level(&state, TrustOrigin::room("room-m"), AgentType::ClaudeCode).await,
+        TrustLevel::Standard
+    );
+    assert!(turn.is_cancelled(), "the agent's running turn is stopped");
+    // The marker of the boot migration stays: the migration never runs again.
+    let marker: i64 = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM trust_agent_levels WHERE agent = '__switch_migration__'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(marker, 1);
+}
+
+// Dropping an exception that would raise the agent (a lower exception under a
+// higher scope) is a raise: it asks the confirmation and, with an
+// authenticator, the code.
+#[tokio::test]
+#[serial]
+async fn dropping_an_exception_that_would_raise_the_agent_asks_the_raise_gates() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Instance,
+        None,
+        "Codex",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "lowering asks nothing: {:?}",
+        reply.error
+    );
+    let delete = |body: &'static str| {
+        let state = state.clone();
+        async move {
+            delete_agent_route(
+                &state,
+                Confirm::on(Channel::Ui),
+                TrustScope::Instance,
+                None,
+                "Codex",
+                body,
+            )
+            .await
+            .0
+        }
+    };
+    assert_eq!(delete("").await, StatusCode::BAD_REQUEST, "no confirmation");
+    let confirmed = r#"{"acknowledged_risks":true,"acknowledged_vault_unprotected":true}"#;
+    assert_eq!(delete(confirmed).await, StatusCode::FORBIDDEN, "no code");
+    assert_eq!(
+        launch_level(&state, TrustOrigin::default(), AgentType::Codex).await,
+        TrustLevel::Standard,
+        "nothing dropped"
+    );
+    let with_code = serde_json::json!({
+        "acknowledged_risks": true,
+        "acknowledged_vault_unprotected": true,
+        "proof": enrolled.next_code(),
+    })
+    .to_string();
+    let (status, reply) = delete_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Instance,
+        None,
+        "Codex",
+        &with_code,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        launch_level(&state, TrustOrigin::default(), AgentType::Codex).await,
+        TrustLevel::Full
+    );
+}
+
+// The routes address a CLI agent's own level and nothing else: not the marker
+// of the boot migration, not an HTTP agent, not a room that does not exist.
+#[tokio::test]
+#[serial]
+async fn the_agent_routes_reach_nothing_but_an_agents_level() {
+    let (state, _dir) = unenrolled();
+    state
+        .db
+        .with_conn(|conn| crate::db::trust::migrate_agent_switches(conn, &[]))
+        .await
+        .unwrap();
+    for agent in ["__switch_migration__", "Ollama", "Custom", "claude_code"] {
+        for level in [TrustLevel::Full, TrustLevel::Standard] {
+            let (status, _) = put_agent_route(
+                &state,
+                Confirm::on(Channel::Ui),
+                TrustScope::Instance,
+                None,
+                agent,
+                set_unprotected(level, None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{agent}");
+        }
+        let (status, _) = delete_agent_route(
+            &state,
+            Confirm::on(Channel::Ui),
+            TrustScope::Instance,
+            None,
+            agent,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{agent}");
+    }
+    let (status, _) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Room,
+        Some("no-such-room"),
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let marker: (i64, String) = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*), MAX(level) FROM trust_agent_levels",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        marker,
+        (1, "standard".to_owned()),
+        "only the marker, as it was"
+    );
+}
+
+// KT-2103 — the scope view lists each CLI agent's level as its launches get it,
+// where it comes from, and the migration rows the one-time card offers to
+// remove. A migration row reads as "unconfined (previous setting)": it never
+// raises the level project reach and approvals follow.
+#[tokio::test]
+#[serial]
+async fn the_scope_view_lists_each_agents_level_and_where_it_comes_from() {
+    use crate::api::trust::{AgentAccessSource, AgentMigrationRow};
+    let (state, _dir) = unenrolled();
+    let instance = |state: &AppState| {
+        let state = state.clone();
+        async move {
+            let (_, Json(reply)) = crate::api::trust::get_instance(State(state)).await;
+            reply.data.unwrap()
+        }
+    };
+    let row = |view: &crate::api::trust::TrustScopeView, agent: AgentType| {
+        view.agents
+            .iter()
+            .find(|row| row.agent == agent)
+            .cloned()
+            .unwrap()
+    };
+    let view = instance(&state).await;
+    assert_eq!(view.agents.len(), crate::api::trust::ACCESS_AGENTS.len());
+    assert!(view
+        .agents
+        .iter()
+        .all(|row| row.level == TrustLevel::Standard
+            && row.source == AgentAccessSource::Default
+            && !row.agent_exception
+            && !row.migrated));
+    assert!(!view.instance_level_explicit);
+    assert!(view.migration_rows.is_empty());
+
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), true)])
+        })
+        .await
+        .unwrap();
+    let view = instance(&state).await;
+    let claude = row(&view, AgentType::ClaudeCode);
+    assert_eq!(
+        (
+            claude.level,
+            claude.source,
+            claude.agent_exception,
+            claude.migrated
+        ),
+        (TrustLevel::Full, AgentAccessSource::Instance, true, true)
+    );
+    assert_eq!(
+        claude.reach_level,
+        TrustLevel::Standard,
+        "a migration row widens no reach"
+    );
+    assert_eq!(
+        row(&view, AgentType::Codex).source,
+        AgentAccessSource::Default
+    );
+    assert_eq!(
+        view.migration_rows,
+        vec![AgentMigrationRow {
+            scope: TrustScope::Instance,
+            scope_id: None,
+            agent: AgentType::ClaudeCode,
+            level: TrustLevel::Full,
+            effective: TrustLevel::Full,
+            grants: true,
+        }]
+    );
+
+    // Choosing the instance level never removes the migration rows.
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
+    let view = instance(&state).await;
+    assert!(view.instance_level_explicit);
+    assert_eq!(view.migration_rows.len(), 1);
+    assert_eq!(
+        row(&view, AgentType::Codex).source,
+        AgentAccessSource::Instance
+    );
+
+    // A room: its level, and an exception written there for one agent.
+    running_turn(&state, "room-v", "Codex").await;
+    set_level(&state, TrustScope::Room, Some("room-v"), TrustLevel::Full).await;
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Room,
+        Some("room-v"),
+        "Codex",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let view = reply.data.unwrap();
+    let codex = row(&view, AgentType::Codex);
+    assert_eq!(
+        (
+            codex.level,
+            codex.source,
+            codex.source_id.as_deref(),
+            codex.agent_exception,
+            codex.migrated
+        ),
+        (
+            TrustLevel::Standard,
+            AgentAccessSource::Room,
+            Some("room-v"),
+            true,
+            false
+        )
+    );
+    assert_eq!(
+        codex.reach_level,
+        TrustLevel::Full,
+        "reach follows the room"
+    );
+    let gemini = row(&view, AgentType::GeminiCli);
+    assert_eq!(
+        (gemini.level, gemini.source, gemini.agent_exception),
+        (TrustLevel::Full, AgentAccessSource::Room, false)
+    );
+}
+
+// ── a write is a raise when any agent's level rises (review of lane BE) ────
+
+async fn a_room(state: &AppState, id: &str) {
+    let id = id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, created_at, updated_at)
+                 VALUES (?1, 'Room', 'ClaudeCode', 'en', datetime('now'), datetime('now'))",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// One agent's row written by the owner, outside the routes.
+async fn owner_agent_row(
+    state: &AppState,
+    scope: TrustScope,
+    id: Option<&str>,
+    agent: &str,
+    level: TrustLevel,
+) {
+    let (id, agent) = (id.map(str::to_owned), agent.to_owned());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::trust::set_agent_level(
+                conn,
+                scope,
+                id.as_deref(),
+                &agent,
+                level,
+                crate::db::trust::AgentLevelOrigin::Human,
+                "Romu",
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// The level a launch gets with the old switch as `switch_on` says.
+async fn switched_level(
+    state: &AppState,
+    origin: TrustOrigin,
+    agent: AgentType,
+    switch_on: bool,
+) -> TrustLevel {
+    state
+        .db
+        .with_read_conn(move |conn| {
+            crate::core::access_launch::level_for(conn, &origin, &agent, switch_on)
+        })
+        .await
+        .unwrap()
+        .0
+}
+
+async fn room_setting(state: &AppState, id: &str) -> Option<TrustLevel> {
+    let id = id.to_owned();
+    state
+        .db
+        .with_read_conn(move |conn| {
+            crate::db::trust::get_setting(conn, TrustScope::Room, Some(&id))
+        })
+        .await
+        .unwrap()
+        .level
+}
+
+async fn put_room(
+    state: &AppState,
+    confirm: Confirm,
+    id: &str,
+    body: Json<SetTrustRequest>,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (status, Json(reply)) =
+        crate::api::trust::put_room(State(state.clone()), confirm, Path(id.to_owned()), body).await;
+    (status, reply)
+}
+
+async fn delete_room(
+    state: &AppState,
+    confirm: Confirm,
+    id: &str,
+    body: &str,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (status, Json(reply)) = crate::api::trust::delete_room(
+        State(state.clone()),
+        confirm,
+        Path(id.to_owned()),
+        axum::body::Bytes::from(body.to_owned()),
+    )
+    .await;
+    (status, reply)
+}
+
+fn acknowledged(proof: Option<&str>) -> String {
+    serde_json::json!({
+        "acknowledged_risks": true,
+        "acknowledged_vault_unprotected": true,
+        "proof": proof,
+    })
+    .to_string()
+}
+
+/// An unmarked loopback call (an agent's `curl`): the plain HTTP channel.
+fn http() -> Confirm {
+    Confirm::on(Channel::Http)
+}
+
+// RED-1 — a room set at the level already in force would lift the agent an
+// exception held lower: a raise, which asks the code. Below it, without the
+// code, the room's level only confines and lifts no one; with it, it grants.
+#[tokio::test]
+#[serial]
+async fn a_scope_put_that_lifts_one_agent_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Standard,
+    )
+    .await;
+    a_room(&state, "r").await;
+    let codex_in_r = || launch_level(&state, TrustOrigin::room("r"), AgentType::Codex);
+    assert_eq!(codex_in_r().await, TrustLevel::Standard);
+    let (status, reply) =
+        put_room(&state, http(), "r", set_unprotected(TrustLevel::Full, None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "r").await, None, "nothing written");
+    let (status, reply) = put_room(
+        &state,
+        http(),
+        "r",
+        set_unprotected(TrustLevel::Trusted, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(!reply.data.unwrap().setting.grants);
+    assert_eq!(codex_in_r().await, TrustLevel::Standard);
+    assert_eq!(
+        launch_level(&state, TrustOrigin::room("r"), AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+    let code = enrolled.next_code();
+    let (status, reply) = put_room(
+        &state,
+        http(),
+        "r",
+        set_unprotected(TrustLevel::Trusted, Some(&code)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(codex_in_r().await, TrustLevel::Trusted);
+}
+
+// RED-2 — dropping a room's level lets an agent follow the higher level its
+// own instance row gives it: a raise, with its gates, though the scope's
+// level does not rise.
+#[tokio::test]
+#[serial]
+async fn a_scope_delete_that_lifts_one_agent_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        TrustLevel::Full,
+    )
+    .await;
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Standard).await;
+    let claude_in_r = || launch_level(&state, TrustOrigin::room("r"), AgentType::ClaudeCode);
+    assert_eq!(claude_in_r().await, TrustLevel::Standard);
+    let (status, _) = delete_room(&state, http(), "r", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "no confirmation");
+    let (status, _) = delete_room(&state, http(), "r", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no code");
+    assert_eq!(room_setting(&state, "r").await, Some(TrustLevel::Standard));
+    assert_eq!(claude_in_r().await, TrustLevel::Standard);
+    let code = enrolled.next_code();
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(Some(&code))).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "r").await, None);
+    assert_eq!(claude_in_r().await, TrustLevel::Full);
+}
+
+// RED-2 through the old switch: on an install the boot migration has not
+// carried yet, dropping a room's Standard hands the agent back to its switch.
+#[tokio::test]
+#[serial]
+async fn a_scope_delete_that_hands_an_agent_back_to_the_old_switch_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    state
+        .config
+        .write()
+        .await
+        .agents
+        .set_full_access(&AgentType::Codex, true)
+        .unwrap();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Standard).await;
+    let codex_in_r = || switched_level(&state, TrustOrigin::room("r"), AgentType::Codex, true);
+    assert_eq!(codex_in_r().await, TrustLevel::Standard);
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "r").await, Some(TrustLevel::Standard));
+    let code = enrolled.next_code();
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(Some(&code))).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(codex_in_r().await, TrustLevel::Full);
+}
+
+// YELLOW-1 — a row pinned at the level in force raises nothing today but keeps
+// that level when the owner later lowers the scope: it asks the code. Strictly
+// lower, Standard, or the level the row already holds asks nothing.
+#[tokio::test]
+#[serial]
+async fn pinning_a_level_at_the_one_in_force_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
+    a_room(&state, "r").await;
+    let instance = TrustScope::Instance;
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        instance,
+        None,
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Trusted, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    let (status, _) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        set_unprotected(TrustLevel::Trusted, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(agent_rows(&state).await.is_empty(), "nothing written");
+    // The same holds for a scope's own level.
+    let (status, _) = put_room(
+        &state,
+        http(),
+        "r",
+        set_unprotected(TrustLevel::Trusted, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(room_setting(&state, "r").await, None);
+    // Re-saving the instance's own level, Standard, or a strict lowering: free.
+    let (status, reply) = crate::api::trust::put_instance(
+        State(state.clone()),
+        http(),
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.0.error);
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        instance,
+        None,
+        "Codex",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    set_level(&state, instance, None, TrustLevel::Full).await;
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        instance,
+        None,
+        "GeminiCli",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let gemini = reply
+        .data
+        .unwrap()
+        .agents
+        .into_iter()
+        .find(|row| row.agent == AgentType::GeminiCli)
+        .unwrap();
+    assert_eq!(
+        (gemini.level, gemini.row_level, gemini.grants),
+        (TrustLevel::Trusted, Some(TrustLevel::Trusted), false),
+        "written without the gates, it only confines"
+    );
+    // With the code the pin is written, and it holds when the instance drops.
+    set_level(&state, instance, None, TrustLevel::Trusted).await;
+    let code = enrolled.next_code();
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        instance,
+        None,
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Trusted, Some(&code)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    set_level(&state, instance, None, TrustLevel::Standard).await;
+    assert_eq!(
+        launch_level(&state, TrustOrigin::default(), AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+    assert_eq!(
+        launch_level(&state, TrustOrigin::default(), AgentType::GeminiCli).await,
+        TrustLevel::Standard,
+        "the row written without the gates follows the instance down"
+    );
+    // The row it already holds is re-saved freely.
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        instance,
+        None,
+        "ClaudeCode",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+}
+
+// A human row under the old switch's rows: below what the agent runs with,
+// above what human rows give it. Once the owner removes the switch's row it
+// would keep that level: a raise (the `by_humans` measure).
+#[tokio::test]
+#[serial]
+async fn pinning_an_agent_under_the_old_switch_rows_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), true)])
+        })
+        .await
+        .unwrap();
+    let migrated = vec![(
+        "instance".to_owned(),
+        String::new(),
+        "ClaudeCode".to_owned(),
+        "full".to_owned(),
+        "migration".to_owned(),
+    )];
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Trusted, None),
+    )
+    .await;
+    // The gate asks the code: the write was judged a raise before it ran.
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(agent_rows(&state).await, migrated, "nothing written");
+    let code = enrolled.next_code();
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Trusted, Some(&code)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(agent_rows(&state).await[0].4, "human");
+}
+
+// YELLOW-2 — once the boot migration ran, the old switch speaks through its
+// rows alone: removing the row closes it, though config.toml still has it on.
+// An install the migration has not carried keeps the switch as it was.
+#[tokio::test]
+#[serial]
+async fn removing_the_migration_row_closes_the_old_switch_too() {
+    let (state, _dir) = unenrolled();
+    let claude = AgentType::ClaudeCode;
+    state
+        .config
+        .write()
+        .await
+        .agents
+        .set_full_access(&claude, true)
+        .unwrap();
+    let origin = TrustOrigin::default;
+    assert_eq!(
+        switched_level(&state, origin(), claude.clone(), true).await,
+        TrustLevel::Full,
+        "not migrated yet: the switch decides as before"
+    );
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), true)])
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        switched_level(&state, origin(), claude.clone(), true).await,
+        TrustLevel::Full
+    );
+    let (status, reply) = delete_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(reply.data.unwrap().migration_rows.is_empty());
+    assert_eq!(
+        switched_level(&state, origin(), claude.clone(), true).await,
+        TrustLevel::Standard,
+        "the switch left on in config.toml grants nothing more"
+    );
+    let Json(agents) = crate::api::setup::get_agent_access(State(state.clone())).await;
+    assert!(
+        !agents.data.unwrap().full_access_for(&claude),
+        "the switch reads off"
+    );
+}
+
+// Decision 7 holds only when the enrolment record says nothing is enrolled: a
+// record that cannot be read asks for the code (fail closed).
+#[tokio::test]
+#[serial]
+async fn an_unreadable_enrolment_record_asks_for_the_code() {
+    let (state, dir) = unenrolled();
+    std::fs::write(dir.path().join(crate::core::trust_proof::FILE), "{not json").unwrap();
+    let (status, Json(reply)) = crate::api::trust::put_instance(
+        State(state.clone()),
+        Confirm::on(Channel::Ui),
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(instance_level(&state).await, TrustLevel::Standard);
+}
+
+// YELLOW-3 — the write is measured again in its own transaction: one that now
+// raises what the gates were told it would not is rolled back.
+#[tokio::test]
+#[serial]
+async fn a_write_that_raises_without_the_gates_is_rolled_back() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    let reach = crate::api::trust::Reach::scope(
+        TrustScope::Room,
+        Some("r".into()),
+        vec![(AgentType::ClaudeCode, false)],
+    );
+    let write = |gated: bool| {
+        let reach = reach.clone();
+        state.db.with_conn(move |conn| {
+            crate::api::trust::write_measured(
+                conn,
+                &reach,
+                gated,
+                crate::db::trust::LevelChange::Scope(Some(TrustLevel::Full)),
+                |conn| {
+                    crate::db::trust::set_level(
+                        conn,
+                        TrustScope::Room,
+                        Some("r"),
+                        TrustLevel::Full,
+                        "x",
+                    )
+                },
+            )
+            .map(|written| written.is_some())
+        })
+    };
+    assert!(!write(false).await.unwrap(), "refused");
+    assert_eq!(room_setting(&state, "r").await, None, "rolled back");
+    assert!(write(true).await.unwrap());
+    assert_eq!(room_setting(&state, "r").await, Some(TrustLevel::Full));
+    // A lowering is kept without the gates.
+    let lower = |level| {
+        let reach = reach.clone();
+        state.db.with_conn(move |conn| {
+            crate::api::trust::write_measured(
+                conn,
+                &reach,
+                false,
+                crate::db::trust::LevelChange::Scope(Some(level)),
+                |conn| crate::db::trust::set_level(conn, TrustScope::Room, Some("r"), level, "x"),
+            )
+            .map(|written| written.is_some())
+        })
+    };
+    assert!(lower(TrustLevel::Standard).await.unwrap());
+}
+
+// ── a row written without the gates can only confine (§4, RED-3) ───────────
+
+async fn a_workflow(state: &AppState, id: &str) {
+    let id = id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+                 VALUES (?1, 'w', '{}', '[]', datetime('now'), datetime('now'))",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn put_instance_route(
+    state: &AppState,
+    confirm: Confirm,
+    body: Json<SetTrustRequest>,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (status, Json(reply)) =
+        crate::api::trust::put_instance(State(state.clone()), confirm, body).await;
+    (status, reply)
+}
+
+async fn put_workflow_route(
+    state: &AppState,
+    confirm: Confirm,
+    id: &str,
+    body: Json<SetTrustRequest>,
+) -> (StatusCode, ApiResponse<crate::api::trust::TrustScopeView>) {
+    let (status, Json(reply)) =
+        crate::api::trust::put_workflow(State(state.clone()), confirm, Path(id.to_owned()), body)
+            .await;
+    (status, reply)
+}
+
+fn delegate(conn: &rusqlite::Connection, parent: &str, child: &str) -> anyhow::Result<()> {
+    conn.execute_batch("PRAGMA foreign_keys=OFF;")?;
+    conn.execute(
+        "INSERT INTO task_executions
+             (id, orchestration_run_id, task_id, parent_discussion_id, sub_discussion_id,
+              status, review_rounds, max_review_rounds, attempt_no, worker_target_kind,
+              worker_agent_type, worker_model_tier, created_at, updated_at)
+         VALUES (?2, 'run', ?2, ?1, ?2, 'Working', 0, 3, 0, 'agent',
+                 'ClaudeCode', 'reasoning', 'now', 'now')",
+        [parent, child],
+    )?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    Ok(())
+}
+
+// §4 — an unmarked call writes a row below the level in force without the
+// gates: allowed, but it only confines. When the owner lowers the instance,
+// Codex follows it down instead of keeping Trusted.
+#[tokio::test]
+#[serial]
+async fn an_agent_row_written_without_the_gates_follows_a_lowered_instance() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Instance,
+        None,
+        "Codex",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let codex = || launch_level(&state, TrustOrigin::default(), AgentType::Codex);
+    assert_eq!(codex().await, TrustLevel::Trusted);
+    // The owner lowers the instance: a lowering, so no code.
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Standard, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(codex().await, TrustLevel::Standard);
+    let view = reply.data.unwrap();
+    let row = view
+        .agents
+        .iter()
+        .find(|row| row.agent == AgentType::Codex)
+        .unwrap();
+    assert_eq!(
+        (row.level, row.row_level, row.grants),
+        (TrustLevel::Standard, Some(TrustLevel::Trusted), false)
+    );
+}
+
+// The same row written through the gates grants: it holds when the instance
+// drops. Lowering it afterwards asks nothing and keeps it granting.
+#[tokio::test]
+#[serial]
+async fn an_agent_row_written_through_the_gates_holds_when_the_instance_drops() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    let code = enrolled.next_code();
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Instance,
+        None,
+        "Codex",
+        set_unprotected(TrustLevel::Trusted, Some(&code)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Standard).await;
+    let codex = || launch_level(&state, TrustOrigin::default(), AgentType::Codex);
+    assert_eq!(codex().await, TrustLevel::Trusted);
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Instance,
+        None,
+        "Codex",
+        set(TrustLevel::Standard, false, None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "lowering asks nothing: {:?}",
+        reply.error
+    );
+    assert_eq!(codex().await, TrustLevel::Standard);
+}
+
+// Argon 1 — the same rule for a room's and a workflow's agent row and for a
+// room's and a workflow's own level pinned below the level in force.
+#[tokio::test]
+#[serial]
+async fn every_row_written_without_the_gates_follows_a_lowered_instance() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    a_room(&state, "r").await;
+    a_workflow(&state, "wf").await;
+    a_room(&state, "pinned").await;
+    a_workflow(&state, "wf-pinned").await;
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    let trusted = || set(TrustLevel::Trusted, false, None);
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        trusted(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Workflow,
+        Some("wf"),
+        "Codex",
+        trusted(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = put_room(&state, http(), "pinned", trusted()).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(!reply.data.unwrap().setting.grants);
+    let (status, reply) = put_workflow_route(&state, http(), "wf-pinned", trusted()).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let origins = [
+        TrustOrigin::room("r"),
+        TrustOrigin::workflow("wf"),
+        TrustOrigin::room("pinned"),
+        TrustOrigin::workflow("wf-pinned"),
+    ];
+    for origin in origins.clone() {
+        assert_eq!(
+            launch_level(&state, origin.clone(), AgentType::Codex).await,
+            TrustLevel::Trusted,
+            "{origin:?}"
+        );
+    }
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Standard, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    for origin in origins {
+        assert_eq!(
+            launch_level(&state, origin.clone(), AgentType::Codex).await,
+            TrustLevel::Standard,
+            "{origin:?}"
+        );
+        let reach = state
+            .db
+            .with_read_conn(move |conn| crate::db::trust::effective(conn, &origin))
+            .await
+            .unwrap();
+        assert_eq!(reach.level, TrustLevel::Standard);
+    }
+}
+
+// RED-3 — turning the old switch off never lifts: the migration row that kept
+// Codex confined in a room at Full stays when the owner lowers that room.
+#[tokio::test]
+#[serial]
+async fn turning_the_old_switch_off_keeps_the_rows_that_confine() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    a_room(&state, "r5").await;
+    set_level(&state, TrustScope::Room, Some("r5"), TrustLevel::Full).await;
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("Codex".into(), false)])
+        })
+        .await
+        .unwrap();
+    let codex_in_r5 = || launch_level(&state, TrustOrigin::room("r5"), AgentType::Codex);
+    assert_eq!(codex_in_r5().await, TrustLevel::Standard);
+    set_level(&state, TrustScope::Room, Some("r5"), TrustLevel::Trusted).await;
+    assert_eq!(codex_in_r5().await, TrustLevel::Standard);
+    let (status, reply) = switch(&state, http(), AgentType::Codex, false).await;
+    assert!(
+        status == StatusCode::OK && reply.success,
+        "{:?}",
+        reply.error
+    );
+    assert_eq!(codex_in_r5().await, TrustLevel::Standard);
+}
+
+// RED-3, the switch's writer itself: rows that would raise an agent are kept
+// only with the token its gates mint.
+#[tokio::test]
+#[serial]
+async fn the_switch_rows_raise_only_with_its_gates_token() {
+    let (state, _dir) = unenrolled();
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("Codex".into(), false)])
+        })
+        .await
+        .unwrap();
+    let codex = || launch_level(&state, TrustOrigin::default(), AgentType::Codex);
+    let refused =
+        crate::api::trust::apply_legacy_switch(&state, &AgentType::Codex, true, None).await;
+    assert!(refused.is_err());
+    assert_eq!(codex().await, TrustLevel::Standard);
+    crate::api::trust::apply_legacy_switch(
+        &state,
+        &AgentType::Codex,
+        true,
+        Some(crate::api::trust::SwitchGated::for_tests()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(codex().await, TrustLevel::Full);
+}
+
+// Argon 5 — the room's delegated rooms are measured per agent: its Codex row
+// still holds the worker room once its level is gone; dropping that row lets
+// the worker follow Codex's Full instance row.
+#[tokio::test]
+#[serial]
+async fn dropping_a_room_level_that_capped_its_worker_rooms_needs_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Full,
+    )
+    .await;
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Standard).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        TrustLevel::Standard,
+    )
+    .await;
+    state
+        .db
+        .with_conn(|conn| delegate(conn, "r", "w"))
+        .await
+        .unwrap();
+    let codex_in_w = || launch_level(&state, TrustOrigin::room("w"), AgentType::Codex);
+    assert_eq!(codex_in_w().await, TrustLevel::Standard);
+    // Dropping r's level lifts the cap it puts on what it opens: the code. A
+    // recovery code, so the agent row's drop below still has the step's code.
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    let body = acknowledged(Some(&enrolled.recovery[0]));
+    let (status, reply) = delete_room(&state, http(), "r", &body).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(codex_in_w().await, TrustLevel::Standard);
+    let room = Some("r");
+    let body = acknowledged(None);
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Room, room, "Codex", &body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(codex_in_w().await, TrustLevel::Standard);
+    let body = acknowledged(Some(&enrolled.next_code()));
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Room, room, "Codex", &body).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(codex_in_w().await, TrustLevel::Full);
+}
+
+// Argon 2 — however many rooms a room delegated to, lowering it stays free,
+// and a raise through them still asks the code.
+#[tokio::test]
+#[serial]
+async fn a_room_with_hundreds_of_worker_rooms_lowers_freely_and_raises_with_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Full,
+    )
+    .await;
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Trusted).await;
+    state
+        .db
+        .with_conn(|conn| {
+            for child in 0..300 {
+                delegate(conn, "r", &format!("w{child}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, reply) =
+        put_room(&state, http(), "r", set(TrustLevel::Standard, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        launch_level(&state, TrustOrigin::room("w299"), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "r").await, Some(TrustLevel::Standard));
+}
+
+// Argon 2 — past the rooms and workflows an instance write measures, a
+// lowering is still free and a raise still asks the confirmation.
+#[tokio::test]
+#[serial]
+async fn past_the_origins_measured_an_instance_lowering_is_free_and_a_raise_is_gated() {
+    let (state, _dir) = unenrolled();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    state
+        .db
+        .with_conn(|conn| {
+            for room in 0..300 {
+                crate::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some(&format!("room{room}")),
+                    TrustLevel::Standard,
+                    "Romu",
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Trusted, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Full, false, None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    assert_eq!(instance_level(&state).await, TrustLevel::Trusted);
+}
+
+// Argon 5 — the routes measure the write again in its own transaction: a
+// change made after the gates that turns it into a raise answers 409.
+#[tokio::test]
+#[serial]
+async fn a_level_changed_after_the_gates_answers_a_conflict() {
+    let (state, _dir) = unenrolled();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    a_room(&state, "race-agent").await;
+    a_room(&state, "race-scope").await;
+    let lower_instance = || -> crate::api::trust::meanwhile::Hook {
+        Box::new(|conn| {
+            conn.execute(
+                "UPDATE trust_settings SET level = 'standard' WHERE scope = 'instance'",
+                [],
+            )?;
+            Ok(())
+        })
+    };
+    crate::api::trust::meanwhile::set("race-agent", lower_instance());
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("race-agent"),
+        "Codex",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{:?}", reply.error);
+    assert_eq!(reply.error_code.as_deref(), Some("access_changed"));
+    assert!(agent_rows(&state).await.is_empty(), "nothing written");
+    crate::api::trust::meanwhile::set("race-scope", lower_instance());
+    let (status, reply) = put_room(
+        &state,
+        http(),
+        "race-scope",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "race-scope").await, None);
+    assert_eq!(
+        instance_level(&state).await,
+        TrustLevel::Full,
+        "rolled back"
+    );
+}
+
+// The refusals of a raise carry a stable code the screen reads.
+#[tokio::test]
+#[serial]
+async fn the_raise_refusals_carry_stable_codes() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Full, false, None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Full, true, None)).await;
+    if status == StatusCode::BAD_REQUEST {
+        assert_eq!(
+            reply.error_code.as_deref(),
+            Some("vault_unprotected_acknowledgement_required")
+        );
+    }
+    for proof in [None, Some("000000")] {
+        let (status, reply) =
+            put_instance_route(&state, http(), set_unprotected(TrustLevel::Full, proof)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            reply.error_code.as_deref(),
+            Some("strong_confirmation_required")
+        );
+    }
+    let (state, _dir) = unenrolled();
+    let (status, reply) =
+        put_instance_route(&state, bridge(), set_unprotected(TrustLevel::Full, None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(reply.error_code.as_deref(), Some("not_enrolled"));
+}
+
+// ── third round: combined origins, delegation walk, switch-off (KT-2103) ───
+
+async fn level_from(state: &AppState, origin: TrustOrigin, agent: AgentType) -> TrustLevel {
+    launch_level(state, origin, agent).await
+}
+
+fn rooms(ids: &[&str]) -> TrustOrigin {
+    TrustOrigin {
+        discussion_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        ..TrustOrigin::default()
+    }
+}
+
+// RED-4 case A — a bridge launch reads a room with its run's workflow: dropping
+// the room's Trusted lets the workflow's Full decide. A raise, with its gates.
+#[tokio::test]
+#[serial]
+async fn an_unmarked_room_delete_does_not_lift_the_room_with_its_workflow() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Workflow, Some("w"), TrustLevel::Full).await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Trusted).await;
+    let combined = TrustOrigin {
+        workflow_id: Some("w".into()),
+        ..TrustOrigin::room("r")
+    };
+    assert_eq!(
+        level_from(&state, combined.clone(), AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+    let (status, reply) = delete_room(&state, http(), "r", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    assert_eq!(room_setting(&state, "r").await, Some(TrustLevel::Trusted));
+    assert_eq!(
+        level_from(&state, combined, AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+}
+
+// RED-4 case C — a launch over two rooms takes the lowest: dropping the lower
+// room's level lets the other room's Full decide.
+#[tokio::test]
+#[serial]
+async fn an_unmarked_room_delete_does_not_lift_the_room_with_another_room() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("a"), TrustLevel::Full).await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Trusted).await;
+    let (status, reply) = delete_room(&state, http(), "r", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        level_from(&state, rooms(&["r", "a"]), AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+}
+
+// RED-4 on one agent's row: dropping (r, Codex) lets room a's Full decide for
+// a launch over both rooms.
+#[tokio::test]
+#[serial]
+async fn an_unmarked_room_agent_row_delete_does_not_lift_a_combined_origin() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("a"), TrustLevel::Full).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        TrustLevel::Trusted,
+    )
+    .await;
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Room, Some("r"), "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        level_from(&state, rooms(&["r", "a"]), AgentType::Codex).await,
+        TrustLevel::Trusted
+    );
+}
+
+// YELLOW-4 — the owner lowers a room under a Full instance while Codex is held
+// at Standard: a lowering, stored as a row that only confines.
+#[tokio::test]
+#[serial]
+async fn lowering_a_room_under_an_agent_held_lower_asks_nothing() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Standard,
+    )
+    .await;
+    a_room(&state, "ro").await;
+    let (status, reply) = put_room(
+        &state,
+        Confirm::on(Channel::Ui),
+        "ro",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(!reply.data.unwrap().setting.grants);
+    let room = || TrustOrigin::room("ro");
+    assert_eq!(
+        level_from(&state, room(), AgentType::ClaudeCode).await,
+        TrustLevel::Trusted
+    );
+    assert_eq!(
+        level_from(&state, room(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+// Argon RED-A — removing the Standard migration row that confines Codex in a
+// room at Full lifts Codex: a raise, with its gates.
+#[tokio::test]
+#[serial]
+async fn removing_a_confining_migration_row_under_a_full_room_needs_the_gates() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Full).await;
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("Codex".into(), false)])
+        })
+        .await
+        .unwrap();
+    let codex_in_r = || level_from(&state, TrustOrigin::room("r"), AgentType::Codex);
+    assert_eq!(codex_in_r().await, TrustLevel::Standard);
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Room, Some("r"), "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(codex_in_r().await, TrustLevel::Standard);
+}
+
+// Argon RED-2 — a row an unmarked caller wrote under the switch's Full does not
+// keep Codex above Standard once the owner turns the switch off.
+#[tokio::test]
+#[serial]
+async fn a_row_written_without_the_gates_does_not_outlast_the_switch_off() {
+    let (state, _dir) = unenrolled();
+    state
+        .config
+        .write()
+        .await
+        .agents
+        .set_full_access(&AgentType::Codex, true)
+        .unwrap();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Full).await;
+    state
+        .db
+        .with_conn(|conn| crate::db::trust::migrate_agent_switches(conn, &[("Codex".into(), true)]))
+        .await
+        .unwrap();
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = switch(&state, Confirm::on(Channel::Ui), AgentType::Codex, false).await;
+    assert!(
+        status == StatusCode::OK && reply.success,
+        "{:?}",
+        reply.error
+    );
+    assert_eq!(
+        level_from(&state, TrustOrigin::room("r"), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+// Mb — past the origins measured, choosing Standard for an instance that had
+// no level is a lowering: it asks nothing.
+#[tokio::test]
+#[serial]
+async fn past_the_origins_measured_an_explicit_standard_instance_asks_nothing() {
+    let (state, _dir) = unenrolled();
+    state
+        .db
+        .with_conn(|conn| {
+            for room in 0..300 {
+                crate::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some(&format!("room{room}")),
+                    TrustLevel::Trusted,
+                    "Romu",
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, reply) =
+        put_instance_route(&state, http(), set(TrustLevel::Standard, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+}
+
+// Mb — past the origins measured, a room's agent row lowered (to Standard, or
+// below the human row it replaces) asks nothing; raising it is gated.
+#[tokio::test]
+#[serial]
+async fn past_the_origins_measured_a_room_agent_row_lowers_freely() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    state
+        .db
+        .with_conn(|conn| {
+            for room in 0..300 {
+                crate::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some(&format!("room{room}")),
+                    TrustLevel::Trusted,
+                    "Romu",
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    owner_agent_row(
+        &state,
+        TrustScope::Room,
+        Some("r"),
+        "Codex",
+        TrustLevel::Full,
+    )
+    .await;
+    let put = |level| {
+        put_agent_route(
+            &state,
+            http(),
+            TrustScope::Room,
+            Some("r"),
+            "Codex",
+            set(level, false, None),
+        )
+    };
+    let (status, reply) = put(TrustLevel::Trusted).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = put(TrustLevel::Standard).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = put(TrustLevel::Trusted).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+}
+
+/// RED-5's setup: P delegated to C; P at Trusted with Codex held to Standard
+/// there, W giving Codex Full, the instance at Standard.
+async fn principal_holding_codex(state: &AppState) {
+    a_room(state, "p").await;
+    a_room(state, "c").await;
+    state
+        .db
+        .with_conn(|conn| delegate(conn, "p", "c"))
+        .await
+        .unwrap();
+    set_level(state, TrustScope::Room, Some("p"), TrustLevel::Trusted).await;
+    owner_agent_row(
+        state,
+        TrustScope::Room,
+        Some("p"),
+        "Codex",
+        TrustLevel::Standard,
+    )
+    .await;
+    owner_agent_row(
+        state,
+        TrustScope::Workflow,
+        Some("w"),
+        "Codex",
+        TrustLevel::Full,
+    )
+    .await;
+}
+
+fn worker_with_run() -> TrustOrigin {
+    TrustOrigin {
+        workflow_id: Some("w".into()),
+        ..TrustOrigin::room("c")
+    }
+}
+
+// RED-5 D1 — a worker follows what the owner gave each agent in its principal:
+// Codex in the worker room read with W's run stays at the principal's Standard,
+// and dropping P's own level lifts nothing.
+#[tokio::test]
+#[serial]
+async fn a_worker_room_follows_the_principals_level_for_each_agent() {
+    let (state, _dir) = unenrolled();
+    principal_holding_codex(&state).await;
+    assert_eq!(
+        level_from(&state, worker_with_run(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+    // Dropping P's level lifts the cap it puts on what it opens: a raise, with
+    // the confirmation (no authenticator enrolled here).
+    let (status, reply) = delete_room(&state, http(), "p", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    let (status, reply) = delete_room(&state, http(), "p", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        level_from(&state, worker_with_run(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+// RED-5 D1 on the agent's row: dropping (P, Codex) would lift Codex in the
+// worker room read with W's run to P's Trusted: a raise, refused unmarked.
+#[tokio::test]
+#[serial]
+async fn dropping_a_principals_agent_row_that_held_its_worker_room_needs_the_confirmation() {
+    let (state, _dir) = unenrolled();
+    principal_holding_codex(&state).await;
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Room, Some("p"), "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    assert_eq!(
+        level_from(&state, worker_with_run(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+// RED-5 D2 — the worker room read with another room that gives Codex Full.
+#[tokio::test]
+#[serial]
+async fn a_worker_room_read_with_another_room_stays_under_its_principal() {
+    let (state, _dir) = unenrolled();
+    principal_holding_codex(&state).await;
+    set_level(&state, TrustScope::Room, Some("a"), TrustLevel::Standard).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Room,
+        Some("a"),
+        "Codex",
+        TrustLevel::Full,
+    )
+    .await;
+    let combined = rooms(&["c", "a"]);
+    assert_eq!(
+        level_from(&state, combined.clone(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+    let (status, reply) = delete_room(&state, http(), "p", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        level_from(&state, combined.clone(), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+    let (status, _) =
+        delete_agent_route(&state, http(), TrustScope::Room, Some("p"), "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        level_from(&state, combined, AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+/// YELLOW-5's setup: 300 rooms with a level, room `fr` at Full with
+/// ClaudeCode's row at Full, room `nr` with no row, the instance at `instance`.
+async fn many_rooms_with_rows(state: &AppState, instance: TrustLevel) {
+    a_room(state, "fr").await;
+    a_room(state, "nr").await;
+    state
+        .db
+        .with_conn(move |conn| {
+            for room in 0..300 {
+                crate::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some(&format!("room{room}")),
+                    TrustLevel::Trusted,
+                    "Romu",
+                )?;
+            }
+            crate::db::trust::set_level(
+                conn,
+                TrustScope::Room,
+                Some("fr"),
+                TrustLevel::Full,
+                "Romu",
+            )?;
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, instance, "Romu")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    owner_agent_row(
+        state,
+        TrustScope::Room,
+        Some("fr"),
+        "ClaudeCode",
+        TrustLevel::Full,
+    )
+    .await;
+}
+
+// YELLOW-5 — past 300 rooms with rows, the owner's lowerings ask nothing.
+#[tokio::test]
+#[serial]
+async fn past_three_hundred_rooms_the_owners_lowerings_ask_nothing() {
+    let (state, _dir) = unenrolled();
+    many_rooms_with_rows(&state, TrustLevel::Full).await;
+    let (status, reply) =
+        put_room(&state, http(), "nr", set(TrustLevel::Trusted, false, None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = put_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("fr"),
+        "Codex",
+        set(TrustLevel::Trusted, false, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+}
+
+#[tokio::test]
+#[serial]
+async fn past_three_hundred_rooms_dropping_a_level_above_the_instance_asks_nothing() {
+    let (state, _dir) = unenrolled();
+    many_rooms_with_rows(&state, TrustLevel::Trusted).await;
+    let (status, reply) = delete_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("fr"),
+        "ClaudeCode",
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    let (status, reply) = delete_room(&state, http(), "fr", "").await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    // An unmarked raise stays refused.
+    let (status, reply) = put_room(&state, http(), "nr", set(TrustLevel::Full, false, None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "nr").await, None);
+}
+
+// Argon (a) — the switch off lowers an unmarked Full row too, not only Trusted.
+#[tokio::test]
+#[serial]
+async fn an_unmarked_full_row_does_not_outlast_the_switch_off() {
+    let (state, _dir) = unenrolled();
+    state
+        .config
+        .write()
+        .await
+        .agents
+        .set_full_access(&AgentType::Codex, true)
+        .unwrap();
+    a_room(&state, "r").await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Full).await;
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("Codex".into(), true)])?;
+            crate::db::trust::set_agent_level_as(
+                conn,
+                TrustScope::Room,
+                Some("r"),
+                "Codex",
+                TrustLevel::Full,
+                crate::db::trust::AgentLevelOrigin::Human,
+                "agent",
+                crate::db::trust::Gated::No,
+            )
+        })
+        .await
+        .unwrap();
+    let (status, reply) = switch(&state, Confirm::on(Channel::Ui), AgentType::Codex, false).await;
+    assert!(
+        status == StatusCode::OK && reply.success,
+        "{:?}",
+        reply.error
+    );
+    assert_eq!(
+        level_from(&state, TrustOrigin::room("r"), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+/// A Full row the old switch left on `room` for Codex.
+async fn switch_row(state: &AppState, room: &'static str) {
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::trust::set_agent_level_as(
+                conn,
+                TrustScope::Room,
+                Some(room),
+                "Codex",
+                TrustLevel::Full,
+                crate::db::trust::AgentLevelOrigin::Migration,
+                "boot",
+                crate::db::trust::Gated::Yes,
+            )
+        })
+        .await
+        .unwrap();
+}
+
+// A principal's level equal to the default still decides for its worker room:
+// the old switch's row on the worker does not lift it past the principal.
+#[tokio::test]
+#[serial]
+async fn a_principal_at_the_default_level_still_holds_its_worker_room() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "p").await;
+    a_room(&state, "c").await;
+    state
+        .db
+        .with_conn(|conn| delegate(conn, "p", "c"))
+        .await
+        .unwrap();
+    set_level(&state, TrustScope::Room, Some("p"), TrustLevel::Standard).await;
+    switch_row(&state, "c").await;
+    assert_eq!(
+        level_from(&state, TrustOrigin::room("c"), AgentType::Codex).await,
+        TrustLevel::Standard
+    );
+}
+
+// The switch on gives Full only under the caps in force, the principal's too.
+#[tokio::test]
+#[serial]
+async fn the_switch_on_stays_under_the_principals_level_in_a_worker_room() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "p").await;
+    a_room(&state, "c").await;
+    state
+        .db
+        .with_conn(|conn| delegate(conn, "p", "c"))
+        .await
+        .unwrap();
+    set_level(&state, TrustScope::Room, Some("p"), TrustLevel::Trusted).await;
+    assert_eq!(
+        switched_level(&state, TrustOrigin::room("c"), AgentType::Codex, true).await,
+        TrustLevel::Trusted
+    );
+}
+
+// An instance write is read in each kind of room: dropping the instance's
+// Codex row hands a room back to the old switch's Full row there.
+#[tokio::test]
+#[serial]
+async fn dropping_the_instance_row_over_a_rooms_switch_row_needs_the_confirmation() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Trusted,
+    )
+    .await;
+    switch_row(&state, "r").await;
+    let codex_in_r = || level_from(&state, TrustOrigin::room("r"), AgentType::Codex);
+    assert_eq!(codex_in_r().await, TrustLevel::Trusted);
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Instance, None, "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    assert_eq!(codex_in_r().await, TrustLevel::Trusted);
+}
+
+/// RED-6's setup: `a_worker` and `b_room` carry the same old-switch row for
+/// Codex, only `a_worker` is held by `z_parent` at Standard, and the instance
+/// gives Codex Trusted.
+async fn twins_with_one_delegated(state: &AppState) {
+    for room in ["a_worker", "b_room", "z_parent"] {
+        a_room(state, room).await;
+    }
+    state
+        .db
+        .with_conn(|conn| delegate(conn, "z_parent", "a_worker"))
+        .await
+        .unwrap();
+    set_level(
+        state,
+        TrustScope::Room,
+        Some("z_parent"),
+        TrustLevel::Standard,
+    )
+    .await;
+    switch_row(state, "a_worker").await;
+    switch_row(state, "b_room").await;
+    owner_agent_row(
+        state,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Trusted,
+    )
+    .await;
+}
+
+// RED-6a — a room with the same rows as a worker room is measured on its own.
+#[tokio::test]
+#[serial]
+async fn a_room_twin_of_a_worker_room_is_measured_apart() {
+    let (state, _dir) = unenrolled();
+    twins_with_one_delegated(&state).await;
+    let codex_in_b = || level_from(&state, TrustOrigin::room("b_room"), AgentType::Codex);
+    assert_eq!(codex_in_b().await, TrustLevel::Trusted);
+    let (status, reply) =
+        delete_agent_route(&state, http(), TrustScope::Instance, None, "Codex", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(
+        reply.error_code.as_deref(),
+        Some("raise_confirmation_required")
+    );
+    assert_eq!(codex_in_b().await, TrustLevel::Trusted);
+}
+
+// RED-6b — a confining room read with the worker's twin: dropping its level
+// lifts Codex there, so it asks the confirmation.
+#[tokio::test]
+#[serial]
+async fn dropping_a_confining_room_read_with_a_worker_rooms_twin_needs_the_confirmation() {
+    let (state, _dir) = unenrolled();
+    twins_with_one_delegated(&state).await;
+    a_room(&state, "p_room").await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO trust_settings (scope, scope_id, level, set_by, set_at, grants) \
+                 VALUES ('room', 'p_room', 'standard', 'agent', 'now', 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let pair = || level_from(&state, rooms(&["p_room", "b_room"]), AgentType::Codex);
+    assert_eq!(pair().await, TrustLevel::Standard);
+    let (status, reply) = delete_room(&state, http(), "p_room", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{:?}", reply.error);
+    assert_eq!(pair().await, TrustLevel::Standard);
+}
+
+/// The journal's newest line: its row and whether it passed the raise gates.
+async fn last_line(state: &AppState) -> (i64, Option<bool>) {
+    state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COALESCE(MAX(rowid), 0), \
+                 (SELECT json_extract(facts, '$.gated') FROM trust_audit_log ORDER BY rowid DESC LIMIT 1) \
+                 FROM trust_audit_log",
+                [],
+                |row| Ok((row.get(0)?, row.get::<_, Option<bool>>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+// The journal keeps a line that passed the raise gates apart from one any
+// caller can write: both DELETE routes tag a lowering as ungated and a raise
+// as gated, each on a line of its own.
+#[tokio::test]
+#[serial]
+async fn the_delete_routes_tag_a_lowering_ungated_and_a_raise_gated() {
+    let (state, _dir) = unenrolled();
+    a_room(&state, "r").await;
+    let mut seen = last_line(&state).await.0;
+    let mut new_line = async |what: &str| {
+        let (rowid, gated) = last_line(&state).await;
+        assert!(rowid > seen, "{what} writes a line");
+        seen = rowid;
+        gated
+    };
+    let (status, reply) = put_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Room,
+        Some("r"),
+        "ClaudeCode",
+        set_unprotected(TrustLevel::Full, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(new_line("a confirmed raise").await, Some(true));
+    let (status, reply) = delete_agent_route(
+        &state,
+        http(),
+        TrustScope::Room,
+        Some("r"),
+        "ClaudeCode",
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(new_line("an agent's lowering").await, None);
+
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Full).await;
+    owner_agent_row(
+        &state,
+        TrustScope::Room,
+        Some("r"),
+        "ClaudeCode",
+        TrustLevel::Standard,
+    )
+    .await;
+    let (status, reply) = delete_agent_route(
+        &state,
+        Confirm::on(Channel::Ui),
+        TrustScope::Room,
+        Some("r"),
+        "ClaudeCode",
+        &acknowledged(None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(new_line("an agent's raise").await, Some(true));
+
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Full).await;
+    let (status, reply) = delete_room(&state, http(), "r", "").await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(room_setting(&state, "r").await, None);
+    assert_eq!(new_line("a scope lowering").await, None);
+
+    owner_agent_row(
+        &state,
+        TrustScope::Instance,
+        None,
+        "ClaudeCode",
+        TrustLevel::Full,
+    )
+    .await;
+    set_level(&state, TrustScope::Room, Some("r"), TrustLevel::Standard).await;
+    let (status, reply) = delete_room(&state, http(), "r", &acknowledged(None)).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert_eq!(
+        new_line("a scope delete that lifts an agent").await,
+        Some(true)
+    );
 }
 
 /// A Quick Prompt an agent held to Standard runs opens a room that

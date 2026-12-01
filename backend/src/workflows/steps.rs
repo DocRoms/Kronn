@@ -67,8 +67,9 @@ pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 /// The refusal of a native ACP step agent whose full-access setting is off,
 /// read as the runner reads it; `None` when the agent may start.
 pub fn native_full_access_refusal_for(agent: &AgentType) -> Option<String> {
-    (runner::requires_explicit_full_access(agent) && !crate::core::config::saved_full_access(agent))
-        .then(|| runner::native_full_access_refusal(agent))
+    (runner::requires_explicit_full_access(agent)
+        && !crate::core::config::saved_native_enabled(agent))
+    .then(|| runner::native_full_access_refusal(agent))
 }
 
 /// The step fails once on that refusal (`native_full_access_required: …`, or a
@@ -304,6 +305,11 @@ pub async fn execute_step(
     if let Some(refusal) = step_connection_refusal(step, catalog_db, tokens_config).await {
         return connection_refusal_outcome(step, refusal);
     }
+    // KT-2103 (F8) — what a Codex attempt outside a room hides; read once per step.
+    let registered = &match catalog_db {
+        Some(db) => runner::RegisteredProjects::read(db).await,
+        None => runner::RegisteredProjects::Unknown("this step has no database to read".into()),
+    };
     if let Some(cfg) = step.multi_agent_review.as_ref() {
         let reviewer = reviewer_step_for(step, cfg);
         if let Some(refusal) = step_connection_refusal(&reviewer, catalog_db, tokens_config).await {
@@ -574,6 +580,7 @@ pub async fn execute_step(
             attempt + 1,
             room,
             run_id,
+            registered,
         )
         .await
         {
@@ -681,6 +688,7 @@ pub async fn execute_step(
                             attempt + 1,
                             room,
                             run_id,
+                            registered,
                         )
                         .await;
                         if let Err(ref e) = repair_res {
@@ -793,6 +801,7 @@ pub async fn execute_step(
                                 attempt + 1,
                                 room,
                                 run_id,
+                                registered,
                             )
                             .await;
                             if let Err(ref e) = esc_res {
@@ -906,6 +915,7 @@ pub async fn execute_step(
                         &mut provenance,
                         attempt + 1,
                         run_id,
+                        registered,
                     ).await {
                         Ok((converged, debate_tokens, debate_tool_calls, selected_attempt)) => {
                             total_tokens = add_tokens(total_tokens, debate_tokens);
@@ -1482,6 +1492,7 @@ async fn run_agent_with_timeout(
     room: Option<&runner::WorkflowStepBridgeContext>,
     // See `execute_step`'s `run_id` doc — forwarded unchanged.
     run_id: Option<&str>,
+    registered: &runner::RegisteredProjects,
 ) -> Result<AgentOutput> {
     let started_at = chrono::Utc::now();
     let started = Instant::now();
@@ -1505,9 +1516,13 @@ async fn run_agent_with_timeout(
     let result = async {
         let (catalog_skill_ids, repository_skills) =
             step_skills(&step.skill_ids, project_id, run_id)?;
+        // KT-2103 — a native runtime is held by the broker to the step's project.
+        let native_access =
+            crate::core::access_launch::native_step_access(&step.agent, full_access);
         let agent_process = runner::start_agent_with_config(runner::AgentStartConfig {
             provenance: Some(capture.clone()),
             activity: activity.cloned(),
+            access: native_access.as_ref(),
             work_dir: Some(work_dir),
             read_only_repos: &step.read_only_repos,
             read_only_dirs,
@@ -1559,7 +1574,13 @@ async fn run_agent_with_timeout(
             // for minutes: it yields to the owner's interactive applications.
             priority: crate::core::background_priority::Priority::Background,
             project_id,
-            ..runner::AgentStartConfig::new(&step.agent, project_path, prompt, tokens_config)
+            ..runner::AgentStartConfig::new(
+                &step.agent,
+                project_path,
+                prompt,
+                tokens_config,
+                registered.clone(),
+            )
         })
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
@@ -1992,6 +2013,20 @@ fn native_tool_calls_from_stderr(lines: &[String]) -> Vec<NativeToolCallLog> {
         .collect()
 }
 
+/// The access of a debate reviewer that is not the step's own agent: the run's
+/// level, read in the catalog; held at Standard with no catalog to read it in.
+async fn reviewer_full_access(
+    catalog_db: Option<&crate::db::Database>,
+    run_id: Option<&str>,
+    reviewer: &crate::models::AgentType,
+) -> bool {
+    let Some(db) = catalog_db else {
+        return false;
+    };
+    let saved = crate::core::config::saved_full_access(reviewer);
+    crate::core::access_launch::step_full_access(Some(db), None, run_id, reviewer, saved).await
+}
+
 /// 2026-06-13 — "Multi-agent review" debate (see `WorkflowStep.multi_agent_review`).
 /// The step's own agent has just produced `planner_output`; now a SECOND agent
 /// (the reviewer, ideally a different model family) challenges it in a shared
@@ -2030,6 +2065,7 @@ async fn run_multi_agent_debate(
     retry: u32,
     // See `execute_step`'s `run_id` doc — forwarded unchanged.
     run_id: Option<&str>,
+    registered: &runner::RegisteredProjects,
 ) -> Result<(String, Option<u64>, Vec<NativeToolCallLog>, Option<u32>)> {
     let max_rounds = cfg.max_rounds.unwrap_or(3).clamp(1, 5);
     let approved = |t: &str| {
@@ -2068,7 +2104,7 @@ async fn run_multi_agent_debate(
     let reviewer_full_access = if cfg.reviewer_agent == step.agent {
         full_access
     } else {
-        crate::core::config::saved_full_access(&cfg.reviewer_agent)
+        reviewer_full_access(catalog_db, run_id, &cfg.reviewer_agent).await
     };
 
     for round in 0..max_rounds {
@@ -2119,6 +2155,7 @@ async fn run_multi_agent_debate(
             retry,
             None,
             run_id,
+            registered,
         )
         .await?;
         tokens = add_tokens(tokens, rev.tokens_used);
@@ -2189,6 +2226,7 @@ async fn run_multi_agent_debate(
             retry,
             None,
             run_id,
+            registered,
         )
         .await?;
         tokens = add_tokens(tokens, auth.tokens_used);
@@ -2337,6 +2375,13 @@ fn condition_description(keyword: &str) -> &str {
 mod tests {
     use super::*;
     use crate::models::{ConditionAction, StepConditionRule};
+
+    #[tokio::test]
+    async fn a_debate_reviewer_with_no_catalog_is_held_at_standard() {
+        let codex = crate::models::AgentType::Codex;
+        let _saved = crate::core::config::test_saved_access::set(&codex, true);
+        assert!(!reviewer_full_access(None, Some("run"), &codex).await);
+    }
 
     #[test]
     fn a_step_loads_its_repository_skills_from_the_run_pin_and_names_a_missing_one() {
@@ -2629,6 +2674,7 @@ mod tests {
             0,
             None,
             None,
+            &runner::RegisteredProjects::Known(Vec::new()),
         )
         .await
         .expect_err("a case-mismatched override must still be refused, never silently applied");

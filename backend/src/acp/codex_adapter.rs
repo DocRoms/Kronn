@@ -532,6 +532,11 @@ impl AcpTransport for CodexAcpAdapter {
             self.launch.priority,
             self.broker.full_access(),
             &self.launch.run_artifacts,
+            self.launch.codex_room.as_ref(),
+            &match &self.launch.codex_registered_unread {
+                Some(why) => Err(why.clone()),
+                None => Ok(self.launch.codex_registered_hidden.clone()),
+            },
         )
         .map_err(AcpError::Transport)?;
         let mut stdin = child
@@ -1433,6 +1438,68 @@ exec sleep 30"#,
         assert!(!rules.contains(other.to_str().unwrap()), "{rules}");
         crate::workflows::run_artifacts::remove(OWN_RUN);
         crate::workflows::run_artifacts::remove(OTHER_RUN);
+    }
+
+    /// KT-2103 — a Codex room launch hands its typed profile to the spawn of every
+    /// turn: a resumed one (`codex exec resume`, no `--sandbox`) keeps it.
+    #[tokio::test]
+    #[serial_test::serial]
+    #[cfg(unix)] // fixture is a POSIX shell script standing in for the codex CLI
+    async fn every_turn_of_a_codex_room_launch_spawns_with_its_typed_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().canonicalize().unwrap();
+        let argv_file = work.join("argv.txt");
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            &format!(
+                "printf '%s\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\n' '{{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}}'\nprintf '%s\n' '{{\"type\":\"turn.completed\"}}'",
+                argv_file.display()
+            ),
+        );
+        let room = crate::core::vault_guard::CodexRoomLaunch::workspace_write(
+            crate::core::vault_guard::CodexRoomRoots {
+                extra_writable: vec![work.join("code")],
+                extra_read_only_inside: vec![work.join("code/.git")],
+                extra_hidden: vec![work.join(".env")],
+                ..Default::default()
+            },
+        );
+        let adapter = CodexAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            launch: AdapterLaunchOptions {
+                codex_room: Some(room.clone()),
+                ..AdapterLaunchOptions::default()
+            },
+            ..CodexAcpAdapter::new(
+                None,
+                None,
+                false,
+                None,
+                None,
+                AcpSessionScope::new(Some(work.clone()), "artifacts"),
+            )
+        };
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(init_request(&work.to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        for _ in 0..2 {
+            let (tx, rx) = mpsc::channel(16);
+            host.prompt(&target, "hello", tx).await.unwrap();
+            drain(rx).await;
+        }
+        let argv = std::fs::read_to_string(argv_file).unwrap();
+        let turns: Vec<&str> = argv.lines().collect();
+        assert_eq!(turns.len(), 2, "{argv}");
+        assert!(
+            !turns[0].contains("resume") && turns[1].contains("resume"),
+            "{argv}"
+        );
+        // No sandbox flag at all: the profile is typed, never read back from argv.
+        assert!(!argv.contains("sandbox"), "{argv}");
+        let rooms = crate::agents::runner::spawn_grants::rooms_for(&fixture.to_string_lossy());
+        assert_eq!(rooms, vec![Some(room.clone()), Some(room)]);
     }
 
     /// KT-1587 — the same turn, run for real behind Kronn's Seatbelt profile on

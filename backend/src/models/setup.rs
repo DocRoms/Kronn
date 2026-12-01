@@ -1653,7 +1653,52 @@ impl AgentsConfig {
             _ => return Err("Agent does not support access flags"),
         };
         slot.full_access = value;
+        // The enable of a native agent follows the shim: off must also drop the
+        // legacy switch the disk reader treats as an enable.
+        if matches!(
+            agent,
+            AgentType::OpenCode
+                | AgentType::GeminiCli
+                | AgentType::CopilotCli
+                | AgentType::Kiro
+                | AgentType::Vibe
+        ) {
+            slot.native_enabled = value;
+        }
         Ok(())
+    }
+
+    /// Whether a native agent is enabled in this config (the switch it ran
+    /// under counts as an enable).
+    pub fn native_enabled_for(&self, agent: &AgentType) -> bool {
+        let slot = match agent {
+            AgentType::OpenCode => &self.open_code,
+            AgentType::GeminiCli => &self.gemini_cli,
+            AgentType::CopilotCli => &self.copilot_cli,
+            AgentType::Kiro => &self.kiro,
+            AgentType::Vibe => &self.vibe,
+            _ => return false,
+        };
+        slot.native_enabled || slot.full_access
+    }
+
+    /// Enables every native agent whose full-access switch is on; `true` when
+    /// something changed.
+    pub fn enable_native_agents_with_full_access(&mut self) -> bool {
+        let mut changed = false;
+        for slot in [
+            &mut self.open_code,
+            &mut self.gemini_cli,
+            &mut self.copilot_cli,
+            &mut self.kiro,
+            &mut self.vibe,
+        ] {
+            if slot.full_access && !slot.native_enabled {
+                slot.native_enabled = true;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// What a launch really does, which is not always the stored setting: Codex's
@@ -1732,6 +1777,11 @@ pub struct AgentConfig {
     pub version: Option<String>,
     #[serde(default)]
     pub full_access: bool,
+    /// KT-2103 — a native ACP agent is enabled once here; the access level of
+    /// each room then decides what it may touch. Ignored by every other agent.
+    #[serde(default)]
+    #[ts(skip)]
+    pub native_enabled: bool,
     /// How many runs of THIS agent may execute at once. `None` takes the
     /// built-in default for its family. A remote HTTP provider parallelises
     /// fine and is left unlimited; a local one is not — Ollama serves a single
@@ -2445,6 +2495,10 @@ pub struct AgentEffectiveAccess {
 pub struct SetAgentAccessRequest {
     pub agent: AgentType,
     pub full_access: bool,
+    /// The human confirmed turning it on (KT-2103, decision 7): required to turn
+    /// it on, whether or not an authenticator is enrolled.
+    #[serde(default)]
+    pub acknowledged_risks: bool,
 }
 
 #[derive(Debug, Deserialize, TS)]

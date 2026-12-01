@@ -34,6 +34,19 @@ fn denied(status: StatusCode, message: impl Into<String>) -> Denied {
     }
 }
 
+/// Whether every room of the token is at Accès complet (the lowest level wins),
+/// read on each call so a lowered level applies on the next one.
+fn rooms_at_full_access(conn: &rusqlite::Connection, rooms: &[String]) -> anyhow::Result<bool> {
+    if rooms.is_empty() {
+        return Ok(false);
+    }
+    let origin = crate::db::trust::TrustOrigin {
+        discussion_ids: rooms.to_vec(),
+        ..Default::default()
+    };
+    Ok(crate::db::trust::effective(conn, &origin)?.level == crate::models::TrustLevel::Full)
+}
+
 /// Decide one request: resolve and freeze the token's project, build its
 /// reach (room grants, the run's validated workflow scope), prepare the
 /// body, and check every id it names.
@@ -98,6 +111,13 @@ pub async fn admit(
                     granted.merge(crate::db::discussion_scope::run_granted_projects(
                         conn, &run,
                     )?);
+                } else if rooms_at_full_access(conn, &owned)? {
+                    // Accès complet: planning in every project, the same reach a human's
+                    // « every project » grant gives; credentials and effects stay the bound project's.
+                    granted.merge(bridge_token::GrantedProjects {
+                        all: Some(crate::models::discussion_scope::ScopeAccess::Plan),
+                        ..Default::default()
+                    });
                 }
                 Ok(granted)
             })

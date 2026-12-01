@@ -117,7 +117,13 @@ esac
             mcp_context_override: Some(""),
             read_only_dirs: &options.read_only_dirs,
             step_tools: options.step_tools.as_ref(),
-            ..AgentStartConfig::new(&agent, &project, "fixture prompt", &base.tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                &project,
+                "fixture prompt",
+                &base.tokens,
+                kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         };
         let mut process =
             tokio::time::timeout(Duration::from_secs(60), start_agent_with_config(config))

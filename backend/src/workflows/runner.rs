@@ -2943,6 +2943,7 @@ async fn execute_run_body(
                                 agents_config,
                                 step,
                                 &project_path,
+                                &run.id,
                             )
                             .await
                         {
@@ -3003,7 +3004,14 @@ async fn execute_run_body(
                         // disagrees with RunDetail's `LiveStepStatus`.
                         let mut fallback_hops = 0;
                         let mut outcome = loop {
-                            let full_access = agents_config.full_access_for(&current_step.agent);
+                            let full_access = crate::core::access_launch::step_full_access(
+                                Some(&state.db),
+                                Some(&workflow.id),
+                                Some(&run.id),
+                                &current_step.agent,
+                                agents_config.full_access_for(&current_step.agent),
+                            )
+                            .await;
                             let native_tools = crate::core::uplink::linked::<crate::core::uplink_state::WorkflowRoomTools>().map(|tools| (tools.0)(
                                 state.clone(),
                                 workflow.project_id.clone(),
@@ -3040,6 +3048,7 @@ async fn execute_run_body(
                                 &step.agent,
                                 &current_step,
                                 &launched,
+                                &run.id,
                             )
                             .await
                             {
@@ -4287,7 +4296,14 @@ async fn execute_run_body(
                                 room_started.elapsed().as_millis() as u64,
                             ),
                             Ok(step_room) => {
-                                let full_access = agents_config.full_access_for(&rb_step.agent);
+                                let full_access = crate::core::access_launch::step_full_access(
+                                    Some(&state.db),
+                                    Some(&workflow.id),
+                                    Some(&run.id),
+                                    &rb_step.agent,
+                                    agents_config.full_access_for(&rb_step.agent),
+                                )
+                                .await;
                                 let native_tools = crate::core::uplink::linked::<
                                     crate::core::uplink_state::WorkflowRoomTools,
                                 >()

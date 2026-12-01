@@ -1716,13 +1716,21 @@ impl DelegationWorld for LiveWorld<'_> {
         let mut ctx = TemplateContext::new();
         // Inserted as a value, never rendered: diffs may hold `{{`.
         ctx.set("review.context", request.prompt);
+        let full_access = crate::core::access_launch::step_full_access(
+            Some(self.db),
+            None,
+            Some(self.run_id),
+            &self.reviewer.agent,
+            self.agents_config.full_access_for(&self.reviewer.agent),
+        )
+        .await;
         let outcome = super::steps::execute_step(
             &self.reviewer,
             self.project_path,
             self.project_id,
             &request.work_dir,
             self.tokens_config,
-            self.agents_config.full_access_for(&self.reviewer.agent),
+            full_access,
             &ctx,
             None,
             None,

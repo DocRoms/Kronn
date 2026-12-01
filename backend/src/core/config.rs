@@ -107,6 +107,31 @@ pub fn saved_effective_full_access(agent: &crate::models::AgentType) -> bool {
     .0
 }
 
+/// Whether a native ACP agent is enabled in config.toml (KT-2103): its own
+/// `native_enabled`, or the full-access switch it ran under before the enable
+/// existed, so no agent loses or gains its place. Read without any other effect.
+pub fn saved_native_enabled(agent: &crate::models::AgentType) -> bool {
+    if crate::core::test_mode::on() {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            // A test that states the enable decides; one that states only the
+            // legacy switch is a migrated agent.
+            test_native_enabled::get(agent)
+                .or_else(|| test_saved_access::get(agent))
+                .unwrap_or(false)
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            unreachable!()
+        }
+    } else {
+        let Ok(path) = config_path() else {
+            return false;
+        };
+        saved_native_enabled_in(&std::fs::read_to_string(path).unwrap_or_default(), agent)
+    }
+}
+
 /// KT-1367 — whether config.toml names a decision model for Decide steps
 /// (`agents.model_tiers.ollama.decision`), read without any other effect.
 pub fn saved_decision_model() -> bool {
@@ -203,6 +228,39 @@ pub mod test_saved_access {
     }
 }
 
+/// The native-agent enable a test states, per thread.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_native_enabled {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static SAVED: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
+    }
+
+    /// Restores the previous value when dropped.
+    pub struct SavedEnable(String, Option<bool>);
+
+    impl Drop for SavedEnable {
+        fn drop(&mut self) {
+            SAVED.with(|saved| match self.1 {
+                Some(value) => saved.borrow_mut().insert(self.0.clone(), value),
+                None => saved.borrow_mut().remove(&self.0),
+            });
+        }
+    }
+
+    pub fn set(agent: &crate::models::AgentType, value: bool) -> SavedEnable {
+        let key = format!("{agent:?}");
+        let previous = SAVED.with(|saved| saved.borrow_mut().insert(key.clone(), value));
+        SavedEnable(key, previous)
+    }
+
+    pub fn get(agent: &crate::models::AgentType) -> Option<bool> {
+        SAVED.with(|saved| saved.borrow().get(&format!("{agent:?}")).copied())
+    }
+}
+
 /// Points `KRONN_DATA_DIR` at a fresh directory for one test, restoring the
 /// previous value when dropped. Process-wide: the test must be `#[serial]`.
 #[cfg(any(test, feature = "test-support"))]
@@ -234,9 +292,9 @@ impl Drop for TestDataDir {
     }
 }
 
-pub fn saved_full_access_in(content: &str, agent: &crate::models::AgentType) -> bool {
+fn agent_config_key(agent: &crate::models::AgentType) -> Option<&'static str> {
     use crate::models::AgentType;
-    let key = match agent {
+    Some(match agent {
         AgentType::ClaudeCode => "claude_code",
         AgentType::Codex => "codex",
         AgentType::OpenCode => "open_code",
@@ -247,13 +305,29 @@ pub fn saved_full_access_in(content: &str, agent: &crate::models::AgentType) -> 
         AgentType::Ollama => "ollama",
         AgentType::LiteLlm => "lite_llm",
         AgentType::Nvidia => "nvidia",
-        AgentType::Custom => return false,
+        AgentType::Custom => return None,
+    })
+}
+
+fn saved_agent_flag(content: &str, agent: &crate::models::AgentType, flag: &str) -> bool {
+    let Some(key) = agent_config_key(agent) else {
+        return false;
     };
     content
         .parse::<toml::Table>()
         .ok()
-        .and_then(|table| table.get("agents")?.get(key)?.get("full_access")?.as_bool())
+        .and_then(|table| table.get("agents")?.get(key)?.get(flag)?.as_bool())
         .unwrap_or(false)
+}
+
+pub fn saved_full_access_in(content: &str, agent: &crate::models::AgentType) -> bool {
+    saved_agent_flag(content, agent, "full_access")
+}
+
+/// [`saved_native_enabled`] over a config's text: enabled by its own flag, or
+/// by the full-access switch an agent already had.
+pub fn saved_native_enabled_in(content: &str, agent: &crate::models::AgentType) -> bool {
+    saved_agent_flag(content, agent, "native_enabled") || saved_full_access_in(content, agent)
 }
 
 /// `server.max_prompt_bytes` as saved in config.toml, read without any other
@@ -709,6 +783,12 @@ pub async fn load() -> Result<Option<AppConfig>> {
         tracing::info!("Migrated the agent fallback chains onto the per-mode fallback rows");
     }
 
+    // KT-2103 — a native agent already running under its full-access switch is
+    // enabled: nothing silently stops working.
+    if config.agents.enable_native_agents_with_full_access() {
+        needs_save = true;
+    }
+
     if needs_save {
         // Before the boot migration: the credential store is not armed yet, so
         // the file keeps whatever credentials it had.
@@ -1128,6 +1208,7 @@ pub fn default_config() -> AppConfig {
                 installed: false,
                 version: None,
                 full_access: false,
+                native_enabled: false,
                 mention_color: None,
                 base_url: None,
                 mode_fallbacks: Vec::new(),
@@ -1140,6 +1221,7 @@ pub fn default_config() -> AppConfig {
                 installed: false,
                 version: None,
                 full_access: false,
+                native_enabled: false,
                 mention_color: None,
                 base_url: None,
                 mode_fallbacks: Vec::new(),
@@ -1561,6 +1643,59 @@ mod tests {
         let read: ModelTiersConfig = toml::from_str(&written).unwrap();
         assert_eq!(read.ollama.decision.as_deref(), Some("clef-flash:9b"));
         assert_eq!(read.ollama.default.as_deref(), Some("qwen3:8b"));
+    }
+
+    #[test]
+    fn a_native_agent_is_enabled_by_its_flag_or_by_the_switch_it_already_had() {
+        use crate::models::AgentType;
+        let content = r#"
+[agents.open_code]
+full_access = true
+[agents.gemini_cli]
+native_enabled = true
+[agents.vibe]
+installed = true
+[agents.claude_code]
+full_access = true
+"#;
+        assert!(
+            saved_native_enabled_in(content, &AgentType::OpenCode),
+            "migrated"
+        );
+        assert!(
+            saved_native_enabled_in(content, &AgentType::GeminiCli),
+            "enabled"
+        );
+        assert!(
+            !saved_native_enabled_in(content, &AgentType::Vibe),
+            "neither"
+        );
+        assert!(
+            !saved_native_enabled_in(content, &AgentType::Kiro),
+            "absent"
+        );
+        assert!(!saved_native_enabled_in("not toml [", &AgentType::OpenCode));
+        assert!(!saved_native_enabled_in("", &AgentType::Custom));
+    }
+
+    #[test]
+    fn loading_a_config_enables_the_native_agents_whose_switch_is_on() {
+        use crate::models::AgentType;
+        let mut agents = default_config().agents;
+        agents.open_code.full_access = true;
+        agents.claude_code.full_access = true;
+        assert!(agents.enable_native_agents_with_full_access());
+        assert!(agents.open_code.native_enabled);
+        assert!(agents.native_enabled_for(&AgentType::OpenCode));
+        // Only native agents are concerned; nothing else changes, nothing twice.
+        assert!(!agents.claude_code.native_enabled);
+        assert!(!agents.vibe.native_enabled && !agents.native_enabled_for(&AgentType::Vibe));
+        assert!(!agents.enable_native_agents_with_full_access());
+        // Disabling through the shim drops the switch the disk reader counts.
+        agents.set_full_access(&AgentType::OpenCode, false).unwrap();
+        assert!(!agents.native_enabled_for(&AgentType::OpenCode));
+        agents.set_full_access(&AgentType::Kiro, true).unwrap();
+        assert!(agents.kiro.native_enabled);
     }
 
     #[test]

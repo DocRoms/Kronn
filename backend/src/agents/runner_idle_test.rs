@@ -890,6 +890,7 @@ async fn try_start_acp_agent(
             project.path().to_str().unwrap(),
             "think about it",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -1699,6 +1700,7 @@ async fn start_scripted(
             project.path().to_str().unwrap(),
             "think about it",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await

@@ -164,8 +164,9 @@ impl AuditAgentLauncher {
             route,
             crate::acp::AcpProductionRoute::NativeAcp | crate::acp::AcpProductionRoute::AdaptedAcp
         );
-        let full_access = route != crate::acp::AcpProductionRoute::NativeAcp
-            || state.config.read().await.agents.full_access_for(agent);
+        // A native agent's switch is its enable: an audit holds it to the broker's
+        // Standard reach (the launch makes the same choice without a decision).
+        let full_access = route != crate::acp::AcpProductionRoute::NativeAcp;
         Self {
             state: state.clone(),
             http,
@@ -193,7 +194,9 @@ impl AuditAgentLauncher {
     ) -> Result<Self, String> {
         let mut launcher = Self::new(state, agent).await;
         // Refused before the audit starts rather than at its first step.
-        if !launcher.full_access {
+        let enabled = !runner::requires_explicit_full_access(agent)
+            || state.config.read().await.agents.native_enabled_for(agent);
+        if !enabled {
             let language = state.config.read().await.language.clone();
             return Err(runner::native_full_access_refusal_in(agent, &language));
         }
@@ -328,7 +331,13 @@ impl AuditAgentLauncher {
                 // A direct CLI is stopped by its PID and ignores the token.
                 cancel_token: if self.acp { cancel } else { None },
                 audit_run_id: self.run_id.get().map(String::as_str),
-                ..AgentStartConfig::new(agent_type, project_path_str, prompt, tokens)
+                ..AgentStartConfig::new(
+                    agent_type,
+                    project_path_str,
+                    prompt,
+                    tokens,
+                    runner::RegisteredProjects::read(&self.state.db).await,
+                )
             })
             .await;
         };
@@ -357,7 +366,13 @@ impl AuditAgentLauncher {
             external_http: self.connection.as_ref().map(|(_, runtime)| runtime),
             model_override: connection_model.as_deref(),
             cancel_token: cancel,
-            ..AgentStartConfig::new(agent_type, &resolved, prompt, tokens)
+            ..AgentStartConfig::new(
+                agent_type,
+                &resolved,
+                prompt,
+                tokens,
+                runner::RegisteredProjects::read(&self.state.db).await,
+            )
         })
         .await
     }

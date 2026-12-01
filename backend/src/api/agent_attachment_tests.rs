@@ -230,16 +230,15 @@ async fn nothing_else_outside_the_workspace_becomes_readable() {
     let storage = storage();
     let state = state_with_attachments(&storage).await;
 
-    // Next to the attachment, but not one of this room's: refused with KT-338's
-    // own wording, not a new one.
+    // Next to the attachment, but not one of this room's: refused. Since KT-2103
+    // the single root scopes the call first, with a room's wording.
     for requested in [storage.secret.as_str(), "/etc/hosts", "../secret.txt"] {
         let result = read(&state, "ws-room", json!({ "path": requested })).await;
         assert!(!result.ok, "{requested} must stay refused");
+        let message = result.content.to_string();
         assert!(
-            result
-                .content
-                .to_string()
-                .contains("outside this discussion's workspace"),
+            message.contains("outside this discussion's workspace")
+                || message.contains("outside the projects this room opens for you"),
             "{requested}: {}",
             result.content
         );
@@ -376,14 +375,13 @@ async fn attachments_inside_the_project_are_read_only_even_with_a_valid_receipt(
             }).await;
             assert!(!outcome.ok, "{name}");
             let message = outcome.content.to_string();
-            if std::path::Path::new(&requested).is_absolute() {
-                assert!(
-                    message.contains("outside this discussion's workspace"),
-                    "{message}"
-                );
-            } else {
-                assert!(message.contains("read-only"), "{message}");
-            }
+            // KT-2103: the single root closes Kronn's own `.kronn` like a room's root.
+            assert!(
+                message.contains("outside this discussion's workspace")
+                    || message.contains("leave it to the human")
+                    || message.contains("read-only"),
+                "{message}"
+            );
         }
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), "original\n");

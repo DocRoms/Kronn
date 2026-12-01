@@ -49,7 +49,9 @@ use std::path::{Path, PathBuf};
 use crate::core::artifacts_reach::{ArtifactsReach, ClaudeReach};
 use crate::core::child_env::AgentFamily;
 use crate::core::home_credentials;
-use crate::core::task_worker_sandbox::{real_path, seatbelt_literal, Mechanism};
+use crate::core::task_worker_sandbox::{
+    real_path, seatbelt_literal, seatbelt_regex_escape, Mechanism,
+};
 use crate::core::trust_sandbox::{self, LevelConfinement};
 
 /// The sandbox mode a Codex launch would run in by itself.
@@ -115,6 +117,84 @@ pub struct LaunchRoots {
     /// KT-1587 — what the launch reaches under the run artifacts root. `None`
     /// leaves the root as it is (protection off); [`Self::default`] is that.
     pub artifacts: Option<ArtifactsReach>,
+    /// KT-2103 — what a confined room launch adds to the profile, typed: set by
+    /// the launch, never read back out of the arguments.
+    pub room: Option<CodexRoomRoots>,
+    /// KT-2103 (F8) — what a Codex launch outside a room hides of the registered
+    /// projects (Linux; see [`registered_hidden_for`]). A room launch carries its own.
+    pub registered_hidden: Vec<PathBuf>,
+}
+
+/// KT-2103 (F8) — the registered projects' paths a launch hides: only a Codex
+/// launch outside a room whose sandbox Kronn replaces takes them, and a list the
+/// caller could not read (`Err`) refuses that launch.
+pub fn registered_hidden_for(
+    sandbox: LaunchSandbox,
+    room: bool,
+    confined: bool,
+    hiding: &Result<Vec<PathBuf>, String>,
+) -> Result<Vec<PathBuf>, String> {
+    if room || !confined || !matches!(sandbox, LaunchSandbox::Codex(_)) {
+        return Ok(Vec::new());
+    }
+    hiding.clone()
+}
+
+/// KT-2103 — the roots of a Codex room launch beyond the work directory's defaults.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodexRoomRoots {
+    /// Writable next to the work directory: the projects opened for editing.
+    pub extra_writable: Vec<PathBuf>,
+    /// Read-only inside a writable root. Replaces the default `.git` rule: the
+    /// room's own repository keeps `.git` writable except what Git runs.
+    pub extra_read_only_inside: Vec<PathBuf>,
+    /// Neither read nor written: the secrets found in the writable roots.
+    pub extra_hidden: Vec<PathBuf>,
+    /// The own main checkout's `.git`, closed whole by Seatbelt...
+    pub git_sealed: Vec<PathBuf>,
+    /// ...with only what a commit on its current branch writes reopened. `bwrap`
+    /// cannot reopen a name that does not exist yet (`index.lock`), so Linux binds
+    /// the sealed `.git` read-only whole and reopens nothing: no commit there.
+    pub git_reopened: Vec<PathBuf>,
+    /// Of `extra_writable`, what a linked worktree opens outside its tree (its Git
+    /// directory, the shared objects, its branch's ref). Seatbelt closes the names
+    /// Git would create there; `bwrap` cannot, so Linux leaves them read-only.
+    pub git_outside: Vec<PathBuf>,
+}
+
+/// KT-2103 — a Codex launch Kronn confines to its room: the mode and roots the
+/// launch decided, handed to the spawn so a resumed turn keeps them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexRoomLaunch {
+    pub mode: CodexMode,
+    pub roots: CodexRoomRoots,
+}
+
+impl CodexRoomLaunch {
+    /// A room launch is always `workspace-write`: the typed mode is what the
+    /// profile follows, whatever (or whichever flag) the arguments carry.
+    pub fn workspace_write(roots: CodexRoomRoots) -> Self {
+        Self {
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+        }
+    }
+}
+
+/// The sandbox and roots of a launch once its typed room policy is applied: only
+/// a Codex launch that keeps its own sandbox takes it.
+pub fn with_codex_room(
+    sandbox: LaunchSandbox,
+    roots: &mut LaunchRoots,
+    room: Option<&CodexRoomLaunch>,
+) -> LaunchSandbox {
+    match (sandbox, room) {
+        (LaunchSandbox::Codex(_), Some(room)) => {
+            roots.room = Some(room.roots.clone());
+            LaunchSandbox::Codex(room.mode)
+        }
+        (sandbox, _) => sandbox,
+    }
 }
 
 impl LaunchRoots {
@@ -146,6 +226,8 @@ impl LaunchRoots {
             },
             temp,
             artifacts: None,
+            room: None,
+            registered_hidden: Vec::new(),
         }
     }
 
@@ -259,17 +341,61 @@ pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     dirs.extend(roots.npm_cache.clone());
     if mode == CodexMode::WorkspaceWrite {
         dirs.push(roots.work_dir.clone());
+        if let Some(room) = &roots.room {
+            dirs.extend(room.extra_writable.iter().cloned());
+        }
     }
     with_real_paths(dirs)
+}
+
+/// What the room profile hides on top of the protected directories.
+fn codex_hidden(roots: &LaunchRoots, protected: &[PathBuf], writable: &[PathBuf]) -> Vec<PathBuf> {
+    let mut hidden = protected.to_vec();
+    let extra = match &roots.room {
+        Some(room) => with_real_paths(room.extra_hidden.clone()),
+        None => with_real_paths(roots.registered_hidden.clone()),
+    };
+    // C-Y7 — a writable root of the launch (a shared build directory in the
+    // registered main checkout) is hidden around, never under a mount.
+    for path in extra {
+        let inside: Vec<&Path> = writable
+            .iter()
+            .filter(|dir| dir.starts_with(&path))
+            .map(PathBuf::as_path)
+            .collect();
+        if inside.is_empty() {
+            hidden.push(path);
+            continue;
+        }
+        match crate::agents::read_only_repos::hidden_around(&path, &inside) {
+            Ok(parts) => hidden.extend(parts),
+            Err(_) => hidden.push(path),
+        }
+    }
+    hidden
 }
 
 /// What stays read-only inside a writable root: the repository metadata of the
 /// worktree, as Codex's own `workspace-write` keeps it.
 fn codex_read_only_inside(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     if mode == CodexMode::WorkspaceWrite {
+        if let Some(room) = &roots.room {
+            return with_real_paths(room.extra_read_only_inside.clone());
+        }
         with_real_paths(vec![roots.work_dir.join(".git")])
     } else {
         Vec::new()
+    }
+}
+
+/// The own main checkout's `.git` and what a commit reopens in it (Seatbelt only).
+fn codex_git_allow_list(mode: CodexMode, roots: &LaunchRoots) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    match (&roots.room, mode) {
+        (Some(room), CodexMode::WorkspaceWrite) => (
+            with_real_paths(room.git_sealed.clone()),
+            with_real_paths(room.git_reopened.clone()),
+        ),
+        _ => (Vec::new(), Vec::new()),
     }
 }
 
@@ -288,15 +414,60 @@ pub fn codex_seatbelt_profile(
         profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(&dir)));
     }
     profile.push_str(")\n");
+    // A `.git` created below a writable root during the turn is a repository the
+    // next `git` there obeys: closed at any depth, whatever its case.
+    if let (Some(room), CodexMode::WorkspaceWrite) = (&roots.room, mode) {
+        let outside = with_real_paths(room.git_outside.clone());
+        let mut tops = with_real_paths(vec![roots.work_dir.clone()]);
+        tops.extend(with_real_paths(room.extra_writable.clone()));
+        tops.retain(|dir| !outside.contains(dir));
+        tops.sort();
+        tops.dedup();
+        for top in tops {
+            profile.push_str(&format!(
+                "(deny file-write* (regex #\"^{}/.+/\\.[gG][iI][tT](/.*)?$\"))\n",
+                seatbelt_regex_escape(&top)
+            ));
+        }
+    }
     let read_only = codex_read_only_inside(mode, roots);
-    if !read_only.is_empty() {
+    let (sealed, reopened) = codex_git_allow_list(mode, roots);
+    if !read_only.is_empty() || !sealed.is_empty() {
         profile.push_str("(deny file-write*\n");
-        for dir in &read_only {
+        for dir in read_only.iter().chain(&sealed) {
             profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
         }
         profile.push_str(")\n");
     }
-    profile.push_str(&trust_sandbox::seatbelt_hide_rules(protected));
+    if !reopened.is_empty() {
+        profile.push_str("(allow file-write*\n");
+        for path in &reopened {
+            profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(path)));
+        }
+        profile.push_str(")\n");
+        // A closed path inside a reopened one (`objects/info`) is closed again.
+        let again: Vec<&PathBuf> = read_only
+            .iter()
+            .filter(|dir| reopened.iter().any(|open| dir.starts_with(open)))
+            .collect();
+        if !again.is_empty() {
+            profile.push_str("(deny file-write*\n");
+            for dir in again {
+                profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+            }
+            profile.push_str(")\n");
+        }
+    }
+    // KT-2103 (N8, F8) — Codex reads the whole disk: the secret names are hidden
+    // everywhere, in every launch this profile wraps (room turn, debate, workflow
+    // step, probe, Quick Prompt), before the rules that hide Kronn's data and
+    // the room's secrets.
+    profile.push_str(&crate::agents::read_only_repos::disk_secret_seatbelt_rules());
+    profile.push_str(&trust_sandbox::seatbelt_hide_rules(&codex_hidden(
+        roots,
+        protected,
+        &codex_writable(mode, roots),
+    )));
     if let Some(artifacts) = &roots.artifacts {
         profile.push_str(&artifacts.seatbelt_rules());
     }
@@ -328,21 +499,48 @@ pub fn codex_bubblewrap_args(
     .into_iter()
     .map(String::from)
     .collect();
-    for dir in codex_writable(mode, roots)
-        .iter()
-        .filter(|dir| dir.is_dir())
-    {
+    // A linked worktree's Git paths outside its tree stay read-only here: a name
+    // Git would obey there (`config.worktree`) cannot be closed before it exists.
+    let (outside, sealed) = match (&roots.room, mode) {
+        (Some(room), CodexMode::WorkspaceWrite) => (
+            with_real_paths(room.git_outside.clone()),
+            with_real_paths(room.git_sealed.clone()),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let writable: Vec<PathBuf> = codex_writable(mode, roots)
+        .into_iter()
+        .filter(|dir| dir.exists() && !outside.contains(dir))
+        .collect();
+    for dir in &writable {
         let text = dir.to_string_lossy().into_owned();
         args.extend(["--bind".to_string(), text.clone(), text]);
     }
-    for dir in codex_read_only_inside(mode, roots)
-        .iter()
-        .filter(|dir| dir.exists())
-    {
+    let read_only: Vec<PathBuf> = codex_read_only_inside(mode, roots)
+        .into_iter()
+        .filter(|dir| dir.exists() && !sealed.iter().any(|git| dir.starts_with(git)))
+        .collect();
+    // KT-2103 (R1) — a folder that holds a closed name but is no mount point can
+    // be renamed with the mount inside it, and the name created again: each
+    // folder between a writable root and a closed name is bound onto itself
+    // first, so it is a mount point the kernel refuses to rename (EBUSY).
+    for dir in pinned_ancestors(&read_only, &writable) {
+        let text = dir.to_string_lossy().into_owned();
+        args.extend(["--bind".to_string(), text.clone(), text]);
+    }
+    // The own `.git` read-only whole: a mount point, so it cannot be renamed or
+    // replaced, and no name in it is created. Commits are made outside the turn.
+    for dir in sealed.iter().filter(|dir| dir.exists()) {
         let text = dir.to_string_lossy().into_owned();
         args.extend(["--ro-bind".to_string(), text.clone(), text]);
     }
-    args.extend(trust_sandbox::bubblewrap_hide_args(protected));
+    for dir in &read_only {
+        let text = dir.to_string_lossy().into_owned();
+        args.extend(["--ro-bind".to_string(), text.clone(), text]);
+    }
+    args.extend(trust_sandbox::bubblewrap_hide_args(&codex_hidden(
+        roots, protected, &writable,
+    )));
     if let Some(artifacts) = &roots.artifacts {
         args.extend(artifacts.bubblewrap_mounts());
     }
@@ -352,6 +550,36 @@ pub fn codex_bubblewrap_args(
             .map(String::from),
     );
     args
+}
+
+/// The folders strictly between a writable root and each closed path, shallow
+/// first: bound onto themselves before the closed paths' read-only mounts. A
+/// link is no folder (the launch refuses a linked closed name).
+fn pinned_ancestors(closed: &[PathBuf], writable: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for path in closed {
+        let Some(root) = writable
+            .iter()
+            .filter(|root| path.starts_with(root) && path != *root)
+            .max_by_key(|root| root.components().count())
+        else {
+            continue;
+        };
+        let mut at = path.parent();
+        while let Some(dir) = at {
+            if dir == root.as_path() || !dir.starts_with(root) {
+                break;
+            }
+            if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
+                && !out.iter().any(|seen| seen == dir)
+            {
+                out.push(dir.to_path_buf());
+            }
+            at = dir.parent();
+        }
+    }
+    out.sort_by_key(|dir| (dir.components().count(), dir.clone()));
+    out
 }
 
 /// `program args` behind the sandbox, or unchanged. Pure: nothing is started.
@@ -554,6 +782,42 @@ pub fn claude_sandbox_deny_read() -> Vec<String> {
     dirs
 }
 
+/// KT-2103 — a path of Claude's sandbox settings (`denyRead`, `denyWrite`,
+/// `allowWrite`), typed where it is made: a glob Kronn wrote, or a literal path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaudeSandboxPath {
+    Glob(String),
+    Literal(String),
+}
+
+impl ClaudeSandboxPath {
+    /// The settings entry. A literal holding a character the CLI reads as a glob
+    /// (`* ? [ ]`, Claude Code 2.1.332's `Bu`) is `{path, literal: true}` (`bKn`).
+    pub fn entry(&self) -> serde_json::Value {
+        match self {
+            Self::Literal(path) if path.contains(['*', '?', '[', ']']) => {
+                serde_json::json!({ "path": path, "literal": true })
+            }
+            Self::Glob(path) | Self::Literal(path) => serde_json::json!(path),
+        }
+    }
+}
+
+/// Settings entries in order, one per (kind, path): a literal never swallows a
+/// glob of the same spelling, nor the reverse.
+pub fn claude_sandbox_entries<'a>(
+    paths: impl IntoIterator<Item = &'a ClaudeSandboxPath>,
+) -> serde_json::Value {
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    for path in paths {
+        let entry = path.entry();
+        if !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    serde_json::Value::Array(entries)
+}
+
 /// The `--settings` value every Claude launch without a sandbox of its own
 /// carries, or `None` when the protection is off.
 pub fn claude_vault_settings() -> Option<String> {
@@ -593,36 +857,52 @@ pub fn fold_vault_into_claude_settings(args: &mut Vec<String>, granted: &[PathBu
     if vault.is_none() && !sandboxed {
         return;
     }
-    let push_unique = |target: &mut serde_json::Value, values: Vec<String>| {
+    let push_unique = |target: &mut serde_json::Value, values: Vec<serde_json::Value>| {
         if !target.is_array() {
             *target = serde_json::json!([]);
         }
         let list = target.as_array_mut().expect("just made an array");
         for value in values {
-            if !list.iter().any(|existing| existing == value.as_str()) {
-                list.push(value.into());
+            if !list.contains(&value) {
+                list.push(value);
             }
         }
     };
+    let strings = |values: Vec<String>| {
+        values
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect::<Vec<_>>()
+    };
+    // The protected directories are literal paths, whatever their names hold.
+    let literals = || {
+        claude_sandbox_deny_read()
+            .into_iter()
+            .map(|dir| ClaudeSandboxPath::Literal(dir).entry())
+            .collect::<Vec<_>>()
+    };
     let reach = claude_reach(granted, sandboxed);
-    push_unique(&mut settings["permissions"]["deny"], reach.permission_deny);
+    push_unique(
+        &mut settings["permissions"]["deny"],
+        strings(reach.permission_deny),
+    );
     if sandboxed {
         push_unique(
             &mut settings["sandbox"]["filesystem"]["denyRead"],
-            claude_sandbox_deny_read(),
+            literals(),
         );
         // KT-1587 — the run directory the launch was granted.
         if !reach.sandbox_allow_read.is_empty() {
             push_unique(
                 &mut settings["sandbox"]["filesystem"]["allowRead"],
-                reach.sandbox_allow_read,
+                strings(reach.sandbox_allow_read),
             );
         }
         // KT-1491 — a checkout opened for editing (a `code` grant) must not reach
         // the data directory through the shell's writes either.
         push_unique(
             &mut settings["sandbox"]["filesystem"]["denyWrite"],
-            claude_sandbox_deny_read(),
+            literals(),
         );
     }
     args[own + 1] = settings.to_string();
@@ -686,6 +966,26 @@ pub fn launch_confinement_for(
         Some(family),
         launch_reach(sandbox, full_access),
     ))
+}
+
+/// [`launch_confinement_for`] for a Codex room launch: the profile is what lets
+/// it write, so it exists whatever the vault setting says and whether or not the
+/// home holds a store to hide. `None` only when the host has no sandbox, and the
+/// launch then keeps Codex's own read-only sandbox.
+pub fn codex_room_confinement(
+    family: AgentFamily,
+    sandbox: LaunchSandbox,
+    full_access: bool,
+) -> Option<LevelConfinement> {
+    launch_confinement_for(family, sandbox, full_access).or_else(|| {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            if !test_wrap() {
+                return None;
+            }
+        }
+        trust_sandbox::credential_confinement()
+    })
 }
 
 /// The vault confinement with `stores` hidden as well; with no vault

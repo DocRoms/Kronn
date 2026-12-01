@@ -867,7 +867,13 @@ pub async fn generate_summary_on_demand(
         // slice is already in the prompt, so tools add risk but no capability.
         tools: None,
         full_access,
-        ..runner::AgentStartConfig::new(&disc.agent, "", &summary_prompt, tokens)
+        ..runner::AgentStartConfig::new(
+            &disc.agent,
+            "",
+            &summary_prompt,
+            tokens,
+            runner::RegisteredProjects::read(&state.db).await,
+        )
     })
     .await
     .map_err(|e| format!("agent start failed: {}", e))?;

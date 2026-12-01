@@ -224,6 +224,9 @@ async fn plan(
         }
         _ => None,
     };
+    // A room turn is judged at the room's level for each agent; a worker keeps
+    // its own fixed policy, so the old switch stands for it.
+    let room_id = matches!(surface, Surface::Room).then(|| discussion.id.clone());
     let (until, selection) = state
         .db
         .with_conn(move |conn| {
@@ -245,7 +248,7 @@ async fn plan(
             };
             Ok((
                 until,
-                fallback::select(
+                fallback::select_refusing(
                     &agents,
                     &chain,
                     &origin_for_db,
@@ -253,6 +256,18 @@ async fn plan(
                     &usable,
                     &needs,
                     &lookup,
+                    &|_| None,
+                    &|agent| match &room_id {
+                        // A native agent's switch is its enable, never a level.
+                        Some(id) => crate::core::access_launch::fallback_runs_unconfined(
+                            conn,
+                            &crate::db::trust::TrustOrigin::room(id),
+                            agent,
+                            agents.full_access_for(agent)
+                                && !crate::agents::runner::requires_explicit_full_access(agent),
+                        ),
+                        None => Some(fallback::switch_unconfined(&agents, agent)),
+                    },
                 ),
             ))
         })

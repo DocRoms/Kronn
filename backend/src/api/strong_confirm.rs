@@ -37,7 +37,10 @@ use axum::{
 
 use crate::core::strong_confirm::{self as strong, Protection};
 use crate::core::trust_proof::{self, Binding, Channel, ProofError};
-use crate::models::{ApiErrorCode, ApiResponse, StrongGrant, StrongGrantRequest};
+use crate::db::trust::Refusal;
+use crate::models::{
+    ApiErrorCode, ApiResponse, StrongGrant, StrongGrantRequest, TrustProofKind, TrustProofRefusal,
+};
 use crate::AppState;
 
 /// The header that carries the strong-confirmation code on any channel.
@@ -224,11 +227,19 @@ async fn enrolled() -> Result<bool, Response> {
     }
 }
 
-async fn journal(state: &AppState, accepted: bool, binding: Binding, reason: &str) {
+async fn journal(
+    state: &AppState,
+    kind: TrustProofKind,
+    refused: Option<Refusal>,
+    binding: Binding,
+    reason: &str,
+) {
     let reason = reason.to_owned();
     if let Err(error) = state
         .db
-        .with_conn(move |conn| crate::db::trust::record_proof(conn, accepted, &binding, &reason))
+        .with_conn(move |conn| {
+            crate::db::trust::record_proof(conn, kind, refused, &binding, &reason)
+        })
         .await
     {
         tracing::warn!(%error, "the confirmation could not be journalled");
@@ -250,7 +261,8 @@ async fn spend(
         } else {
             "refused (grant unknown, expired or for another call)"
         };
-        journal(state, spent, binding, reason).await;
+        let refused = (!spent).then(|| Refusal::new(TrustProofRefusal::Invalid));
+        journal(state, TrustProofKind::Grant, refused, binding, reason).await;
         return if spent {
             Ok(())
         } else {
@@ -279,26 +291,8 @@ async fn spend(
             &error.to_string(),
         )
     })?;
-    // A lockout or an unreadable record is not journalled: a flood of attempts
-    // must not fill the journal.
-    let note = match &checked {
-        Ok(()) => Some((true, "accepted".to_owned())),
-        Err(ProofError::Invalid) => Some((false, "missing, wrong or already used".to_owned())),
-        Err(ProofError::NotEnrolled) => Some((false, "refused: no enrolment".to_owned())),
-        // The failure that starts a lockout is the one line of a flood that is
-        // always written: an alert the owner reads in the journal.
-        Err(ProofError::NowLocked(secs)) => Some((
-            false,
-            format!("wrong — ALERT: repeated failures, the confirmation is locked for {secs} s"),
-        )),
-        Err(ProofError::RecoveryRefused(_)) => Some((
-            false,
-            "wrong recovery code while locked (counted toward the daily cap)".to_owned(),
-        )),
-        Err(_) => None,
-    };
-    if let Some((accepted, reason)) = note {
-        journal(state, accepted, binding, &reason).await;
+    if let Some((refused, reason)) = crate::db::trust::proof_note(&checked) {
+        journal(state, TrustProofKind::Code, refused, binding, &reason).await;
     }
     checked.map_err(proof_refusal)
 }

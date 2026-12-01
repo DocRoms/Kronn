@@ -3011,6 +3011,15 @@ fn insert_message_inner(
     Ok(next_order)
 }
 
+/// Stores the access a turn ran with (JSON) on its message (KT-2103).
+pub fn record_message_access(conn: &Connection, message_id: &str, access_json: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE messages SET access = ?2 WHERE id = ?1",
+        params![message_id, access_json],
+    )?;
+    Ok(())
+}
+
 /// Replace the ordered set of explicit addressees for one message.
 ///
 /// `messages.target_agent` remains the compatibility projection of the first

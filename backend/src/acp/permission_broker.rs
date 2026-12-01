@@ -64,24 +64,89 @@ pub const UNBOUND_SESSION_LABEL: &str = "unbound-discussion";
 /// - [`AcpPermissionBroker::decide_tool_call_permission`] denies a `read`/
 ///   `search`/`think`/`fetch` tool call whose reported `locations` escape
 ///   `project_root`, even under `full_access` — `full_access` broadens which
-///   OPERATIONS are allowed inside this session's own project, never which
-///   project/session it may touch.
+///   OPERATIONS inside the session's roots; which locations it may touch is
+///   [`BrokerRoots`]'s call (KT-2103), and an `Unlimited` session (Accès
+///   complet) still never reaches Kronn's data, a secret file or what Git and
+///   the agents' settings run from.
 #[derive(Debug, Clone)]
 pub struct AcpSessionScope {
-    /// The project this session is bound to. `None` disables path scoping
-    /// (e.g. a global, non-project-bound discussion).
+    /// The project this session is bound to: the MCP authorisation key. `None`
+    /// disables path scoping (e.g. a global, non-project-bound discussion).
     pub project_root: Option<PathBuf>,
+    /// Which locations the session may touch.
+    pub roots: BrokerRoots,
     /// Opaque, non-secret label correlating every audit entry from this
     /// broker back to one session (a discussion id, when known).
     pub session_label: String,
 }
 
+/// One directory a native session may touch, canonical.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerRoot {
+    pub path: PathBuf,
+    pub writable: bool,
+    /// The room's own repository: its `.git` keeps objects, refs and the index
+    /// writable; an opened project's `.git` is closed whole.
+    pub own: bool,
+    /// `core.hooksPath` inside the root: a hook written there runs later.
+    pub hooks: Vec<PathBuf>,
+    /// The own repository's branch at the launch: the only ref a write may move.
+    pub branch: Option<String>,
+}
+
+impl BrokerRoot {
+    /// A root; the own repository's hooks path and branch are read now, so a
+    /// root built without the launch's policy still closes them.
+    pub fn new(path: PathBuf, writable: bool, own: bool) -> Self {
+        let (mut writable, mut hooks, mut branch) = (writable, Vec::new(), None);
+        if own {
+            match crate::agents::read_only_repos::hooks_inside(&path) {
+                Some(found) => hooks = found,
+                None => writable = false,
+            }
+            branch = crate::agents::read_only_repos::current_branch(&path);
+        }
+        Self {
+            path,
+            writable,
+            own,
+            hooks,
+            branch,
+        }
+    }
+}
+
+/// Where a native session may read and write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrokerRoots {
+    /// Only inside these roots (Standard, Confiance).
+    Within(Vec<BrokerRoot>),
+    /// Anywhere (Accès complet), except what [`AcpPermissionBroker`] always
+    /// closes. The roots are those the room knows: their hooks stay closed.
+    Unlimited(Vec<BrokerRoot>),
+}
+
 impl AcpSessionScope {
+    /// The session's own project, writable, is its only root.
     pub fn new(project_root: Option<PathBuf>, session_label: impl Into<String>) -> Self {
+        let roots = BrokerRoots::Within(
+            project_root
+                .as_deref()
+                .and_then(|root| root.canonicalize().ok())
+                .map(|path| BrokerRoot::new(path, true, true))
+                .into_iter()
+                .collect(),
+        );
         Self {
             project_root,
+            roots,
             session_label: session_label.into(),
         }
+    }
+
+    pub fn with_roots(mut self, roots: BrokerRoots) -> Self {
+        self.roots = roots;
+        self
     }
 }
 
@@ -135,6 +200,9 @@ enum Refusal {
     OutsideProject,
     Unidentified,
     NoFullAccess,
+    ReadOnlyRoot,
+    ClosedPath,
+    KronnData,
 }
 
 impl AcpPermissionBroker {
@@ -555,9 +623,10 @@ impl AcpPermissionBroker {
         let tool_scoped = self.tool_identity_is_authorized(server.as_deref(), tool.as_deref());
         let parsed_locations = tool_locations(tool_call);
         let locations = parsed_locations.clone().unwrap_or_default();
-        let locations_scoped = parsed_locations
+        let location_refusal = parsed_locations
             .as_deref()
-            .is_some_and(|locations| self.locations_are_scoped(locations));
+            .and_then(|locations| self.locations_refusal(locations, !safe_kind).err());
+        let locations_scoped = parsed_locations.is_some() && location_refusal.is_none();
         let resource_scoped = if self.scope.is_none() {
             true
         } else if server.is_some() || tool.is_some() {
@@ -567,13 +636,13 @@ impl AcpPermissionBroker {
         } else {
             kind == Some("think")
         };
-        // A real secret file (`.env`, a key) is never read, `full_access` or
-        // not. A versioned template (`.env.dist`) is not one. Only reads are
-        // concerned: what an agent may write is the `full_access` gate's call.
-        let secret_target = safe_kind
-            && parsed_locations
-                .as_deref()
-                .is_some_and(|locations| locations.iter().any(|path| location_is_secret(path)));
+        // A real secret file (`.env`, a key) is never read or written, whatever
+        // the access. A versioned template (`.env.dist`) is not one.
+        let secret_target = parsed_locations.as_deref().is_some_and(|locations| {
+            locations
+                .iter()
+                .any(|path| self.location_is_secret_here(path))
+        });
         // Scope trumps `full_access`: it broadens operations inside the bound
         // project/server only. A missing location and missing server/tool
         // identity is unverifiable and therefore denied.
@@ -606,7 +675,7 @@ impl AcpPermissionBroker {
             } else if server.is_some() || tool.is_some() {
                 Refusal::UndeclaredServer
             } else if parsed_locations.is_some() {
-                Refusal::OutsideProject
+                location_refusal.unwrap_or(Refusal::OutsideProject)
             } else {
                 Refusal::Unidentified
             })
@@ -687,18 +756,86 @@ impl AcpPermissionBroker {
         })
     }
 
-    fn locations_are_scoped(&self, locations: &[String]) -> bool {
-        let Some(root) = self
-            .scope
-            .as_ref()
-            .and_then(|scope| scope.project_root.as_deref())
-        else {
-            return false;
+    /// Whether every location is one this session may touch for a read (or,
+    /// with `write`, for a change), and the refusal when it is not.
+    fn locations_refusal(&self, locations: &[String], write: bool) -> Result<(), Refusal> {
+        let Some(scope) = self.scope.as_ref() else {
+            return Ok(());
         };
-        !locations.is_empty()
-            && locations
+        let Some(base) = scope.project_root.as_deref() else {
+            return Err(Refusal::OutsideProject);
+        };
+        if locations.is_empty() {
+            return Err(Refusal::OutsideProject);
+        }
+        let (roots, unlimited) = match &scope.roots {
+            BrokerRoots::Within(roots) => (roots, false),
+            BrokerRoots::Unlimited(roots) => (roots, true),
+        };
+        let protected = crate::core::trust_sandbox::protected_dirs();
+        for location in locations {
+            let raw = Path::new(location);
+            let resolved = resolve_location(base, raw).ok_or(Refusal::OutsideProject)?;
+            if protected
                 .iter()
-                .all(|path| path_is_within(root, Path::new(path)))
+                .any(|dir| resolved.starts_with(dir) || (write && dir.starts_with(&resolved)))
+            {
+                return Err(Refusal::KronnData);
+            }
+            // The deepest root holding the location decides.
+            let root = roots
+                .iter()
+                .filter(|root| resolved.starts_with(&root.path))
+                .max_by_key(|root| root.path.components().count());
+            let (own, hooks, writable, branch) = match root {
+                Some(root) => (
+                    root.own,
+                    root.hooks.as_slice(),
+                    root.writable,
+                    root.branch.as_deref(),
+                ),
+                None if unlimited => (false, &[][..], true, None),
+                None => return Err(Refusal::OutsideProject),
+            };
+            if write && !writable {
+                return Err(Refusal::ReadOnlyRoot);
+            }
+            if write {
+                // Outside the known roots, names are read from the repository
+                // the location sits in, so a lane under `.kronn/` is not "Kronn's".
+                let unknown_root = nearest_repository(&resolved);
+                let (root_path, relative) = match root {
+                    Some(root) => (root.path.as_path(), resolved.strip_prefix(&root.path)),
+                    None => (unknown_root.as_path(), resolved.strip_prefix(&unknown_root)),
+                };
+                // A repository no root names (Accès complet) has its hooks path read
+                // now: at its root, nothing in it is written.
+                let unknown_hooks;
+                let hooks = match root {
+                    Some(_) => hooks,
+                    None => match crate::agents::read_only_repos::hooks_inside(&unknown_root) {
+                        Some(found) => {
+                            unknown_hooks = found;
+                            unknown_hooks.as_slice()
+                        }
+                        None => return Err(Refusal::ClosedPath),
+                    },
+                };
+                let closed = crate::agents::read_only_repos::write_is_closed(
+                    root_path,
+                    &resolved,
+                    relative.unwrap_or(&resolved),
+                    own,
+                    hooks,
+                    branch,
+                    unlimited,
+                );
+                if closed {
+                    return Err(Refusal::ClosedPath);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `fs/read_text_file` / `fs/write_text_file` / `terminal/*`: Kronn has
@@ -771,11 +908,40 @@ fn location_is_secret(path: &str) -> bool {
     is_secret_path(Path::new(path))
 }
 
-/// Filesystem-aware containment check. The project root and the candidate's
-/// nearest existing ancestor are canonicalized, which catches symlink escapes
-/// while still allowing a not-yet-created file below a real in-project
-/// directory. Any ambiguity fails closed.
-fn path_is_within(root: &Path, candidate: &Path) -> bool {
+impl AcpPermissionBroker {
+    /// [`location_is_secret`] with a relative location judged in the session's
+    /// project (links followed there), and as the filesystem resolves it.
+    fn location_is_secret_here(&self, path: &str) -> bool {
+        if location_is_secret(path) {
+            return true;
+        }
+        let Some(base) = self
+            .scope
+            .as_ref()
+            .and_then(|scope| scope.project_root.as_deref())
+        else {
+            return false;
+        };
+        let raw = Path::new(path);
+        is_secret_path(&base.join(raw))
+            || resolve_location(base, raw).is_some_and(|resolved| is_secret_path(&resolved))
+    }
+}
+
+/// The nearest ancestor that holds a `.git`, else the filesystem root.
+fn nearest_repository(path: &Path) -> PathBuf {
+    path.ancestors()
+        .skip(1)
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok())
+        .unwrap_or_else(|| Path::new("/"))
+        .to_path_buf()
+}
+
+/// The location as the filesystem will really reach it: made absolute from
+/// `base` (a `..` is refused), then the nearest existing ancestor canonicalised, which
+/// catches symlink escapes while still naming a file not created yet below a
+/// real directory. Any ambiguity is `None`, which callers refuse.
+pub(crate) fn resolve_location(base: &Path, candidate: &Path) -> Option<PathBuf> {
     fn normalize(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
         for component in path.components() {
@@ -789,31 +955,33 @@ fn path_is_within(root: &Path, candidate: &Path) -> bool {
         }
         out
     }
-    let Ok(root) = root.canonicalize() else {
-        return false;
-    };
+    // `..` after a link climbs from the link's target, not from where it sits:
+    // folding it by name would judge another path than the one written.
+    if candidate
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return None;
+    }
+    let base = base.canonicalize().ok()?;
     let candidate = normalize(
         if candidate.is_absolute() {
             candidate.to_path_buf()
         } else {
-            root.join(candidate)
+            base.join(candidate)
         }
         .as_path(),
     );
+    // The deepest entry that is there, a dangling link included: canonicalising
+    // a dangling link fails, so a write through it (which lands at its target)
+    // is ambiguous and refused instead of judged by the link's own name.
     let mut ancestor = candidate.as_path();
-    while !ancestor.exists() {
-        let Some(parent) = ancestor.parent() else {
-            return false;
-        };
-        ancestor = parent;
+    while std::fs::symlink_metadata(ancestor).is_err() {
+        ancestor = ancestor.parent()?;
     }
-    let Ok(canonical_ancestor) = ancestor.canonicalize() else {
-        return false;
-    };
-    let Ok(suffix) = candidate.strip_prefix(ancestor) else {
-        return false;
-    };
-    canonical_ancestor.join(suffix).starts_with(root)
+    let canonical_ancestor = ancestor.canonicalize().ok()?;
+    let suffix = candidate.strip_prefix(ancestor).ok()?;
+    Some(canonical_ancestor.join(suffix))
 }
 
 /// Extract only structured, non-secret correlation fields. The title is
@@ -872,8 +1040,20 @@ fn refusal_message(
             "The user can enable the server for this project in Kronn's MCP settings.",
         ),
         Refusal::OutsideProject => (
-            "it targets files outside this session's project",
-            "Work on files inside the project, or ask the user.",
+            "it targets files outside this room's repository and the projects opened to it",
+            "Ask the user to open that project to the room (read or modify), or to raise the room to full access.",
+        ),
+        Refusal::ReadOnlyRoot => (
+            "it changes files of a project opened to this room for reading only",
+            "Ask the user to open that project to the room for modification.",
+        ),
+        Refusal::ClosedPath => (
+            "it changes what Git, a hook manager or an agent runs or loads later (a hooks directory, `.git/config`, an agent's settings, `.mcp.json`)",
+            "Kronn never opens these to an agent: leave the change to the user.",
+        ),
+        Refusal::KronnData => (
+            "it targets Kronn's own data or backups, which no access level opens",
+            "Nothing to change in Kronn.",
         ),
         Refusal::Unidentified => (
             "the runtime reported neither which tool nor which files it uses, so Kronn cannot keep it inside this project",
@@ -1965,7 +2145,7 @@ mod tests {
         foreign["toolCall"]["kind"] = json!("read");
         for (request, why) in [
             (secret, "secret file"),
-            (outside, "outside this session's project"),
+            (outside, "outside this room's repository"),
             (foreign, "ACP session Kronn did not open"),
         ] {
             let response = broker.permission_response("session/request_permission", &request);
@@ -1985,5 +2165,396 @@ mod tests {
             ),
             selected("reject_once")
         );
+    }
+
+    // ---- KT-2103: the room's roots, at Standard (Within) and Accès complet (Unlimited) ----
+
+    struct RoomDirs {
+        own: tempfile::TempDir,
+        code: tempfile::TempDir,
+        read: tempfile::TempDir,
+        outside: tempfile::TempDir,
+    }
+
+    impl RoomDirs {
+        fn new() -> Self {
+            let dirs = Self {
+                own: tempfile::tempdir().unwrap(),
+                code: tempfile::tempdir().unwrap(),
+                read: tempfile::tempdir().unwrap(),
+                outside: tempfile::tempdir().unwrap(),
+            };
+            for dir in [&dirs.own, &dirs.code, &dirs.read] {
+                std::fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
+                std::fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
+                std::fs::write(dir.path().join(".git/config"), "[core]\n").unwrap();
+                std::fs::create_dir_all(dir.path().join("src")).unwrap();
+            }
+            dirs
+        }
+
+        fn roots(&self) -> Vec<BrokerRoot> {
+            let canonical = |dir: &tempfile::TempDir| dir.path().canonicalize().unwrap();
+            vec![
+                BrokerRoot::new(canonical(&self.own), true, true),
+                BrokerRoot::new(canonical(&self.code), true, false),
+                BrokerRoot::new(canonical(&self.read), false, false),
+            ]
+        }
+
+        fn broker(&self, unlimited: bool) -> AcpPermissionBroker {
+            let roots = if unlimited {
+                BrokerRoots::Unlimited(self.roots())
+            } else {
+                BrokerRoots::Within(self.roots())
+            };
+            let broker = AcpPermissionBroker::scoped(
+                true,
+                AcpSessionScope::new(Some(self.own.path().to_path_buf()), "native-room")
+                    .with_roots(roots),
+            );
+            broker.bind_protocol_session("s1").unwrap();
+            broker
+        }
+    }
+
+    fn allows(broker: &AcpPermissionBroker, kind: &str, path: &Path) -> bool {
+        let mut request = permission_request(Some(kind));
+        request["toolCall"]["locations"] = json!([{"path": path.to_string_lossy()}]);
+        broker.decide_tool_call_permission("session/request_permission", &request)["outcome"]
+            ["optionId"]
+            == "allow-once"
+    }
+
+    #[test]
+    fn an_edit_lands_in_the_own_root_and_in_a_code_root_at_every_level() {
+        let dirs = RoomDirs::new();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            for root in [dirs.own.path(), dirs.code.path()] {
+                for kind in ["edit", "delete", "move", "execute"] {
+                    assert!(
+                        allows(&broker, kind, &root.join("src/new.rs")),
+                        "{kind} in {root:?} unlimited={unlimited}"
+                    );
+                }
+            }
+            assert!(
+                allows(&broker, "edit", &dirs.own.path().join(".git/objects/ab")),
+                "the own repository keeps committing: unlimited={unlimited}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_root_is_read_never_edited() {
+        let dirs = RoomDirs::new();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            let file = dirs.read.path().join("src/lib.rs");
+            for kind in ["read", "search", "fetch"] {
+                assert!(allows(&broker, kind, &file), "{kind} unlimited={unlimited}");
+            }
+            for kind in ["edit", "delete", "move", "execute", "other"] {
+                assert!(
+                    !allows(&broker, kind, &file),
+                    "{kind} unlimited={unlimited}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_git_a_hook_manager_or_an_agent_runs_later_is_never_edited() {
+        let dirs = RoomDirs::new();
+        let closed = [
+            ".git/hooks/pre-commit",
+            ".git/config",
+            ".claude/settings.json",
+            ".mcp.json",
+            ".husky/pre-push",
+            ".GITHOOKS/pre-push",
+            "nested/.git/config",
+            "opencode.json",
+        ];
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            for root in [dirs.own.path(), dirs.code.path()] {
+                for name in closed {
+                    assert!(
+                        !allows(&broker, "edit", &root.join(name)),
+                        "{name} in {root:?} unlimited={unlimited}"
+                    );
+                }
+                // Reading them stays open: only a secret is not.
+                assert!(allows(&broker, "read", &root.join(".git/hooks/pre-commit")));
+            }
+            // An opened project's `.git` is closed whole; the own one keeps its objects.
+            assert!(!allows(
+                &broker,
+                "edit",
+                &dirs.code.path().join(".git/index")
+            ));
+            assert!(allows(&broker, "edit", &dirs.own.path().join(".git/index")));
+            // Nowhere else either, at full access.
+            assert!(!allows(
+                &broker,
+                "edit",
+                &dirs.outside.path().join(".git/hooks/post-merge")
+            ));
+        }
+    }
+
+    #[test]
+    fn a_hooks_directory_set_inside_a_code_root_is_closed() {
+        let dirs = RoomDirs::new();
+        let mut roots = dirs.roots();
+        let hooks = roots[1].path.join("tools/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        roots[1].hooks = vec![hooks.canonicalize().unwrap()];
+        for roots in [
+            BrokerRoots::Within(roots.clone()),
+            BrokerRoots::Unlimited(roots),
+        ] {
+            let broker = AcpPermissionBroker::scoped(
+                true,
+                AcpSessionScope::new(Some(dirs.own.path().to_path_buf()), "hooks")
+                    .with_roots(roots),
+            );
+            broker.bind_protocol_session("s1").unwrap();
+            assert!(!allows(
+                &broker,
+                "edit",
+                &dirs.code.path().join("tools/hooks/pre-commit")
+            ));
+            assert!(allows(
+                &broker,
+                "edit",
+                &dirs.code.path().join("tools/build.sh")
+            ));
+        }
+    }
+
+    #[test]
+    fn an_agent_instruction_file_is_closed_when_confined_and_open_at_full_access() {
+        let dirs = RoomDirs::new();
+        for (unlimited, open) in [(false, false), (true, true)] {
+            let broker = dirs.broker(unlimited);
+            for name in ["CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md"] {
+                assert_eq!(
+                    allows(&broker, "edit", &dirs.code.path().join(name)),
+                    open,
+                    "{name} unlimited={unlimited}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_location_outside_every_root_is_refused_when_limited_and_allowed_at_full_access() {
+        let dirs = RoomDirs::new();
+        let elsewhere = dirs.outside.path().join("notes.txt");
+        for kind in ["read", "edit", "execute"] {
+            assert!(!allows(&dirs.broker(false), kind, &elsewhere), "{kind}");
+            assert!(allows(&dirs.broker(true), kind, &elsewhere), "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_refusal_outside_the_roots_names_the_fix() {
+        let dirs = RoomDirs::new();
+        let broker = dirs.broker(false);
+        let mut request = permission_request(Some("edit"));
+        request["toolCall"]["locations"] =
+            json!([{"path": dirs.outside.path().join("a.txt").to_string_lossy()}]);
+        let response = broker.permission_response("session/request_permission", &request);
+        let refusal = response["_meta"]["kronn"]["refusal"].as_str().unwrap();
+        assert!(
+            refusal.contains("open that project to the room"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("raise the room to full access"),
+            "{refusal}"
+        );
+        let mut read_edit = permission_request(Some("edit"));
+        read_edit["toolCall"]["locations"] =
+            json!([{"path": dirs.read.path().join("src/a.rs").to_string_lossy()}]);
+        let response = broker.permission_response("session/request_permission", &read_edit);
+        let refusal = response["_meta"]["kronn"]["refusal"].as_str().unwrap();
+        assert!(refusal.contains("for modification"), "{refusal}");
+    }
+
+    #[test]
+    fn a_secret_file_is_refused_to_read_and_to_edit_at_every_level() {
+        let dirs = RoomDirs::new();
+        std::fs::write(dirs.own.path().join(".env"), "TOKEN=x\n").unwrap();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            for path in [
+                dirs.own.path().join(".env"),
+                dirs.code.path().join("apps/api/.env.local"),
+                dirs.outside.path().join("server.pem"),
+            ] {
+                for kind in ["read", "edit"] {
+                    assert!(
+                        !allows(&broker, kind, &path),
+                        "{kind} {path:?} unlimited={unlimited}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn kronns_own_data_is_closed_at_every_level() {
+        let _data = crate::core::config::TestDataDir::new();
+        let dir = crate::core::config::config_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "x").unwrap();
+        let dirs = RoomDirs::new();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            for kind in ["read", "edit", "delete"] {
+                assert!(
+                    !allows(&broker, kind, &dir.join("config.toml")),
+                    "{kind} unlimited={unlimited}"
+                );
+                assert!(
+                    !allows(&broker, kind, &dir.join("keys/new")),
+                    "{kind} new file"
+                );
+            }
+            // The directory that holds it cannot be moved or deleted either.
+            assert!(!allows(&broker, "delete", dir.parent().unwrap()));
+        }
+    }
+
+    #[test]
+    fn dotdot_and_symlink_escapes_are_refused_when_limited() {
+        let dirs = RoomDirs::new();
+        let broker = dirs.broker(false);
+        let climbing = dirs.own.path().join("src/../../escape.txt");
+        assert!(!allows(&broker, "edit", &climbing));
+        assert!(!allows(&broker, "read", &climbing));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(dirs.outside.path(), dirs.own.path().join("escape")).unwrap();
+            assert!(!allows(
+                &broker,
+                "edit",
+                &dirs.own.path().join("escape/new.txt")
+            ));
+            assert!(!allows(&broker, "read", &dirs.own.path().join("escape")));
+        }
+    }
+
+    #[test]
+    fn a_dotdot_or_a_link_cannot_reach_a_closed_path_at_any_level() {
+        let dirs = RoomDirs::new();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            assert!(!allows(
+                &broker,
+                "edit",
+                &dirs.own.path().join("src/../.git/hooks/pre-commit")
+            ));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::symlink;
+                let link = dirs.own.path().join(format!("hk{unlimited}"));
+                symlink(dirs.own.path().join(".git/hooks"), &link).unwrap();
+                assert!(
+                    !allows(&broker, "edit", &link.join("pre-commit")),
+                    "{unlimited}"
+                );
+                let outside_link = dirs.outside.path().join(format!("config{unlimited}"));
+                symlink(dirs.code.path().join(".git/config"), &outside_link).unwrap();
+                assert!(!allows(&broker, "edit", &outside_link), "{unlimited}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_with_no_scoped_roots_keeps_its_own_project_only() {
+        let project = tempfile::tempdir().unwrap();
+        let scope = AcpSessionScope::new(Some(project.path().to_path_buf()), "legacy");
+        let BrokerRoots::Within(roots) = &scope.roots else {
+            panic!("the default is the own project");
+        };
+        assert_eq!(roots.len(), 1);
+        assert!(roots[0].writable && roots[0].own);
+        let broker = AcpPermissionBroker::scoped(true, scope);
+        broker.bind_protocol_session("s1").unwrap();
+        assert!(allows(&broker, "edit", &project.path().join("a.rs")));
+        assert!(!allows(&broker, "edit", Path::new("/etc/hosts")));
+    }
+
+    #[test]
+    fn at_full_access_a_repository_outside_the_roots_keeps_its_closed_names_and_nothing_more() {
+        let dirs = RoomDirs::new();
+        // A lane checked out under another repository's `.kronn/`.
+        let lane = dirs.outside.path().join(".kronn/worktrees/lane");
+        std::fs::create_dir_all(lane.join("src")).unwrap();
+        std::fs::write(lane.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let broker = dirs.broker(true);
+        assert!(allows(&broker, "edit", &lane.join("src/lib.rs")));
+        assert!(!allows(&broker, "edit", &lane.join(".git")));
+        assert!(!allows(&broker, "edit", &lane.join(".kronn/state.json")));
+        assert!(!allows(
+            &broker,
+            "edit",
+            &lane.join(".claude/settings.json")
+        ));
+        // The own repository's linked worktrees hold a config that sets hooks.
+        assert!(!allows(
+            &broker,
+            "edit",
+            &dirs.own.path().join(".git/worktrees/w/config.worktree")
+        ));
+    }
+
+    // Argon B RED-1 — a link to a secret is the secret, a relative location
+    // included: it is judged in the session's project, not Kronn's own directory.
+    #[cfg(unix)] // links made with std::os::unix::fs::symlink
+    #[test]
+    fn a_link_to_a_secret_is_refused_relative_or_absolute() {
+        let dirs = RoomDirs::new();
+        let own = dirs.own.path().canonicalize().unwrap();
+        std::fs::write(own.join(".env"), "TOKEN=1").unwrap();
+        std::os::unix::fs::symlink(".env", own.join("notes.txt")).unwrap();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            for kind in ["read", "edit"] {
+                assert!(!allows(&broker, kind, &own.join("notes.txt")), "{kind}");
+                assert!(!allows(&broker, kind, Path::new("notes.txt")), "{kind}");
+            }
+            assert!(allows(&broker, "read", &own.join("src/lib.rs")));
+        }
+    }
+
+    // Argon B RED-2 — a `..` after a link, and a dangling link (whose write lands
+    // at its target), are refused instead of being judged by their own name.
+    #[cfg(unix)] // links made with std::os::unix::fs::symlink
+    #[test]
+    fn a_dangling_link_or_a_climb_after_a_link_is_refused() {
+        let dirs = RoomDirs::new();
+        let own = dirs.own.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink(own.join(".git/hooks/pre-commit"), own.join("innocent.sh"))
+            .unwrap();
+        std::fs::create_dir_all(dirs.outside.path().join("deep/nested")).unwrap();
+        std::os::unix::fs::symlink(dirs.outside.path().join("deep/nested"), own.join("vendor"))
+            .unwrap();
+        std::os::unix::fs::symlink(dirs.outside.path().join("missing"), own.join("gone")).unwrap();
+        for unlimited in [false, true] {
+            let broker = dirs.broker(unlimited);
+            assert!(!allows(&broker, "edit", &own.join("innocent.sh")));
+            assert!(!allows(&broker, "edit", &own.join("vendor/../src/x.rs")));
+            assert!(!allows(&broker, "edit", &own.join("gone/file.rs")));
+            assert!(allows(&broker, "edit", &own.join("src/x.rs")));
+        }
+        assert_eq!(resolve_location(&own, Path::new("src/../x")), None);
     }
 }

@@ -97,7 +97,13 @@ print(json.dumps(results))
             read_only_repos: &repos,
             full_access: true,
             mcp_context_override: Some(""),
-            ..AgentStartConfig::new(&agent, work.to_str().unwrap(), &prompt, &config.tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                work.to_str().unwrap(),
+                &prompt,
+                &config.tokens,
+                kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await
         .unwrap();

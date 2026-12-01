@@ -61,7 +61,7 @@ fn fingerprint(ctx: &ProbeContext, agent: &AgentType) -> u64 {
     ctx.agents_config.hash(&mut hasher);
     // The probe runs there: a project moved to another folder is probed again.
     ctx.project_path.hash(&mut hasher);
-    crate::core::config::saved_full_access(agent).hash(&mut hasher);
+    crate::core::config::saved_native_enabled(agent).hash(&mut hasher);
     if let Some(detection) = detection_for(ctx, agent) {
         (
             detection.installed,
@@ -130,7 +130,7 @@ async fn check(ctx: &ProbeContext, agent: &AgentType) -> AgentReadiness {
     if !installed {
         return verdict(agent, AgentReadinessReason::NotInstalled);
     }
-    if native && !crate::core::config::saved_full_access(agent) {
+    if native && !crate::core::config::saved_native_enabled(agent) {
         return verdict(agent, AgentReadinessReason::FullAccessRequired);
     }
     let binary = detection

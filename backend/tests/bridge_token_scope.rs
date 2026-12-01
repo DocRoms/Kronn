@@ -4040,6 +4040,122 @@ async fn a_write_grant_opens_planning_only_and_never_credentials() {
     assert_eq!(status, 403, "{body}");
 }
 
+/// KT-2103 — the room's access level opens Kronn's planning in every project at
+/// Accès complet only, never another project's credentials or effects.
+#[tokio::test]
+async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
+    let (app, _repos, db) = fixture_with_db().await;
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+    let set_level = |level: kronn::models::TrustLevel| {
+        let db = db.clone();
+        async move {
+            db.with_conn(move |conn| {
+                kronn::db::trust::set_level(
+                    conn,
+                    kronn::models::TrustScope::Room,
+                    Some("room-a"),
+                    level,
+                    "test",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    };
+    for level in [
+        kronn::models::TrustLevel::Standard,
+        kronn::models::TrustLevel::Trusted,
+    ] {
+        set_level(level).await;
+        let (status, body) = call(
+            &app,
+            "GET",
+            "/api/planning/tasks/task-b",
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403, "{level:?}: {body}");
+    }
+    set_level(kronn::models::TrustLevel::Full).await;
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-b",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/planning/tasks/task-b",
+        Some(&token),
+        Some(json!({"title": "changed at full access"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    // Planning only: another project's workflow, credentials and effects stay shut.
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/api/workflows/wf-b",
+        Some(&token),
+        Some(json!({"name": "taken"})),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/agent-api/call",
+        Some(&token),
+        Some(json!({
+            "api_plugin_slug": "synthetic-api",
+            "api_config_id": "cfg-b",
+            "endpoint_path": "/anything",
+        })),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    let (status, view) = call(&app, "GET", "/api/mcps", Some(&token), None).await;
+    assert_eq!(status, 200);
+    assert!(!view.to_string().contains("cfg-b"), "{view}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/mcp/workflow-trigger",
+        Some(&token),
+        Some(json!({"workflow_id": "wf-b"})),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    // Another room's discussions stay its own, whatever the level.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/disc/append",
+        Some(&token),
+        Some(append("room-b", "full-access-hi")),
+    )
+    .await;
+    assert_ne!(status, 200, "{body}");
+    // Lowering applies on the next call, with nothing restarted.
+    set_level(kronn::models::TrustLevel::Standard).await;
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-b",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+}
+
 #[tokio::test]
 async fn a_revoke_closes_the_project_on_the_next_call() {
     let (app, _repos) = fixture().await;
@@ -6044,4 +6160,117 @@ async fn nothing_is_opened_when_its_opener_cannot_be_recorded() {
     assert_eq!(count("SELECT COUNT(*) FROM discussions").await, rooms);
     assert_eq!(count("SELECT COUNT(*) FROM workflow_runs").await, runs);
     assert_eq!(count("SELECT COUNT(*) FROM media_jobs").await, jobs);
+}
+
+/// KT-2103 — one agent's access exception has its routes, wired behind the
+/// trust gate: the owner's loopback call raises it on the confirmation alone
+/// while no authenticator is enrolled (decision 7); a bridge token is stopped
+/// at the gate without a code, and refused by the handler with one, since no
+/// code proves anything before an enrolment.
+#[tokio::test]
+async fn an_agent_access_exception_is_written_through_its_routes_behind_the_trust_gate() {
+    // It points KRONN_DATA_DIR at its own directory: never the other tests'.
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_agent_access_exception_is_written_through_its_routes_behind_the_trust_gate",
+    ) {
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let (_, _repos, db) = fixture_with_db().await;
+    let mut config = kronn::core::config::default_config();
+    config.server.auth_enabled = true;
+    config.server.auth_token = Some("operator-bearer-never-sent-here".into());
+    config.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(config)),
+        db,
+        DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let app = build_router_with_auth(state, true);
+    let agent = bridge_for("room-a");
+    let token = agent.value();
+    let raise = json!({
+        "level": "full",
+        "acknowledged_risks": true,
+        "acknowledged_vault_unprotected": true
+    });
+    for (method, path) in [
+        ("PUT", "/api/trust/instance/agents/Codex"),
+        ("DELETE", "/api/trust/instance/agents/Codex"),
+        ("PUT", "/api/trust/rooms/room-a/agents/Codex"),
+    ] {
+        // No code: the trust gate refuses before any handler.
+        let (status, refused) =
+            call_confirm(&app, method, path, Some(token), None, Some(raise.clone())).await;
+        assert_eq!(status, 403, "{method} {path}: {refused}");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("strong-confirmation code"),
+            "{method} {path}: {refused}"
+        );
+        // A code reaches the handler, which has no enrolment to check it with.
+        let (status, refused) = call_confirm(
+            &app,
+            method,
+            path,
+            Some(token),
+            Some("123456"),
+            Some(raise.clone()),
+        )
+        .await;
+        assert_eq!(status, 403, "{method} {path}: {refused}");
+    }
+    let rows = |app: Router| async move {
+        call(&app, "GET", "/api/trust/audit", None, None).await.1["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|line| {
+                line["subject"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("ClaudeCode")
+            })
+            .count()
+    };
+    assert_eq!(rows(app.clone()).await, 0, "nothing written");
+    // The owner, from the machine, with the confirmation: written.
+    let (status, done) = call_confirm(
+        &app,
+        "PUT",
+        "/api/trust/instance/agents/ClaudeCode",
+        None,
+        None,
+        Some(raise.clone()),
+    )
+    .await;
+    assert_eq!(status, 200, "{done}");
+    assert!(rows(app.clone()).await > 0, "the setting is journalled");
+    // The view lists it: Claude Code at Accès complet by its own exception.
+    let claude = done["data"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent"] == "ClaudeCode")
+        .cloned()
+        .unwrap();
+    assert_eq!(claude["level"], "full", "{claude}");
+    assert_eq!(claude["source"], "instance", "{claude}");
+    assert_eq!(claude["exception"], true, "{claude}");
+    assert_eq!(claude["migrated"], false, "{claude}");
+    assert_eq!(done["data"]["instance_level_explicit"], false, "{done}");
+    let (status, done) = call_confirm(
+        &app,
+        "DELETE",
+        "/api/trust/instance/agents/ClaudeCode",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{done}");
 }

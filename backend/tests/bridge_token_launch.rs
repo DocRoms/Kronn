@@ -91,6 +91,7 @@ async fn a_launch_token_lives_exactly_as_long_as_its_process() {
             project.to_str().unwrap(),
             "prompt",
             &base.tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -147,6 +148,7 @@ async fn a_launch_token_lives_exactly_as_long_as_its_process() {
             project.to_str().unwrap(),
             "prompt",
             &base.tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await

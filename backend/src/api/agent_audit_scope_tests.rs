@@ -270,15 +270,35 @@ async fn an_audit_never_reads_a_private_key_into_the_model() {
     .await;
     assert!(!key.ok);
     let shown = key.content.to_string();
-    assert!(shown.contains("holds a private key"), "{shown}");
+    // KT-2103: the credential rule of every path fires first, by the file's name
+    // (the content check below it still covers a key under any other name).
+    assert!(shown.contains("holds credentials"), "{shown}");
     assert!(!shown.contains("S0VZLUNBTkFSWQ"), "{shown}");
+    // The whole `.ssh` directory is closed, as in a room; its names stay listable.
     let public = run(
         executor.as_ref(),
         "read_file",
         serde_json::json!({ "path": ".ssh/deploy.pub" }),
     )
     .await;
-    assert!(public.ok, "{}", public.content);
+    assert!(!public.ok, "{}", public.content);
+    let renamed = project.path().join("notes.txt");
+    std::fs::write(
+        &renamed,
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nS0VZLUNBTkFSWQ==\n-----END OPENSSH PRIVATE KEY-----\n",
+    )
+    .unwrap();
+    let by_content = run(
+        executor.as_ref(),
+        "read_file",
+        serde_json::json!({ "path": "notes.txt" }),
+    )
+    .await;
+    assert!(!by_content.ok);
+    assert!(by_content
+        .content
+        .to_string()
+        .contains("holds a private key"));
 }
 
 #[tokio::test]

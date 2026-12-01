@@ -1228,9 +1228,14 @@ fn lowering_the_level_names_the_rooms_that_lost_a_code_grant() {
     trust(&conn, TrustScope::Instance, None, TrustLevel::Standard);
     trust(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
     ask(&conn, "p2", ScopeAccess::Code);
-    let (removed, withdrawn) =
-        crate::db::trust::clear_level_withdrawing(&conn, TrustScope::Room, Some("room"), "Romu")
-            .unwrap();
+    let (removed, withdrawn) = crate::db::trust::clear_level_withdrawing(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        "Romu",
+        crate::db::trust::Gated::Yes,
+    )
+    .unwrap();
     assert!(removed);
     assert_eq!(
         crate::db::trust::rooms_losing_code(&withdrawn),
@@ -1313,9 +1318,9 @@ fn a_run_of_a_wider_workflow_does_not_open_a_request_the_room_would_not() {
 
 // ── KT-2102: a `code` grant the asking agent cannot use says so ──────────
 
-/// The journal line of the `code` grant a request filed by `asked_by` ends in:
-/// approved by a human, or granted by the instance's Full level.
-fn code_receipt(asked_by: &str, by_trust: bool) -> String {
+/// The journal line of the `code` grant a request filed by `asked_by` in `room`
+/// ends in: approved by a human, or granted by the instance's Full level.
+fn code_receipt(room: &str, asked_by: &str, by_trust: bool) -> String {
     use crate::models::{TrustLevel, TrustScope};
     let conn = connection();
     let level = if by_trust {
@@ -1326,7 +1331,7 @@ fn code_receipt(asked_by: &str, by_trust: bool) -> String {
     trust(&conn, TrustScope::Instance, None, level);
     let (filed, by) = file_request_with_trust(
         &conn,
-        "room",
+        room,
         Some("p2"),
         "p2",
         ScopeAccess::Code,
@@ -1336,15 +1341,13 @@ fn code_receipt(asked_by: &str, by_trust: bool) -> String {
     .unwrap();
     let grant_id = if by_trust {
         assert_eq!(by, Some(TrustLevel::Full));
-        scope_of(&conn, "room").unwrap().unwrap().grants[0]
-            .id
-            .clone()
+        scope_of(&conn, room).unwrap().unwrap().grants[0].id.clone()
     } else {
         let Filed::New(request) = filed else {
             panic!("a new request")
         };
         let (_, granted) =
-            decide(&conn, "room", &request.id, Some(ScopeAccess::Code), "romu").unwrap();
+            decide(&conn, room, &request.id, Some(ScopeAccess::Code), "romu").unwrap();
         granted.unwrap().id
     };
     conn.query_row(
@@ -1355,24 +1358,38 @@ fn code_receipt(asked_by: &str, by_trust: bool) -> String {
     .unwrap()
 }
 
+/// Whether Codex at Standard edits a `code` grant on this host: Kronn's profile
+/// carries it, or a container runs it unsandboxed.
+fn codex_edits_at_standard() -> bool {
+    let host = crate::core::access_launch::host_facts();
+    host.in_container || (host.sandbox_available && !host.windows_or_wsl)
+}
+
 /// The reply of a request granted at once: an asker that cannot edit the project it was
 /// just granted is told so, and told not to work on a copy.
 #[test]
 fn a_request_granted_at_once_tells_an_asker_that_cannot_edit() {
     use crate::core::config::test_saved_access;
     use crate::models::AgentType;
+    let conn = connection();
+    // A native agent is held to the room's roots, not to its own project: it edits.
     let _native = test_saved_access::set(&AgentType::OpenCode, true);
-    let blocked = trust_grant_next(ScopeAccess::Code, "@OpenCode");
+    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@OpenCode");
+    assert!(edits.ends_with("continue."), "{edits}");
+    // An HTTP model edits through Kronn's tools in a project room, never in one without.
+    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@Ollama");
+    assert!(edits.ends_with("continue."), "{edits}");
+    let blocked = trust_grant_next(&conn, "general", ScopeAccess::Code, "@Ollama");
     assert!(
         blocked.contains("you cannot edit this project") && blocked.contains("say so and stop"),
         "{blocked}"
     );
     for (access, asked_by) in [
-        (ScopeAccess::Plan, "@OpenCode"),
+        (ScopeAccess::Plan, "@Ollama"),
         (ScopeAccess::Code, "@ClaudeCode"),
         (ScopeAccess::Code, "@agent"),
     ] {
-        let next = trust_grant_next(access, asked_by);
+        let next = trust_grant_next(&conn, "room", access, asked_by);
         assert!(next.ends_with("continue."), "{asked_by}: {next}");
     }
 }
@@ -1382,20 +1399,21 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
     use crate::core::config::test_saved_access;
     use crate::models::AgentType;
     const NOTE: &str = "cannot edit it yet";
-    // Codex with its full access off edits no project: the line names the switch.
+    let codex_edits = codex_edits_at_standard();
     let off = test_saved_access::set(&AgentType::Codex, false);
-    for by_trust in [false, true] {
-        let line = code_receipt("@Codex", by_trust);
-        if crate::core::env::is_docker() {
-            // In a container Codex runs unsandboxed whatever its switch.
-            assert!(!line.contains(NOTE), "{line}");
-        } else {
-            assert!(
-                line.contains("Codex cannot edit it yet")
-                    && line.contains("Config › Agents › Codex › Full access"),
-                "{line}"
-            );
-        }
+    let line = code_receipt("room", "@Codex", false);
+    assert_eq!(!line.contains(NOTE), codex_edits, "{line}");
+    if !codex_edits {
+        assert!(
+            line.contains("Codex cannot edit it yet")
+                && line.contains("Config › Agents › Codex › Full access"),
+            "{line}"
+        );
+    }
+    // KT-2103 — the level a human set decides, not the switch: at Full, Codex edits.
+    let full = code_receipt("room", "@Codex", true);
+    assert!(!full.contains(NOTE), "{full}");
+    for line in [line, full] {
         // Still one journal line, closed by its own bracket only.
         assert!(
             line.starts_with("[kronn-scope: ")
@@ -1406,25 +1424,34 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
         );
     }
     drop(off);
+    // A human's Standard holds whatever the switch says.
     let _on = test_saved_access::set(&AgentType::Codex, true);
-    assert!(!code_receipt("@Codex", false).contains(NOTE));
+    assert_eq!(
+        !code_receipt("room", "@Codex", false).contains(NOTE),
+        codex_edits
+    );
     // Claude Code edits the project whatever its switch.
-    assert!(!code_receipt("@ClaudeCode", false).contains(NOTE));
+    assert!(!code_receipt("room", "@ClaudeCode", false).contains(NOTE));
     let _full = test_saved_access::set(&AgentType::ClaudeCode, true);
-    assert!(!code_receipt("@ClaudeCode", true).contains(NOTE));
-    // Full access does not move a runtime that stops at the room's own project.
+    assert!(!code_receipt("room", "@ClaudeCode", true).contains(NOTE));
+    // A native agent edits what the room opened; an HTTP model edits through Kronn's
+    // tools in a project room and stops at its own project in a room with none.
     let _native = test_saved_access::set(&AgentType::OpenCode, true);
-    for (asked_by, label) in [("@OpenCode", "OpenCode"), ("@Ollama", "Ollama")] {
-        let line = code_receipt(asked_by, false);
-        assert!(
-            line.contains(&format!("{label} cannot edit it yet"))
-                && line.contains("ask Claude Code, or Codex with full access"),
-            "{line}"
-        );
-    }
+    assert!(!code_receipt("room", "@OpenCode", false).contains(NOTE));
+    assert!(!code_receipt("room", "@Ollama", false).contains(NOTE));
+    // A room with no project files no `code` request: its receipt note is read directly.
+    let note = cannot_edit_yet(&connection(), "general", "@Ollama").unwrap_or_default();
+    assert!(
+        note.contains("Ollama cannot edit it yet")
+            && note.contains("ask Claude Code, or Codex with full access"),
+        "{note}"
+    );
     // An asker that names no agent type adds nothing.
     for asked_by in ["@agent", "@claude", "Codex"] {
-        assert!(!code_receipt(asked_by, false).contains(NOTE), "{asked_by}");
+        assert!(
+            !code_receipt("room", asked_by, false).contains(NOTE),
+            "{asked_by}"
+        );
     }
 }
 

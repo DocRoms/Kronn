@@ -162,6 +162,7 @@ mod wire_tests {
                 directory.path().to_str().unwrap(),
                 "hello",
                 &config.tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await

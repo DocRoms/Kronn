@@ -319,6 +319,7 @@ async fn bench_attempt(
             directory.path().to_str().unwrap(),
             BENCH_PROMPT,
             &config.tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await;

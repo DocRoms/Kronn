@@ -43,28 +43,21 @@ pub mod api {
 }
 pub mod core {
     pub use kronn_l0::core::*;
+    pub mod access;
+    pub mod access_launch;
     pub mod api_access;
     pub mod artifacts_reach;
-    pub mod audit_baseline;
-    pub mod audit_detectors;
-    pub mod audit_ecosystems;
-    pub mod audit_state;
     pub mod bridge_token;
-    pub mod ci_facts;
     pub mod comfyui_references;
     pub mod commit_hooks;
     pub mod commit_policy;
     pub mod context_files;
     pub mod contribution;
     pub mod directives;
-    pub mod doc_provenance;
     pub mod docs_citations;
-    pub mod docs_folder;
-    pub mod docs_merge;
     pub mod docs_sidecar;
     pub mod git_guard;
     pub mod home_credentials;
-    pub mod legacy_docs;
     pub mod mcp_scanner;
     pub mod model_catalog;
     pub mod native_files;
@@ -72,16 +65,13 @@ pub mod core {
     pub mod ollama_registry;
     pub mod operator_secret;
     pub mod profiles;
-    pub mod project_rules;
     pub mod prompt_limit;
     pub mod quick_exec;
     pub mod repository_resources;
     pub mod repository_skills;
-    pub mod resolution_proof;
     pub mod resource_refs;
     pub mod resource_snapshot;
     pub mod run_provenance;
-    pub mod secret_facts;
     pub mod skill_bundle;
     pub mod skill_guide;
     pub mod skill_migration;
@@ -91,7 +81,6 @@ pub mod core {
     pub mod task_worker_lane_settings;
     pub mod task_worker_sandbox;
     pub mod task_worker_warm_skip;
-    pub mod td_index;
     pub mod trust;
     pub mod trust_sandbox;
     pub mod uplink_state;

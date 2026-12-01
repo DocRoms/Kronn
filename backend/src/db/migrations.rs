@@ -1130,6 +1130,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "307_trust_audit_deleted",
         include_str!("sql/307_trust_audit_deleted.sql"),
     ),
+    (
+        "306_access_agent_levels",
+        include_str!("sql/306_access_agent_levels.sql"),
+    ),
+    (
+        "307_trust_rows_grant",
+        include_str!("sql/307_trust_rows_grant.sql"),
+    ),
+    (
+        "308_trust_keep_caps_on_delete",
+        include_str!("sql/308_trust_keep_caps_on_delete.sql"),
+    ),
+    (
+        "309_trust_keep_agent_caps_on_delete",
+        include_str!("sql/309_trust_keep_agent_caps_on_delete.sql"),
+    ),
+    (
+        "310_trust_old_switch_rows_under_caps",
+        include_str!("sql/310_trust_old_switch_rows_under_caps.sql"),
+    ),
+    (
+        "311_trust_workflow_caps_outlive_the_workflow",
+        include_str!("sql/311_trust_workflow_caps_outlive_the_workflow.sql"),
+    ),
+    (
+        "312_trust_audit_facts",
+        include_str!("sql/312_trust_audit_facts.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

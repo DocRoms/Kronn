@@ -1,0 +1,421 @@
+//! KT-2103 — the level a Claude Code room launch runs under.
+use super::*;
+use crate::core::access::{Confinement, ProjectKind};
+use crate::db::migrations;
+use crate::db::trust::AgentLevelOrigin;
+
+fn connection() -> Connection {
+    let connection = Connection::open_in_memory().unwrap();
+    migrations::run(&connection).unwrap();
+    connection
+}
+
+fn own() -> ProjectInput {
+    ProjectInput {
+        project_id: Some("p".into()),
+        kind: ProjectKind::Own,
+        checkout: crate::models::discussion_scope::CheckoutState::Openable,
+        overlaps_kronn_data: false,
+    }
+}
+
+fn confinement(level: (TrustLevel, AccessSource, TrustLevel)) -> Confinement {
+    discussion_access(&AgentType::ClaudeCode, level, true, &[own()]).confinement
+}
+
+#[test]
+fn a_room_with_no_setting_and_no_switch_is_confined_at_standard() {
+    let conn = connection();
+    let level = room_level(&conn, "room", &AgentType::ClaudeCode, false).unwrap();
+    assert_eq!(level.0, TrustLevel::Standard);
+    assert_eq!(confinement(level), Confinement::ClaudeSandbox);
+}
+
+#[test]
+fn trusted_is_confined_like_standard() {
+    let conn = connection();
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        TrustLevel::Trusted,
+        "t",
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &AgentType::ClaudeCode, false).unwrap();
+    assert_eq!(confinement(level), Confinement::ClaudeSandbox);
+}
+
+#[test]
+fn a_switch_that_is_on_stays_unconfined_and_never_opens_every_project() {
+    let conn = connection();
+    let level = room_level(&conn, "room", &AgentType::ClaudeCode, true).unwrap();
+    let access = discussion_access(&AgentType::ClaudeCode, level, true, &[own()]);
+    assert_eq!(access.confinement, Confinement::None);
+    assert!(!access.every_project);
+}
+
+#[test]
+fn a_level_a_human_wrote_for_the_agent_outranks_the_old_switch() {
+    let conn = connection();
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        &crate::db::trust::agent_key(&AgentType::ClaudeCode),
+        TrustLevel::Standard,
+        AgentLevelOrigin::Human,
+        "t",
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &AgentType::ClaudeCode, true).unwrap();
+    assert_eq!(confinement(level), Confinement::ClaudeSandbox);
+}
+
+#[test]
+fn a_room_at_full_with_the_switch_off_is_unconfined() {
+    let conn = connection();
+    crate::db::trust::set_level(&conn, TrustScope::Room, Some("room"), TrustLevel::Full, "t")
+        .unwrap();
+    let level = room_level(&conn, "room", &AgentType::ClaudeCode, false).unwrap();
+    assert_eq!(confinement(level), Confinement::None);
+}
+
+fn codex_confinement(level: (TrustLevel, AccessSource, TrustLevel)) -> Confinement {
+    discussion_access(&AgentType::Codex, level, true, &[own()]).confinement
+}
+
+// KT-2103 — a Codex room launch reads the same level: Standard and Confiance run
+// inside Kronn's profile, Accès complet and a switch that is on stay unconfined.
+#[test]
+#[serial_test::serial]
+fn a_codex_room_is_confined_by_kronns_profile_at_standard_and_trusted() {
+    let conn = connection();
+    let level = room_level(&conn, "room", &AgentType::Codex, false).unwrap();
+    assert_eq!(codex_confinement(level), Confinement::KronnCodexProfile);
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        TrustLevel::Trusted,
+        "t",
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &AgentType::Codex, false).unwrap();
+    assert_eq!(codex_confinement(level), Confinement::KronnCodexProfile);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_codex_switch_that_is_on_or_a_room_at_full_stays_unconfined() {
+    let conn = connection();
+    let level = room_level(&conn, "room", &AgentType::Codex, true).unwrap();
+    assert_eq!(codex_confinement(level), Confinement::None);
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Room,
+        Some("other"),
+        TrustLevel::Full,
+        "t",
+    )
+    .unwrap();
+    let level = room_level(&conn, "other", &AgentType::Codex, false).unwrap();
+    assert_eq!(codex_confinement(level), Confinement::None);
+}
+
+/// KT-2103 — a native agent's switch is its enable, never a level: it stays
+/// held to the broker at Standard, loses the shared credential stores there, and
+/// is unlimited with them only at Accès complet.
+#[test]
+#[serial_test::serial]
+fn a_native_agent_follows_the_level_and_only_full_access_keeps_the_shared_stores() {
+    use crate::agents::runner::native_launch_reach;
+    use crate::core::home_credentials::Reach;
+    use Reach as CredentialReach;
+    let conn = connection();
+    let agent = AgentType::GeminiCli;
+    // Its switch is on, the room is at Standard: the switch lifts nothing.
+    let level = room_level(&conn, "room", &agent, false).unwrap();
+    let standard = discussion_access(&agent, level, true, &[own()]);
+    assert_eq!(standard.confinement, Confinement::Broker);
+    assert_eq!(standard.credentials, CredentialReach::Sandboxed);
+    assert!(!native_launch_reach(true, Some(&standard), true));
+    crate::db::trust::set_level(&conn, TrustScope::Room, Some("room"), TrustLevel::Full, "t")
+        .unwrap();
+    let level = room_level(&conn, "room", &agent, false).unwrap();
+    let full = discussion_access(&agent, level, true, &[own()]);
+    assert_eq!(full.confinement, Confinement::None);
+    assert_eq!(full.credentials, CredentialReach::FullAccess);
+    assert!(native_launch_reach(true, Some(&full), false));
+    // S5 — no access decision (an audit, a project-less room, a failed read):
+    // the Standard reach, whatever switch it was given.
+    assert!(!native_launch_reach(true, None, true));
+    assert!(!native_launch_reach(true, None, false));
+    // A Claude Code or Codex launch with no decision keeps its given flag.
+    assert!(native_launch_reach(false, None, true));
+    // What the launch hides follows that flag.
+    let reach = |full_access| {
+        crate::core::vault_guard::launch_reach(
+            crate::core::vault_guard::LaunchSandbox::None,
+            full_access,
+        )
+    };
+    assert_eq!(reach(false), Reach::Sandboxed);
+    assert_eq!(reach(true), Reach::FullAccess);
+    // A native agent that is not enabled is not launchable.
+    let level = room_level(&conn, "other", &agent, false).unwrap();
+    let off = discussion_access(&agent, level, false, &[own()]);
+    assert_eq!(
+        off.launchable,
+        Err(crate::core::access::Reason::NativeNotEnabled)
+    );
+}
+
+fn wf(id: &str) -> TrustOrigin {
+    TrustOrigin::workflow(id)
+}
+
+fn unconfined(conn: &Connection, origin: &TrustOrigin, agent: &AgentType, switch: bool) -> bool {
+    step_runs_unconfined(conn, origin, agent, switch).unwrap()
+}
+
+#[test]
+#[serial_test::serial]
+fn a_step_with_no_level_row_keeps_what_the_switch_gave() {
+    let conn = connection();
+    for agent in [AgentType::ClaudeCode, AgentType::Codex] {
+        for switch in [false, true] {
+            let expected = switch || (agent == AgentType::Codex && crate::core::env::is_docker());
+            assert_eq!(unconfined(&conn, &wf("wf"), &agent, switch), expected);
+        }
+    }
+    // An HTTP agent has nothing to lift: the switch stands whatever the level.
+    set_workflow_level(&conn, "wf", TrustLevel::Full);
+    assert!(!unconfined(&conn, &wf("wf"), &AgentType::Ollama, false));
+    assert!(unconfined(&conn, &wf("wf"), &AgentType::Ollama, true));
+}
+
+fn set_workflow_level(conn: &Connection, id: &str, level: TrustLevel) {
+    crate::db::trust::set_level(conn, TrustScope::Workflow, Some(id), level, "t").unwrap();
+}
+
+#[test]
+fn a_workflow_at_a_lower_level_than_the_switch_confines_a_switched_on_agent() {
+    // Argon B RED-4 — a level a human set wins over the old switch.
+    let conn = connection();
+    set_workflow_level(&conn, "wf", TrustLevel::Standard);
+    assert!(!unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, true));
+    // With no level anywhere the switch still lifts the step.
+    assert!(unconfined(
+        &conn,
+        &wf("other"),
+        &AgentType::ClaudeCode,
+        true
+    ));
+}
+
+#[test]
+fn a_human_level_for_the_agent_confines_or_frees_a_step() {
+    let conn = connection();
+    let agent = crate::db::trust::agent_key(&AgentType::ClaudeCode);
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        &agent,
+        TrustLevel::Standard,
+        AgentLevelOrigin::Human,
+        "t",
+    )
+    .unwrap();
+    // Standard by a human beats a switch that is on, here only.
+    assert!(!unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, true));
+    assert!(unconfined(
+        &conn,
+        &wf("other"),
+        &AgentType::ClaudeCode,
+        true
+    ));
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        &agent,
+        TrustLevel::Full,
+        AgentLevelOrigin::Human,
+        "t",
+    )
+    .unwrap();
+    assert!(unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, false));
+}
+
+#[test]
+fn a_workflow_at_full_frees_an_agent_with_no_row_and_the_migration_row_keeps_it_confined() {
+    let conn = connection();
+    set_workflow_level(&conn, "wf", TrustLevel::Full);
+    assert!(unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, false));
+    // What the boot migration writes for a switched-off agent under such a scope.
+    let agent = crate::db::trust::agent_key(&AgentType::ClaudeCode);
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        &agent,
+        TrustLevel::Standard,
+        AgentLevelOrigin::Migration,
+        "migration",
+    )
+    .unwrap();
+    assert!(!unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, false));
+}
+
+#[test]
+fn a_step_never_runs_with_less_confinement_than_its_switch_gave() {
+    let conn = connection();
+    for level in [TrustLevel::Standard, TrustLevel::Trusted] {
+        set_workflow_level(&conn, "wf", level);
+        assert!(
+            !unconfined(&conn, &wf("wf"), &AgentType::ClaudeCode, false),
+            "{level:?}"
+        );
+        assert!(
+            !unconfined(&conn, &wf("wf"), &AgentType::OpenCode, false),
+            "{level:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_read_launches_the_step_confined_and_no_database_keeps_the_switch() {
+    assert!(step_full_access(None, None, None, &AgentType::ClaudeCode, true).await);
+    assert!(!step_full_access(None, None, None, &AgentType::ClaudeCode, false).await);
+}
+
+#[test]
+fn a_native_step_with_its_switch_on_and_no_level_row_is_held_by_the_broker() {
+    let conn = connection();
+    for agent in [AgentType::OpenCode, AgentType::Kiro, AgentType::Vibe] {
+        assert!(!unconfined(&conn, &wf("wf"), &agent, true), "{agent:?}");
+        let access = native_step_access(&agent, false).unwrap();
+        assert_eq!(access.confinement, Confinement::Broker, "{agent:?}");
+        assert!(!access.every_project);
+    }
+    // Only a human's Accès complet lifts it, as in a room.
+    set_workflow_level(&conn, "wf", TrustLevel::Full);
+    assert!(unconfined(&conn, &wf("wf"), &AgentType::OpenCode, false));
+    assert_eq!(
+        native_step_access(&AgentType::OpenCode, true)
+            .unwrap()
+            .confinement,
+        Confinement::None
+    );
+    assert!(native_step_access(&AgentType::ClaudeCode, true).is_none());
+}
+
+// Argon B RED-4 — a level a human set on the room, the workflow or the instance
+// wins over the old switch and over the rows its migration wrote.
+#[test]
+#[serial_test::serial]
+fn a_human_scope_level_wins_over_the_switch_and_its_migration_rows() {
+    let conn = connection();
+    let claude = AgentType::ClaudeCode;
+    let key = crate::db::trust::agent_key(&claude);
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        TrustLevel::Standard,
+        "t",
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &claude, true).unwrap();
+    assert_eq!(level.0, TrustLevel::Standard);
+    assert_eq!(confinement(level), Confinement::ClaudeSandbox);
+    // A migration row at Full on (room, agent) does not outrank the room's level.
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        &key,
+        TrustLevel::Full,
+        AgentLevelOrigin::Migration,
+        "migration",
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &claude, true).unwrap();
+    assert_eq!(confinement(level), Confinement::ClaudeSandbox);
+    // The instance and a workflow decide the same way.
+    crate::db::trust::set_level(&conn, TrustScope::Instance, None, TrustLevel::Trusted, "t")
+        .unwrap();
+    let instance = level_for(&conn, &TrustOrigin::default(), &claude, true).unwrap();
+    assert_eq!(instance.0, TrustLevel::Trusted);
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+        "t",
+    )
+    .unwrap();
+    let origin = TrustOrigin {
+        workflow_id: Some("wf".into()),
+        ..TrustOrigin::default()
+    };
+    assert_eq!(
+        level_for(&conn, &origin, &claude, true).unwrap().0,
+        TrustLevel::Standard
+    );
+    // A room with no level of its own follows the instance's, not the switch.
+    assert_eq!(
+        room_level(&conn, "elsewhere", &AgentType::Codex, true)
+            .unwrap()
+            .0,
+        TrustLevel::Trusted
+    );
+}
+
+// Codex in a container follows the switch only until the boot migration
+// carried it into rows; then its rows decide, and the switch alone lifts nothing.
+#[test]
+fn codex_in_a_container_follows_its_rows_once_the_switch_is_carried() {
+    let conn = connection();
+    let origin = TrustOrigin::default();
+    assert!(codex_container_full_access(&conn, &origin, true).unwrap());
+    assert!(!codex_container_full_access(&conn, &origin, false).unwrap());
+    crate::db::trust::migrate_agent_switches(&conn, &[("Codex".into(), false)]).unwrap();
+    assert!(
+        !codex_container_full_access(&conn, &origin, true).unwrap(),
+        "carried: the switch read in memory lifts nothing"
+    );
+    crate::db::trust::set_agent_level(
+        &conn,
+        TrustScope::Instance,
+        None,
+        "Codex",
+        TrustLevel::Full,
+        AgentLevelOrigin::Human,
+        "t",
+    )
+    .unwrap();
+    assert!(codex_container_full_access(&conn, &origin, false).unwrap());
+}
+
+// A row that only confines holds the old switch too: the agent gets no more
+// than the row says, whatever the switch.
+#[test]
+fn a_row_that_only_confines_holds_the_old_switch() {
+    let conn = connection();
+    crate::db::trust::set_agent_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        "GeminiCli",
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "t",
+        crate::db::trust::Gated::No,
+    )
+    .unwrap();
+    let level = room_level(&conn, "room", &AgentType::GeminiCli, true).unwrap();
+    assert_eq!(level.0, TrustLevel::Trusted);
+}

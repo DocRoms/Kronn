@@ -881,6 +881,36 @@ fn a_fallback_with_more_access_than_the_failing_agent_is_skipped_at_run_time() {
     }
 }
 
+#[test]
+fn a_link_is_judged_by_the_confinement_the_turns_level_gives_it_not_by_a_stored_switch() {
+    let config = agents(&[(AgentType::ClaudeCode, vec![link(AgentType::Codex)])]);
+    let chain = default_chain(&config, &AgentType::ClaudeCode, FallbackMode::Standard);
+    let run = |unconfined: &dyn Fn(&AgentType) -> Option<bool>| {
+        select_refusing(
+            &config,
+            &chain,
+            &AgentType::ClaudeCode,
+            &AgentType::ClaudeCode,
+            &everyone(),
+            &TurnNeeds::default(),
+            &never_cooling,
+            &|_| None,
+            unconfined,
+        )
+    };
+    // The switch is off for both, but the room's level frees Codex only.
+    match run(&|agent| Some(*agent == AgentType::Codex)) {
+        Selection::Stop { why } => assert!(why.contains("no confinement"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // Both confined, or both freed by the level: the link may take over.
+    assert!(matches!(run(&|_| Some(false)), Selection::Switch(_)));
+    assert!(matches!(run(&|_| Some(true)), Selection::Switch(_)));
+    // Argon B YELLOW-3 — an unreadable level: the origin counts as confined and
+    // the link as unconfined, so the link is skipped.
+    assert!(matches!(run(&|_| None), Selection::Stop { .. }));
+}
+
 // ─── What the room says ──────────────────────────────────────────────────
 
 #[test]
@@ -1587,4 +1617,22 @@ fn a_hard_quota_wording_with_a_near_reset_is_a_rate_limit() {
         classify_trigger("You've hit your limit. Try again in 3 hours."),
         Some(Trigger::QuotaExhausted)
     );
+}
+
+// Argon B Y-5 — a native agent's old switch is its enable, never a level: it
+// does not count as unconfined for a fallback, the broker holds it either way.
+#[test]
+fn a_native_switch_never_counts_as_unconfined() {
+    let mut agents = crate::core::config::default_config().agents;
+    for agent in [
+        AgentType::ClaudeCode,
+        AgentType::OpenCode,
+        AgentType::GeminiCli,
+    ] {
+        agents.set_full_access(&agent, true).unwrap();
+    }
+    assert!(switch_unconfined(&agents, &AgentType::ClaudeCode));
+    assert!(!switch_unconfined(&agents, &AgentType::OpenCode));
+    assert!(!switch_unconfined(&agents, &AgentType::GeminiCli));
+    assert!(!switch_unconfined(&agents, &AgentType::Codex));
 }

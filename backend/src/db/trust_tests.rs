@@ -651,18 +651,25 @@ fn insert_old_rows(conn: &Connection, count: i64, at: &str, active: i64) {
 }
 
 #[test]
-fn the_journal_keeps_at_most_ten_thousand_rows() {
+fn grants_and_older_lines_keep_at_most_ten_thousand_rows() {
     let conn = connection();
     let recent = Utc::now().to_rfc3339();
     insert_old_rows(&conn, AUDIT_MAX_ROWS + 50, &recent, 0);
     set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
-    assert!(
-        journal_rows(&conn) <= AUDIT_MAX_ROWS,
-        "{}",
-        journal_rows(&conn)
-    );
+    assert!(grant(
+        &conn,
+        &TrustOrigin::room("r"),
+        TrustApproval::QuickExecLine,
+        "x",
+        None,
+        None
+    )
+    .unwrap()
+    .is_some());
+    // The owner's setting line sits outside that count.
+    assert_eq!(journal_rows(&conn), AUDIT_MAX_ROWS + 1);
     // The newest line, the one just written, is the one kept.
-    assert_eq!(audit_entries(&conn, 1).unwrap()[0].event, "setting");
+    assert_eq!(audit_entries(&conn, 1).unwrap()[0].event, "grant");
 }
 
 #[test]
@@ -1344,6 +1351,1199 @@ fn lowering_a_room_takes_back_what_its_worker_was_granted() {
     assert_eq!(approved(&conn, "by-worker"), (None, None));
 }
 
+// ---- KT-2103: one level per room and agent ----
+
+const CLAUDE: &str = "ClaudeCode";
+const CODEX: &str = "Codex";
+
+fn set_agent(
+    conn: &Connection,
+    scope: TrustScope,
+    id: Option<&str>,
+    agent: &str,
+    level: TrustLevel,
+) {
+    set_agent_level(
+        conn,
+        scope,
+        id,
+        agent,
+        level,
+        AgentLevelOrigin::Human,
+        "Romu",
+    )
+    .unwrap();
+}
+
+fn for_agent(conn: &Connection, origin: &TrustOrigin, agent: &str) -> AgentTrust {
+    effective_for_agent(conn, origin, agent).unwrap()
+}
+
+#[test]
+fn an_agent_with_no_exception_follows_the_existing_resolution() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
+    let origin = TrustOrigin::room("room");
+    let plain = effective(&conn, &origin).unwrap();
+    let agent = for_agent(&conn, &origin, CLAUDE);
+    assert_eq!((agent.level, agent.source), (plain.level, plain.source));
+    assert!(!agent.agent_exception && agent.explicit);
+    let none = for_agent(&conn, &TrustOrigin::default(), CLAUDE);
+    assert_eq!((none.level, none.explicit), (TrustLevel::Trusted, true));
+    assert_eq!(
+        for_agent(&connection(), &origin, CLAUDE).level,
+        TrustLevel::Standard
+    );
+}
+
+#[test]
+fn the_resolution_runs_room_agent_room_workflow_agent_workflow_instance_agent_instance() {
+    let conn = connection();
+    let origin = TrustOrigin {
+        discussion_ids: vec!["room".into()],
+        workflow_id: Some("wf".into()),
+        ..TrustOrigin::default()
+    };
+    let level_of = |conn: &Connection| {
+        let found = for_agent(conn, &origin, CLAUDE);
+        (found.level, found.source, found.agent_exception)
+    };
+    set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
+    assert_eq!(
+        level_of(&conn),
+        (TrustLevel::Trusted, TrustScope::Instance, false)
+    );
+    set_agent(&conn, TrustScope::Instance, None, CLAUDE, TrustLevel::Full);
+    assert_eq!(
+        level_of(&conn),
+        (TrustLevel::Full, TrustScope::Instance, true)
+    );
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    assert_eq!(
+        level_of(&conn),
+        (TrustLevel::Standard, TrustScope::Workflow, false)
+    );
+    set_agent(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        CLAUDE,
+        TrustLevel::Trusted,
+    );
+    assert_eq!(
+        level_of(&conn),
+        (TrustLevel::Trusted, TrustScope::Workflow, true)
+    );
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Standard);
+    assert_eq!(
+        level_of(&conn),
+        (TrustLevel::Standard, TrustScope::Room, false)
+    );
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        CLAUDE,
+        TrustLevel::Full,
+    );
+    assert_eq!(level_of(&conn), (TrustLevel::Full, TrustScope::Room, true));
+    // Another agent is untouched by Claude's exceptions.
+    let codex = for_agent(&conn, &origin, CODEX);
+    assert_eq!(
+        (codex.level, codex.agent_exception),
+        (TrustLevel::Standard, false)
+    );
+}
+
+#[test]
+fn the_lowest_room_wins_with_exceptions_too() {
+    let conn = connection();
+    set_agent(&conn, TrustScope::Room, Some("a"), CLAUDE, TrustLevel::Full);
+    set(&conn, TrustScope::Room, Some("b"), TrustLevel::Trusted);
+    let origin = TrustOrigin {
+        discussion_ids: vec!["a".into(), "b".into()],
+        ..TrustOrigin::default()
+    };
+    let found = for_agent(&conn, &origin, CLAUDE);
+    assert_eq!(
+        (found.level, found.source_id.as_deref()),
+        (TrustLevel::Trusted, Some("b"))
+    );
+    assert!(!found.agent_exception);
+}
+
+#[test]
+fn a_migrated_exception_says_so_and_a_human_rewrite_clears_it() {
+    let conn = connection();
+    set_agent_level(
+        &conn,
+        TrustScope::Instance,
+        None,
+        CODEX,
+        TrustLevel::Full,
+        AgentLevelOrigin::Migration,
+        "migration",
+    )
+    .unwrap();
+    let found = for_agent(&conn, &TrustOrigin::room("room"), CODEX);
+    assert!(found.agent_exception && found.migrated);
+    set_agent(&conn, TrustScope::Instance, None, CODEX, TrustLevel::Full);
+    assert!(!for_agent(&conn, &TrustOrigin::room("room"), CODEX).migrated);
+}
+
+#[test]
+fn clearing_an_exception_follows_the_scope_again_and_journals_the_agent() {
+    let conn = connection();
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Trusted);
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        CLAUDE,
+        TrustLevel::Full,
+    );
+    assert!(clear_agent_level(&conn, TrustScope::Room, Some("room"), CLAUDE, "Romu").unwrap());
+    assert!(!clear_agent_level(&conn, TrustScope::Room, Some("room"), CLAUDE, "Romu").unwrap());
+    let found = for_agent(&conn, &TrustOrigin::room("room"), CLAUDE);
+    assert_eq!(
+        (found.level, found.agent_exception),
+        (TrustLevel::Trusted, false)
+    );
+    let logged: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM trust_audit_log WHERE agent = ?1 AND event = 'setting'",
+            [CLAUDE],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(logged, 2);
+}
+
+#[test]
+fn deleting_a_room_or_a_workflow_drops_its_exceptions() {
+    let conn = connection();
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO discussions(id, title, created_at, updated_at) VALUES ('room', 'room', ?1, ?1)",
+        [&now],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at) \
+         VALUES ('wf', 'wf', '{}', '[]', ?1, ?1)",
+        [&now],
+    )
+    .unwrap();
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        CLAUDE,
+        TrustLevel::Full,
+    );
+    set_agent(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        CLAUDE,
+        TrustLevel::Full,
+    );
+    set_agent(&conn, TrustScope::Instance, None, CLAUDE, TrustLevel::Full);
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Trusted);
+    conn.execute("DELETE FROM discussions WHERE id = 'room'", [])
+        .unwrap();
+    conn.execute("DELETE FROM workflows WHERE id = 'wf'", [])
+        .unwrap();
+    let left: Vec<String> = conn
+        .prepare("SELECT scope FROM trust_agent_levels")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(left, vec!["instance".to_string()]);
+    assert_eq!(
+        get_setting(&conn, TrustScope::Room, Some("room"))
+            .unwrap()
+            .level,
+        None
+    );
+}
+
+#[test]
+fn an_exception_decides_confinement_never_what_a_gate_grants() {
+    let conn = connection();
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("room"),
+        CLAUDE,
+        TrustLevel::Full,
+    );
+    let origin = TrustOrigin::room("room");
+    assert!(
+        level_grants(&conn, &origin, TrustApproval::CodeWriteOtherProject)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        effective(&conn, &origin).unwrap().level,
+        TrustLevel::Standard
+    );
+}
+
+#[test]
+fn the_agent_key_is_the_serialized_name() {
+    assert_eq!(agent_key(&crate::models::AgentType::ClaudeCode), CLAUDE);
+    assert_eq!(agent_key(&crate::models::AgentType::Codex), CODEX);
+    assert_eq!(agent_key(&crate::models::AgentType::GeminiCli), "GeminiCli");
+}
+
+fn switches(claude: bool, codex: bool) -> Vec<(String, bool)> {
+    vec![(CLAUDE.into(), claude), (CODEX.into(), codex)]
+}
+
+fn agent_row(
+    conn: &Connection,
+    scope: TrustScope,
+    id: Option<&str>,
+    agent: &str,
+) -> Option<(TrustLevel, AgentLevelOrigin)> {
+    get_agent_level(conn, scope, id, agent).unwrap()
+}
+
+#[test]
+fn a_switch_that_is_on_becomes_a_migrated_full_row_for_the_instance_and_each_own_level() {
+    let conn = connection();
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Standard);
+    set(&conn, TrustScope::Workflow, Some("wf"), TrustLevel::Trusted);
+    let written = migrate_agent_switches(&conn, &switches(true, false)).unwrap();
+    let full = Some((TrustLevel::Full, AgentLevelOrigin::Migration));
+    assert_eq!(agent_row(&conn, TrustScope::Instance, None, CLAUDE), full);
+    assert_eq!(
+        agent_row(&conn, TrustScope::Room, Some("room"), CLAUDE),
+        full
+    );
+    assert_eq!(
+        agent_row(&conn, TrustScope::Workflow, Some("wf"), CLAUDE),
+        full
+    );
+    assert_eq!(written, 3);
+    // The room keeps its own level for reach: the row decides confinement only.
+    let origin = TrustOrigin::room("room");
+    assert_eq!(
+        effective(&conn, &origin).unwrap().level,
+        TrustLevel::Standard
+    );
+    let for_agent = effective_for_agent(&conn, &origin, CLAUDE).unwrap();
+    assert_eq!(
+        (for_agent.level, for_agent.migrated),
+        (TrustLevel::Full, true)
+    );
+}
+
+#[test]
+fn a_switch_that_is_off_writes_nothing_unless_a_scope_is_already_at_full() {
+    let conn = connection();
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Trusted);
+    assert_eq!(
+        migrate_agent_switches(&conn, &switches(false, false)).unwrap(),
+        0
+    );
+    assert!(agent_levels_of(&conn, TrustScope::Room, Some("room"))
+        .unwrap()
+        .is_empty());
+
+    let conn = connection();
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
+    migrate_agent_switches(&conn, &switches(false, true)).unwrap();
+    assert_eq!(
+        agent_row(&conn, TrustScope::Room, Some("room"), CLAUDE),
+        Some((TrustLevel::Standard, AgentLevelOrigin::Migration))
+    );
+    assert_eq!(
+        agent_row(&conn, TrustScope::Room, Some("room"), CODEX)
+            .unwrap()
+            .0,
+        TrustLevel::Full
+    );
+}
+
+#[test]
+fn the_migration_runs_once_and_never_overwrites_a_human_row() {
+    let conn = connection();
+    set_agent_level(
+        &conn,
+        TrustScope::Instance,
+        None,
+        CLAUDE,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "Romu",
+    )
+    .unwrap();
+    migrate_agent_switches(&conn, &switches(true, false)).unwrap();
+    assert_eq!(
+        agent_row(&conn, TrustScope::Instance, None, CLAUDE),
+        Some((TrustLevel::Trusted, AgentLevelOrigin::Human))
+    );
+    // A later boot writes nothing, even for a scope created since.
+    set(&conn, TrustScope::Room, Some("later"), TrustLevel::Standard);
+    assert_eq!(
+        migrate_agent_switches(&conn, &switches(true, true)).unwrap(),
+        0
+    );
+    assert_eq!(
+        agent_row(&conn, TrustScope::Room, Some("later"), CLAUDE),
+        None
+    );
+    // The marker is no agent's level.
+    assert!(agent_levels_of(&conn, TrustScope::Instance, None)
+        .unwrap()
+        .iter()
+        .all(|(agent, ..)| !agent.starts_with("__")));
+}
+
+#[test]
+fn the_switch_shim_rewrites_the_rows_it_stands_for_and_never_a_humans() {
+    let conn = connection();
+    let agent = "ClaudeCode";
+    set(&conn, TrustScope::Room, Some("room"), TrustLevel::Trusted);
+    apply_agent_switch(&conn, agent, true, "t").unwrap();
+    for (scope, id) in [
+        (TrustScope::Instance, None),
+        (TrustScope::Room, Some("room")),
+    ] {
+        assert_eq!(
+            effective_for_agent(&conn, &TrustOrigin::room("room"), agent)
+                .unwrap()
+                .level,
+            TrustLevel::Full
+        );
+        assert!(get_agent_level(&conn, scope, id, agent).unwrap().is_some());
+    }
+    // Off: every row the switch wrote is gone, and the agent follows the level again.
+    apply_agent_switch(&conn, agent, false, "t").unwrap();
+    assert!(get_agent_level(&conn, TrustScope::Instance, None, agent)
+        .unwrap()
+        .is_none());
+    assert!(
+        get_agent_level(&conn, TrustScope::Room, Some("room"), agent)
+            .unwrap()
+            .is_none()
+    );
+    // A human's row survives both positions.
+    set_agent_level(
+        &conn,
+        TrustScope::Instance,
+        None,
+        agent,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "t",
+    )
+    .unwrap();
+    apply_agent_switch(&conn, agent, true, "t").unwrap();
+    apply_agent_switch(&conn, agent, false, "t").unwrap();
+    assert_eq!(
+        get_agent_level(&conn, TrustScope::Instance, None, agent)
+            .unwrap()
+            .unwrap()
+            .0,
+        TrustLevel::Trusted
+    );
+}
+
+#[test]
+fn the_switch_shim_keeps_a_switched_off_agent_confined_under_a_full_scope() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    apply_agent_switch(&conn, "Codex", false, "t").unwrap();
+    assert_eq!(
+        effective_for_agent(&conn, &TrustOrigin::default(), "Codex")
+            .unwrap()
+            .level,
+        TrustLevel::Standard
+    );
+}
+
+// KT-2103 §4 — a row written without the gates resolves to the lower of its
+// own level and what the agent or scope would get without it.
+#[test]
+fn a_row_written_without_the_gates_only_confines() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    set_agent_level_as(
+        &conn,
+        TrustScope::Instance,
+        None,
+        CODEX,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("r"),
+        TrustLevel::Trusted,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    let origin = TrustOrigin::default();
+    assert_eq!(for_agent(&conn, &origin, CODEX).level, TrustLevel::Trusted);
+    assert_eq!(
+        effective(&conn, &TrustOrigin::room("r")).unwrap().level,
+        TrustLevel::Trusted
+    );
+    set(&conn, TrustScope::Instance, None, TrustLevel::Standard);
+    assert_eq!(for_agent(&conn, &origin, CODEX).level, TrustLevel::Standard);
+    assert_eq!(
+        effective(&conn, &TrustOrigin::room("r")).unwrap().level,
+        TrustLevel::Standard
+    );
+    // A lowering of a granting row keeps it granting; a migration row never counts.
+    set_agent(&conn, TrustScope::Instance, None, CLAUDE, TrustLevel::Full);
+    set_agent_level_as(
+        &conn,
+        TrustScope::Instance,
+        None,
+        CLAUDE,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    assert_eq!(for_agent(&conn, &origin, CLAUDE).level, TrustLevel::Trusted);
+    assert_eq!(
+        get_agent_row(&conn, TrustScope::Instance, None, CLAUDE).unwrap(),
+        Some((TrustLevel::Trusted, AgentLevelOrigin::Human, true))
+    );
+}
+
+// Argon RED-1 — a room whose level only confines caps the rooms it delegated
+// to and lets the walk go on to the rooms that delegated to it.
+#[test]
+fn a_room_that_only_confines_does_not_stop_the_delegation_walk() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    delegate(&conn, "gp", "p");
+    delegate(&conn, "p", "c");
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("p"),
+        TrustLevel::Trusted,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    set(&conn, TrustScope::Room, Some("gp"), TrustLevel::Standard);
+    let level = |origin: &TrustOrigin| effective(&conn, origin).unwrap().level;
+    assert_eq!(level(&TrustOrigin::room("p")), TrustLevel::Standard);
+    assert_eq!(level(&TrustOrigin::room("c")), TrustLevel::Standard);
+    assert_eq!(
+        effective_under(&conn, "p").unwrap().level,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        for_agent(&conn, &TrustOrigin::room("c"), CODEX).level,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        effective_for_agent_under(&conn, "p", CODEX).unwrap().level,
+        TrustLevel::Standard
+    );
+}
+
+fn bare_room(conn: &Connection, id: &str, project: Option<&str>) {
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO discussions(id, title, project_id, created_at, updated_at) \
+         VALUES (?1, 'room', ?2, ?3, ?3)",
+        params![id, project, now],
+    )
+    .unwrap();
+}
+
+fn room_level(conn: &Connection, room: &str) -> TrustLevel {
+    effective(conn, &TrustOrigin::room(room)).unwrap().level
+}
+
+// Item 6: deleting a principal room never lifts the worker rooms it capped.
+#[test]
+fn deleting_a_principal_room_keeps_its_worker_rooms_at_its_level() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["p", "c", "g"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Standard);
+    delegate(&conn, "p", "c");
+    delegate(&conn, "c", "g");
+    assert_eq!(room_level(&conn, "c"), TrustLevel::Standard, "control");
+    assert!(crate::db::discussions::delete_discussion(&conn, "p").unwrap());
+    assert_eq!(room_level(&conn, "c"), TrustLevel::Standard);
+    assert_eq!(room_level(&conn, "g"), TrustLevel::Standard);
+    let kept = get_setting(&conn, TrustScope::Room, Some("c")).unwrap();
+    assert_eq!(kept.level, Some(TrustLevel::Standard));
+    assert!(!kept.grants, "the kept cap only confines");
+    assert_eq!(
+        for_agent(&conn, &TrustOrigin::room("c"), CODEX).level,
+        TrustLevel::Standard
+    );
+}
+
+#[test]
+fn deleting_a_room_that_only_passed_a_cap_on_holds_its_workers_to_standard() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["gp", "p", "c", "low", "own"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("gp"), TrustLevel::Trusted);
+    delegate(&conn, "gp", "p");
+    delegate(&conn, "p", "c");
+    // `low` confines at Full and is lowered to the cap; `own` grants its own level.
+    delegate(&conn, "p", "low");
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("low"),
+        TrustLevel::Full,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    delegate(&conn, "p", "own");
+    set(&conn, TrustScope::Room, Some("own"), TrustLevel::Full);
+    crate::db::discussions::delete_discussion(&conn, "p").unwrap();
+    // The deleted principal holds what it lent to Standard.
+    assert_eq!(room_level(&conn, "c"), TrustLevel::Standard);
+    let low = get_setting(&conn, TrustScope::Room, Some("low")).unwrap();
+    assert_eq!((low.level, low.grants), (Some(TrustLevel::Trusted), false));
+    let own = get_setting(&conn, TrustScope::Room, Some("own")).unwrap();
+    assert_eq!((own.level, own.grants), (Some(TrustLevel::Full), true));
+}
+
+#[test]
+fn deleting_a_projects_rooms_holds_the_rooms_they_capped_to_standard() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    conn.execute(
+        "INSERT INTO projects (id, name, path, created_at, updated_at) \
+         VALUES ('proj', 'proj', '/nowhere', 'now', 'now')",
+        [],
+    )
+    .unwrap();
+    bare_room(&conn, "p", Some("proj"));
+    bare_room(&conn, "c", None);
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Trusted);
+    delegate(&conn, "p", "c");
+    crate::db::projects::delete_project_discussions(&conn, "proj").unwrap();
+    // The deleted principal holds what it lent to Standard.
+    assert_eq!(room_level(&conn, "c"), TrustLevel::Standard);
+}
+
+fn run_with_room(conn: &Connection, workflow: &str, run: &str, room: &str) {
+    conn.execute(
+        "INSERT INTO workflow_runs (id, workflow_id, status, started_at, run_type) \
+         VALUES (?1, ?2, 'Success', ?3, 'linear')",
+        params![run, workflow, Utc::now().to_rfc3339()],
+    )
+    .unwrap();
+    bare_room(conn, room, None);
+    conn.execute(
+        "UPDATE discussions SET workflow_run_id = ?1 WHERE id = ?2",
+        [run, room],
+    )
+    .unwrap();
+}
+
+fn run_origin(room: &str, run: &str) -> TrustOrigin {
+    TrustOrigin {
+        discussion_ids: vec![room.to_owned()],
+        workflow_run_id: Some(run.to_owned()),
+        ..TrustOrigin::default()
+    }
+}
+
+// Item 6: the rooms of a run keep its workflow's levels once the run is gone.
+#[test]
+fn deleting_a_workflow_holds_the_rooms_of_its_runs_to_standard() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    bare_workflow(&conn, "wf");
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    set_agent(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    run_with_room(&conn, "wf", "run", "x");
+    run_with_room(&conn, "wf", "run2", "granting");
+    set(&conn, TrustScope::Room, Some("granting"), TrustLevel::Full);
+    let origin = run_origin("x", "run");
+    assert_eq!(
+        effective(&conn, &origin).unwrap().level,
+        TrustLevel::Standard,
+        "control"
+    );
+    crate::db::workflows::delete_workflow(&conn, "wf").unwrap();
+    assert_eq!(
+        effective(&conn, &origin).unwrap().level,
+        TrustLevel::Standard
+    );
+    assert_eq!(room_level(&conn, "x"), TrustLevel::Standard);
+    assert_eq!(for_agent(&conn, &origin, CODEX).level, TrustLevel::Standard);
+    assert_eq!(
+        for_agent(&conn, &origin, CLAUDE).level,
+        TrustLevel::Standard
+    );
+    // The deleted run holds its rooms to Standard, even over their own level.
+    assert_eq!(room_level(&conn, "granting"), TrustLevel::Standard);
+}
+
+#[test]
+fn deleting_a_run_holds_its_rooms_to_standard_for_every_agent() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    bare_workflow(&conn, "wf");
+    set(&conn, TrustScope::Workflow, Some("wf"), TrustLevel::Full);
+    set_agent(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        CODEX,
+        TrustLevel::Trusted,
+    );
+    run_with_room(&conn, "wf", "run", "x");
+    let origin = run_origin("x", "run");
+    assert_eq!(
+        for_agent(&conn, &origin, CODEX).level,
+        TrustLevel::Trusted,
+        "control"
+    );
+    crate::db::workflows::delete_run(&conn, "run").unwrap();
+    // The deleted run holds its rooms to Standard for every agent.
+    assert_eq!(for_agent(&conn, &origin, CODEX).level, TrustLevel::Standard);
+    assert_eq!(
+        for_agent(&conn, &origin, CLAUDE).level,
+        TrustLevel::Standard
+    );
+}
+
+// RED-5 — a worker room follows its principal's level for each agent: the
+// owner's row for an agent in the principal holds that agent in the worker.
+#[test]
+fn a_worker_room_follows_its_principals_row_for_each_agent() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    delegate(&conn, "p", "c");
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Full);
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("p"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    let worker = TrustOrigin::room("c");
+    assert_eq!(for_agent(&conn, &worker, CODEX).level, TrustLevel::Standard);
+    assert_eq!(for_agent(&conn, &worker, CLAUDE).level, TrustLevel::Full);
+    assert_eq!(effective(&conn, &worker).unwrap().level, TrustLevel::Full);
+    assert_eq!(
+        effective_for_agent_under(&conn, "p", CODEX).unwrap().level,
+        TrustLevel::Standard
+    );
+}
+
+// Argon (b) — the walk goes on past a room that only confines, keeping its
+// stricter cap: a granting room further up never lifts it.
+#[test]
+fn continuing_past_a_confining_room_keeps_its_stricter_cap() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    delegate(&conn, "gp", "p");
+    delegate(&conn, "p", "c");
+    set(&conn, TrustScope::Room, Some("gp"), TrustLevel::Trusted);
+    conn.execute(
+        "INSERT INTO trust_settings (scope, scope_id, level, set_by, set_at, grants) \
+         VALUES ('room', 'p', 'standard', 'agent', 'now', 0)",
+        [],
+    )
+    .unwrap();
+    let worker = TrustOrigin::room("c");
+    assert_eq!(
+        effective(&conn, &worker).unwrap().level,
+        TrustLevel::Standard
+    );
+    assert_eq!(for_agent(&conn, &worker, CODEX).level, TrustLevel::Standard);
+    assert_eq!(
+        effective_under(&conn, "p").unwrap().level,
+        TrustLevel::Standard
+    );
+}
+
+// RED-5 on deletion — the deleted principal's row for an agent stays the
+// worker's cap for that agent.
+#[test]
+fn deleting_a_principal_room_holds_its_worker_rooms_to_standard_for_every_agent() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["p", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Trusted);
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("p"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    delegate(&conn, "p", "c");
+    let worker = TrustOrigin::room("c");
+    assert_eq!(
+        for_agent(&conn, &worker, CODEX).level,
+        TrustLevel::Standard,
+        "control"
+    );
+    crate::db::discussions::delete_discussion(&conn, "p").unwrap();
+    // The deleted principal holds its worker to Standard for every agent.
+    assert_eq!(for_agent(&conn, &worker, CODEX).level, TrustLevel::Standard);
+    assert_eq!(
+        for_agent(&conn, &worker, CLAUDE).level,
+        TrustLevel::Standard
+    );
+    assert_eq!(room_level(&conn, "c"), TrustLevel::Standard);
+}
+
+/// Codex's launch level from `origin` (switch off) and what human rows alone give it.
+fn codex_levels(conn: &Connection, origin: &TrustOrigin) -> (TrustLevel, TrustLevel) {
+    let codex = crate::models::AgentType::Codex;
+    let launch = crate::core::access_launch::level_for(conn, origin, &codex, false)
+        .unwrap()
+        .0;
+    let human = human_effective_for_agent(conn, origin, CODEX)
+        .unwrap()
+        .level;
+    (launch, human)
+}
+
+/// A Full row the old switch left for Codex, granting as the switch wrote it.
+fn switch_row(conn: &Connection, room: &str) {
+    set_agent_level_as(
+        conn,
+        TrustScope::Room,
+        Some(room),
+        CODEX,
+        TrustLevel::Full,
+        AgentLevelOrigin::Migration,
+        "boot",
+        Gated::Yes,
+    )
+    .unwrap();
+}
+
+// Note 3 — an old-switch row on a worker room never passes its principal.
+#[test]
+fn an_old_switch_row_on_a_worker_room_stays_under_its_principal() {
+    let conn = connection();
+    for room in ["p", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Trusted);
+    delegate(&conn, "p", "c");
+    switch_row(&conn, "c");
+    assert_eq!(
+        codex_levels(&conn, &TrustOrigin::room("p")).0,
+        TrustLevel::Trusted
+    );
+    assert_eq!(
+        codex_levels(&conn, &TrustOrigin::room("c")),
+        (TrustLevel::Trusted, TrustLevel::Standard)
+    );
+}
+
+// RED-7a — deleting a principal that held Codex at Standard keeps the worker's
+// old-switch row under it, with no instance level and under a Full one.
+#[test]
+fn deleting_a_principal_lowers_the_old_switch_row_of_its_worker() {
+    for instance in [None, Some(TrustLevel::Full)] {
+        let conn = connection();
+        if let Some(level) = instance {
+            set(&conn, TrustScope::Instance, None, level);
+        }
+        for room in ["p", "c"] {
+            bare_room(&conn, room, None);
+        }
+        set_agent(
+            &conn,
+            TrustScope::Room,
+            Some("p"),
+            CODEX,
+            TrustLevel::Standard,
+        );
+        delegate(&conn, "p", "c");
+        switch_row(&conn, "c");
+        let worker = TrustOrigin::room("c");
+        let held = codex_levels(&conn, &worker);
+        assert_eq!(
+            held.0,
+            TrustLevel::Standard,
+            "control, instance {instance:?}"
+        );
+        assert!(crate::db::discussions::delete_discussion(&conn, "p").unwrap());
+        assert_eq!(codex_levels(&conn, &worker), held, "instance {instance:?}");
+        assert_eq!(
+            get_agent_row(&conn, TrustScope::Room, Some("c"), CODEX).unwrap(),
+            Some((TrustLevel::Standard, AgentLevelOrigin::Migration, false)),
+            "lowered, it keeps its origin and only confines"
+        );
+    }
+}
+
+// RED-7a through a middle room: G holds Codex at Standard over M, M over C.
+#[test]
+fn deleting_a_middle_room_lowers_the_old_switch_row_below_it() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["g", "m", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("g"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    delegate(&conn, "g", "m");
+    delegate(&conn, "m", "c");
+    switch_row(&conn, "c");
+    let worker = TrustOrigin::room("c");
+    let held = codex_levels(&conn, &worker);
+    assert_eq!(held.0, TrustLevel::Standard, "control");
+    assert!(crate::db::discussions::delete_discussion(&conn, "m").unwrap());
+    assert_eq!(codex_levels(&conn, &worker), held);
+}
+
+// RED-7b — the principal's own Standard, handed on as a confining level, holds
+// the worker's old-switch row too.
+#[test]
+fn deleting_a_standard_principal_keeps_the_old_switch_row_of_its_worker_at_standard() {
+    let conn = connection();
+    for room in ["p", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Standard);
+    delegate(&conn, "p", "c");
+    switch_row(&conn, "c");
+    let worker = TrustOrigin::room("c");
+    assert_eq!(
+        codex_levels(&conn, &worker).0,
+        TrustLevel::Standard,
+        "control"
+    );
+    assert!(crate::db::discussions::delete_discussion(&conn, "p").unwrap());
+    assert_eq!(codex_levels(&conn, &worker).0, TrustLevel::Standard);
+}
+
+// The rooms of a deleted run: an old-switch row above the workflow's level
+// for the agent is lowered to it, its origin kept.
+#[test]
+fn deleting_a_run_lowers_the_old_switch_rows_of_its_rooms() {
+    let conn = connection();
+    bare_workflow(&conn, "wf");
+    set_agent(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        CODEX,
+        TrustLevel::Trusted,
+    );
+    run_with_room(&conn, "wf", "run", "room");
+    switch_row(&conn, "room");
+    conn.execute("DELETE FROM workflow_runs WHERE id = 'run'", [])
+        .unwrap();
+    assert_eq!(
+        get_agent_row(&conn, TrustScope::Room, Some("room"), CODEX).unwrap(),
+        Some((TrustLevel::Trusted, AgentLevelOrigin::Migration, false))
+    );
+}
+
+// Turning the switch either way keeps an old-switch row that only confines.
+#[test]
+fn the_switch_keeps_an_old_switch_row_that_only_confines() {
+    for switch_on in [true, false] {
+        let conn = connection();
+        bare_room(&conn, "c", None);
+        set(&conn, TrustScope::Room, Some("c"), TrustLevel::Trusted);
+        set_agent_level_as(
+            &conn,
+            TrustScope::Room,
+            Some("c"),
+            CODEX,
+            TrustLevel::Trusted,
+            AgentLevelOrigin::Migration,
+            "Kronn",
+            Gated::No,
+        )
+        .unwrap();
+        apply_agent_switch(&conn, CODEX, switch_on, "Romu").unwrap();
+        assert_eq!(
+            get_agent_row(&conn, TrustScope::Room, Some("c"), CODEX).unwrap(),
+            Some((TrustLevel::Trusted, AgentLevelOrigin::Migration, false)),
+            "switch on: {switch_on}"
+        );
+    }
+}
+
+/// The old switch's Standard row for Codex in `room`, left by turning it off
+/// under a Full room.
+fn switch_off_row(conn: &Connection, room: &str) {
+    set_agent_level_as(
+        conn,
+        TrustScope::Room,
+        Some(room),
+        CODEX,
+        TrustLevel::Standard,
+        AgentLevelOrigin::Migration,
+        "boot",
+        Gated::Yes,
+    )
+    .unwrap();
+}
+
+// A principal confined by the old switch confines its workers too, though
+// human rows alone would give them Full.
+#[test]
+fn a_worker_room_stays_under_its_principals_old_switch_row() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["p", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Full);
+    switch_off_row(&conn, "p");
+    delegate(&conn, "p", "c");
+    assert_eq!(
+        codex_levels(&conn, &TrustOrigin::room("p")).0,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        codex_levels(&conn, &TrustOrigin::room("c")).0,
+        TrustLevel::Standard
+    );
+}
+
+// Deleting a middle room hands on the cap an old-switch row put above it.
+#[test]
+fn deleting_a_middle_room_keeps_the_cap_an_old_switch_row_put_above_it() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["g", "m", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("g"), TrustLevel::Full);
+    switch_off_row(&conn, "g");
+    delegate(&conn, "g", "m");
+    delegate(&conn, "m", "c");
+    let worker = TrustOrigin::room("c");
+    assert_eq!(
+        codex_levels(&conn, &worker).0,
+        TrustLevel::Standard,
+        "control"
+    );
+    assert!(crate::db::discussions::delete_discussion(&conn, "m").unwrap());
+    assert_eq!(codex_levels(&conn, &worker).0, TrustLevel::Standard);
+}
+
+// A worker's old-switch row already at the cap still only confines once its
+// principal is gone, so human rows are read under the cap too.
+#[test]
+fn deleting_a_principal_turns_an_old_switch_row_at_its_cap_into_a_cap() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["p", "c"] {
+        bare_room(&conn, room, None);
+    }
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("p"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    delegate(&conn, "p", "c");
+    switch_off_row(&conn, "c");
+    let worker = TrustOrigin::room("c");
+    let held = codex_levels(&conn, &worker);
+    assert_eq!(
+        held,
+        (TrustLevel::Standard, TrustLevel::Standard),
+        "control"
+    );
+    assert!(crate::db::discussions::delete_discussion(&conn, "p").unwrap());
+    assert_eq!(codex_levels(&conn, &worker), held);
+    assert_eq!(
+        get_agent_row(&conn, TrustScope::Room, Some("c"), CODEX).unwrap(),
+        Some((TrustLevel::Standard, AgentLevelOrigin::Migration, false))
+    );
+}
+
+fn agent_row_set_by(conn: &Connection, room: &str) -> String {
+    conn.query_row(
+        "SELECT set_by FROM trust_agent_levels WHERE scope = 'room' AND scope_id = ?1 AND agent = ?2",
+        [room, CODEX],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// w0 at Full holding Codex at Standard, and its run's room with the old
+/// switch's Full row for Codex.
+fn workflow_holding_codex_over_its_run_room(conn: &Connection) {
+    bare_workflow(conn, "w0");
+    set(conn, TrustScope::Workflow, Some("w0"), TrustLevel::Full);
+    set_agent(
+        conn,
+        TrustScope::Workflow,
+        Some("w0"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    run_with_room(conn, "w0", "run0", "r5");
+    switch_row(conn, "r5");
+}
+
+// RED-9 — deleting the workflow hands its caps to its runs' rooms exactly as
+// deleting the run does, though the cascade has already removed the workflow.
+#[test]
+fn deleting_a_workflow_caps_its_run_rooms_as_deleting_the_run_does() {
+    let by_run = connection();
+    workflow_holding_codex_over_its_run_room(&by_run);
+    by_run
+        .execute("DELETE FROM workflow_runs WHERE id = 'run0'", [])
+        .unwrap();
+    let by_workflow = connection();
+    workflow_holding_codex_over_its_run_room(&by_workflow);
+    crate::db::workflows::delete_workflow(&by_workflow, "w0").unwrap();
+    let paths = [(&by_run, "run run0"), (&by_workflow, "workflow w0")];
+    for (conn, what) in paths {
+        assert_eq!(
+            get_agent_row(conn, TrustScope::Room, Some("r5"), CODEX).unwrap(),
+            Some((TrustLevel::Standard, AgentLevelOrigin::Migration, false)),
+            "{what}"
+        );
+        assert_eq!(
+            codex_levels(conn, &TrustOrigin::room("r5")).0,
+            TrustLevel::Standard,
+            "{what}"
+        );
+    }
+    for (conn, what) in paths {
+        assert_eq!(
+            agent_row_set_by(conn, "r5"),
+            format!("Kronn ({what} was deleted)")
+        );
+    }
+}
+
+// A row a deletion lowers says so; one it leaves keeps its writer.
+#[test]
+fn a_row_a_deletion_lowers_names_the_deletion() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    for room in ["p", "c", "own"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("p"), TrustLevel::Standard);
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("p"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    delegate(&conn, "p", "c");
+    delegate(&conn, "p", "own");
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("c"),
+        TrustLevel::Full,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    switch_row(&conn, "c");
+    set(&conn, TrustScope::Room, Some("own"), TrustLevel::Full);
+    // `low` confines at q's cap already: the deletion of q leaves its rows.
+    for room in ["q", "low"] {
+        bare_room(&conn, room, None);
+    }
+    set(&conn, TrustScope::Room, Some("q"), TrustLevel::Trusted);
+    delegate(&conn, "q", "low");
+    set_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("low"),
+        TrustLevel::Trusted,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    set_agent_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("low"),
+        CODEX,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    crate::db::discussions::delete_discussion(&conn, "p").unwrap();
+    crate::db::discussions::delete_discussion(&conn, "q").unwrap();
+    let lowered = "Kronn (room p was deleted)";
+    assert_eq!(agent_row_set_by(&conn, "c"), lowered);
+    let setting = get_setting(&conn, TrustScope::Room, Some("c")).unwrap();
+    assert_eq!(setting.level, Some(TrustLevel::Standard));
+    assert_eq!(setting.set_by.as_deref(), Some(lowered));
+    let own = get_setting(&conn, TrustScope::Room, Some("own")).unwrap();
+    assert_eq!(own.set_by.as_deref(), Some("Romu"));
+    let low = get_setting(&conn, TrustScope::Room, Some("low")).unwrap();
+    assert_eq!(
+        (low.level, low.set_by.as_deref()),
+        (Some(TrustLevel::Trusted), Some("agent"))
+    );
+    assert_eq!(
+        get_agent_row(&conn, TrustScope::Room, Some("low"), CODEX).unwrap(),
+        Some((TrustLevel::Trusted, AgentLevelOrigin::Human, false))
+    );
+    assert_eq!(agent_row_set_by(&conn, "low"), "agent");
+}
+
 /// A discussion `room` of workflow run `run` (of `workflow`), without the rows
 /// around them.
 fn run_room(conn: &Connection, workflow: &str, run: &str, room: &str) {
@@ -1705,5 +2905,102 @@ fn a_deleted_audit_keeps_its_validation_room_held() {
              WHERE opened_id IN ('validate-human', 'gone-room', '')"
         ),
         0
+    );
+}
+
+/// A row that only confines an agent on a run's room does not make the room's
+/// level its own: the run's workflow, lowered later, still caps that agent.
+#[test]
+fn a_confining_agent_row_leaves_the_run_workflow_capping_its_room() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    bare_workflow(&conn, "wf");
+    set(&conn, TrustScope::Workflow, Some("wf"), TrustLevel::Full);
+    run_with_room(&conn, "wf", "run", "r");
+    set_agent_level_as(
+        &conn,
+        TrustScope::Room,
+        Some("r"),
+        CLAUDE,
+        TrustLevel::Trusted,
+        AgentLevelOrigin::Human,
+        "agent",
+        Gated::No,
+    )
+    .unwrap();
+    set(
+        &conn,
+        TrustScope::Workflow,
+        Some("wf"),
+        TrustLevel::Standard,
+    );
+    let room = TrustOrigin::room("r");
+    assert_eq!(for_agent(&conn, &room, CLAUDE).level, TrustLevel::Standard);
+    let (level, _, _) = crate::core::access_launch::level_for(
+        &conn,
+        &room,
+        &crate::models::AgentType::ClaudeCode,
+        false,
+    )
+    .unwrap();
+    assert_eq!(level, TrustLevel::Standard);
+}
+
+/// An agent's row in the room that opened another holds that agent in the
+/// room it opened; another agent follows the opener's level.
+#[test]
+fn an_agents_row_in_the_opener_caps_that_agent_in_the_room_it_opened() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    room_row(&conn, "opener");
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("opener"),
+        CODEX,
+        TrustLevel::Standard,
+    );
+    record_opener(&conn, Opened::Room("opened"), &TrustOrigin::room("opener")).unwrap();
+    let opened = TrustOrigin::room("opened");
+    assert_eq!(for_agent(&conn, &opened, CODEX).level, TrustLevel::Standard);
+    assert_eq!(for_agent(&conn, &opened, CLAUDE).level, TrustLevel::Full);
+    set(&conn, TrustScope::Room, Some("opener"), TrustLevel::Trusted);
+    assert_eq!(for_agent(&conn, &opened, CLAUDE).level, TrustLevel::Trusted);
+    assert_eq!(
+        effective(&conn, &opened).unwrap().level,
+        TrustLevel::Trusted
+    );
+}
+
+/// Owner decision 01/12: an exception the owner gave an agent in a lender
+/// follows it into what that lender opened, and never goes past it.
+#[test]
+fn an_agents_exception_in_the_opener_follows_it_into_the_room_it_opened() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Full);
+    room_row(&conn, "opener");
+    set(
+        &conn,
+        TrustScope::Room,
+        Some("opener"),
+        TrustLevel::Standard,
+    );
+    set_agent(
+        &conn,
+        TrustScope::Room,
+        Some("opener"),
+        CODEX,
+        TrustLevel::Trusted,
+    );
+    record_opener(&conn, Opened::Room("opened"), &TrustOrigin::room("opener")).unwrap();
+    let opened = TrustOrigin::room("opened");
+    assert_eq!(for_agent(&conn, &opened, CODEX).level, TrustLevel::Trusted);
+    assert_eq!(
+        for_agent(&conn, &opened, CLAUDE).level,
+        TrustLevel::Standard
+    );
+    assert_eq!(
+        effective(&conn, &opened).unwrap().level,
+        TrustLevel::Standard
     );
 }

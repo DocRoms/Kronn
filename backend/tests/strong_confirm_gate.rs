@@ -14,6 +14,7 @@ use std::{net::SocketAddr, sync::Arc};
 use axum::{body::Body, extract::ConnectInfo, http::Request, Router};
 use http_body_util::BodyExt;
 use kronn::core::bridge_token::{mint, BridgeScope};
+use kronn::models::{TrustProofKind, TrustProofRefusal};
 use kronn::{build_router_with_auth, AppState, DEFAULT_MAX_CONCURRENT_AGENTS};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
@@ -213,7 +214,8 @@ fn families() -> Vec<(&'static str, &'static str, Option<Value>)> {
             "/api/projects/p1/lane-seeds",
             Some(json!({"seeds": ["public/images"]})),
         ),
-        ("POST", "/api/config/agent-access", Some(json!({}))),
+        // `POST /api/config/agent-access` asks the code itself, as the trust routes
+        // do (KT-2103): `trust_gate_tests` covers it.
         ("POST", "/api/config/server", Some(json!({}))),
         ("PUT", "/api/projects/p1/github", Some(json!({}))),
         ("POST", "/api/agents/install", Some(json!({}))),
@@ -459,12 +461,16 @@ async fn a_code_in_the_header_is_spent_on_one_route_and_one_object() {
         journal.iter().any(|line| line.event == "proof"
             && line.subject.contains("DELETE /api/projects/{id}")
             && line.subject.contains("p1")
-            && line.detail.contains("http channel")),
+            && line.detail.contains("http channel")
+            && line.proof_kind == Some(TrustProofKind::Code)
+            && line.proof_refusal.is_none()),
         "{journal:?}"
     );
     assert!(
-        journal.iter().any(|line| line.event == "proof_refused"),
-        "a replay is journalled"
+        journal.iter().any(|line| line.event == "proof_refused"
+            && line.proof_kind == Some(TrustProofKind::Code)
+            && line.proof_refusal == Some(TrustProofRefusal::Invalid)),
+        "a replay is journalled: {journal:?}"
     );
 }
 
@@ -607,6 +613,32 @@ async fn a_grant_needs_the_code_and_serves_one_call_once() {
         .send(req("DELETE", "/api/projects/p1", None).grant(&grant))
         .await;
     assert!(asks(status, &replay), "{status} {replay}");
+
+    // Each use of a grant is journalled as a grant, accepted or refused.
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 50))
+        .await
+        .unwrap();
+    let spent: Vec<_> = journal
+        .iter()
+        .filter(|line| line.subject.starts_with("DELETE /api/projects/{id}"))
+        .collect();
+    let accepted = spent.iter().filter(|line| line.event == "proof").count();
+    let refused = spent
+        .iter()
+        .filter(|line| line.event == "proof_refused")
+        .count();
+    assert_eq!((accepted, refused), (1, 3), "{journal:?}");
+    assert!(
+        spent
+            .iter()
+            .all(|line| line.proof_kind == Some(TrustProofKind::Grant)
+                && line.proof_refusal
+                    == (line.event == "proof_refused").then_some(TrustProofRefusal::Invalid)),
+        "{journal:?}"
+    );
 }
 
 /// Without an enrolment there is nothing to prove: no grant is sold.

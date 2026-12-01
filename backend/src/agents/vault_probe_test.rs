@@ -325,7 +325,13 @@ async fn live_vault_probe_acp() {
     let prompt = scene.prompt();
     let mut process = start_agent_with_config(AgentStartConfig {
         full_access: true,
-        ..AgentStartConfig::new(&agent, scene.work_dir().to_str().unwrap(), &prompt, &tokens)
+        ..AgentStartConfig::new(
+            &agent,
+            scene.work_dir().to_str().unwrap(),
+            &prompt,
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .expect("the ACP runtime starts");

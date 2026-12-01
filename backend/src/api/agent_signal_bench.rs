@@ -228,6 +228,7 @@ async fn bench_native_signal_discovery() {
                     directory.path().to_str().unwrap(),
                     &prompt,
                     &config.tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
                 )
             })
             .await

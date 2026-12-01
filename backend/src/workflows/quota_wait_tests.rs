@@ -15,6 +15,7 @@ impl QuotaProbe for ModelProbe {
         _tokens: &crate::models::TokensConfig,
         _full_access: bool,
         model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         self.asked.lock().unwrap().push(model.map(str::to_string));
         Some(model.is_none())
@@ -39,11 +40,18 @@ async fn a_waiting_step_is_re_checked_on_its_own_model_not_the_cli_default() {
     let mut verdicts = HashMap::new();
     let agent = crate::models::AgentType::ClaudeCode;
     let refused = rechecker
-        .verdict(&state, &mut verdicts, &agent, "", "claude-fable-5-2[1m]")
+        .verdict(
+            &state,
+            &mut verdicts,
+            &agent,
+            "",
+            "claude-fable-5-2[1m]",
+            None,
+        )
         .await;
     assert_eq!(refused, Some(false));
     let default = rechecker
-        .verdict(&state, &mut verdicts, &agent, "", "")
+        .verdict(&state, &mut verdicts, &agent, "", "", None)
         .await;
     assert_eq!(default, Some(true));
     assert_eq!(

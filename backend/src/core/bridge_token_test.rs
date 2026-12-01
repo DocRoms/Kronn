@@ -1538,6 +1538,8 @@ fn a_bridge_token_reaches_only_the_trust_writes_that_hand_back_no_secret() {
         ("DELETE", "/api/trust/rooms/{id}"),
         ("PUT", "/api/trust/workflows/{id}"),
         ("DELETE", "/api/trust/workflows/{id}"),
+        ("PUT", "/api/trust/instance/agents/{agent}"),
+        ("DELETE", "/api/trust/rooms/{id}/agents/{agent}"),
         ("POST", "/api/trust/proof/disable"),
     ] {
         assert!(trust_confirm_route(method, pattern), "{method} {pattern}");

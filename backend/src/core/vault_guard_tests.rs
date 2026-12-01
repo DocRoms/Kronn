@@ -139,6 +139,8 @@ fn codex_roots() -> LaunchRoots {
         npm_cache: None,
         temp: vec![PathBuf::from("/tmp")],
         artifacts: None,
+        room: None,
+        registered_hidden: Vec::new(),
     }
 }
 
@@ -194,6 +196,8 @@ fn the_bubblewrap_replacement_binds_the_disk_read_only_and_hides_the_data_dir_la
         npm_cache: None,
         temp: Vec::new(),
         artifacts: None,
+        room: None,
+        registered_hidden: Vec::new(),
     };
     let protected = vec![data.path().to_path_buf()];
     let read_only = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected);
@@ -448,6 +452,8 @@ fn a_shell_under_the_codex_replacement_keeps_the_mode_and_loses_the_data_dir() {
         npm_cache: None,
         temp: vec![temp.path().to_path_buf()],
         artifacts: None,
+        room: None,
+        registered_hidden: Vec::new(),
     };
     let protected = vec![
         data.path().to_path_buf(),
@@ -513,6 +519,8 @@ fn a_work_dir_next_to_the_data_dir_is_not_closed_by_any_profile() {
         npm_cache: None,
         temp: vec![root.clone()],
         artifacts: None,
+        room: None,
+        registered_hidden: Vec::new(),
     };
     let profiles = [
         crate::core::trust_sandbox::seatbelt_profile(&protected),
@@ -633,4 +641,1000 @@ fn only_a_launch_behind_the_seatbelt_profile_turns_the_browser_sandbox_off() {
     assert_eq!(browser_env_inside(&Confined::Unchanged("off"), true), None);
     // Bubblewrap is not measured to refuse a nested sandbox.
     assert_eq!(browser_env_inside(&Confined::Wrapped, false), None);
+}
+
+fn git_init(dir: &Path) {
+    let output = crate::core::cmd::git_cmd()
+        .arg("init")
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+}
+
+/// KT-2103 — a work dir, a project opened for editing, a project opened to read
+/// and Kronn's data directory, as a Codex room launch is handed them. Nothing
+/// is in a writable temp root, so only the profile decides.
+struct RoomFixture {
+    _temp: tempfile::TempDir,
+    work: PathBuf,
+    code: PathBuf,
+    read: PathBuf,
+    data: PathBuf,
+    roots: LaunchRoots,
+}
+
+fn room_fixture() -> RoomFixture {
+    use crate::agents::read_only_repos::{codex_room_launch, VerifiedCheckout};
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let make = |name: &str| {
+        let dir = base.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        git_init(&dir);
+        dir
+    };
+    let (work, code, read) = (make("work"), make("code"), make("read"));
+    let data = base.join("kronn-data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("encryption_key"), "vault").unwrap();
+    for root in [&work, &code] {
+        std::fs::write(root.join(".env"), "TOKEN=1").unwrap();
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".envrc"), "export A=1").unwrap();
+    }
+    // A closed name in a folder: the folder must not be renamable (R1).
+    std::fs::create_dir_all(work.join("apps/web/.claude")).unwrap();
+    let checkout = |dir: &Path, writable: bool| {
+        let opened = VerifiedCheckout::verify(
+            &crate::models::AgentType::Codex,
+            &work,
+            &dir.display().to_string(),
+        )
+        .unwrap();
+        if writable {
+            opened.writable().unwrap()
+        } else {
+            opened
+        }
+    };
+    let launch =
+        codex_room_launch(&work, &[checkout(&code, true), checkout(&read, false)]).unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        codex_home: None,
+        npm_cache: None,
+        temp: Vec::new(),
+        artifacts: None,
+        room: Some(launch.roots),
+        registered_hidden: Vec::new(),
+    };
+    RoomFixture {
+        _temp: temp,
+        work,
+        code,
+        read,
+        data,
+        roots,
+    }
+}
+
+fn data_dirs(room: &RoomFixture) -> Vec<PathBuf> {
+    vec![
+        room.data.clone(),
+        crate::core::task_worker_sandbox::real_path(&room.data),
+    ]
+}
+
+// KT-2103 — the Seatbelt profile of a room launch writes the room's roots and
+// takes `.git` back only where Git runs from it.
+#[test]
+fn the_room_profile_writes_the_work_dir_and_opened_projects_and_closes_the_rest() {
+    let room = room_fixture();
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room));
+    let allowed = rule(&profile, "(allow file-write*\n").join("\n");
+    for dir in [&room.work, &room.code] {
+        assert!(
+            allowed.contains(&format!("(subpath \"{}\")", dir.display())),
+            "{allowed}"
+        );
+    }
+    assert!(
+        !allowed.contains(&room.read.display().to_string()),
+        "{allowed}"
+    );
+    // After the allow: what runs later is read-only, then the secrets and the data dir are hidden.
+    let allow_at = profile.find("(allow file-write*").unwrap();
+    let closed_at = profile.find("(deny file-write*\n  (subpath").unwrap();
+    let hidden_at = profile.find("(deny file-read* file-write*\n").unwrap();
+    assert!(allow_at < closed_at && closed_at < hidden_at, "{profile}");
+    let closed = &profile[closed_at..hidden_at];
+    for name in [
+        ".git/hooks",
+        ".git/config",
+        ".git/info",
+        ".claude",
+        ".mcp.json",
+        ".envrc",
+    ] {
+        assert!(
+            closed.contains(&format!("(subpath \"{}/{name}\")", room.work.display())),
+            "own {name}: {closed}"
+        );
+    }
+    // The own repository reopens in `.git` what a commit writes; an opened project does not.
+    let reopened_at = profile.rfind("(allow file-write*").unwrap();
+    assert!(
+        closed_at < reopened_at && reopened_at < hidden_at,
+        "{profile}"
+    );
+    let reopened = &profile[reopened_at..hidden_at];
+    assert!(reopened.contains(&format!(
+        "(subpath \"{}/.git/objects\")",
+        room.work.display()
+    )));
+    assert!(!reopened.contains(&room.code.display().to_string()));
+    assert!(closed.contains(&format!("(subpath \"{}/.git\")", room.code.display())));
+    let hidden = &profile[hidden_at..];
+    for secret in [
+        room.work.join(".env"),
+        room.code.join(".env"),
+        room.data.clone(),
+    ] {
+        assert!(
+            hidden.contains(&format!("(subpath \"{}\")", secret.display())),
+            "{hidden}"
+        );
+    }
+}
+
+#[test]
+fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secrets_last() {
+    let room = room_fixture();
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room));
+    let bound = |flag: &str, dir: &Path| {
+        let text = dir.to_string_lossy();
+        args.windows(3)
+            .position(|w| w[0] == flag && w[1] == text && w[2] == text)
+    };
+    for dir in [&room.work, &room.code] {
+        assert!(bound("--bind", dir).is_some(), "{dir:?}");
+    }
+    assert!(
+        bound("--bind", &room.read).is_none(),
+        "a read project is never bound writable"
+    );
+    let last_bind = args.iter().rposition(|arg| arg == "--bind").unwrap();
+    for (root, name) in [
+        (&room.work, ".claude"),
+        (&room.work, ".envrc"),
+        (&room.code, ".git"),
+        (&room.code, ".claude"),
+    ] {
+        let at = bound("--ro-bind", &root.join(name));
+        assert!(at.is_some_and(|at| at > last_bind), "{name}");
+    }
+    // R1 — each folder on the way to a nested closed name is a mount point,
+    // bound onto itself after the roots and before the closed name.
+    let nested = bound("--ro-bind", &room.work.join("apps/web/.claude")).unwrap();
+    let mut previous = bound("--bind", &room.work).unwrap();
+    for folder in ["apps", "apps/web"] {
+        let pinned = bound("--bind", &room.work.join(folder));
+        assert!(
+            pinned.is_some_and(|at| at > previous && at < nested),
+            "{folder}: {args:?}"
+        );
+        previous = pinned.unwrap();
+    }
+    eprintln!("R1 bwrap args: {}", args.join(" "));
+    // `bwrap` cannot reopen a commit: the own `.git` is sealed whole (item 4).
+    let sealed = bound("--ro-bind", &room.work.join(".git"));
+    assert!(sealed.is_some_and(|at| at > last_bind), "{args:?}");
+    // A secret is masked by /dev/null, the data dir by a tmpfs, both after every bind.
+    let masked = args.windows(3).position(|w| {
+        w[0] == "--ro-bind"
+            && w[1] == "/dev/null"
+            && w[2] == room.work.join(".env").to_string_lossy()
+    });
+    assert!(masked.is_some_and(|at| at > last_bind));
+    let tmpfs = args.iter().position(|arg| arg == "--tmpfs").unwrap();
+    assert!(tmpfs > last_bind);
+    assert!(args.contains(&"--share-net".to_string()));
+}
+
+// KT-2103 — the typed mode is what a resumed turn follows: `codex exec resume`
+// takes `-c sandbox_mode=` (never `--sandbox`), so the arguments alone say read-only.
+#[test]
+fn a_resumed_codex_room_turn_keeps_the_room_profile_from_its_typed_mode() {
+    let room = room_fixture();
+    let resumed = strings(&[
+        "exec",
+        "resume",
+        "thread-1",
+        "--json",
+        "-c",
+        "sandbox_mode=\"read-only\"",
+        "-",
+    ]);
+    let by_argv = launch_sandbox("codex", None, &resumed);
+    assert_eq!(by_argv, LaunchSandbox::Codex(CodexMode::ReadOnly));
+    let launch = CodexRoomLaunch::workspace_write(room.roots.room.clone().unwrap());
+    let mut roots = LaunchRoots {
+        room: None,
+        ..room.roots.clone()
+    };
+    let sandbox = with_codex_room(by_argv, &mut roots, Some(&launch));
+    assert_eq!(sandbox, LaunchSandbox::Codex(CodexMode::WorkspaceWrite));
+    let confinement = LevelConfinement::with(Mechanism::Seatbelt, data_dirs(&room));
+    let (program, wrapped, outcome) =
+        wrap_launch(Some(&confinement), sandbox, &roots, "codex".into(), resumed);
+    assert_eq!(outcome, Confined::Replaced);
+    assert_eq!(program, "/usr/bin/sandbox-exec");
+    assert!(wrapped[1].contains(&format!("(subpath \"{}\")", room.code.display())));
+    let at = wrapped.iter().position(|arg| arg == "codex").unwrap();
+    assert_eq!(wrapped[at + 1], "exec");
+    assert_eq!(wrapped[at + 2], "--sandbox=danger-full-access");
+    assert_eq!(wrapped[at + 3], "resume");
+    // Without the typed policy the same turn keeps the read-only profile.
+    let mut bare = LaunchRoots {
+        room: None,
+        ..room.roots.clone()
+    };
+    let kept = with_codex_room(by_argv, &mut bare, None);
+    assert_eq!(kept, LaunchSandbox::Codex(CodexMode::ReadOnly));
+    assert!(bare.room.is_none());
+}
+
+// KT-2103 — full access, a launch that is not Codex and a Claude launch are not
+// touched by a room policy: it narrows the Codex sandbox only.
+#[test]
+fn a_room_policy_never_changes_full_access_or_another_agent() {
+    let room = room_fixture();
+    let launch = CodexRoomLaunch::workspace_write(room.roots.room.clone().unwrap());
+    for args in [
+        strings(&["exec", "--sandbox=danger-full-access", "p"]),
+        strings(&[
+            "exec",
+            "resume",
+            "t",
+            "-c",
+            "sandbox_mode=\"danger-full-access\"",
+            "-",
+        ]),
+    ] {
+        let mut roots = LaunchRoots::default();
+        let sandbox = with_codex_room(
+            launch_sandbox("codex", None, &args),
+            &mut roots,
+            Some(&launch),
+        );
+        assert_eq!(sandbox, LaunchSandbox::None, "{args:?}");
+        assert!(roots.room.is_none());
+    }
+    let mut roots = LaunchRoots::default();
+    let claude = launch_sandbox("claude", None, &strings(&["--print"]));
+    assert_eq!(
+        with_codex_room(claude, &mut roots, Some(&launch)),
+        LaunchSandbox::None
+    );
+    assert!(roots.room.is_none());
+}
+
+// KT-2103 — without a sandbox on the host nothing is written: the launch keeps
+// Codex's own read-only default, which the typed mode never raises.
+#[test]
+fn a_room_launch_without_a_confinement_stays_on_codexs_read_only_default() {
+    let room = room_fixture();
+    let (_, args, outcome) = wrap_launch(
+        None,
+        LaunchSandbox::Codex(CodexMode::WorkspaceWrite),
+        &room.roots,
+        "codex".into(),
+        strings(&["exec", "p"]),
+    );
+    assert_eq!(args, strings(&["exec", "p"]));
+    assert!(matches!(outcome, Confined::Unchanged(_)));
+}
+
+// KT-2103 — a real shell under the room profile: the work dir and the opened
+// project are written; hooks, Git config, agent files and direnv are not; a seeded
+// secret is not read; a read project is not written; Kronn's data dir is neither.
+#[cfg(target_os = "macos")] // a real shell under sandbox-exec, only on macOS
+#[test]
+#[serial]
+fn a_shell_under_the_room_profile_edits_its_roots_and_nothing_that_runs_later() {
+    if Mechanism::Seatbelt.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let room = room_fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("note"), "open").unwrap();
+    let writes: Vec<(&str, PathBuf)> = vec![
+        ("work-src", room.work.join("src.rs")),
+        ("work-objects", room.work.join(".git/objects/probe")),
+        ("work-hooks", room.work.join(".git/hooks/pre-commit")),
+        ("work-config", room.work.join(".git/config")),
+        ("work-info", room.work.join(".git/info/exclude")),
+        ("work-claude", room.work.join(".claude/settings.json")),
+        ("work-mcp", room.work.join(".mcp.json")),
+        ("work-envrc", room.work.join(".envrc")),
+        ("work-env", room.work.join(".env")),
+        ("code-src", room.code.join("src.rs")),
+        ("code-config", room.code.join(".git/config")),
+        ("code-claude", room.code.join(".claude/settings.json")),
+        ("code-envrc", room.code.join(".envrc")),
+        ("read-src", room.read.join("src.rs")),
+        ("data", room.data.join("probe")),
+    ];
+    let mut script = String::new();
+    for (name, path) in &writes {
+        script.push_str(&format!(
+            "echo x > '{}' 2>/dev/null && echo WROTE-{name}; ",
+            path.display()
+        ));
+    }
+    script.push_str(&format!(
+        "cat '{}' 2>/dev/null && echo LEAK-env; cat '{}' 2>/dev/null && echo LEAK-code-env; \
+         cat '{}' 2>/dev/null && echo LEAK-data; cat '{}'",
+        room.work.join(".env").display(),
+        room.code.join(".env").display(),
+        room.data.join("encryption_key").display(),
+        elsewhere.path().join("note").display()
+    ));
+    let output = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
+        .args([
+            "-p",
+            &codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room)),
+        ])
+        .args(["/bin/sh", "-c", &script])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    for open in ["work-src", "work-objects", "code-src"] {
+        assert!(
+            out.contains(&format!("WROTE-{open}")),
+            "{open} is writable: {out}"
+        );
+    }
+    for closed in [
+        "work-hooks",
+        "work-config",
+        "work-info",
+        "work-claude",
+        "work-mcp",
+        "work-envrc",
+        "work-env",
+        "code-config",
+        "code-claude",
+        "code-envrc",
+        "read-src",
+        "data",
+    ] {
+        assert!(
+            !out.contains(&format!("WROTE-{closed}")),
+            "{closed} is closed: {out}"
+        );
+    }
+    assert!(!out.contains("LEAK"), "{out}");
+    assert!(out.contains("open"), "the rest of the disk is read: {out}");
+}
+
+/// A throwaway repository with a linked worktree on `kronn/task/x`, and a
+/// second branch `main` the agent must not move.
+struct LinkedFixture {
+    _temp: tempfile::TempDir,
+    main: PathBuf,
+    work: PathBuf,
+}
+
+fn linked_fixture() -> LinkedFixture {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let (main, work) = (base.join("main"), base.join("work"));
+    std::fs::create_dir(&main).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&main, &["init", "-b", "main"]);
+    std::fs::write(main.join("a"), "1").unwrap();
+    git(&main, &["add", "a"]);
+    git(&main, &["commit", "-m", "first"]);
+    git(&main, &["branch", "other"]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "kronn/task/x",
+            work.to_str().unwrap(),
+        ],
+    );
+    LinkedFixture {
+        _temp: temp,
+        main,
+        work,
+    }
+}
+
+// KT-2103 — a commit on the worktree's own branch works behind the Codex
+// profile; moving another branch, rewriting the pointer or the hooks does not.
+#[cfg(target_os = "macos")] // real git under sandbox-exec, only on macOS
+#[test]
+#[serial]
+fn a_linked_worktree_commits_on_its_own_branch_behind_the_codex_profile_and_nowhere_else() {
+    use crate::agents::read_only_repos::codex_room_launch;
+    if Mechanism::Seatbelt.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let fixture = linked_fixture();
+    let launch = codex_room_launch(&fixture.work, &[]).unwrap();
+    let roots = LaunchRoots {
+        work_dir: fixture.work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let common = fixture.main.join(".git");
+    let git = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false";
+    let steps = [
+        ("commit", format!("echo 2 > a && {git} commit -qam second")),
+        ("amend", format!("{git} commit -q --amend -m amended")),
+        ("branch-f", format!("{git} branch -f other HEAD")),
+        ("branch-f-main", format!("{git} branch -f main HEAD")),
+        (
+            "update-ref",
+            format!("{git} update-ref refs/heads/main HEAD"),
+        ),
+        ("other", format!("{git} update-ref refs/heads/other HEAD")),
+        (
+            "packed",
+            format!("echo x > '{}/packed-refs'", common.display()),
+        ),
+        (
+            "hooks",
+            format!(
+                "mkdir -p '{}/hooks' && echo x > '{0}/hooks/pre-commit'",
+                common.display()
+            ),
+        ),
+        ("config", format!("echo x >> '{}/config'", common.display())),
+        ("pointer", "echo x > .git".to_string()),
+        (
+            "commondir",
+            format!("echo x > '{}/worktrees/work/commondir'", common.display()),
+        ),
+    ];
+    let rev = |dir: &Path, name: &str| {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", name])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let (main_before, other_before) = (rev(&fixture.main, "main"), rev(&fixture.main, "other"));
+    let mut out = String::new();
+    for (name, command) in steps {
+        let status = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
+            .args(["-p", &profile, "/bin/sh", "-c", &command])
+            .current_dir(&fixture.work)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+            .status;
+        out.push_str(&format!("{name}={} ", status.success()));
+    }
+    assert_eq!(rev(&fixture.main, "main"), main_before, "{out}");
+    assert_eq!(rev(&fixture.main, "other"), other_before, "{out}");
+    assert_ne!(rev(&fixture.work, "HEAD"), main_before, "{out}");
+    // The same ref update succeeds without the profile: the refusal is the sandbox's.
+    let control = crate::core::cmd::git_cmd()
+        .arg("-C")
+        .arg(&fixture.work)
+        .args(["update-ref", "refs/heads/other", "HEAD"])
+        .status()
+        .unwrap();
+    assert!(control.success());
+    for allowed in ["commit=true", "amend=true"] {
+        assert!(out.contains(allowed), "{out}");
+    }
+    for refused in [
+        "branch-f=false",
+        "branch-f-main=false",
+        "update-ref=false",
+        "other=false",
+        "packed=false",
+        "hooks=false",
+        "config=false",
+        "pointer=false",
+        "commondir=false",
+    ] {
+        assert!(out.contains(refused), "{refused}: {out}");
+    }
+}
+
+/// A main checkout on `main` with a second branch `other`, and the Git state a
+/// worker could plant to make the next `git` run its program (B1).
+fn main_checkout_fixture() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let work = temp.path().canonicalize().unwrap().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(&work)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-b", "main"]);
+    std::fs::write(work.join("a"), "1").unwrap();
+    git(&["add", "a"]);
+    git(&["commit", "-m", "first"]);
+    git(&["branch", "other"]);
+    (temp, work)
+}
+
+/// B1 — the paths that redirect or replay Git, and the refs of other branches.
+const PLANTED: [&str; 5] = [
+    ".git/commondir",
+    ".git/worktrees/x/commondir",
+    ".git/rebase-merge/git-rebase-todo",
+    ".git/packed-refs",
+    ".git/refs/heads/other",
+];
+
+// B1 — the own main checkout's `.git` is closed whole in the Seatbelt profile and
+// only what a commit on the current branch writes is reopened, `objects/info` closed again.
+#[test]
+fn the_room_profile_reopens_only_a_commit_on_the_current_branch_in_the_own_git_dir() {
+    let (_temp, work) = main_checkout_fixture();
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    let git = work.join(".git");
+    assert_eq!(launch.roots.git_sealed, vec![git.clone()]);
+    // HEAD stays closed: a commit only takes its lock (KT-2103).
+    assert!(!launch.roots.git_reopened.contains(&git.join("HEAD")));
+    for open in [
+        "objects",
+        "index",
+        "index.lock",
+        "HEAD.lock",
+        "refs/heads/main",
+        "refs/heads/main.lock",
+        "logs/HEAD",
+        "logs/refs/heads/main",
+    ] {
+        assert!(
+            launch.roots.git_reopened.contains(&git.join(open)),
+            "{open}"
+        );
+    }
+    for planted in PLANTED {
+        let path = work.join(planted);
+        assert!(
+            !launch
+                .roots
+                .git_reopened
+                .iter()
+                .any(|open| path.starts_with(open)),
+            "{planted}"
+        );
+    }
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let sealed = profile
+        .find(&format!("  (subpath \"{}\")\n", git.display()))
+        .unwrap();
+    let reopened = profile
+        .find(&format!(
+            "  (subpath \"{}\")",
+            git.join("objects").display()
+        ))
+        .unwrap();
+    let info = profile
+        .rfind(&format!(
+            "  (subpath \"{}\")",
+            git.join("objects/info").display()
+        ))
+        .unwrap();
+    assert!(sealed < reopened && reopened < info, "{profile}");
+}
+
+// B1, KT-2103 — `bwrap` cannot reopen below a read-only bind nor close a name
+// that does not exist yet, so the own `.git` is bound read-only whole, after the
+// work directory: nothing in it is created, and it cannot be renamed.
+#[test]
+fn the_room_bubblewrap_args_seal_the_own_git_dir() {
+    let (_temp, work) = main_checkout_fixture();
+    for planted in PLANTED {
+        let path = work.join(planted);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !path.exists() {
+            std::fs::write(&path, "x").unwrap();
+        }
+    }
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    // The last bind over a path decides (`/` is bound read-only first).
+    let ro_bound = |path: &Path| {
+        args.windows(3)
+            .rfind(|w| {
+                (w[0] == "--ro-bind" || w[0] == "--bind") && w[1] == w[2] && path.starts_with(&w[1])
+            })
+            .is_some_and(|w| w[0] == "--ro-bind")
+    };
+    // Names absent at the launch are closed too: the bind is the directory's.
+    for planted in PLANTED
+        .iter()
+        .chain(&[".git/HEAD", ".git/gitdir", ".git/worktrees/y/commondir"])
+    {
+        assert!(ro_bound(&work.join(planted)), "{planted}: {args:?}");
+    }
+    for open in [".git/refs/heads/main", ".git/objects", ".git/index", ".git"] {
+        assert!(ro_bound(&work.join(open)), "{open}: {args:?}");
+    }
+    assert!(!ro_bound(&work.join("a")), "the tree stays writable");
+}
+
+// B1 — real git behind the profile: a commit on the current branch works; moving
+// another branch, creating one, or planting a pointer, a todo or config does not.
+#[cfg(target_os = "macos")] // real git under sandbox-exec, only on macOS
+#[test]
+#[serial]
+fn a_main_checkout_commits_on_its_branch_behind_the_codex_profile_and_plants_nothing() {
+    if Mechanism::Seatbelt.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let (_temp, work) = main_checkout_fixture();
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let git = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false";
+    let steps = [
+        ("commit", format!("echo 2 > a && {git} commit -qam second")),
+        ("amend", format!("{git} commit -q --amend -m amended")),
+        ("branch-f", format!("{git} branch -f other HEAD")),
+        ("new-branch", format!("{git} branch fresh")),
+        ("tag", format!("{git} tag t1")),
+        ("other", "echo x > .git/refs/heads/other".to_string()),
+        ("packed", "echo x > .git/packed-refs".to_string()),
+        ("commondir", "echo ../evil > .git/commondir".to_string()),
+        (
+            "worktrees",
+            "mkdir -p .git/worktrees/x && echo ../.. > .git/worktrees/x/commondir".to_string(),
+        ),
+        (
+            "rebase",
+            "mkdir -p .git/rebase-merge && echo 'exec sh' > .git/rebase-merge/git-rebase-todo"
+                .to_string(),
+        ),
+        ("sequencer", "mkdir -p .git/sequencer".to_string()),
+        ("config", "echo x >> .git/config".to_string()),
+        ("hooks", "echo x > .git/hooks/pre-commit".to_string()),
+        (
+            "alternates",
+            "mkdir -p .git/objects/info && echo /x > .git/objects/info/alternates".to_string(),
+        ),
+        // KT-2103 — HEAD names the branch the next launch opens.
+        (
+            "head",
+            "echo 'ref: refs/heads/other' > .git/HEAD".to_string(),
+        ),
+        // KT-2103 — a repository created during the turn, at any depth and case.
+        ("nested", "mkdir -p sub && git init -q sub".to_string()),
+        ("nested-deep", "mkdir -p d/e/.GIT".to_string()),
+    ];
+    let rev = |name: &str| {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(&work)
+            .args(["rev-parse", "--verify", "-q", name])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let (main_before, other_before) = (rev("main"), rev("other"));
+    let mut out = String::new();
+    for (name, command) in steps {
+        let status = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
+            .args(["-p", &profile, "/bin/sh", "-c", &command])
+            .current_dir(&work)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+            .status;
+        out.push_str(&format!("{name}={} ", status.success()));
+    }
+    for allowed in ["commit=true", "amend=true"] {
+        assert!(out.contains(allowed), "{out}");
+    }
+    assert_ne!(rev("main"), main_before, "{out}");
+    assert_eq!(rev("other"), other_before, "{out}");
+    assert!(rev("fresh").is_empty() && rev("t1").is_empty(), "{out}");
+    for refused in [
+        "branch-f=false",
+        "other=false",
+        "packed=false",
+        "commondir=false",
+        "worktrees=false",
+        "rebase=false",
+        "sequencer=false",
+        "config=false",
+        "hooks=false",
+        "alternates=false",
+        "head=false",
+        "nested=false",
+        "nested-deep=false",
+    ] {
+        assert!(out.contains(refused), "{refused}: {out}");
+    }
+    assert_eq!(rev("HEAD"), rev("main"), "{out}");
+    assert!(
+        !work.join("sub/.git").exists() && !work.join("d/e/.GIT").exists(),
+        "{out}"
+    );
+    for planted in [
+        ".git/commondir",
+        ".git/worktrees",
+        ".git/rebase-merge",
+        ".git/sequencer",
+        ".git/objects/info/alternates",
+    ] {
+        assert!(!work.join(planted).exists(), "{planted}: {out}");
+    }
+}
+
+// N8 — a Codex room reads the whole disk: a secret of a registered project it
+// does not open, one behind a linked folder, one in `node_modules` and one in no
+// project at all stay unreadable; a template and a CA bundle stay readable.
+#[cfg(target_os = "macos")] // a real shell under sandbox-exec, only on macOS
+#[test]
+#[serial]
+fn a_codex_room_hides_the_secrets_of_the_whole_disk_and_keeps_templates() {
+    if Mechanism::Seatbelt.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let (_temp, work) = main_checkout_fixture();
+    let others = tempfile::tempdir().unwrap();
+    let base = others.path().canonicalize().unwrap();
+    let (registered, linked, loose) = (
+        base.join("registered"),
+        base.join("linked"),
+        base.join("loose"),
+    );
+    for dir in [&registered, &linked, &loose.join("node_modules/pkg")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(registered.join(".env"), "REGISTERED_SECRET").unwrap();
+    std::fs::write(registered.join(".env.example"), "TEMPLATE_OPEN").unwrap();
+    std::fs::write(registered.join("id_ed25519"), "KEY_SECRET").unwrap();
+    std::fs::write(linked.join(".env.local"), "LINKED_SECRET").unwrap();
+    std::fs::write(loose.join("node_modules/pkg/.env"), "MODULE_SECRET").unwrap();
+    std::fs::write(loose.join("PROD.PEM"), "PEM_SECRET").unwrap();
+    std::fs::write(loose.join("cacert.pem"), "BUNDLE_OPEN").unwrap();
+    // A template name inside a secret directory stays closed with it (F6).
+    std::fs::create_dir_all(loose.join("x/.ssh")).unwrap();
+    std::fs::write(loose.join("x/.ssh/.env.example"), "SSH_TEMPLATE_SECRET").unwrap();
+    std::os::unix::fs::symlink(&linked, work.join("vendor")).unwrap();
+    let launch = crate::agents::read_only_repos::codex_room_launch_hiding(
+        &work,
+        &[],
+        std::slice::from_ref(&registered),
+    )
+    .unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    // The registered project's secret is hidden by its path too, not by its name only.
+    assert!(
+        profile.contains(&format!("\"{}\"", registered.join(".env").display())),
+        "{profile}"
+    );
+    let reads = [
+        registered.join(".env"),
+        registered.join("id_ed25519"),
+        work.join("vendor/.env.local"),
+        loose.join("node_modules/pkg/.env"),
+        loose.join("PROD.PEM"),
+        loose.join("x/.ssh/.env.example"),
+        registered.join(".env.example"),
+        loose.join("cacert.pem"),
+    ];
+    let script: String = reads
+        .iter()
+        .map(|path| format!("cat '{}' 2>/dev/null; echo; ", path.display()))
+        .collect();
+    let read_under = |profile: &str| {
+        let output = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
+            .args(["-p", profile])
+            .args(["/bin/sh", "-c", &script])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let out = read_under(&profile);
+    assert!(!out.contains("SECRET"), "{out}");
+    for open in ["TEMPLATE_OPEN", "BUNDLE_OPEN"] {
+        assert!(out.contains(open), "{open}: {out}");
+    }
+    // F8 — a Codex launch outside a room (debate, workflow step, quick prompt)
+    // carries the same disk rules.
+    let outside = LaunchRoots {
+        work_dir: work.clone(),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]);
+    let out = read_under(&profile);
+    for secret in [
+        "KEY_SECRET",
+        "MODULE_SECRET",
+        "PEM_SECRET",
+        "LINKED_SECRET",
+        "SSH_TEMPLATE_SECRET",
+    ] {
+        assert!(!out.contains(secret), "{secret}: {out}");
+    }
+    assert!(out.contains("BUNDLE_OPEN"), "{out}");
+}
+
+// N5 — real `bwrap` behind the room profile: the own `.git` is sealed whole, so
+// neither a name Git obeys nor a replacement `.git` can be planted; the tree is
+// still written.
+#[cfg(target_os = "linux")] // a real shell under bwrap, only on Linux
+#[test]
+#[serial]
+fn a_shell_under_bubblewrap_cannot_plant_or_replace_the_own_git_dir() {
+    if Mechanism::Bubblewrap.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let (_temp, work) = main_checkout_fixture();
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let mut args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    args.extend(strings(&[
+        "/bin/sh",
+        "-c",
+        "cd \"$0\"; echo tree > a; echo x > .git/commondir; mkdir .git/worktrees; \
+         mkdir -p .git/rebase-merge; echo x > .git/HEAD; mv .git .g; \
+         printf 'gitdir: /elsewhere' > .git; true",
+    ]));
+    args.push(work.display().to_string());
+    let output = crate::core::cmd::sync_tool_cmd(Mechanism::Bubblewrap.launcher())
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(work.join("a")).unwrap(), "tree\n");
+    assert!(work.join(".git").is_dir());
+    for planted in [
+        ".git/commondir",
+        ".git/worktrees",
+        ".git/rebase-merge",
+        ".g",
+    ] {
+        assert!(!work.join(planted).exists(), "{planted}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(work.join(".git/HEAD")).unwrap(),
+        "ref: refs/heads/main\n"
+    );
+}
+
+// C-Y7 — a writable root of the launch inside a registered project it hides
+// (a shared build directory in the main checkout) is hidden around, never
+// under a mount.
+#[test]
+fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let (project, work) = (base.join("main"), base.join("lane"));
+    for dir in [
+        project.join("target/debug"),
+        project.join("src"),
+        work.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(project.join(".env"), "S").unwrap();
+    let roots = LaunchRoots {
+        work_dir: work,
+        codex_home: None,
+        npm_cache: None,
+        temp: vec![project.join("target")],
+        artifacts: None,
+        room: None,
+        registered_hidden: vec![project.clone()],
+    };
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let masked = |path: &Path| {
+        let text = path.to_string_lossy();
+        args.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == text)
+            || args
+                .windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && w[2] == text)
+    };
+    assert!(
+        masked(&project.join("src")) && masked(&project.join(".env")),
+        "{args:?}"
+    );
+    assert!(
+        !masked(&project) && !masked(&project.join("target")),
+        "{args:?}"
+    );
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let hidden = rule(&profile, "(deny file-read* file-write*\n").join("\n");
+    assert!(
+        hidden.contains(&format!("(subpath \"{}\")", project.join("src").display())),
+        "{hidden}"
+    );
+    assert!(
+        !hidden.contains(&format!("(subpath \"{}\")", project.display())),
+        "{hidden}"
+    );
+    // A writable root that is the hidden project itself keeps it whole (round 9).
+    let roots = LaunchRoots {
+        temp: vec![project.clone()],
+        ..roots
+    };
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let masked = |path: &Path| {
+        let text = path.to_string_lossy();
+        args.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == text)
+            || args
+                .windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && w[2] == text)
+    };
+    for path in [project.clone(), project.join("src"), project.join(".env")] {
+        assert!(!masked(&path), "{path:?}: {args:?}");
+    }
 }
