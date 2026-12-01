@@ -143,6 +143,48 @@ describe('resource links', () => {
       }
     });
 
+    it('ticks the workflows that feed an Artifact along with it, and lets each go on its own', () => {
+      const page = resource({ id: 'page-reviews', name: 'Reviews', kind: 'artifact', status: 'kronn_only' });
+      const send = resource({ id: 'wf-send', name: 'Send', kind: 'workflow', status: 'kronn_only' });
+      const reviewOne = resource({ id: 'wf-review', name: 'Review one', kind: 'workflow', status: 'kronn_only' });
+      const cron = resource({ id: 'wf-cron', name: 'Select', kind: 'workflow', status: 'kronn_only' });
+      const prompt = resource({ id: 'qp-prompt', name: 'Prompt', kind: 'quick_prompt', status: 'kronn_only' });
+      const other = resource({ id: 'page-other', name: 'Other', kind: 'artifact', status: 'kronn_only' });
+      // The page calls `send` from an action block; `review` and `cron` publish into it.
+      const graph = rowGraph(allRows(buildRows(listing({
+        resources: [
+          { ...page, uses: [link(send)], used_by: [link(send), link(reviewOne), link(cron), link({ id: 'gone', name: 'gone', kind: 'workflow' }, true)] },
+          { ...send, uses: [link(page)], used_by: [link(page)] },
+          { ...reviewOne, uses: [link(page), link(prompt)], used_by: [link(cron)] },
+          { ...cron, uses: [link(page), link(reviewOne), link(other)] },
+          { ...prompt, used_by: [link(reviewOne)] },
+          { ...other, used_by: [link(cron)] },
+        ],
+      }))));
+      const ticked = toggleLinked(graph, new Set(), key(page), tickable(graph));
+      expect(ticked.added).toEqual([key(send), key(reviewOne), key(prompt), key(cron), key(other)]);
+      // `send` is called by the page, so it is a dependency, not a feeder.
+      expect(ticked.feeders).toEqual([key(reviewOne), key(cron)]);
+      const t = (text: string, ...args: Array<string | number>) => (args.length ? `${text}:${args.join('|')}` : text);
+      expect(linkedToggleNote(t, graph, key(page), ticked)).toEqual({
+        tone: 'info',
+        text: 'projects.repositoryResources.links.addedWithFeeders:projects.repositoryResources.links.added.other:5|projects.repositoryResources.links.feeders.other:2',
+      });
+
+      // A feeder is not needed by the page: it can be left out.
+      const withoutCron = toggleLinked(graph, ticked.checked, key(cron), tickable(graph));
+      expect(withoutCron.blockedBy).toEqual([]);
+      expect(withoutCron.checked.has(key(cron))).toBe(false);
+      expect(withoutCron.checked.has(key(page))).toBe(true);
+      // What the page itself calls stays required.
+      expect(toggleLinked(graph, ticked.checked, key(prompt), tickable(graph)).blockedBy).toEqual([key(reviewOne), key(cron)]);
+
+      // Ticking one feeder does not bring the others.
+      const one = toggleLinked(graph, new Set(), key(reviewOne), tickable(graph));
+      expect(one.added).toEqual([key(page), key(prompt), key(send)]);
+      expect(one.feeders).toEqual([]);
+    });
+
     it('words what happened: what came along, what was refused and by whom', () => {
       const graph = chain();
       const t = (text: string, ...args: Array<string | number>) => (args.length ? `${text}:${args.join('|')}` : text);
