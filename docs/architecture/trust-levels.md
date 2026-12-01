@@ -480,7 +480,9 @@ Tests: `each_lockout_lasts_twice_as_long_up_to_an_hour`,
       workflow's granting level let the other room's old-switch row cap it,
       and the copied caps only confine. That origin dies with the run's
       tokens, and both rooms stay under the workflow's cap.
-      CI reads up to two rooms per origin; the ignored
+      CI runs its 1500 cases as three tests of 500, each with its own seed
+      (`a_change_never_raises_what_it_was_not_judged_to`, `_second_part` and
+      `_third_part`), and reads up to two rooms per origin; the ignored
       `a_change_never_raises_what_it_was_not_judged_to_with_three_rooms`
       reads three.
   Measured: the level reach follows, each agent's launch level and the level

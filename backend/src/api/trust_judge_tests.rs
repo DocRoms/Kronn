@@ -574,9 +574,21 @@ fn run_cases(seed: u64, cases: usize, max_rooms: u32) {
     assert!(firsts.is_empty(), "{}", firsts.join("\n\n"));
 }
 
+// 1500 cases in three parts of 500, one seed each: they run side by side, and
+// none nears the runner's 300 s limit (one run of 1500 timed out on CI).
 #[test]
 fn a_change_never_raises_what_it_was_not_judged_to() {
-    run_cases(0x7777_1234_ABCD_0042, 1500, 2);
+    run_cases(0x7777_1234_ABCD_0042, 500, 2);
+}
+
+#[test]
+fn a_change_never_raises_what_it_was_not_judged_to_second_part() {
+    run_cases(0x5EED_2103_0000_0002, 500, 2);
+}
+
+#[test]
+fn a_change_never_raises_what_it_was_not_judged_to_third_part() {
+    run_cases(0x5EED_2103_0000_0003, 500, 2);
 }
 
 /// Three rooms per origin and more cases: `cargo test -- --ignored`.
