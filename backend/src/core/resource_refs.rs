@@ -529,6 +529,33 @@ pub fn symbolize_workflow(conn: &Connection, workflow: &mut Workflow) -> anyhow:
                 *value = format!("{REF_PREFIX}{kind}:{slug}");
             }
         }
+        // A repository skill travels by slug: the import binds it to the
+        // importing project (#790).
+        let portable =
+            |id: &String| match crate::core::repository_skills::parse_repository_skill_id(id) {
+                Some((_, slug)) => format!(
+                    "{}{slug}",
+                    crate::core::repository_skills::PORTABLE_SKILL_PREFIX
+                ),
+                None => id.clone(),
+            };
+        step.skill_ids = step.skill_ids.iter().map(portable).collect();
+        for shadow in &mut step.shadows {
+            shadow.skills = shadow
+                .skills
+                .iter()
+                .map(|(from, to)| {
+                    (
+                        portable(from),
+                        if to.is_empty() {
+                            to.clone()
+                        } else {
+                            portable(to)
+                        },
+                    )
+                })
+                .collect();
+        }
         if let Some(config) = step.page_publish.as_mut() {
             let page_id = config.page_id.trim().to_string();
             if !page_id.is_empty() && !page_id.contains("{{") {
@@ -683,6 +710,36 @@ mod tests {
             "{{ref:artifact:suivi}}"
         );
         assert!(has_structured_references(&workflow));
+    }
+
+    #[test]
+    fn symbolize_carries_a_repository_skill_by_its_slug() {
+        let conn = conn();
+        let mut workflow: Workflow = serde_json::from_value(serde_json::json!({
+            "id": "wf-s", "name": "Skills", "project_id": null,
+            "trigger": {"type": "Manual"},
+            "steps": [{
+                "name": "a", "step_type": {"type": "Agent"},
+                "skill_ids": ["repository:proj-a:review", "rust"],
+                "shadows": [{"id": "s", "skills": {"repository:proj-a:review": "repository:proj-a:strict", "rust": ""}}]
+            }],
+            "actions": [], "safety": {}, "workspace_config": null, "concurrency_limit": null,
+            "enabled": true, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        symbolize_workflow(&conn, &mut workflow).unwrap();
+        let step = &workflow.steps[0];
+        assert_eq!(
+            step.skill_ids,
+            vec!["ref:skill:review".to_string(), "rust".to_string()]
+        );
+        let skills = &step.shadows[0].skills;
+        assert_eq!(
+            skills.get("ref:skill:review").map(String::as_str),
+            Some("ref:skill:strict")
+        );
+        assert_eq!(skills.get("rust").map(String::as_str), Some(""));
+        assert_eq!(skills.len(), 2, "{skills:?}");
     }
 
     #[test]

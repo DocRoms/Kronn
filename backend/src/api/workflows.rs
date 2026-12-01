@@ -5053,15 +5053,35 @@ fn missing_skills<'a>(
     };
     named
         .into_iter()
-        .filter(|id| !id.starts_with("repository:") && !bundled.contains(id) && unknown(id))
+        .filter(|id| {
+            crate::core::repository_skills::repository_skill_slug(id).is_none()
+                && !bundled.contains(id)
+                && unknown(id)
+        })
         .collect()
+}
+
+/// The repository skills `workflows` and `prompts` name, bound to the import
+/// project (#790): a source project's id never loads anywhere else.
+fn repository_skill_rebind<'a>(
+    conn: &rusqlite::Connection,
+    workflows: impl IntoIterator<Item = &'a Workflow>,
+    prompts: &[QuickPrompt],
+    project_id: Option<&str>,
+) -> anyhow::Result<crate::core::repository_skills::RepositorySkillRebind> {
+    let mut named = workflow_dependency_ids(workflows).skills;
+    for prompt in prompts {
+        named.extend(prompt.skill_ids.iter().cloned());
+    }
+    crate::core::repository_skills::rebind_repository_skills(conn, named.iter(), project_id, false)
 }
 
 fn missing_skills_notice(missing: &[String]) -> Option<String> {
     (!missing.is_empty()).then(|| {
         format!(
             "Skills not found on this Kronn and not in the file: {}. The steps keep these ids \
-             and load nothing for them until the skills exist; add them or edit the steps.",
+             and load nothing for them until the skills exist; add them or edit the steps. \
+             A `repository:` skill must be in the project's repository and used in Kronn.",
             missing.join(", ")
         )
     })
@@ -5093,6 +5113,7 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String
 /// POST /api/workflows/import/preview — what an import of this file would do
 /// with its custom skills, and which skills it would leave unresolved (KT-1446).
 pub async fn import_workflow_preview(
+    State(state): State<AppState>,
     Json(req): Json<ImportWorkflowRequest>,
 ) -> Json<ApiResponse<WorkflowImportPreview>> {
     let envelope = match parse_import_envelope(&req.content) {
@@ -5112,11 +5133,30 @@ pub async fn import_workflow_preview(
         .iter()
         .map(|skill| skill.id.clone())
         .collect();
-    let missing_skills = missing_skills(
+    let mut missing_skills = missing_skills(
         std::iter::once(&envelope.workflow).chain(envelope.referenced_workflows.iter()),
         &envelope.referenced_quick_prompts,
         &bundled,
     );
+    let project_id = req.project_id.clone();
+    let repository = match state
+        .db
+        .with_conn(move |conn| {
+            repository_skill_rebind(
+                conn,
+                std::iter::once(&envelope.workflow).chain(envelope.referenced_workflows.iter()),
+                &envelope.referenced_quick_prompts,
+                project_id.as_deref(),
+            )
+            .map(|rebind| (rebind, envelope))
+        })
+        .await
+    {
+        Ok(result) => result,
+        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+    };
+    let (repository, envelope) = repository;
+    missing_skills.extend(repository.missing);
     let bindings = match crate::core::binding_bundle::plan(
         &envelope.referenced_directives,
         &envelope.referenced_profiles,
@@ -5432,7 +5472,7 @@ async fn import_workflow_written(
         }
     }
 
-    let skill_ids = match crate::core::skill_bundle::apply(
+    let mut skill_ids = match crate::core::skill_bundle::apply(
         &bundled_skills,
         &skill_decisions,
         req.project_id.as_deref(),
@@ -5440,6 +5480,27 @@ async fn import_workflow_written(
         Ok(ids) => ids,
         Err(error) => return Json(ApiResponse::err(error)),
     };
+    let mut named_skills = workflow_dependency_ids(prepared.iter()).skills;
+    for qp in &qps_to_insert {
+        named_skills.extend(qp.skill_ids.iter().cloned());
+    }
+    let rebind_for = req.project_id.clone();
+    let repository_skills = match state
+        .db
+        .with_conn(move |conn| {
+            crate::core::repository_skills::rebind_repository_skills(
+                conn,
+                named_skills.iter(),
+                rebind_for.as_deref(),
+                true,
+            )
+        })
+        .await
+    {
+        Ok(rebind) => rebind,
+        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+    };
+    skill_ids.extend(repository_skills.ids);
     let binding_ids =
         match crate::core::binding_bundle::apply(&bundled_directives, &bundled_profiles) {
             Ok(ids) => ids,
@@ -5469,11 +5530,9 @@ async fn import_workflow_written(
     for qa in &mut qas_to_insert {
         binding_ids.remap(&mut qa.profile_ids, &mut qa.directive_ids);
     }
-    let missing_notice = missing_skills_notice(&missing_skills(
-        prepared.iter(),
-        &qps_to_insert,
-        &Default::default(),
-    ));
+    let mut missing = missing_skills(prepared.iter(), &qps_to_insert, &Default::default());
+    missing.extend(repository_skills.missing);
+    let missing_notice = missing_skills_notice(&missing);
 
     // Insert every bundled dependency before the workflows that reference it.
     let qps = qps_to_insert;

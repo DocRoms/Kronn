@@ -1798,7 +1798,7 @@ fn imported_artifact(
             id: page_id.clone(),
             project_id: Some(project_id.to_string()),
             title: exported.title,
-            slug: document.slug.clone(),
+            slug: free_page_slug(conn, &document.slug)?,
             current_revision_id: revision_id.clone(),
             data_revision: 0,
             created_at: document.updated_at,
@@ -1819,6 +1819,27 @@ fn imported_artifact(
         crate::db::live_pages::create_live_page(conn, &page, &revision, &datasets, None)?;
     }
     Ok(page_id)
+}
+
+/// The repository slug for a new Page, or a suffixed one when another Page of
+/// this Kronn holds it (another project's import of the same repository):
+/// Page slugs are unique per instance, while `{{ref:artifact:<slug>}}` resolves
+/// through this project's identity, which keeps the repository slug.
+fn free_page_slug(conn: &rusqlite::Connection, slug: &str) -> anyhow::Result<String> {
+    if !crate::db::live_pages::slug_is_taken(conn, slug)? {
+        return Ok(slug.to_string());
+    }
+    let base: String = slug.chars().take(90).collect::<String>();
+    let base = base.trim_end_matches('-');
+    loop {
+        let suffix = Uuid::new_v4().simple().to_string();
+        let candidate = format!("{base}-{}", &suffix[..8]);
+        if crate::api::live_pages::valid_slug(&candidate)
+            && !crate::db::live_pages::slug_is_taken(conn, &candidate)?
+        {
+            return Ok(candidate);
+        }
+    }
 }
 
 /// Whether importing `document` would erase edits that only exist on the
@@ -1959,6 +1980,28 @@ fn import_document(
                 )
                 .map_err(anyhow::Error::msg)?;
             }
+            // `ref:skill:<slug>`, or another project's id from an older file,
+            // becomes this project's repository skill (#790).
+            let named =
+                crate::api::workflows::workflow_dependency_ids(std::iter::once(&resource)).skills;
+            let rebind = crate::core::repository_skills::rebind_repository_skills(
+                conn,
+                named.iter(),
+                Some(project_id),
+                true,
+            )?;
+            for step in resource
+                .steps
+                .iter_mut()
+                .chain(resource.on_failure.iter_mut())
+            {
+                crate::core::skill_bundle::remap_ids(&mut step.skill_ids, &rebind.ids);
+            }
+            crate::workflows::shadow::remap_imported(
+                &mut resource,
+                &rebind.ids,
+                &Default::default(),
+            );
             crate::api::workflows::rebind_api_configs(conn, &mut resource.steps, Some(project_id));
             crate::api::workflows::rebind_api_configs(
                 conn,
