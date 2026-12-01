@@ -343,7 +343,63 @@ pub struct DiscussionScope {
     /// none granted, never the primary, and none for a room without a project.
     /// The only place an agent learns them, on demand: the prompt names none.
     pub requestable: Vec<String>,
+    /// What a project opened in `code` gives each agent of the room as it runs
+    /// now (KT-2102): the panel shows who really edits it, and why not.
+    pub code_access: Vec<RoomAgentCodeAccess>,
 }
+
+/// [`EditAccess`] on the wire, for one agent of the room and a `code` grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CodeEdit {
+    /// Its launch opens the checkout writable.
+    Opened,
+    /// It runs with full access: it writes the project as its own.
+    Unconfined,
+    /// Codex without Kronn's profile: its own sandbox writes no project.
+    CodexSandbox,
+    /// A native runtime without an access decision: its own project only.
+    NativeBroker,
+    /// An HTTP model in a room whose tools reach its own project only.
+    HttpTools,
+}
+
+impl CodeEdit {
+    pub fn edits(self) -> bool {
+        matches!(self, Self::Opened | Self::Unconfined)
+    }
+}
+
+impl From<EditAccess> for CodeEdit {
+    fn from(access: EditAccess) -> Self {
+        match access {
+            EditAccess::Opened => Self::Opened,
+            EditAccess::Unconfined => Self::Unconfined,
+            EditAccess::Blocked(EditBlock::CodexSandbox) => Self::CodexSandbox,
+            EditAccess::Blocked(EditBlock::NativeBroker) => Self::NativeBroker,
+            EditAccess::Blocked(EditBlock::HttpTools) => Self::HttpTools,
+            // Checkout states are found by a launch, and a `code` grant is never
+            // blocked by its level: asked with an openable checkout, neither occurs.
+            EditAccess::Blocked(
+                EditBlock::GrantLevel
+                | EditBlock::HooksAtRoot
+                | EditBlock::NotOpenable
+                | EditBlock::BeyondTheSandbox,
+            ) => Self::Opened,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RoomAgentCodeAccess {
+    pub agent: AgentType,
+    pub edit: CodeEdit,
+}
+
+// `AgentType` has no `Eq` of its own; its equality is total all the same.
+impl Eq for RoomAgentCodeAccess {}
 
 /// The confirmation a human types to grant write access to every project.
 pub const ALL_PROJECTS_WRITE_CONFIRMATION: &str = "ALL-PROJECTS-WRITE";

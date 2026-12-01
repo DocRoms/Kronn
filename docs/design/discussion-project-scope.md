@@ -225,6 +225,17 @@ request) and builds a plan (`agents/room_reach.rs`):
   to ask) instead of CLI advice such as `/add-dir` or editing
   `docs/linked-repos.md`. Kronn cannot rewrite the CLI's own refusal text, so
   this explanation is part of the agent's instructions.
+- **Who edits a `code` grant** (KT-2102): the room's scope carries
+  `code_access`, the answer of `edit_access_with` for each agent of the room
+  (its agent, then its participants) as its next launch would run. Each answer
+  is `opened`, `unconfined`, `codex_sandbox`, `native_broker` or `http_tools`;
+  checkout states are found by a launch only and are not part of it. The
+  « Accès » panel shows it under each Modification line as « N agents sur M
+  peuvent le modifier » (red when none can). The detail lists each agent with
+  its reason, and a Codex with its full access off links to its settings. The
+  grant receipt names every agent of the room the same way, plus the asker when
+  it is not one of them. The panel, the receipt and the agent's scope block
+  therefore read one decision.
 
 ## What it does not change
 

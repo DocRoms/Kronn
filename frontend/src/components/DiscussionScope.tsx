@@ -4,16 +4,19 @@
 // requests, and the header chip that shows the access in force.
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link, useInRouterContext } from 'react-router';
 import { Globe2, Link2, ShieldCheck } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import { formatResourceDate } from '../lib/formatResourceDate';
+import { AGENT_LABELS } from '../lib/constants';
+import { settingsSectionPath } from '../lib/routes';
 import { accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import { HeaderScrollLineContext } from './headerScrollLineContext';
 import type { ToastFn } from '../hooks/useToast';
 import type {
-  DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, Project, ScopeAccess,
+  DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, Project, RoomAgentCodeAccess, ScopeAccess,
 } from '../types/generated';
 import { Button } from './ui/Button';
 import { Select } from './ui/Select';
@@ -134,12 +137,64 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
   return end ? createPortal(chip, end) : chip;
 }
 
+const edits = (access: RoomAgentCodeAccess) => access.edit === 'opened' || access.edit === 'unconfined';
+
+/** Agent settings, where its full access is switched on. A plain link outside
+ *  the app's router (a test, an embed). */
+function AgentSettingsLink({ children }: { children: string }) {
+  const path = settingsSectionPath('settings-agent-config');
+  return useInRouterContext()
+    ? <Link className="disc-scope-agent-link" to={path}>{children}</Link>
+    : <a className="disc-scope-agent-link" href={path}>{children}</a>;
+}
+
+/** KT-2102 — what a project opened in Modification gives each agent of the
+ *  room as it runs now: who edits it, and for the others why not. */
+function CodeAccess({ access, t }: { access: RoomAgentCodeAccess[]; t: T }) {
+  const { tp } = useT();
+  if (access.length === 0) return null;
+  const editors = access.filter(edits).length;
+  return (
+    <details className="disc-scope-agents" data-testid="disc-scope-agents" open={editors < access.length}>
+      <summary>
+        <StatusBadge tone={editors === 0 ? 'danger' : editors < access.length ? 'warning' : 'success'}>
+          {editors === 0 ? t('access.projects.agents.none') : tp('access.projects.agents.some', editors, access.length)}
+        </StatusBadge>
+      </summary>
+      <ul>
+        {access.map(({ agent, edit }) => {
+          const label = AGENT_LABELS[agent] ?? agent;
+          return (
+            <li key={agent} data-edit={edit} data-testid={`disc-scope-agent-${agent}`}>
+              <span className="disc-scope-agent-dot" aria-hidden="true" />
+              <span>
+                <strong>{label}</strong>{' '}{t(`access.projects.agents.${edit}`)}
+                {edit === 'codex_sandbox' && (
+                  <>{' '}<AgentSettingsLink>{t('access.projects.agents.openSettings', label)}</AgentSettingsLink></>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
 function GrantLine({
-  grant, projects, busy, onRemove, t,
-}: { grant: DiscussionProjectGrant; projects: Project[]; busy: boolean; onRemove: () => void; t: T }) {
+  grant, projects, codeAccess, busy, onRemove, t,
+}: {
+  grant: DiscussionProjectGrant;
+  projects: Project[];
+  codeAccess: RoomAgentCodeAccess[];
+  busy: boolean;
+  onRemove: () => void;
+  t: T;
+}) {
   const { locale } = useT();
   const name = grantLabel(t, projects, grant);
   const wide = grant.project_id === null;
+  const code = grant.access === 'code' && !isGeneral(grant);
   return (
     <li className="disc-scope-row disc-scope-grant" data-all={wide} data-access={grant.access} data-testid={`disc-scope-grant-${grant.id}`}>
       <span className="disc-scope-row-main">
@@ -160,6 +215,7 @@ function GrantLine({
       >
         {t('access.projects.remove')}
       </Button>
+      {code && <CodeAccess access={codeAccess} t={t} />}
     </li>
   );
 }
@@ -270,7 +326,15 @@ export function DiscussionScopeSection({
   const lines = (
     <ul className="disc-scope-list" aria-label={t('access.projects.title')}>
       {grants.map(grant => (
-        <GrantLine key={grant.id} grant={grant} projects={projects} busy={busy} t={t} onRemove={() => remove(grant)} />
+        <GrantLine
+          key={grant.id}
+          grant={grant}
+          projects={projects}
+          codeAccess={scope?.code_access ?? []}
+          busy={busy}
+          t={t}
+          onRemove={() => remove(grant)}
+        />
       ))}
     </ul>
   );

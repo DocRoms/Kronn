@@ -29,7 +29,7 @@ describe('AccessPanel', () => {
   it('shows a room its level first, then its projects', async () => {
     vi.mocked(trustApi.get).mockResolvedValue(view('room', 'd-1') as never);
     vi.mocked(discussionsApi.scope).mockResolvedValue({
-      discussion_id: 'd-1', primary_project_id: 'p-1', grants: [], revoked: [], requests: [], fingerprint: 'fp', requestable: [],
+      discussion_id: 'd-1', primary_project_id: 'p-1', grants: [], revoked: [], requests: [], fingerprint: 'fp', requestable: [], code_access: [],
     });
     render(<AccessPanel subject={{ kind: 'room', discussionId: 'd-1', primaryProjectId: 'p-1' }} projects={[]} toast={vi.fn()} />);
     const panel = screen.getByTestId('access-panel');

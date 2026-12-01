@@ -705,7 +705,7 @@ describe('ChatHeader — shared agent switcher', () => {
         migration_rows: [],
       });
       vi.mocked(discussionsApi.scope).mockResolvedValue({
-        discussion_id: 'disc-1', primary_project_id: null, grants: [], revoked: [], fingerprint: 'fp', requestable: [],
+        discussion_id: 'disc-1', primary_project_id: null, grants: [], revoked: [], fingerprint: 'fp', requestable: [], code_access: [],
         requests: [{
           id: 'r1', discussion_id: 'disc-1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'read',
           reason: 'docs', requested_by: '@Codex', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
