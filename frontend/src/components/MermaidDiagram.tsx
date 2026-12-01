@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, AlertTriangle, Maximize2, Minus, Plus, Printer, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { sanitizeMermaidSource } from '../lib/mermaidSanitize';
+import { DARK_THEMES } from '../styles/darkThemes';
 import './MermaidDiagram.css';
 
 interface MermaidDiagramProps {
@@ -33,39 +34,56 @@ function zoomStyle(zoom: number): CSSProperties {
   return { '--kronn-mermaid-zoom': `${zoom}%` } as CSSProperties;
 }
 
+type MermaidTheme = 'neutral' | 'dark';
+
+/** Mermaid's `neutral` draws dark ink on a transparent ground: unreadable on
+ *  a dark app theme, so those get Mermaid's own `dark` theme. */
+function currentMermaidTheme(): MermaidTheme {
+  const dataTheme = document.documentElement.getAttribute('data-theme');
+  return DARK_THEMES.has(dataTheme ?? '') ? 'dark' : 'neutral';
+}
+
+/** Follows the app theme, so a theme switch redraws the open diagrams. */
+function useMermaidTheme(): MermaidTheme {
+  const [theme, setTheme] = useState<MermaidTheme>(currentMermaidTheme);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setTheme(currentMermaidTheme()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
 /**
  * Lazy-load mermaid once per session (kept as a module-level promise so
- * subsequent renders don't re-import). The init call sets a neutral
- * theme that respects Kronn's `--kr-bg-*` palette.
+ * subsequent renders don't re-import). Every render sets the theme first:
+ * all diagrams on a page share the app theme, so the global config is safe.
  */
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- `typeof import()` is the idiomatic way to type a lazily-imported module without eagerly loading it.
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
-function getMermaid() {
+function getMermaid(theme: MermaidTheme) {
   if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then(mod => {
-      const mermaid = mod.default;
-      mermaid.initialize({
-        startOnLoad: false,
-        // 'neutral' is the Mermaid theme that matches our dark backgrounds
-        // most cleanly. It also renders correctly on light themes.
-        theme: 'neutral',
-        // Disable user-supplied click bindings — security guard against
-        // a malicious mermaid block injecting JS via `click <id> "javascript:…"`.
-        securityLevel: 'strict',
-        // Mermaid's default parse-error path draws a full-size diagnostic SVG
-        // in its temporary body container before rejecting. Depending on the
-        // parser failure, that temporary node can outlive the render and leak
-        // "Syntax error in text · mermaid version …" at the bottom of the
-        // whole application. We own the local fallback below, so ask Mermaid
-        // to throw without rendering its global error document.
-        suppressErrorRendering: true,
-        // Bigger fonts — the default 14px is unreadable on dense graphs.
-        themeVariables: { fontSize: '15px' },
-      });
-      return mermaid;
-    });
+    mermaidPromise = import('mermaid').then(mod => mod.default);
   }
-  return mermaidPromise;
+  return mermaidPromise.then(mermaid => {
+    mermaid.initialize({
+      startOnLoad: false,
+      theme,
+      // Disable user-supplied click bindings — security guard against
+      // a malicious mermaid block injecting JS via `click <id> "javascript:…"`.
+      securityLevel: 'strict',
+      // Mermaid's default parse-error path draws a full-size diagnostic SVG
+      // in its temporary body container before rejecting. Depending on the
+      // parser failure, that temporary node can outlive the render and leak
+      // "Syntax error in text · mermaid version …" at the bottom of the
+      // whole application. We own the local fallback below, so ask Mermaid
+      // to throw without rendering its global error document.
+      suppressErrorRendering: true,
+      // Bigger fonts — the default 14px is unreadable on dense graphs.
+      themeVariables: { fontSize: '15px' },
+    });
+    return mermaid;
+  });
 }
 
 // Wrapped in `memo` so an unrelated parent re-render (e.g. Dashboard's
@@ -93,6 +111,7 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
   // fullscreen overlay's DOM node when the user toggles fullscreen
   // (the inline container's innerHTML is the source of truth).
   const svgMarkupRef = useRef<string>('');
+  const theme = useMermaidTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +145,7 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
 
     void (async () => {
       try {
-        const mermaid = await getMermaid();
+        const mermaid = await getMermaid(theme);
         if (cancelled) return;
         // `render` returns `{ svg, bindFunctions? }`. We inline the SVG
         // and don't wire bindFunctions because securityLevel:'strict'
@@ -162,7 +181,7 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
     })();
 
     return () => { cancelled = true; };
-  }, [source, id]);
+  }, [source, id, theme]);
 
   const error = renderResult?.source === source ? renderResult.error : null;
 
