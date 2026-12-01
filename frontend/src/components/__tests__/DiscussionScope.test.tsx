@@ -1,8 +1,10 @@
-// KT-1270 — a room's reach stays in view, and every project in write needs the
-// typed confirmation and the fingerprint of the scope the human saw.
+// KT-1270, KT-2103 — a room's projects sit in its « Accès » section: a project
+// opens in Lecture or Modification, the grants from before (tasks only, every
+// project, the general resources) are plain removable lines, and the header
+// shows one chip with the level in force and the requests waiting.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import type { DiscussionScope, DiscussionProjectGrant, Project } from '../../types/generated';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { DiscussionScope, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
 
 const api = vi.hoisted(() => ({
   scope: vi.fn(),
@@ -11,15 +13,21 @@ const api = vi.hoisted(() => ({
   approveScopeRequest: vi.fn(),
   declineScopeRequest: vi.fn(),
 }));
-vi.mock('../../lib/api', () => ({ discussions: api }));
+const trustApi = vi.hoisted(() => ({ get: vi.fn(), instance: vi.fn() }));
+vi.mock('../../lib/api', () => ({ discussions: api, trust: trustApi }));
+vi.mock('../../lib/I18nContext', () => {
+  const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
+  return { useT: () => ({ t, tp: t, locale: 'fr' }) };
+});
 
-import { DiscussionScopeChip, DiscussionScopeSection } from '../DiscussionScope';
+import { DiscussionAccessChip, DiscussionScopeSection } from '../DiscussionScope';
 
 const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
 const toast = vi.fn();
 const projects = [
   { id: 'p1', name: 'front', path: '/p1' },
   { id: 'p2', name: 'api', path: '/p2' },
+  { id: 'p3', name: 'infra', path: '/p3' },
 ] as unknown as Project[];
 
 function grant(overrides: Partial<DiscussionProjectGrant>): DiscussionProjectGrant {
@@ -30,6 +38,14 @@ function grant(overrides: Partial<DiscussionProjectGrant>): DiscussionProjectGra
   };
 }
 
+function request(overrides: Partial<DiscussionScopeRequest>): DiscussionScopeRequest {
+  return {
+    id: 'r1', discussion_id: 'd1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'read', reason: 'docs',
+    requested_by: '@ClaudeCode', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
+    created_at: '2026-10-16T10:00:00Z', ...overrides,
+  };
+}
+
 function scope(overrides: Partial<DiscussionScope> = {}): DiscussionScope {
   return {
     discussion_id: 'd1', primary_project_id: 'p1', grants: [], revoked: [], requests: [], fingerprint: 'fp-1', requestable: [],
@@ -37,151 +53,178 @@ function scope(overrides: Partial<DiscussionScope> = {}): DiscussionScope {
   };
 }
 
+const roomLevel = (level: TrustLevel) => ({
+  setting: { scope: 'room', scope_id: 'd1' }, effective: { level, source: 'instance', explicit: true },
+});
+
+const renderSection = (primaryProjectId: string | null = 'p1') => render(
+  <DiscussionScopeSection discussionId="d1" primaryProjectId={primaryProjectId} projects={projects} toast={toast} t={t} />,
+);
+
 beforeEach(() => {
-  Object.values(api).forEach(fn => fn.mockReset());
+  [...Object.values(api), ...Object.values(trustApi)].forEach(fn => fn.mockReset());
   toast.mockReset();
 });
 
-describe('DiscussionScopeChip', () => {
-  it('shows nothing for a room on its own project', async () => {
+describe('DiscussionAccessChip', () => {
+  it('shows the level in force for a room on its own project', async () => {
     api.scope.mockResolvedValue(scope());
-    const { container } = render(<DiscussionScopeChip discussionId="d1" hasProject t={t} />);
-    await waitFor(() => expect(api.scope).toHaveBeenCalled());
-    expect(container.querySelector('[data-testid="disc-scope-chip"]')).toBeNull();
+    trustApi.get.mockResolvedValue(roomLevel('standard'));
+    render(<DiscussionAccessChip discussionId="d1" />);
+    const chip = await screen.findByTestId('access-chip');
+    expect(chip.textContent).toBe('access.chip.prefixtrust.level.standard');
+    expect(chip.dataset.level).toBe('standard');
+    expect(screen.queryByTestId('access-chip-pending')).toBeNull();
+    expect(trustApi.get).toHaveBeenCalledWith('room', 'd1');
   });
 
-  it('shows every project in red and the pending requests', async () => {
+  it('keeps the count of the requests waiting, and opens the room settings', async () => {
+    const onOpen = vi.fn();
+    api.scope.mockResolvedValue(scope({
+      requests: [request({}), request({ id: 'r2', status: 'approved' }), request({ id: 'r3' })],
+    }));
+    trustApi.get.mockResolvedValue(roomLevel('trusted'));
+    render(<DiscussionAccessChip discussionId="d1" onOpen={onOpen} />);
+    expect((await screen.findByTestId('access-chip-pending')).textContent).toBe('access.chip.pending:2');
+    const chip = screen.getByTestId('access-chip');
+    expect(within(chip).getByText('trust.level.trusted')).toBeTruthy();
+    fireEvent.click(chip);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes out a reach to every project, in words and not by colour alone', async () => {
     api.scope.mockResolvedValue(scope({
       grants: [grant({ project_id: null, project_name: null, source: 'all', access: 'plan' })],
-      requests: [{
-        id: 'r1', discussion_id: 'd1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'plan', reason: 'docs',
-        requested_by: '@ClaudeCode', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
-        created_at: '2026-10-16T10:00:00Z',
-      }],
     }));
-    render(<DiscussionScopeChip discussionId="d1" hasProject t={t} />);
-    const red = await screen.findByText('disc.scopeAllWrite');
-    expect(red.closest('button')?.className).toContain('badge-error');
-    expect(screen.getByTestId('disc-scope-pending').textContent).toBe('disc.scopePending:1');
+    trustApi.get.mockResolvedValue(roomLevel('standard'));
+    render(<DiscussionAccessChip discussionId="d1" />);
+    const chip = await screen.findByTestId('access-chip');
+    await waitFor(() => expect(chip.dataset.wide).toBe('true'));
+    expect(within(chip).getByText('access.chip.labelWide:trust.level.standard')).toBeTruthy();
   });
 
-  it('shows the general resources in write in red for a room without a project', async () => {
-    api.scope.mockResolvedValue(scope({
-      primary_project_id: null,
-      grants: [grant({ project_id: null, project_name: null, source: 'general', access: 'plan' })],
-    }));
-    render(<DiscussionScopeChip discussionId="d1" hasProject={false} t={t} />);
-    const red = await screen.findByTestId('disc-scope-general');
-    expect(red.className).toContain('badge-error');
-    expect(screen.queryByText('disc.scopeAllWrite')).toBeNull();
+  it('shows nothing while the level cannot be read', async () => {
+    api.scope.mockResolvedValue(scope());
+    trustApi.get.mockRejectedValue(new Error('offline'));
+    render(<DiscussionAccessChip discussionId="d1" />);
+    await waitFor(() => expect(trustApi.get).toHaveBeenCalled());
+    expect(screen.queryByTestId('access-chip')).toBeNull();
   });
 });
 
 describe('DiscussionScopeSection', () => {
-  it('opens every project in write only after the typed confirmation, with the seen fingerprint', async () => {
-    api.scope.mockResolvedValue(scope());
-    api.grantScope.mockResolvedValue(grant({ project_id: null, access: 'plan', source: 'all' }));
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId="p1" projects={projects} toast={toast} t={t} />);
-    await waitFor(() => expect(api.scope).toHaveBeenCalled());
-    fireEvent.click(await screen.findByText('disc.scopeAllWrite'));
-    const confirm = screen.getByText('disc.scopeAllWriteConfirm').closest('button')!;
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'yes' } });
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ALL-PROJECTS-WRITE' } });
-    expect(confirm.disabled).toBe(false);
-    fireEvent.click(confirm);
-    await waitFor(() => expect(api.grantScope).toHaveBeenCalledWith('d1', expect.objectContaining({
-      all: true, access: 'plan', confirm: 'ALL-PROJECTS-WRITE', expected_fingerprint: 'fp-1',
-    })));
-  });
-
-  it('lets the human narrow a write request to read', async () => {
-    api.scope.mockResolvedValue(scope({
-      requests: [{
-        id: 'r1', discussion_id: 'd1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'plan', reason: 'docs',
-        requested_by: '@ClaudeCode', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
-        created_at: '2026-10-16T10:00:00Z',
-      }],
-    }));
-    api.approveScopeRequest.mockResolvedValue(scope());
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId="p1" projects={projects} toast={toast} t={t} />);
-    fireEvent.click(await screen.findByText('disc.scopeApproveRead'));
-    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', expect.objectContaining({ access: 'read' })));
-  });
-
-  it('says what a code request allows and lets the human narrow it to plan or read', async () => {
-    api.scope.mockResolvedValue(scope({
-      requests: [{
-        id: 'r1', discussion_id: 'd1', project_id: 'p2', project_name: 'api', requested_name: 'api', access: 'code', reason: 'infra change',
-        requested_by: '@ClaudeCode', status: 'pending', decided_by: null, decided_at: null, granted_access: null,
-        created_at: '2026-10-16T10:00:00Z',
-      }],
-    }));
-    api.approveScopeRequest.mockResolvedValue(scope());
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId="p1" projects={projects} toast={toast} t={t} />);
-    expect((await screen.findByTestId('disc-scope-allows')).textContent).toBe('disc.scopeCodeAllows');
-    fireEvent.click(screen.getByText('disc.scopeApprovePlan'));
-    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', expect.objectContaining({ access: 'plan' })));
-    fireEvent.click(screen.getByText('disc.scopeApproveCode'));
-    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', expect.objectContaining({ access: 'code' })));
-  });
-
-  it('offers code next to plan in the add form and grants it for one project', async () => {
+  it('opens a project in Lecture or Modification, nothing else', async () => {
     api.scope.mockResolvedValue(scope());
     api.grantScope.mockResolvedValue(grant({ access: 'code' }));
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId="p1" projects={projects} toast={toast} t={t} />);
+    renderSection();
     await waitFor(() => expect(api.scope).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText('disc.scopeAddProject'), { target: { value: 'p2' } });
-    fireEvent.change(screen.getByLabelText('disc.scopeAccess'), { target: { value: 'code' } });
-    fireEvent.click(screen.getByText('disc.scopeGrant'));
-    await waitFor(() => expect(api.grantScope).toHaveBeenCalledWith('d1', expect.objectContaining({
-      project_id: 'p2', all: false, access: 'code',
-    })));
+    const accessSelect = screen.getByLabelText('access.projects.access') as HTMLSelectElement;
+    expect(Array.from(accessSelect.options).map(option => option.value)).toEqual(['read', 'code']);
+    expect(within(accessSelect).getAllByRole('option').map(option => option.textContent))
+      .toEqual(['access.projects.read', 'access.projects.write']);
+
+    fireEvent.change(screen.getByLabelText('access.projects.project'), { target: { value: 'p2' } });
+    fireEvent.change(accessSelect, { target: { value: 'code' } });
+    fireEvent.click(screen.getByRole('button', { name: 'access.projects.open' }));
+    await waitFor(() => expect(api.grantScope).toHaveBeenCalledWith('d1', {
+      project_id: 'p2', all: false, general: false, access: 'code', confirm: null, expected_fingerprint: null,
+    }));
   });
 
-  it('says in the add form what each level allows, code in the stronger style', async () => {
+  it('says what the picked access allows before it is granted', async () => {
     api.scope.mockResolvedValue(scope());
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId="p1" projects={projects} toast={toast} t={t} />);
+    renderSection();
     await waitFor(() => expect(api.scope).toHaveBeenCalled());
     const allows = () => screen.getByTestId('disc-scope-add-allows');
     expect(allows().textContent).toBe('disc.scopeReadAllows');
-    fireEvent.change(screen.getByLabelText('disc.scopeAccess'), { target: { value: 'plan' } });
-    expect(allows().textContent).toBe('disc.scopePlanAllows');
-    expect(allows().getAttribute('data-access')).toBe('plan');
-    fireEvent.change(screen.getByLabelText('disc.scopeAccess'), { target: { value: 'code' } });
+    fireEvent.change(screen.getByLabelText('access.projects.access'), { target: { value: 'code' } });
     expect(allows().textContent).toBe('disc.scopeCodeAllows');
     expect(allows().getAttribute('data-access')).toBe('code');
   });
 
-  it('lets a room without a project write the general resources only after the typed confirmation', async () => {
-    api.scope.mockResolvedValue(scope({ primary_project_id: null, fingerprint: 'fp-g' }));
-    api.grantScope.mockResolvedValue(grant({ project_id: null, access: 'plan', source: 'general' }));
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId={null} projects={projects} toast={toast} t={t} />);
-    expect(screen.getByText('disc.scopeNeedsProject')).toBeTruthy();
-    expect(screen.queryByLabelText('disc.scopeAddProject')).toBeNull();
+  it('has no button for every project and no typed confirmation', async () => {
+    api.scope.mockResolvedValue(scope());
+    renderSection();
     await waitFor(() => expect(api.scope).toHaveBeenCalled());
-    fireEvent.click(await screen.findByText('disc.scopeGeneralWrite'));
-    const confirm = screen.getByText('disc.scopeGeneralConfirm').closest('button')!;
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ALL-PROJECTS-WRITE' } });
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'GENERAL-WRITE' } });
-    fireEvent.click(confirm);
-    await waitFor(() => expect(api.grantScope).toHaveBeenCalledWith('d1', expect.objectContaining({
-      general: true, all: false, project_id: null, access: 'plan', confirm: 'GENERAL-WRITE', expected_fingerprint: 'fp-g',
-    })));
+    expect(screen.queryByText('disc.scopeAllRead')).toBeNull();
+    expect(screen.queryByText('disc.scopeAllWrite')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByTestId('disc-scope-none').textContent).toBe('access.projects.none');
   });
 
-  it('shows a granted general write with its revoke', async () => {
+  it('offers only the projects not opened yet, never the room’s own', async () => {
+    api.scope.mockResolvedValue(scope({ grants: [grant({ project_id: 'p2' })] }));
+    renderSection();
+    await screen.findByTestId('disc-scope-grant-g1');
+    const picker = screen.getByLabelText('access.projects.project') as HTMLSelectElement;
+    expect(Array.from(picker.options).map(option => option.value)).toEqual(['', 'p3']);
+  });
+
+  it('shows the grants from before as plain lines, each one removable', async () => {
+    api.scope.mockResolvedValue(scope({
+      grants: [
+        grant({ id: 'g-read', project_id: 'p2', access: 'read' }),
+        grant({ id: 'g-code', project_id: 'p3', project_name: 'infra', access: 'code' }),
+        grant({ id: 'g-plan', project_id: 'p2', access: 'plan' }),
+        grant({ id: 'g-all', project_id: null, project_name: null, source: 'all', access: 'read' }),
+      ],
+    }));
+    api.revokeScope.mockResolvedValue(scope());
+    renderSection();
+    const plan = await screen.findByTestId('disc-scope-grant-g-plan');
+    expect(within(plan).getByText('access.projects.plan')).toBeTruthy();
+    expect(within(screen.getByTestId('disc-scope-grant-g-code')).getByText('access.projects.write')).toBeTruthy();
+    expect(within(screen.getByTestId('disc-scope-grant-g-read')).getByText('access.projects.read')).toBeTruthy();
+    const all = screen.getByTestId('disc-scope-grant-g-all');
+    expect(within(all).getByText('access.projects.all')).toBeTruthy();
+    expect(all.dataset.all).toBe('true');
+    // The date as the UI's language writes it, not the browser's.
+    const date = new Date('2026-10-16T10:00:00Z').toLocaleString('fr', { dateStyle: 'medium', timeStyle: 'short' });
+    expect(within(all).getByText(`disc.scopeGrantedBy:romu|${date}`)).toBeTruthy();
+
+    fireEvent.click(within(all).getByRole('button', { name: 'access.projects.removeNamed:access.projects.all' }));
+    await waitFor(() => expect(api.revokeScope).toHaveBeenCalledWith('d1', 'g-all', { reason: null }));
+    fireEvent.click(within(plan).getByRole('button', { name: 'access.projects.removeNamed:api' }));
+    await waitFor(() => expect(api.revokeScope).toHaveBeenCalledWith('d1', 'g-plan', { reason: null }));
+  });
+
+  it('keeps the requests in the section: approves a Modification request, or narrows it to Lecture', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code', reason: 'infra change' })] }));
+    api.approveScopeRequest.mockResolvedValue(scope());
+    renderSection();
+    expect((await screen.findByTestId('disc-scope-allows')).textContent).toBe('disc.scopeCodeAllows');
+    expect(screen.getByText('access.requests.asks.code:api')).toBeTruthy();
+    expect(screen.queryByText('access.requests.approvePlan')).toBeNull();
+    fireEvent.click(screen.getByText('access.requests.approveCode'));
+    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'code' }));
+    fireEvent.click(screen.getByText('access.requests.approveRead'));
+    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'read' }));
+  });
+
+  it('approves a tasks request as asked, and declines one', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({ access: 'plan' })] }));
+    api.approveScopeRequest.mockResolvedValue(scope());
+    api.declineScopeRequest.mockResolvedValue(scope());
+    renderSection();
+    fireEvent.click(await screen.findByText('access.requests.approvePlan'));
+    await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'plan' }));
+    fireEvent.click(screen.getByText('disc.scopeDecline'));
+    await waitFor(() => expect(api.declineScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: null }));
+  });
+
+  it('a room without a project opens no project and keeps a general grant removable', async () => {
     api.scope.mockResolvedValue(scope({
       primary_project_id: null,
       grants: [grant({ id: 'gg', project_id: null, project_name: null, source: 'general', access: 'plan' })],
     }));
     api.revokeScope.mockResolvedValue(scope({ primary_project_id: null }));
-    render(<DiscussionScopeSection discussionId="d1" primaryProjectId={null} projects={projects} toast={toast} t={t} />);
-    expect(await screen.findByText('disc.scopeGeneral')).toBeTruthy();
-    fireEvent.click(screen.getByText('disc.scopeRevoke'));
+    renderSection(null);
+    expect(screen.getByText('access.projects.needsProject')).toBeTruthy();
+    expect(screen.queryByLabelText('access.projects.project')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const line = await screen.findByTestId('disc-scope-grant-gg');
+    expect(within(line).getByText('access.projects.general')).toBeTruthy();
+    fireEvent.click(within(line).getByRole('button', { name: 'access.projects.removeNamed:access.projects.general' }));
     await waitFor(() => expect(api.revokeScope).toHaveBeenCalledWith('d1', 'gg', { reason: null }));
   });
 });

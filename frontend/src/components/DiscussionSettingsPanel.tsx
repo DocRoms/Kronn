@@ -47,7 +47,7 @@ import type {
 import { ProfileTooltip } from './ProfileTooltip';
 import { DiscussionSkillPicker } from './DiscussionSkillPicker';
 import { DiscussionScopeSection } from './DiscussionScope';
-import { TrustLevelControl } from './TrustLevel';
+import { AccessLevelControl } from './AccessLevel';
 import { DiscussionDetailsSection } from './DiscussionDetailsSection';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import './DiscussionToolPanel.css';
@@ -359,6 +359,19 @@ export function DiscussionSettingsPanel({
           </section>
         )}
 
+        {/* KT-2103 — one « Accès » section: the level, then the projects opened to the room. */}
+        <section className="disc-settings-section" data-testid="disc-access-section">
+          <h3>{t('access.title')}</h3>
+          <AccessLevelControl target={{ scope: 'room', id: discussion.id }} toast={toast} />
+          <DiscussionScopeSection
+            discussionId={discussion.id}
+            primaryProjectId={discussion.project_id ?? null}
+            projects={projects.filter(project => !isHiddenPath(project.path))}
+            toast={toast}
+            t={t}
+          />
+        </section>
+
         <section className="disc-settings-section">
           <h3>{t('disc.settingsContext')}</h3>
           <label className="disc-settings-field">
@@ -376,22 +389,6 @@ export function DiscussionSettingsPanel({
               ))}
             </select>
           </label>
-
-          <div className="disc-settings-field">
-            <span>{t('disc.scopeTitle')}</span>
-            <DiscussionScopeSection
-              discussionId={discussion.id}
-              primaryProjectId={discussion.project_id ?? null}
-              projects={projects.filter(project => !isHiddenPath(project.path))}
-              toast={toast}
-              t={t}
-            />
-          </div>
-
-          <div className="disc-settings-field">
-            <span>{t('trust.title')}</span>
-            <TrustLevelControl target={{ scope: 'room', id: discussion.id }} toast={toast} />
-          </div>
 
           {availableProfiles.length > 0 && (
             <ConfigAccordion

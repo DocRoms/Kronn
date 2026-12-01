@@ -259,6 +259,52 @@ scope: HostScope,
 name: string, };
 
 /**
+ * Where one agent's level in force comes from (KT-2103): a scope's level or
+ * an exception set there, or nothing set anywhere (the Standard default).
+ */
+export type AgentAccessSource = "room" | "workflow" | "instance" | "default";
+
+/**
+ * One agent's access in a scope, as its launches get it (KT-2103). Read only.
+ */
+export type AgentAccessView = { agent: AgentType,
+/**
+ * The level the agent's launches from this scope run under.
+ */
+level: TrustLevel, source: AgentAccessSource,
+/**
+ * The room or workflow of `source`.
+ */
+source_id?: string,
+/**
+ * An exception for this agent decided it, not a scope's level. Serialized
+ * `exception`, the name the screens read.
+ */
+exception: boolean,
+/**
+ * The old per-agent switch decided it (a migration row, or the switch
+ * itself): it only lifts the launch's confinement. Shown as « sans
+ * confinement (ancien réglage) », never as Accès complet: project reach
+ * and approvals follow `reach_level`, not this.
+ */
+migrated: boolean,
+/**
+ * The level project reach and approvals follow here: the scope's own,
+ * whatever the agent's exception or the old switch says.
+ */
+reach_level: TrustLevel,
+/**
+ * The level of this scope's own row for the agent, if it has one.
+ */
+row_level?: TrustLevel,
+/**
+ * Whether this scope's own row for the agent grants. False: it was written
+ * without the raise gates and only lowers what the wider rows give, so
+ * `level` may be below `row_level`. True when there is no row.
+ */
+grants: boolean, };
+
+/**
  * The latest tool call an agent started: its category and the count. A row
  * stored before 0.14.3 also held the tool's name and target; they are not
  * read back, so they are never served again.
@@ -540,6 +586,22 @@ model?: string | null,
 mode?: FallbackMode | null, };
 
 export type AgentFilesPolicy = "repo" | "outside";
+
+/**
+ * A row the boot migration of the old per-agent switch wrote (KT-2103 E). It
+ * stays until the owner removes it (`DELETE …/agents/{agent}` on its scope);
+ * choosing an instance level never removes it.
+ */
+export type AgentMigrationRow = { scope: TrustScope, scope_id?: string, agent: AgentType, level: TrustLevel,
+/**
+ * What the row gives: the level the agent's launches from its scope run
+ * under now (a human row or a lower scope can hold it below `level`).
+ */
+effective: TrustLevel,
+/**
+ * Whether the row grants (false: it only lowers what the wider rows give).
+ */
+grants: boolean, };
 
 export type AgentProfile = { id: string, name: string, persona_name: string, role: string, avatar: string, color: string, category: ProfileCategory, persona_prompt: string, default_engine?: string | null, is_builtin: boolean,
 /**
@@ -2476,6 +2538,12 @@ found: boolean, shared_id: string | null, title: string | null, };
 export type CleanupOrphanEnvRequest = { keys: Array<string>, };
 
 export type CleanupOrphanEnvResponse = { configs_updated: number, total_keys_removed: number, };
+
+/**
+ * DELETE /api/trust/{scope}/agents/{agent} (KT-2103) — an optional body: what
+ * a raise asks, for when dropping the agent's exception would raise its level.
+ */
+export type ClearAgentTrustRequest = { acknowledged_risks?: boolean, acknowledged_vault_unprotected?: boolean, proof?: string | null, };
 
 /**
  * A credential found in clear in a file, without its value.
@@ -10764,7 +10832,12 @@ export type SessionContinuityStatus = "resumed" | "new" | "fallback_full_history
  */
 export type SessionCredential = string;
 
-export type SetAgentAccessRequest = { agent: AgentType, full_access: boolean, };
+export type SetAgentAccessRequest = { agent: AgentType, full_access: boolean,
+/**
+ * The human confirmed turning it on (KT-2103, decision 7): required to turn
+ * it on, whether or not an authenticator is enrolled.
+ */
+acknowledged_risks?: boolean, };
 
 export type SetAgentConcurrencyRequest = { agent: AgentType,
 /**
@@ -12734,6 +12807,8 @@ export type TrustAuditEntry = { id: string, at: string,
  * `withdrawn` (a grant taken back because its level was lowered), `proof`
  * (a confirmation code was spent on a call) or `proof_refused` (a code was
  * wrong, missing or already used). Both name the channel: ui, http, bridge.
+ * Since migration 312 the lines also carry the structured fields below,
+ * which a reader localises; `subject` and `detail` stay English.
  */
 event: string, approval?: TrustApproval, level: TrustLevel, source: TrustScope, source_id?: string, discussion_id?: string, workflow_id?: string, project_id?: string, subject: string, detail: string,
 /**
@@ -12747,7 +12822,61 @@ object_ref?: string,
 /**
  * The object still holds the approval: lowering the level withdraws it.
  */
-active: boolean, };
+active: boolean,
+/**
+ * The agent a level line names. None for a scope's own level, the other
+ * events, and the marker line of the switch migration.
+ */
+agent?: string,
+/**
+ * Who wrote a level (a `setting` line). None on a line written before the
+ * journal kept it: `subject` and `detail` are then the only record.
+ */
+set_by?: TrustSetBy,
+/**
+ * The name of the human who wrote it, when the instance has one.
+ */
+set_by_name?: string,
+/**
+ * The level before the write. With `set_by`, None means inherited.
+ */
+previous_level?: TrustLevel,
+/**
+ * The scope's or the agent's own level was removed: `level` means nothing.
+ */
+cleared: boolean,
+/**
+ * Written without the raise gates: the row can only confine.
+ */
+confines_only: boolean,
+/**
+ * The one-time carry of the old per-agent switches into level rows.
+ */
+switch_migration: boolean,
+/**
+ * What authorised a `proof` line, or the kind a `proof_refused` line refused.
+ */
+proof_kind?: TrustProofKind,
+/**
+ * Why a `proof_refused` line refused the code.
+ */
+proof_refusal?: TrustProofRefusal,
+/**
+ * The lockout a refusal started, in seconds.
+ */
+locked_secs?: number,
+/**
+ * The channel a proof came through: `ui`, `http` or `bridge`.
+ */
+channel?: string,
+/**
+ * The route a proof was spent on, `METHOD /pattern`.
+ */
+route?: string,
+/**
+ * The object of that call: `instance`, `room:<id>`, an agent…
+ */
+proof_object?: string, };
 
 /**
  * One row of the policy table, as the risk panel lists it.
@@ -12786,6 +12915,16 @@ export type TrustLevel = "standard" | "trusted" | "full";
  * GET /api/trust
  */
 export type TrustOverview = { instance: TrustSetting, effects: Array<TrustEffect>, never_covered: Array<NeverCovered>, sandbox: TrustSandboxView, proof: TrustProofView, };
+
+/**
+ * What let a protected call through, or what a refused one presented.
+ */
+export type TrustProofKind = "code" | "grant" | "confirmation_only" | "admin_secret";
+
+/**
+ * Why a code was refused.
+ */
+export type TrustProofRefusal = "invalid" | "not_enrolled" | "locked" | "recovery_while_locked";
 
 /**
  * A proof of the strong confirmation: the authenticator's current code, or a
@@ -12871,12 +13010,38 @@ export type TrustScope = "instance" | "workflow" | "room";
 /**
  * A scope's own setting and the level in force there.
  */
-export type TrustScopeView = { setting: TrustSetting, effective: EffectiveTrust, };
+export type TrustScopeView = { setting: TrustSetting, effective: EffectiveTrust,
+/**
+ * KT-2103 — each CLI agent's level from this scope, read only: the
+ * per-agent routes write it.
+ */
+agents: Array<AgentAccessView>,
+/**
+ * A human chose the instance level. While not, and migration rows exist,
+ * the screen offers the one-time card to choose it (KT-2103 E).
+ */
+instance_level_explicit: boolean,
+/**
+ * Every row the boot migration of the old switch wrote that is still
+ * stored, whatever its scope.
+ */
+migration_rows: Array<AgentMigrationRow>, };
+
+/**
+ * Who wrote a level line of the journal.
+ */
+export type TrustSetBy = "human" | "migration" | "old_switch";
 
 /**
  * The one setting of a scope, if a human set it.
  */
-export type TrustSetting = { scope: TrustScope, scope_id?: string, level?: TrustLevel, set_by?: string, set_at?: string, };
+export type TrustSetting = { scope: TrustScope, scope_id?: string, level?: TrustLevel, set_by?: string, set_at?: string,
+/**
+ * KT-2103 — false when the level was written without the raise gates: it
+ * only confines, so the scope gets the lower of it and what it would get
+ * without it. True when no level is set.
+ */
+grants: boolean, };
 
 /**
  * A doc whose every section is unanchored, and when an agent pass last

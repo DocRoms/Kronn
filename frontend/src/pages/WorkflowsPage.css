@@ -767,6 +767,26 @@
   width: 100px;
 }
 
+/* KT-2103 — the access control takes the rest of the row, its agents under it. */
+.wf-access-row {
+  align-items: flex-start;
+}
+
+.wf-access-row .wf-info-label {
+  flex: 0 0 auto;
+  padding-top: var(--kr-space-1);
+}
+
+.wf-summary-row.wf-access-row {
+  display: flex;
+  gap: var(--kr-space-2);
+}
+
+.wf-access-row .access-control {
+  flex: 1 1 0;
+  max-width: 40rem;
+}
+
 .wf-section-title {
   font-size: var(--kr-fs-base);
   font-weight: 700;

@@ -79,6 +79,8 @@ export const API_NAMESPACES = [
   'diskApi',
   'modelCatalogApi',
   'trust',
+  // KT-2103 — per-agent access exceptions (hand-written client block).
+  'trustAgents',
 ] as const;
 
 /** Flat top-level helpers (non-namespace exports). */
@@ -90,6 +92,7 @@ export const API_TOP_LEVEL_FNS = [
   'getApiBase',
   'fetchHealth',
   'measuredRatio',
+  'isTrustRoute',
 ] as const;
 
 interface DefaultMock {
@@ -143,7 +146,9 @@ interface DefaultMock {
   diskApi: Record<string, AnyFn>;
   modelCatalogApi: Record<string, AnyFn>;
   trust: Record<string, AnyFn>;
+  trustAgents: Record<string, AnyFn>;
   measuredRatio: AnyFn;
+  isTrustRoute: AnyFn;
 }
 
 /**
@@ -488,6 +493,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     discussions: {
       list: resolve([]),
       get: resolve(null),
+      // KT-2103 — the room's access section and header chip read it.
+      scope: resolve(null),
       revisions: resolve([]),
       create: resolve({}),
       updateHtml: resolve({}),
@@ -930,7 +937,12 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       renewRecoveryCodes: resolve(null),
       disableProof: resolve(null),
     },
+    trustAgents: {
+      set: resolve(null),
+      clear: resolve(null),
+    },
     measuredRatio: vi.fn(() => null),
+    isTrustRoute: vi.fn((path: unknown) => typeof path === 'string' && (path === '/trust' || path.startsWith('/trust/') || path.startsWith('/trust?'))),
   };
 
   // Shallow-merge overrides onto base (namespace by namespace).

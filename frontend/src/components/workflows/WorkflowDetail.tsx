@@ -9,7 +9,8 @@ import { livePagePath, workflowPath } from '../../lib/routes';
 import { useT } from '../../lib/I18nContext';
 import { UnsafeStepsPanel } from './UnsafeStepsPanel';
 import { WorkflowScopeEditor } from '../WorkflowScope';
-import { TrustBadge, TrustLevelControl } from '../TrustLevel';
+import { AccessLevelControl } from '../AccessLevel';
+import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
 import { workflows as workflowsApi, quickPrompts as quickPromptsApi, skills as skillsApi, executionVariables as executionVariablesApi } from '../../lib/api';
 import type { BatchPreview, ExecutionVariableMetadata } from '../../lib/api';
@@ -46,7 +47,6 @@ import { ShadowStatusButton } from './StepShadowsEditor';
 import { StepTokensBadge } from './StepTokens';
 import '../../pages/WorkflowsPage.css';
 
-const checkAgentRestricted = isAgentRestricted;
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
   const { t } = useT();
@@ -438,6 +438,8 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
    *  compact list instead of another level of cards). Bounds recursion. */
   nested?: boolean;
 }) {
+  // The workflow's access decides whether Claude Code or Codex runs confined.
+  const { view: workflowAccess } = useAccessLevel({ scope: 'workflow', id: workflowId });
   const isBatch = step.step_type?.type === 'BatchQuickPrompt';
   const isApi = step.step_type?.type === 'ApiCall';
   const isNotify = step.step_type?.type === 'Notify';
@@ -860,7 +862,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <AlertTriangle size={10} />
             {fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)}
           </span>
-        ) : isAgentLike && checkAgentRestricted(agentAccess ?? undefined, step.agent) && (
+        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess) && (
           <span className="flex-row gap-1 text-xs text-warning">
             <AlertTriangle size={10} />
             {t('config.restrictedStep')}
@@ -2020,11 +2022,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         <UnsafeStepsPanel workflow={workflow} onApply={onApplyUnsafeFix} onApprove={onApproveUnsafeStep} />
       )}
 
-      {/* KT-1492 — the trust level for this workflow's runs and the agents its steps launch. */}
-      <div className="wf-info-row" data-testid="wf-trust">
-        <span className="wf-info-label">{t('trust.title')}</span>
-        <TrustBadge target={{ scope: 'workflow', id: workflow.id }} />
-        <TrustLevelControl
+      {/* KT-1492, KT-2103 — the access of this workflow's runs and of the agents its steps launch. */}
+      <div className="wf-info-row wf-access-row" data-testid="wf-trust">
+        <span className="wf-info-label">{t('access.title')}</span>
+        <AccessLevelControl
           target={{ scope: 'workflow', id: workflow.id }}
           toast={toast ? (message, type) => toast(message, type === 'warning' ? 'info' : type) : undefined}
         />

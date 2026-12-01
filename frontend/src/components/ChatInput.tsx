@@ -1,4 +1,4 @@
-import { FULL_ACCESS_REQUIRED_AGENTS } from '../lib/agentFullAccess';
+import { isNativeAgent } from '../lib/agentFullAccess';
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useId } from 'react';
 import '../pages/DiscussionsPage.css';
 import type {
@@ -2307,12 +2307,12 @@ export function ChatInput({
                     <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
                       <AlertTriangle size={10} className="text-warning flex-shrink-0" />
                       <span className="disc-restricted-warn-text">
-                        {debateAgents.some(a => isAgentRestricted(a) && FULL_ACCESS_REQUIRED_AGENTS.includes(a))
+                        {debateAgents.some(a => isAgentRestricted(a) && isNativeAgent(a))
                           ? fullAccessRequiredText(t, debateAgents
-                            .filter(a => isAgentRestricted(a) && FULL_ACCESS_REQUIRED_AGENTS.includes(a))
+                            .filter(a => isAgentRestricted(a) && isNativeAgent(a))
                             .map(a => AGENT_LABELS[a] ?? a)
                             .join(', '))
-                          : t('config.restrictedDebate')}
+                          : t('access.restricted.debate')}
                       </span>
                     </div>
                   )}

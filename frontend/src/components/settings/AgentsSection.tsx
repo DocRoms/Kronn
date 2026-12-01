@@ -46,9 +46,10 @@ const AGENT_CONCURRENCY: Partial<Record<AgentType, { key: AgentConfigKey; fallba
   Nvidia: { key: 'nvidia', fallback: null },
 };
 import type { ToastFn } from '../../hooks/useToast';
-import { FULL_ACCESS_AGENTS, isFullAccess } from '../../lib/agentFullAccess';
-import { AgentFullAccessSwitch } from './AgentFullAccessSwitch';
-import { AgentFullAccessNotice } from './AgentFullAccessNotice';
+import { isNativeAgent, isNativeEnabled, supportsAccessLevel } from '../../lib/agentFullAccess';
+import { useAccessLevel } from '../../hooks/useAccessLevel';
+import { AgentAccessLine } from './AgentAccessLine';
+import { NativeEnableSwitch } from './NativeEnableSwitch';
 import { isUpdateAvailable } from '../../lib/version';
 import {
   AGENT_LABELS,
@@ -374,6 +375,8 @@ export function AgentsSection({
 
   const { data: tokenConfig, refetch: refetchTokens } = useApi(() => configApi.getTokens(), []);
   const { data: effectiveAccess } = useApi(() => configApi.getAgentAccessEffective(), [agentAccess]);
+  // KT-2103 — each agent's access level in force, with its origin.
+  const { view: accessView } = useAccessLevel({ scope: 'instance' });
   const { data: providerQuotaStates, refetch: refetchProviderQuotaStates } = useApi(() => agentsApi.quotaStates(), []);
   const [rearmingProvider, setRearmingProvider] = useState<AgentType | null>(null);
 
@@ -1069,7 +1072,7 @@ export function AgentsSection({
           // KT-339 — LiteLLM, NVIDIA and any other OpenAI-compatible service are
           // now named connections in the unified External API zone below, so the
           // fleet loop never renders them as their own cards.
-          const perm = FULL_ACCESS_AGENTS[agent.agent_type];
+          const hasAccessLevel = supportsAccessLevel(agent.agent_type);
           const tokenField: Record<string, { key: string; hint: string; url: string }> = {
             ClaudeCode: { key: 'anthropic', hint: 'ANTHROPIC_API_KEY', url: 'https://console.anthropic.com/settings/keys' },
             Codex: { key: 'openai', hint: 'OPENAI_API_KEY', url: 'https://platform.openai.com/api-keys' },
@@ -1085,9 +1088,14 @@ export function AgentsSection({
           const quotaState = providerQuotaStates?.find(state => state.provider === agent.agent_type && state.blocked);
           const quotaBlocked = quotaState !== undefined;
           const quotaResetTime = formatQuotaResetTime(quotaState?.reset_at);
-          const isAgentFullAccess = isFullAccess(agentAccess, agent.agent_type);
 
-          const configureButton = (agent.installed || agent.runtime_available) ? (
+          // An agent with nothing to set (OpenCode, Kiro) has no Edit button; a hidden
+          // copy keeps its place so the row's actions line up with the other cards.
+          const configureButton = !(agent.installed || agent.runtime_available) ? null : !tf ? (
+            <span className="set-icon-btn set-icon-btn-slot" aria-hidden="true" data-testid={`agent-configure-slot-${agent.agent_type}`}>
+              <Pencil size={11} />
+            </span>
+          ) : (
             <button
               type="button"
               className="set-icon-btn"
@@ -1102,7 +1110,7 @@ export function AgentsSection({
             >
               <Pencil size={11} />
             </button>
-          ) : null;
+          );
 
           return (
           <React.Fragment key={agent.name}>
@@ -1409,43 +1417,29 @@ export function AgentsSection({
               </div>
             </div>
             {renderModelsBlock(agent)}
-            {perm && (agent.installed || agent.runtime_available) && (
+            {hasAccessLevel && (agent.installed || agent.runtime_available) && (
               <div className="set-agent-access-row">
-                <AgentFullAccessSwitch
+                {isNativeAgent(agent.agent_type) && (
+                  <NativeEnableSwitch
+                    agent={agent.agent_type}
+                    agentName={agent.name}
+                    enabled={isNativeEnabled(agentAccess, agent.agent_type)}
+                    onChanged={refetchAgentAccess}
+                    onError={message => toast(message, 'error')}
+                  />
+                )}
+                <AgentAccessLine
+                  agent={agent.agent_type}
                   agentName={agent.name}
-                  checked={isAgentFullAccess}
-                  locked={!isAgentFullAccess && (effectiveAccess ?? []).some(
+                  view={accessView}
+                  forcedInContainer={(effectiveAccess ?? []).some(
                     row => row.agent === agent.agent_type && row.full_access && row.reason === 'forced_in_container',
                   )}
-                  testId={`agent-full-access-${agent.agent_type}`}
-                  onChange={async next => {
-                    try {
-                      await configApi.setAgentAccess({ agent: agent.agent_type, full_access: next });
-                    } catch (err) {
-                      console.warn('Settings action failed:', err);
-                      toast(t('common.actionFailed', userError(err)), 'error');
-                    }
-                    refetchAgentAccess();
-                  }}
                 />
-                {/* The switch alone said « Restricted » without saying what it restricts. */}
-                <p className="set-agent-access-what" data-testid={`agent-access-what-${agent.agent_type}`}>
-                  <strong>{t('config.fullAccessBadge')}</strong>
-                  <span>{t(isAgentFullAccess ? 'config.fullAccessCardOn' : 'config.fullAccessCardOff')}</span>
-                </p>
               </div>
             )}
-            {expandedAgents.has(agent.agent_type) && (
+            {tf && expandedAgents.has(agent.agent_type) && (
             <div className="set-agent-card-body" id={`agent-config-${agent.agent_type}`}>
-            {perm && (agent.installed || agent.runtime_available) && (
-              <div className="set-agent-panel set-agent-panel-access">
-                <div className="set-agent-section-title">
-                  <span>{t('config.fullAccessBadge')}</span>
-                  {perm.flag && <code>{perm.flag}</code>}
-                </div>
-                <p>{t(perm.descKey)}</p>
-              </div>
-            )}
             {tf && (agent.installed || agent.runtime_available) && (() => {
               const providerKeys = tokenConfig?.keys?.filter(k => k.provider === tf.key) ?? [];
               const isDisabled = tokenConfig?.disabled_overrides?.includes(tf.key);
@@ -1861,8 +1855,6 @@ export function AgentsSection({
             {usagePanel}
           </div>
         )}
-
-        <AgentFullAccessNotice rows={effectiveAccess ?? []} />
 
         <div className="set-agent-list-head">
           <div>

@@ -14,6 +14,12 @@ import { ESLint } from 'eslint';
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const RULES = ['no-restricted-globals', 'no-restricted-properties'] as const;
 const eslint = new ESLint({ cwd: FRONTEND });
+// The baseline pass needs only these two rules' messages: the whole config on
+// every baseline file kept this test near its 60 s limit on CI.
+const baselineEslint = new ESLint({
+  cwd: FRONTEND,
+  ruleFilter: ({ ruleId }) => (RULES as readonly string[]).includes(ruleId),
+});
 
 type Suppressions = Record<string, Record<string, { count: number }>>;
 const ALL: Suppressions = JSON.parse(readFileSync(join(FRONTEND, 'eslint-suppressions.json'), 'utf8'));
@@ -60,7 +66,7 @@ describe('the native confirm() lint rule (KT-1881)', () => {
   });
 
   it('matches each baseline entry with the calls the file still holds', async () => {
-    const results = await eslint.lintFiles(Object.keys(BASELINE).map(file => join(FRONTEND, file)));
+    const results = await baselineEslint.lintFiles(Object.keys(BASELINE).map(file => join(FRONTEND, file)));
     const found: Suppressions = {};
     for (const result of results) {
       const file = result.filePath.slice(FRONTEND.length + 1);

@@ -34,6 +34,9 @@ import { localCalendarDayKey } from '../lib/discussionDates';
 import { ChatInput } from '../components/ChatInput';
 import { discussions as discussionsApi, discussionActions as discussionActionsApi, projects as projectsApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, contacts as contactsApi, workflows as workflowsApi, quickPrompts as quickPromptsApi, planning as planningApi, orchestration as orchestrationApi, externalApi as externalApiConnections, comfyui as comfyuiApi, runsApi, publicationCredentials } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
+import { agentLevel, someAgentFull } from '../lib/accessRows';
+import { supportsAccessLevel } from '../lib/agentFullAccess';
+import { useRoomAccess } from '../hooks/useRoomAccess';
 import { GitPanel } from '../components/GitPanel';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { DiscussionPlanPanel } from '../components/DiscussionPlanPanel';
@@ -77,7 +80,7 @@ import { useT } from '../lib/I18nContext';
 import { useSustainedFlag } from '../hooks/useSustainedFlag';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
-import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, hasAgentFullAccess, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc } from '../lib/constants';
+import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc } from '../lib/constants';
 import type { ToastFn } from '../hooks/useToast';
 import {
   Loader2,
@@ -482,16 +485,10 @@ export function DiscussionsPage({
   // already lived in this file (Escape closes them all), and splitting it in
   // two is how the two halves drift apart.
   type PanelId = 'plan' | 'assets' | 'notes' | 'git' | 'terminal' | 'settings';
-  // Same rule the header used: a terminal is only offered when at least one
-  // agent may actually run commands.
-  const terminalEnabled = agentAccess != null && [
-    agentAccess.claude_code,
-    agentAccess.codex,
-    agentAccess.gemini_cli,
-    agentAccess.kiro,
-    agentAccess.vibe,
-    agentAccess.copilot_cli,
-  ].some(config => config?.full_access);
+  // KT-2103 — the room's access level per agent. A terminal is only offered
+  // when some agent runs at Accès complet here, as the level resolves it.
+  const roomAccess = useRoomAccess(activeDiscussionId);
+  const terminalEnabled = someAgentFull(roomAccess);
   const activeSidePanel: PanelId | null = showSettingsPanel ? 'settings'
     : showPlanPanel ? 'plan'
     : showAssetsPanel ? 'assets'
@@ -1428,11 +1425,16 @@ export function DiscussionsPage({
   }, [activeDiscussionLanguage, activeDiscussionMessages, ttsEnabled, sending]);
 
   // ─── Agent access helpers (shared from constants.ts) ─────────────────────
+  // KT-2103 — held back at this room's level, as the access line reads it.
   const isAgentRestricted = useCallback((agentType: AgentType): boolean =>
-    isAgentRestrictedUtil(agentAccess ?? undefined, agentType), [agentAccess]);
+    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess), [agentAccess, roomAccess]);
 
+  const roomAgentAccess = useCallback((agentType: AgentType) =>
+    (supportsAccessLevel(agentType) ? agentLevel(roomAccess, agentType) : null), [roomAccess]);
   const hasFullAccess = useCallback((agentType: AgentType): boolean =>
-    hasAgentFullAccess(agentAccess ?? undefined, agentType), [agentAccess]);
+    roomAgentAccess(agentType)?.level === 'full', [roomAgentAccess]);
+  const fullAccessMigrated = useCallback((agentType: AgentType): boolean =>
+    roomAgentAccess(agentType)?.migrated === true, [roomAgentAccess]);
 
   // ─── Effects ─────────────────────────────────────────────────────────────
 
@@ -3971,6 +3973,7 @@ export function DiscussionsPage({
                 sending={sending}
                 editingText={editingMsgId === msg.id ? editingText : ''}
                 hasFullAccess={hasFullAccess(msg.agent_type ?? activeDiscussion.agent)}
+                fullAccessMigrated={fullAccessMigrated(msg.agent_type ?? activeDiscussion.agent)}
                 onCopy={handleMsgCopy}
                 onTts={handleMsgTts}
                 onEditStart={handleMsgEditStart}
@@ -4008,7 +4011,7 @@ export function DiscussionsPage({
     durablePartial, editingMsgId, editingText, expandedSummaryMsgId, externalConnectionAliases,
     globalSearchTarget, handleDiscussionActionChanged, handleMsgCopy, handleMsgDelete, handleMsgEditCancel,
     handleMsgEditStart, handleMsgExpandSummary, handleMsgReply, handleMsgTts, handleReplyNavigate,
-    handleRetryAgentDispatch, handleStopDispatch, hasFullAccess, locale, mediaJobsByMessage,
+    handleRetryAgentDispatch, handleStopDispatch, hasFullAccess, fullAccessMigrated, locale, mediaJobsByMessage,
     stableNavigate, openMediaAsset, retryMediaGeneration, orchState, pendingFileMsgIds,
     pendingReplySlots, recoveryAgentLabel, replyIds, resilientStreamingText, sending, sendingElapsed, streamLost,
     showLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,

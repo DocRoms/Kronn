@@ -441,11 +441,6 @@
       "count": 2
     }
   },
-  "src/components/settings/AgentFullAccessSwitch.tsx": {
-    "ui-guards/no-adhoc-dialog": {
-      "count": 1
-    }
-  },
   "src/components/settings/AgentsSection.tsx": {
     "no-restricted-globals": {
       "count": 4

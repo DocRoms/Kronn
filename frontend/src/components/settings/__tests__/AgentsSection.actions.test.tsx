@@ -8,7 +8,7 @@
 //   - install re-entry guard (installingRef) blocks a double-click
 //   - uninstall : confirm gate, agentsApi.uninstall + detect, failure toast
 //   - enable/disable toggle : agentsApi.toggle + refetch, error toast
-//   - full-access switch : configApi.setAgentAccess (click + keyboard) + refetch
+//   - access (KT-2103): read-only level line, native « Activé » switch
 //   - conditional rendering of Install vs toggle/uninstall per install status
 //   - disabled state while an install/uninstall is in flight
 //
@@ -39,6 +39,7 @@ const {
   quotaStatesMock,
   rearmQuotaMock,
   catalogListMock,
+  trustInstanceMock,
 } = vi.hoisted(() => ({
   getServerConfigMock: vi.fn(),
   installMock: vi.fn(),
@@ -57,6 +58,7 @@ const {
   quotaStatesMock: vi.fn(),
   rearmQuotaMock: vi.fn(),
   catalogListMock: vi.fn(),
+  trustInstanceMock: vi.fn(),
 }));
 
 vi.mock('../../../lib/api', () => buildApiMock({
@@ -82,6 +84,9 @@ vi.mock('../../../lib/api', () => buildApiMock({
   },
   usage: {
     get: usageGetMock as never,
+  },
+  trust: {
+    instance: trustInstanceMock as never,
   },
 }));
 
@@ -161,6 +166,7 @@ beforeEach(() => {
   setAgentAccessMock.mockResolvedValue(undefined);
   effectiveAccessMock.mockReset();
   effectiveAccessMock.mockResolvedValue([]);
+  trustInstanceMock.mockReset();
   setAgentMentionColorMock.mockReset();
   setAgentMentionColorMock.mockResolvedValue(undefined);
   usageGetMock.mockReset();
@@ -528,7 +534,7 @@ describe('AgentsSection — enable/disable toggle', () => {
   });
 });
 
-describe('AgentsSection — full-access switch', () => {
+describe('AgentsSection — access (KT-2103)', () => {
   function accessConfig(over: Partial<AgentsConfig> = {}): AgentsConfig {
     const blank = { path: null, installed: false, version: null, full_access: false };
     const blankTier = { economy: null, reasoning: null };
@@ -553,163 +559,139 @@ describe('AgentsSection — full-access switch', () => {
     };
   }
 
-  function confirmFullAccess() {
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('config.fullAccessConfirmEnable'));
-  }
+  const instanceView = (agents: Record<string, unknown>[] = []) => ({
+    setting: { scope: 'instance', level: 'standard' },
+    effective: { level: 'standard', source: 'instance', explicit: true },
+    agents: agents.map(row => ({ reach_level: 'standard', ...row })),
+    instance_level_explicit: true,
+    migration_rows: [],
+  });
 
-  it('locks the switch as always on when the launch forces it (Codex in Docker)', async () => {
+  it('shows the level in force and its origin, read-only, with no switch for Claude Code', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView([
+      { agent: 'ClaudeCode', level: 'full', source: 'instance', exception: true, migrated: false },
+    ]));
+    renderSection({
+      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    const line = await screen.findByTestId('agent-access-line-ClaudeCode');
+    expect(line).toHaveTextContent('trust.level.full');
+    expect(screen.getByTestId('agent-access-origin-ClaudeCode')).toHaveTextContent('access.agent.origin.instanceException');
+    const change = screen.getByTestId('agent-access-change-ClaudeCode');
+    expect(change.getAttribute('href')).toContain('settings-trust');
+    // A short visible label; the agent's name stays for assistive technology.
+    expect(change).toHaveTextContent('access.agent.change');
+    expect(change.getAttribute('aria-label')).toBe('access.agent.menu');
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('reads a migrated row as « not confined (former setting) », never as Full access', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView([
+      { agent: 'Codex', level: 'full', source: 'instance', exception: true, migrated: true },
+    ]));
+    renderSection({
+      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    const line = await screen.findByTestId('agent-access-line-Codex');
+    expect(line).toHaveTextContent('access.agent.migrated');
+    expect(line).not.toHaveTextContent('trust.level.full');
+  });
+
+  it('falls back to the default level for an agent the server lists no row for', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    renderSection({
+      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    const line = await screen.findByTestId('agent-access-line-ClaudeCode');
+    expect(line.getAttribute('data-level')).toBe('standard');
+    expect(screen.getByTestId('agent-access-origin-ClaudeCode')).toHaveTextContent('access.agent.origin.instance');
+  });
+
+  it('says when the container runs Codex unconfined whatever the level', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
     effectiveAccessMock.mockResolvedValue([{ agent: 'Codex', full_access: true, reason: 'forced_in_container' }]);
     renderSection({
       agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
       agentAccess: accessConfig(),
     });
-    await waitFor(() => expect(screen.getByRole('switch')).toBeDisabled());
-    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByText('config.fullAccessForcedInContainer')).toBeInTheDocument();
+    expect(await screen.findByTestId('agent-access-forced-Codex')).toHaveTextContent('config.fullAccessForcedInContainer');
   });
 
-  it('keeps the switch usable when the effective access equals the setting', async () => {
-    effectiveAccessMock.mockResolvedValue([{ agent: 'Codex', full_access: false }]);
-    renderSection({
-      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    await act(async () => {});
-    expect(screen.getByRole('switch')).not.toBeDisabled();
-  });
-
-  it('shows the switch on the card without opening the configuration panel', () => {
-    renderSection({
-      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
-      agentAccess: accessConfig({ claude_code: { path: null, installed: true, version: null, full_access: true } }),
-    });
-    const sw = screen.getByRole('switch');
-    expect(sw.getAttribute('aria-checked')).toBe('true');
-    expect(sw.getAttribute('aria-label')).toBe('config.fullAccessSwitchAria');
-  });
-
-  it('offers a switch for every CLI agent that reads the flag, and none for Ollama', () => {
+  it('gives every native agent an « Activé » switch, and none to Claude Code or Ollama', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
     renderSection({
       agents: [
         makeAgent({ name: 'AgentCopilot', agent_type: 'CopilotCli', installed: true, enabled: true }),
         makeAgent({ name: 'AgentVibe', agent_type: 'Vibe', installed: true, enabled: true }),
-        makeAgent({ name: 'AgentKiro', agent_type: 'Kiro', installed: true, enabled: true }),
+        makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true }),
         makeAgent({ name: 'AgentOllama', agent_type: 'Ollama', installed: true, enabled: true }),
       ],
-      agentAccess: accessConfig(),
+      agentAccess: accessConfig({ vibe: { path: null, installed: true, version: null, full_access: false, native_enabled: true } as never }),
     });
-    expect(screen.getAllByRole('switch')).toHaveLength(3);
-    expect(screen.getByTestId('agent-full-access-CopilotCli')).toBeTruthy();
-    expect(screen.getByTestId('agent-full-access-Vibe')).toBeTruthy();
-    expect(screen.getByTestId('agent-full-access-Kiro')).toBeTruthy();
-    expect(screen.queryByTestId('agent-full-access-Ollama')).toBeNull();
+    expect(screen.getAllByRole('switch')).toHaveLength(2);
+    expect(screen.getByTestId('agent-native-enabled-CopilotCli')).not.toBeChecked();
+    expect(screen.getByTestId('agent-native-enabled-Vibe')).toBeChecked();
+    expect(screen.queryByTestId('agent-native-enabled-ClaudeCode')).toBeNull();
+    expect(screen.queryByTestId('agent-access-line-Ollama')).toBeNull();
   });
 
-  // A colleague could not find how to give OpenCode full access: the card
-  // showed « Restricted » and explained it only once « Edit » was open.
-  it('says on the closed card what the switch does', () => {
+  it('enables a native agent after the confirmation, through the old switch route', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    const { refetchAgentAccess } = renderSection({
+      agents: [makeAgent({ name: 'AgentOpenCode', agent_type: 'OpenCode', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    fireEvent.click(screen.getByTestId('agent-native-enabled-OpenCode'));
+    const dialog = screen.getByRole('alertdialog');
+    expect(setAgentAccessMock).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByText('access.native.confirm'));
+    await waitFor(() =>
+      expect(setAgentAccessMock).toHaveBeenCalledWith({ agent: 'OpenCode', full_access: true, acknowledged_risks: true }),
+    );
+    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
+  });
+
+  it('turns a native agent off without asking', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
     renderSection({
+      agents: [makeAgent({ name: 'AgentKiro', agent_type: 'Kiro', installed: true, enabled: true })],
+      agentAccess: accessConfig({ kiro: { path: null, installed: true, version: null, full_access: true } }),
+    });
+    fireEvent.click(screen.getByTestId('agent-native-enabled-Kiro'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() =>
+      expect(setAgentAccessMock).toHaveBeenCalledWith({ agent: 'Kiro', full_access: false, acknowledged_risks: false }),
+    );
+  });
+
+  it('reports a refused enable and still reloads the setting', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    setAgentAccessMock.mockRejectedValueOnce(new Error('net'));
+    const { refetchAgentAccess, toastFn } = renderSection({
       agents: [makeAgent({ name: 'AgentVibe', agent_type: 'Vibe', installed: true, enabled: true })],
       agentAccess: accessConfig(),
     });
-    const what = screen.getByTestId('agent-access-what-Vibe');
-    expect(what).toHaveTextContent('config.fullAccessBadge');
-    expect(what).toHaveTextContent('config.fullAccessCardOff');
+    fireEvent.click(screen.getByTestId('agent-native-enabled-Vibe'));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('access.native.confirm'));
+    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
+    expect(toastFn).toHaveBeenCalledWith(expect.any(String), 'error');
   });
 
-  it('renders the permission switch reflecting full_access=false', () => {
-    renderSection({
-      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    openAgentConfig('ClaudeCode');
-    const sw = screen.getByRole('switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
-  });
-
-  it('reflects full_access=true from agentAccess', () => {
-    renderSection({
-      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
-      agentAccess: accessConfig({ claude_code: { path: null, installed: true, version: null, full_access: true } }),
-    });
-    openAgentConfig('ClaudeCode');
-    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
-  });
-
-  it('describes the effective Codex sandbox flag', () => {
-    renderSection({
-      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    openAgentConfig('Codex');
-    expect(screen.getByText('--sandbox=danger-full-access')).toBeTruthy();
-    expect(screen.queryByText('--full-auto')).toBeNull();
-  });
-
-  it('shows the ACP permission description for OpenCode instead of a fabricated CLI flag (KT-543)', () => {
+  it('no longer shows the full-access card, badge or banner', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    effectiveAccessMock.mockResolvedValue([{ agent: 'ClaudeCode', full_access: true }]);
     const { container } = renderSection({
-      agents: [makeAgent({ name: 'AgentOpenCode', agent_type: 'OpenCode', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    openAgentConfig('OpenCode');
-    const panel = container.querySelector('[data-agent-type="OpenCode"] .set-agent-panel-access');
-    expect(panel).toBeTruthy();
-    expect(screen.getByText('config.fullAccessAcp')).toBeTruthy();
-    expect(panel?.querySelector('code')).toBeNull();
-  });
-
-  it('toggles OpenCode full_access via open_code, not a missing agentAccess key', async () => {
-    const { refetchAgentAccess } = renderSection({
-      agents: [makeAgent({ name: 'AgentOpenCode', agent_type: 'OpenCode', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(screen.getByRole('switch'));
-    confirmFullAccess();
-    await waitFor(() =>
-      expect(setAgentAccessMock).toHaveBeenCalledWith({ agent: 'OpenCode', full_access: true }),
-    );
-    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
-  });
-
-  it('calls configApi.setAgentAccess + refetchAgentAccess on click (toggles the flag)', async () => {
-    const { refetchAgentAccess } = renderSection({
-      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    fireEvent.click(screen.getByRole('switch'));
-    confirmFullAccess();
-    await waitFor(() =>
-      expect(setAgentAccessMock).toHaveBeenCalledWith({ agent: 'ClaudeCode', full_access: true }),
-    );
-    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
-  });
-
-  it('turns full-access off without asking, and a native button handles Space/Enter', async () => {
-    const { refetchAgentAccess } = renderSection({
       agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
       agentAccess: accessConfig({ claude_code: { path: null, installed: true, version: null, full_access: true } }),
     });
-    expect(screen.getByRole('switch').tagName).toBe('BUTTON');
-    fireEvent.click(screen.getByRole('switch'));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    await waitFor(() =>
-      expect(setAgentAccessMock).toHaveBeenCalledWith({ agent: 'ClaudeCode', full_access: false }),
-    );
-    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
-  });
-
-  it('still refetches access when setAgentAccess rejects (catch branch)', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    setAgentAccessMock.mockRejectedValueOnce(new Error('net'));
-    const { refetchAgentAccess } = renderSection({
-      agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
-      agentAccess: accessConfig(),
-    });
-    fireEvent.click(screen.getByRole('switch'));
-    confirmFullAccess();
-    await waitFor(() => expect(refetchAgentAccess).toHaveBeenCalled());
-    warnSpy.mockRestore();
+    openAgentConfig('ClaudeCode');
+    await act(async () => {});
+    expect(container.querySelector('.set-agent-panel-access')).toBeNull();
+    expect(screen.queryByTestId('full-access-notice')).toBeNull();
+    expect(screen.queryByTestId('agent-access-what-ClaudeCode')).toBeNull();
   });
 });
 
@@ -842,7 +824,7 @@ describe('AgentsSection — configurable mention colors', () => {
     expect(card?.style.getPropertyValue('--agent-color')).toBe('#123abc');
     expect(card?.querySelector('.set-agent-card-header')).toBeTruthy();
     expect(card?.querySelector('[data-testid="mention-color-ClaudeCode"]')).toBeTruthy();
-    expect(card?.querySelector('.set-agent-panel-access')).toHaveTextContent('config.fullAccessBadge');
+    expect(card?.querySelector('.set-agent-panel-access')).toBeNull();
     expect(card?.querySelector('.set-agent-panel-auth')).toHaveTextContent('config.apiKeys');
   });
 
@@ -1092,6 +1074,29 @@ describe('AgentsSection — CLI / Local / External zones', () => {
 
     fireEvent.click(button);
     expect(document.querySelector('.set-agent-card-body')).toBeNull();
+  });
+
+  // An Edit button that opens nothing reads as broken: an agent with nothing to
+  // set shows none, and every button shown opens a body with content.
+  it.each([
+    'ClaudeCode', 'Codex', 'OpenCode', 'Vibe', 'GeminiCli', 'Kiro', 'CopilotCli', 'Nvidia', 'Custom',
+  ] as AgentType[])('%s: an Edit button is shown only over a body with content', agentType => {
+    renderSection({
+      agents: [makeAgent({ name: `Agent${agentType}`, agent_type: agentType, installed: true, enabled: true })],
+      agentAccess: null,
+    });
+    const button = screen.queryByTestId(`agent-configure-${agentType}`);
+    if (agentType === 'OpenCode' || agentType === 'Kiro') {
+      expect(button).toBeNull();
+      expect(screen.getByTestId(`agent-configure-slot-${agentType}`)).toHaveAttribute('aria-hidden', 'true');
+    }
+    if (!button) {
+      expect(document.querySelector('.set-agent-card-body')).toBeNull();
+      return;
+    }
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector(`[id="agent-config-${agentType}"]`)?.childElementCount).toBeGreaterThan(0);
   });
 
   it('folds each agent on its own', () => {

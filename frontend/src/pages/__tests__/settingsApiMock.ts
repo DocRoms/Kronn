@@ -145,6 +145,7 @@ export function settingsApiMock() {
       audit: vi.fn().mockResolvedValue([]),
       instance: vi.fn().mockResolvedValue({
         setting: { scope: 'instance' }, effective: { level: 'standard', source: 'instance', explicit: false },
+        agents: [], instance_level_explicit: false, migration_rows: [],
       }),
     },
   };

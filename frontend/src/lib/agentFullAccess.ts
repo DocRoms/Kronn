@@ -1,47 +1,51 @@
-import type { AgentsConfig, AgentType } from '../types/generated';
+import type { AgentConfig, AgentsConfig, AgentType } from '../types/generated';
 
 type AgentConfigKey = {
-  [K in keyof AgentsConfig]-?: AgentsConfig[K] extends { full_access: boolean } ? K : never
+  [K in keyof AgentsConfig]-?: AgentsConfig[K] extends AgentConfig ? K : never
 }[keyof AgentsConfig];
 
-interface FullAccessSupport {
-  key: AgentConfigKey;
-  /** Literal CLI flag; only Claude and Codex have one. The others widen ACP approvals. */
-  flag?: string;
-  descKey: string;
-}
+/** KT-2103 — `native_enabled` is serialised but kept out of the generated
+ *  type (`#[ts(skip)]` on AgentConfig). */
+type WithNativeEnable = AgentConfig & { native_enabled?: boolean };
 
-// Mirrors the backend `AgentsConfig::set_full_access`.
-export const FULL_ACCESS_AGENTS: Partial<Record<AgentType, FullAccessSupport>> = {
-  ClaudeCode: { key: 'claude_code', flag: '--dangerously-skip-permissions', descKey: 'config.fullAccess' },
-  Codex: { key: 'codex', flag: '--sandbox=danger-full-access', descKey: 'config.fullAccess' },
-  GeminiCli: { key: 'gemini_cli', descKey: 'config.fullAccessAcp' },
-  CopilotCli: { key: 'copilot_cli', descKey: 'config.fullAccessAcp' },
-  OpenCode: { key: 'open_code', descKey: 'config.fullAccessAcp' },
-  Kiro: { key: 'kiro', descKey: 'config.fullAccessAcp' },
-  Vibe: { key: 'vibe', descKey: 'config.fullAccessAcp' },
+/** The CLI agents an access level confines, and their config slot. */
+export const ACCESS_AGENT_KEYS: Partial<Record<AgentType, AgentConfigKey>> = {
+  ClaudeCode: 'claude_code',
+  Codex: 'codex',
+  GeminiCli: 'gemini_cli',
+  CopilotCli: 'copilot_cli',
+  OpenCode: 'open_code',
+  Kiro: 'kiro',
+  Vibe: 'vibe',
 };
 
-export function supportsFullAccess(agent: AgentType): boolean {
-  return FULL_ACCESS_AGENTS[agent] !== undefined;
-}
-
-export function isFullAccess(config: AgentsConfig | null | undefined, agent: AgentType): boolean {
-  const support = FULL_ACCESS_AGENTS[agent];
-  return support ? config?.[support.key]?.full_access ?? false : false;
+export function supportsAccessLevel(agent: AgentType): boolean {
+  return ACCESS_AGENT_KEYS[agent] !== undefined;
 }
 
 /**
  * Native ACP agents load repository plugins, tools and MCP servers before any
- * permission check, so Kronn runs them only with full access (0.14.3). Mirrors
- * the backend `runner::requires_explicit_full_access`.
+ * permission check: Kronn runs them only once enabled. Mirrors the backend
+ * `core::access::is_native`.
  */
-export const FULL_ACCESS_REQUIRED_AGENTS: readonly AgentType[] = ['OpenCode', 'Vibe', 'CopilotCli', 'GeminiCli', 'Kiro'];
+export const NATIVE_AGENTS: readonly AgentType[] = ['OpenCode', 'Vibe', 'CopilotCli', 'GeminiCli', 'Kiro'];
+
+export const isNativeAgent = (agent: AgentType) => NATIVE_AGENTS.includes(agent);
+
+/** Enabled by its own flag, or by the old switch it ran under (the backend's
+ *  `native_enabled_for`). */
+export function isNativeEnabled(config: AgentsConfig | null | undefined, agent: AgentType): boolean {
+  const key = ACCESS_AGENT_KEYS[agent];
+  if (!key || !isNativeAgent(agent)) return false;
+  const slot = config?.[key] as WithNativeEnable | undefined;
+  return Boolean(slot?.native_enabled || slot?.full_access);
+}
 
 /**
- * True when the agent cannot run until its full-access setting is turned on.
- * Unknown while the settings are loading: the backend refuses on its own.
+ * True when a native agent cannot run until it is enabled. Unknown while the
+ * settings are loading: the backend refuses on its own. The name predates
+ * KT-2103 and is kept for the workflow screens.
  */
 export function requiresFullAccessToRun(config: AgentsConfig | null | undefined, agent: AgentType): boolean {
-  return Boolean(config) && FULL_ACCESS_REQUIRED_AGENTS.includes(agent) && !isFullAccess(config, agent);
+  return Boolean(config) && isNativeAgent(agent) && !isNativeEnabled(config, agent);
 }

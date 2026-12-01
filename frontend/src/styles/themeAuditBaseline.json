@@ -120,10 +120,6 @@
       "colour": 1,
       "breakpoint": 1
     },
-    "components/DiscussionScope.css": {
-      "radius": 5,
-      "font-size": 9
-    },
     "components/DiscussionSettingsPanel.css": {
       "radius": 3
     },
@@ -269,9 +265,6 @@
       "radius": 5,
       "colour": 4,
       "breakpoint": 1
-    },
-    "components/settings/AgentFullAccessSwitch.css": {
-      "radius": 1
     },
     "components/settings/FallbackRow.css": {
       "breakpoint": 1

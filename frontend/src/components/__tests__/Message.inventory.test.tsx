@@ -167,7 +167,7 @@ describe('KT-1902 inventory — agent message', () => {
     );
     expect(within(bubble).getByTestId('agent-identity-model')).toHaveTextContent('claude-opus');
     expect(bubble.querySelector('.disc-model-tier-badge')).toHaveTextContent('disc.tier.reasoning');
-    expect(bubble.querySelector('.disc-full-access-badge')).toHaveTextContent('config.fullAccessBadge');
+    expect(bubble.querySelector('.disc-full-access-badge')).toHaveTextContent('trust.level.full');
     expect(bubble.querySelector('.disc-msg-token-count')).toHaveTextContent('tok');
     expect(bubble.querySelector('.disc-msg-auth-mode')).toHaveTextContent('API key');
     expect(bubble.querySelector('.disc-msg-duration')).toHaveTextContent('1m');

@@ -1,9 +1,7 @@
 /**
- * Settings — OpenCode auth diagnostic and full-access toggle (KT-543).
- *
- * OpenCode runs over ACP (`opencode acp`), so its full-access toggle widens
- * the live AcpPermissionBroker's auto-approval scope instead of a static CLI
- * flag — the UI must describe that honestly rather than fabricate a flag.
+ * Settings — OpenCode auth diagnostic and its « Activé » switch (KT-543,
+ * KT-2103: the per-agent full-access switch became an enable for native
+ * agents; the access level decides what they may touch).
  *
  * OpenCode also accepts environment credentials, provider config, and
  * local/no-auth providers Kronn cannot see from `~/.local/share/opencode/
@@ -18,7 +16,6 @@
 
 import { test, expect } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
-import { SettingsPage } from '../pages/SettingsPage';
 
 const openCodeAgent = {
   name: 'OpenCode',
@@ -86,7 +83,7 @@ test('OpenCode with no confirmed auth signal still reads as ready, not auth-requ
   await expect(openCode.locator('.set-dot[data-state="ready"]')).toBeVisible();
 });
 
-test('OpenCode full-access panel describes ACP permission scope, not a fabricated CLI flag', async ({ page }) => {
+test('OpenCode has an « Activé » switch on its card and a read-only access line, no full-access panel', async ({ page }) => {
   await page.route('**/api/agents', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -101,18 +98,11 @@ test('OpenCode full-access panel describes ACP permission scope, not a fabricate
   await dashboard.goto();
   await dashboard.openSettings('agents');
 
-  const settings = new SettingsPage(page);
-  const configuration = await settings.openAgentConfiguration('OpenCode');
-  // Opening an already-open card must not close it again.
-  await settings.openAgentConfiguration('OpenCode');
-  const panel = configuration.locator('.set-agent-panel-access');
-  await expect(panel).toBeVisible();
-  await expect(panel.locator('code')).toHaveCount(0);
-  // Full access is required to run an ACP agent, and no CLI flag is involved.
-  await expect(panel).toContainText('Requis pour lancer cet agent');
-  await expect(panel).toContainText('aucun flag CLI');
-  // The switch lives on the agent card itself, not in the configuration
-  // panel (KT-975).
-  await expect(page.getByTestId('agent-full-access-OpenCode')).toHaveAttribute('role', 'switch');
-  await expect(page.getByTestId('agent-full-access-OpenCode')).toBeVisible();
+  // The switch and the access line sit on the card itself. OpenCode has nothing
+  // else to set, so its card has no Edit button that would open an empty body.
+  const card = page.locator('#settings-agent-config .set-agent-row[data-agent-type="OpenCode"]');
+  await expect(card.getByTestId('agent-native-enabled-OpenCode')).toHaveAttribute('role', 'switch');
+  await expect(card.getByTestId('agent-access-line-OpenCode')).toBeVisible();
+  await expect(page.getByTestId('agent-configure-OpenCode')).toHaveCount(0);
+  await expect(card.locator('[id="agent-config-OpenCode"]')).toHaveCount(0);
 });

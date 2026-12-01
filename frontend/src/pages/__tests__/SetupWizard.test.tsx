@@ -1,7 +1,7 @@
 // Note: assertions use French strings because the default UI locale is 'fr'.
 // If the default locale changes, these assertions must be updated.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, act, cleanup } from '@testing-library/react';
+import { render, act, cleanup, fireEvent } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 
 // ─── API mock ────────────────────────────────────────────────────────────────
@@ -27,17 +27,24 @@ vi.mock('../../lib/api', () => ({
     setAgentAccess: vi.fn().mockResolvedValue(undefined),
     getAgentAccessEffective: vi.fn().mockResolvedValue([]),
   },
+  trust: {
+    overview: vi.fn(),
+    instance: vi.fn(),
+    setInstance: vi.fn(),
+  },
+  trustAgents: { set: vi.fn(), clear: vi.fn() },
 }));
 
-import { agents as agentsApi, setup as setupApi, projects as projectsApi, config as configApi } from '../../lib/api';
+import { agents as agentsApi, setup as setupApi, projects as projectsApi, config as configApi, trust as trustApi } from '../../lib/api';
 import { SetupWizard } from '../SetupWizard';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import type { AgentDetection, DetectedRepo, SetupStatus, Project } from '../../types/generated';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 const makeAgent = (overrides: Partial<AgentDetection> = {}): AgentDetection => ({
   name: 'Claude Code',
-  // Ollama has no full-access switch, so the default fixture skips the access step.
+  // Ollama has no access level: the access step shows its no-agent line (KT-2166).
   agent_type: 'Ollama',
   installed: true,
   enabled: true,
@@ -95,6 +102,14 @@ const wrap = async (ui: React.ReactElement) => {
   });
   await act(async () => { await new Promise(r => setTimeout(r, 0)); });
   return result!;
+};
+
+// KT-2166 — the access step always follows the agents step; these tests go past it.
+const passAccessStep = async () => {
+  expect(document.body.querySelector('[data-testid="setup-access-default"]')).toBeTruthy();
+  const btn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
+  expect(btn).toBeTruthy();
+  await act(async () => { btn!.click(); });
 };
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -275,6 +290,7 @@ describe('SetupWizard — navigation to step 1 (repos)', () => {
     expect(continuerBtn).toBeTruthy();
 
     await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
 
     expect(document.body.textContent).toContain('Dépôts détectés');
   });
@@ -293,6 +309,7 @@ describe('SetupWizard — navigation to step 1 (repos)', () => {
     const buttons = Array.from(document.body.querySelectorAll('button'));
     const continuerBtn = buttons.find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
 
     // While scanning is in progress, the loader should appear
     expect(document.body.textContent).toContain('Scan des dépôts git');
@@ -314,6 +331,7 @@ describe('SetupWizard — navigation to step 1 (repos)', () => {
 
     const continuerBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
 
     expect(document.body.textContent).toContain('my-project');
   });
@@ -329,6 +347,7 @@ describe('SetupWizard — step 1 (scan path configuration)', () => {
 
     const continuerBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
   };
 
   it('shows path input when no repos detected (manual path prompt)', async () => {
@@ -366,6 +385,7 @@ describe('SetupWizard — step 1 (scan path configuration)', () => {
     await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
     const continuerBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
 
     const body = document.body.textContent!;
     expect(body).toContain('/host-home');
@@ -398,6 +418,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     // Step 0 → Step 1
     const continuerBtn1 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn1!.click(); });
+    await passAccessStep();
 
     // Step 1 → Step 2
     const continuerBtn2 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
@@ -426,6 +447,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     // Navigate to step 2
     const btn1 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { btn1!.click(); });
+    await passAccessStep();
     const btn2 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { btn2!.click(); });
 
@@ -527,12 +549,34 @@ describe('SetupWizard — completing state', () => {
   });
 });
 
-describe('SetupWizard — access step (KT-975)', () => {
+describe('SetupWizard — access step (KT-2103)', () => {
   const clickButton = async (text: string) => {
     const btn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes(text));
     expect(btn, text).toBeTruthy();
     await act(async () => { btn!.click(); });
   };
+
+  const overview = (enrolled: boolean) => ({
+    instance: { scope: 'instance', level: 'standard' },
+    effects: [],
+    never_covered: [],
+    sandbox: { available: true, protect_vault: true, protected: true },
+    proof: { enrolled, pending: false, recovery_codes_left: 0, locked_for_secs: 0, admin_secret_path: '', data_dir: '', in_docker: false },
+  });
+
+  beforeEach(() => {
+    vi.mocked(trustApi.instance).mockResolvedValue({
+      setting: { scope: 'instance' },
+      effective: { level: 'standard', source: 'instance', explicit: false },
+    } as never);
+    vi.mocked(trustApi.overview).mockResolvedValue(overview(false) as never);
+    // The server refuses a raise sent without the confirmation; the screen then asks for it.
+    vi.mocked(trustApi.setInstance).mockImplementation(request => (request.acknowledged_risks
+      ? Promise.resolve(null as never)
+      : Promise.reject(new ApiRequestError(
+        "choosing Trusted or Full access needs acknowledged_risks: true — the risk panel's confirmation", 'raise_confirmation_required',
+      ))));
+  });
 
   const toAccessStep = async (agents: AgentDetection[]) => {
     vi.mocked(agentsApi.detect).mockResolvedValue(agents);
@@ -540,51 +584,77 @@ describe('SetupWizard — access step (KT-975)', () => {
     await clickButton('Continuer');
   };
 
-  it('offers full access per supported agent, off by default, and skips agents it does not apply to', async () => {
+  const choose = async (level: string) => {
+    const select = document.body.querySelector('[data-testid="access-level-select"]') as HTMLSelectElement;
+    expect(select).toBeTruthy();
+    await act(async () => { fireEvent.change(select, { target: { value: level } }); });
+  };
+
+  it('offers the default level only: no switch per agent', async () => {
     await toAccessStep([
       makeAgent({ name: 'Claude Code', agent_type: 'ClaudeCode' }),
       makeAgent({ name: 'Ollama', agent_type: 'Ollama' }),
     ]);
-    const sw = document.body.querySelector('[data-testid="setup-full-access-ClaudeCode"]');
-    expect(sw?.getAttribute('role')).toBe('switch');
-    expect(sw?.getAttribute('aria-checked')).toBe('false');
-    expect(document.body.querySelector('[data-testid="setup-full-access-Ollama"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="access-control-instance"]')).toBeTruthy();
+    expect(document.body.querySelector('[role="switch"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid^="setup-full-access-"]')).toBeNull();
     expect(configApi.setAgentAccess).not.toHaveBeenCalled();
   });
 
-  it('writes nothing until the risk dialog is confirmed, and nothing at all when cancelled', async () => {
+  it('raises with the confirmation alone when no authenticator is enrolled', async () => {
     await toAccessStep([makeAgent({ name: 'Claude Code', agent_type: 'ClaudeCode' })]);
-    const sw = document.body.querySelector('[data-testid="setup-full-access-ClaudeCode"]') as HTMLButtonElement;
-    await act(async () => { sw.click(); });
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeTruthy();
-    expect(configApi.setAgentAccess).not.toHaveBeenCalled();
-    await clickButton('Annuler');
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
-    expect(configApi.setAgentAccess).not.toHaveBeenCalled();
-
-    await act(async () => { sw.click(); });
-    await clickButton("Activer l'accès complet");
-    expect(configApi.setAgentAccess).toHaveBeenCalledWith({ agent: 'ClaudeCode', full_access: true });
-    expect(sw.getAttribute('aria-checked')).toBe('true');
+    await choose('full');
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    expect(dialog).toBeTruthy();
+    expect(document.body.querySelector('[data-testid="access-no-authenticator"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-testid="access-proof-input"]')).toBeNull();
+    expect(trustApi.setInstance).toHaveBeenCalledTimes(1);
+    expect(trustApi.setInstance).toHaveBeenCalledWith(expect.objectContaining({ level: 'full', acknowledged_risks: false }));
+    await clickButton('Activer Accès complet');
+    expect(trustApi.setInstance).toHaveBeenCalledWith(expect.objectContaining({
+      level: 'full', acknowledged_risks: true, proof: undefined,
+    }));
   });
 
-  it('shows the access an existing config already grants', async () => {
-    vi.mocked(configApi.getAgentAccess).mockResolvedValueOnce({ claude_code: { full_access: true } } as never);
+  it('asks for the code when an authenticator is enrolled', async () => {
+    vi.mocked(trustApi.overview).mockResolvedValue(overview(true) as never);
     await toAccessStep([makeAgent({ name: 'Claude Code', agent_type: 'ClaudeCode' })]);
-    const sw = document.body.querySelector('[data-testid="setup-full-access-ClaudeCode"]');
-    expect(sw?.getAttribute('aria-checked')).toBe('true');
+    await choose('trusted');
+    const input = document.body.querySelector('[data-testid="access-proof-input"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    await act(async () => { fireEvent.change(input, { target: { value: '123456' } }); });
+    await clickButton('Activer Confiance');
+    expect(trustApi.setInstance).toHaveBeenCalledWith(expect.objectContaining({ level: 'trusted', proof: '123456' }));
   });
 
-  it('shows Codex as locked on when the container forces full access', async () => {
-    vi.mocked(configApi.getAgentAccessEffective).mockResolvedValueOnce(
-      [{ agent: 'Codex', full_access: true, reason: 'forced_in_container' }] as never,
-    );
-    await toAccessStep([makeAgent({ name: 'Codex', agent_type: 'Codex' })]);
-    const sw = document.body.querySelector('[data-testid="setup-full-access-Codex"]') as HTMLButtonElement;
-    await act(async () => {});
-    expect(sw).toBeDisabled();
-    expect(sw.getAttribute('aria-checked')).toBe('true');
-    expect(sw.textContent).toContain('Toujours actif sous Docker');
+  it('points native agents to Settings, where each one is enabled', async () => {
+    await toAccessStep([makeAgent({ name: 'OpenCode', agent_type: 'OpenCode' })]);
+    expect(document.body.querySelector('[data-testid="setup-access-native"]')?.textContent).toContain('OpenCode');
+  });
+
+  const withAgentRows = () => vi.mocked(trustApi.instance).mockResolvedValue({
+    setting: { scope: 'instance' },
+    effective: { level: 'standard', source: 'instance', explicit: false },
+    agents: [{ agent: 'ClaudeCode', level: 'standard', source: 'instance', exception: false, migrated: false, reach_level: 'standard', grants: true }],
+  } as never);
+
+  it('shows the step with a note and the default level when no agent can take a level yet (KT-2166)', async () => {
+    withAgentRows();
+    await toAccessStep([makeAgent({ name: 'Ollama', agent_type: 'Ollama' })]);
+    // The per-agent list names agents that are not installed: hidden until one is.
+    expect(document.body.querySelector('[data-testid="access-agents"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="setup-access-no-agents"]')?.textContent)
+      .toContain('Aucun agent qui agit sur votre machine');
+    expect(document.body.querySelector('[data-testid="access-control-instance"]')).toBeTruthy();
+    await clickButton('Continuer');
+    expect(document.body.textContent).toContain('Dépôts détectés');
+  });
+
+  it('hides the no-agent note once an agent can take a level', async () => {
+    withAgentRows();
+    await toAccessStep([makeAgent({ name: 'Claude Code', agent_type: 'ClaudeCode' })]);
+    expect(document.body.querySelector('[data-testid="access-agents"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-testid="setup-access-no-agents"]')).toBeNull();
   });
 
   it('continues to the repositories step', async () => {

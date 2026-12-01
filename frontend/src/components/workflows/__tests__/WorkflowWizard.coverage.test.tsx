@@ -23,7 +23,7 @@ import type { ComponentProps } from 'react';
 import { buildApiMock } from '../../../test/apiMock';
 import type {
   Project, Workflow, WorkflowStep, Skill, AgentProfile, Directive,
-  QuickApi, CatalogModelEntry,
+  QuickApi, CatalogModelEntry, TrustLevel, TrustScopeView,
 } from '../../../types/generated';
 
 const {
@@ -77,6 +77,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 }));
 
 import { WorkflowWizard } from '../WorkflowWizard';
+import { trust as trustApi } from '../../../lib/api';
 
 // ── Fixtures ────────────────────────────────────────────────────────
 
@@ -177,8 +178,8 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 // Walk an editWorkflow (which opens advanced) Infos → Trigger → Steps.
-const toSteps = (steps: WorkflowStep[]) => {
-  renderWizard({ editWorkflow: mkWorkflow({ steps }) });
+const toSteps = (steps: WorkflowStep[], over: Partial<Workflow> = {}) => {
+  renderWizard({ editWorkflow: mkWorkflow({ steps, ...over }) });
   fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
   fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
 };
@@ -841,7 +842,61 @@ describe('WorkflowWizard — data pipeline forms', () => {
     open.mockRestore();
   });
 
-  it('links a restricted agent step to the Configuration address, followed in the app on a plain click only', () => {
+  describe('a Claude Code step below Accès complet (KT-2103)', () => {
+    /** A workflow access with Claude Code at `level`. */
+    const accessWith = (level: TrustLevel, scope: 'workflow' | 'instance'): TrustScopeView => ({
+      setting: scope === 'workflow' ? { scope, scope_id: 'wf-1', grants: true } : { scope, grants: true },
+      effective: { level, source: scope, explicit: true },
+      agents: [{ agent: 'ClaudeCode', level, source: scope, exception: false, migrated: false, reach_level: level, grants: true }],
+      instance_level_explicit: true,
+      migration_rows: [],
+    });
+    const twoSteps = () => mkWorkflow({ steps: [mkStep({ name: 'agent' }), mkStep({ name: 'later' })] });
+    beforeEach(() => {
+      vi.mocked(trustApi.get).mockClear();
+      vi.mocked(trustApi.instance).mockClear();
+    });
+    afterEach(() => {
+      vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
+      vi.mocked(trustApi.instance).mockReset().mockResolvedValue(null as never);
+    });
+
+    it('warns from the saved workflow access, not at Accès complet', async () => {
+      vi.mocked(trustApi.get).mockResolvedValue(accessWith('trusted', 'workflow'));
+      const { unmount } = renderWizard({ editWorkflow: twoSteps() });
+      fireEvent.click(screen.getByText('wiz.next'));
+      fireEvent.click(screen.getByText('wiz.next'));
+      expect((await screen.findAllByText('config.restrictedStep')).length).toBeGreaterThan(0);
+      expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
+      unmount();
+
+      vi.mocked(trustApi.get).mockResolvedValue(accessWith('full', 'workflow'));
+      renderWizard({ editWorkflow: twoSteps() });
+      fireEvent.click(screen.getByText('wiz.next'));
+      fireEvent.click(screen.getByText('wiz.next'));
+      await waitFor(() => expect(trustApi.get).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(screen.queryByText('config.restrictedStep')).toBeNull();
+    });
+
+    it('reads the default access for a workflow not saved yet', async () => {
+      vi.mocked(trustApi.instance).mockResolvedValue(accessWith('standard', 'instance'));
+      // A draft carries its steps but no id yet.
+      toSteps([mkStep({ name: 'agent' }), mkStep({ name: 'later' })], { id: '' });
+      expect((await screen.findAllByText('config.restrictedStep')).length).toBeGreaterThan(0);
+      expect(trustApi.instance).toHaveBeenCalled();
+      expect(trustApi.get).not.toHaveBeenCalledWith('workflow', expect.anything());
+    });
+  });
+
+  it('links a restricted agent step to the Configuration address, followed in the app on a plain click only', async () => {
+    vi.mocked(trustApi.get).mockResolvedValue({
+      setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
+      effective: { level: 'standard', source: 'instance', explicit: false },
+      agents: [{ agent: 'ClaudeCode', level: 'standard', source: 'default', exception: false, migrated: false, reach_level: 'standard', grants: true }],
+      instance_level_explicit: false,
+      migration_rows: [],
+    });
     const onNavigateSettings = vi.fn();
     renderWizard({
       onNavigateSettings,
@@ -852,7 +907,7 @@ describe('WorkflowWizard — data pipeline forms', () => {
     fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
 
-    const link = screen.getAllByText('config.restrictedAgentLink')[0];
+    const link = (await screen.findAllByText('config.restrictedAgentLink'))[0];
     expect(link.tagName).toBe('A');
     expect(link).toHaveAttribute('href', '/config');
 
@@ -863,6 +918,7 @@ describe('WorkflowWizard — data pipeline forms', () => {
 
     fireEvent.click(link);
     expect(onNavigateSettings).toHaveBeenCalledTimes(1);
+    vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
   });
 
   it('explains where reusable Quick Prompts are created', () => {

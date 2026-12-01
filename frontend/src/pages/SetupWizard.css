@@ -85,6 +85,14 @@
 
 .setup-step-separator { color: var(--kr-text-ghost); margin: 0 var(--kr-sp-2); }
 
+/* At phone width the four steps fit: only the current one keeps its label. */
+@media (width < 640px) {
+  .setup-container { padding: var(--kr-sp-4); }
+  .setup-card { padding: var(--kr-sp-8) var(--kr-sp-6); }
+  .setup-step-item:not([data-active="true"]) .setup-step-label { display: none; }
+  .setup-step-separator { margin: 0; }
+}
+
 
 /* ── Content area ────────────────────────────────────────── */
 .setup-content { min-height: 300px; }
@@ -431,3 +439,9 @@
 }
 .setup-completing-step:nth-child(2) { animation-delay: 0.3s; animation-fill-mode: backwards; }
 .setup-completing-step:nth-child(3) { animation-delay: 0.6s; animation-fill-mode: backwards; }
+
+/* KT-2103 — the access step offers the default level only. */
+.setup-access-default {
+  max-width: 40rem;
+  margin-bottom: var(--kr-space-4);
+}

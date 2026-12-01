@@ -1,49 +1,23 @@
-/* KT-1270 — a room's reach beyond its project. */
-.disc-scope-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.disc-scope-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  line-height: 16px;
-  cursor: pointer;
-  border: 1px solid var(--kr-border-medium);
-  background: transparent;
-  color: var(--kr-text-muted);
-}
-
-.disc-scope-chip[data-access='plan'] {
-  border-color: rgba(var(--kr-warning-rgb), 0.35);
-  color: var(--kr-warning);
-}
-
-.disc-scope-chip[data-access='code'] {
-  border-color: rgba(var(--kr-error-rgb), 0.45);
-  color: var(--kr-error);
-}
-
-.disc-scope-chip[data-access='read'] {
-  border-color: rgba(var(--kr-info-rgb), 0.35);
-}
-
+/* KT-1270, KT-2103 — the projects opened to a room, inside its « Accès » section. */
 .disc-scope {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
+  gap: var(--kr-space-2);
+  min-width: 0;
+  margin-top: var(--kr-space-3);
+}
+
+.disc-scope-title {
+  margin: var(--kr-space-2) 0 0;
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-primary);
 }
 
 .disc-scope-hint {
   margin: 0;
-  font-size: 11px;
-  color: var(--kr-text-muted);
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
 }
 
 .disc-scope-list {
@@ -52,130 +26,116 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--kr-space-1);
 }
 
 .disc-scope-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-2);
   border: 1px solid var(--kr-border);
-  border-radius: 6px;
-  font-size: 11px;
+  border-radius: var(--kr-radius-surface);
+  font-size: var(--kr-type-sm);
 }
 
 .disc-scope-row[data-pending='true'] {
-  border-color: rgba(var(--kr-warning-rgb), 0.35);
+  border-color: var(--kr-status-warning);
 }
 
+/* Every project, or the general resources: a wide reach stands out. */
 .disc-scope-row[data-all='true'] {
-  border-color: rgba(var(--kr-error-rgb), 0.45);
-  background: rgba(var(--kr-error-rgb), 0.06);
+  border-color: var(--kr-status-danger);
 }
 
 .disc-scope-row-main {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: var(--kr-space-2);
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.disc-scope-access {
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid var(--kr-border-medium);
-  font-size: 10px;
-}
-
-.disc-scope-row[data-access='plan'] .disc-scope-access {
-  color: var(--kr-warning);
-  border-color: rgba(var(--kr-warning-rgb), 0.35);
-}
-
-/* `code` edits another project's files: the stronger level stands out. */
-.disc-scope-row[data-access='code'] .disc-scope-access {
-  color: var(--kr-error);
-  border-color: rgba(var(--kr-error-rgb), 0.45);
-}
-
-.disc-scope-add-allows[data-access='code'] {
-  color: var(--kr-error);
+  overflow-wrap: anywhere;
 }
 
 .disc-scope-meta,
 .disc-scope-reason {
   flex-basis: 100%;
-  color: var(--kr-text-muted);
-  font-size: 10px;
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
   overflow-wrap: anywhere;
 }
 
-.disc-scope-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.disc-scope-btn {
-  padding: 2px 8px;
-  border-radius: 5px;
-  font-size: 11px;
-  cursor: pointer;
-  border: 1px solid var(--kr-border-medium);
-  background: transparent;
-  color: inherit;
-}
-
-.disc-scope-btn[data-primary='true'] {
-  border-color: rgba(var(--kr-accent-rgb), 0.4);
-  color: var(--kr-accent);
-}
-
-.disc-scope-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.disc-scope-add,
-.disc-scope-all {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.disc-scope-all-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--kr-error);
-}
-
-.disc-scope-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid rgba(var(--kr-error-rgb), 0.45);
-  border-radius: 6px;
-  background: rgba(var(--kr-error-rgb), 0.06);
-  font-size: 11px;
-}
-
-.disc-scope-confirm p {
+.disc-scope-reason {
   margin: 0;
 }
 
+/* In a line: the name and its action first, what it says under them. */
+.disc-scope-row .disc-scope-meta,
+.disc-scope-row .disc-scope-reason {
+  order: 1;
+}
+
+/* A grant: name and badge wrap in their cell, « Retirer » keeps the right. */
+.disc-scope-grant {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: var(--kr-space-1);
+}
+
+.disc-scope-grant .disc-scope-row-main {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.disc-scope-grant .disc-scope-remove {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+
+.disc-scope-grant .disc-scope-meta {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.disc-scope-grant .ui-status-badge {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.disc-scope-actions {
+  order: 2;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--kr-space-1);
+}
+
+.disc-scope-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.disc-scope-add-project {
+  flex: 2 1 10rem;
+  min-width: 0;
+}
+
+.disc-scope-add-access {
+  flex: 1 1 7rem;
+  min-width: 0;
+}
+
 .disc-scope-journal {
-  font-size: 10px;
-  color: var(--kr-text-muted);
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
 }
 
 .disc-scope-journal ul {
-  margin: 4px 0 0;
-  padding-left: 14px;
+  margin: var(--kr-space-1) 0 0;
+  padding-inline-start: var(--kr-space-4);
 }
