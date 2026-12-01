@@ -75,8 +75,9 @@ share one binary and assume a process per test. Under nextest every test is its 
 process: an in-process lock (`#[serial]`, `ENV_LOCK`) no longer protects a
 fixed path shared with another test or another run, so a test creates its own
 directory (a temporary one, or a fixed name suffixed with the process id), and
-`config_dir()` in a unit test without `KRONN_DATA_DIR` is a per-process
-temporary directory, never the real install.
+`config_dir()` without `KRONN_DATA_DIR` is a per-process temporary directory
+in a unit test and in the integration binary (marked by `tests/it.rs`), never
+the real install: a test reads nothing the developer enrolled or configured.
 `[src: file: Makefile:352-390]` `[src: file: backend/.config/nextest.toml:1-21]`
 A local green does not prove a CI green for tests that read the machine
 (installed CLIs such as LiteLLM, RTK or `npx`, the agent preflight): reproduce

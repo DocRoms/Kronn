@@ -18,10 +18,12 @@ pub fn config_dir() -> Result<PathBuf> {
     if let Ok(dir) = crate::core::child_env::var("KRONN_DATA_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    // A unit test that forgot KRONN_DATA_DIR must not touch the real install
-    // (the operator secret and the encryption key live here); one directory
-    // per process, so parallel test processes never share it either.
-    if crate::core::test_mode::on() {
+    // A test that forgot KRONN_DATA_DIR must not read or touch the real install
+    // (the operator secret, the encryption key, an enrolled authenticator).
+    // Only the explicit mark counts for an integration binary: a server that
+    // merely lives under `deps/` keeps the real directory.
+    if crate::core::test_mode::on() || MARKED_TEST_BINARY.load(std::sync::atomic::Ordering::SeqCst)
+    {
         return Ok(std::env::temp_dir().join(format!("kronn-test-data-{}", std::process::id())));
     }
 
