@@ -13,12 +13,12 @@ async fn unisolated_config_write_is_refused() {
     assert!(err.to_string().contains("isolate_config_dir"), "{err}");
 }
 
-// Outside unit tests, path resolution is the product's: an executable that
-// happens to live under a `deps/` directory (as this one does) still resolves
-// the user's data directory, never a test fallback.
+// A marked integration binary without KRONN_DATA_DIR reads a scratch directory
+// of its own: an authenticator enrolled on the developer's machine once made a
+// test ask for a strong confirmation that CI never asks for.
 #[test]
 #[serial_test::serial]
-fn an_integration_binary_resolves_the_real_data_directory() {
+fn an_integration_binary_never_reads_the_real_data_directory() {
     let previous = kronn::core::child_env::var_os("KRONN_DATA_DIR");
     kronn::core::child_env::remove_var("KRONN_DATA_DIR");
     let dir = kronn::core::config::config_dir();
@@ -26,14 +26,9 @@ fn an_integration_binary_resolves_the_real_data_directory() {
         kronn::core::child_env::set_var("KRONN_DATA_DIR", value);
     }
     let dir = dir.unwrap();
-    assert!(
-        !dir.to_string_lossy().contains("kronn-test-data-"),
-        "{}",
-        dir.display()
+    assert_eq!(
+        dir,
+        std::env::temp_dir().join(format!("kronn-test-data-{}", std::process::id()))
     );
-    assert!(
-        dir.ends_with("kronn") || dir.ends_with("com.kronn.kronn"),
-        "{}",
-        dir.display()
-    );
+    assert_ne!(Some(dir), kronn::core::config::default_config_dir());
 }
