@@ -179,6 +179,11 @@
   text-align: center;
 }
 
+/* A badge that renders nothing at the moment (no pending count) leaves no dot. */
+.side-panel-shell-badge:empty {
+  display: none;
+}
+
 .side-panel-shell-body {
   /* KT-1884 — the view is drawn inside this box and nowhere else: positioned
      and isolated, so a view that places itself (`position: absolute`, a

@@ -93,8 +93,15 @@ function asks(t: T, access: ScopeAccess, project: string) {
 
 /** Header chip: the level in force for the room, a wide reach (every project,
  *  the general resources) written out, and the requests waiting. One button,
- *  it opens the room's settings. */
-export function DiscussionAccessChip({ discussionId, onOpen }: { discussionId: string; onOpen?: () => void }) {
+ *  it opens the room's « Accès » panel. */
+/** KT-2185 — the count of the access requests waiting, on the « Accès » rail entry. */
+export function DiscussionAccessPendingBadge({ discussionId }: { discussionId: string }) {
+  const { scope } = useDiscussionScope(discussionId);
+  const pending = (scope?.requests ?? []).filter(request => request.status === 'pending').length;
+  return pending > 0 ? <span data-testid="access-rail-pending">{pending}</span> : null;
+}
+
+export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { discussionId: string; open?: boolean; onOpen?: () => void }) {
   const { t, tp } = useT();
   const { view } = useAccessLevel({ scope: 'room', id: discussionId });
   const { scope } = useDiscussionScope(discussionId);
@@ -111,6 +118,7 @@ export function DiscussionAccessChip({ discussionId, onOpen }: { discussionId: s
       className="access-chip"
       data-level={level}
       data-wide={wide}
+      aria-expanded={open}
       onClick={onOpen}
       data-testid="access-chip"
     >

@@ -1,22 +1,29 @@
 // KT-1270 / KT-1336 — the projects a workflow's runs reach beyond their own:
 // chosen in one view, validated once by a human, suspended as soon as the
 // workflow changes, every project in red behind a typed confirmation.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, Globe2, Link2, Search, ShieldAlert } from 'lucide-react';
+// KT-2185 — shown in the workflow's « Accès » side panel, under its level; the
+// header chip says the level, a wide reach and a scope waiting for validation.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Globe2, Link2, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { workflows as workflowsApi } from '../lib/api';
 import { userError } from '../lib/userError';
+import { useT } from '../lib/I18nContext';
+import { accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type { Project, ScopeAccess, WorkflowScope as WorkflowScopeData } from '../types/generated';
+import { StatusBadge } from './ui/StatusBadge';
 import './WorkflowScope.css';
+import './AccessLevel.css';
+import './ui/visuallyHidden.css';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 type Level = 'none' | ScopeAccess;
+type ScopeStatus = 'unsupported' | 'unset' | 'valid' | 'suspended' | 'pending';
 
 const ALL_WRITE_CONFIRMATION = 'ALL-PROJECTS-WRITE';
-// More grants than this fold into a "+N" chip: the line stays one line.
-// The folded line stays one short row: the rest is a "+k" chip, the full list is in the editor.
-const MAX_CHIPS = 3;
+const SCOPE_CHANGED = 'kronn:workflow-scope-changed';
 
+/** The workflow's scope, read again whenever this page changes it. */
 function useWorkflowScope(workflowId: string) {
   const [loaded, setLoaded] = useState<{ id: string; scope: WorkflowScopeData | null } | null>(null);
   const refresh = useCallback(() => {
@@ -25,16 +32,69 @@ function useWorkflowScope(workflowId: string) {
       .then(scope => setLoaded({ id: workflowId, scope: scope ?? null }))
       .catch(() => setLoaded({ id: workflowId, scope: null }));
   }, [workflowId]);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === workflowId) refresh();
+    };
+    window.addEventListener(SCOPE_CHANGED, onChange);
+    return () => window.removeEventListener(SCOPE_CHANGED, onChange);
+  }, [workflowId, refresh]);
   return { scope: loaded?.id === workflowId ? loaded.scope : null, setLoaded };
+}
+
+const hasGrants = (scope: WorkflowScopeData | null) => (scope?.entries.length ?? 0) > 0 || !!scope?.all;
+
+/** Never validated, or suspended by an edit of the workflow. */
+function scopeStatus(scope: WorkflowScopeData | null): ScopeStatus {
+  if (!(scope?.supported ?? true)) return 'unsupported';
+  if (!hasGrants(scope)) return 'unset';
+  if (scope?.valid) return 'valid';
+  return scope?.validated_by ? 'suspended' : 'pending';
+}
+
+/** A human has something to do: validate the scope, or revoke what a
+ *  workflow that can no longer carry one still holds. */
+const needsAction = (scope: WorkflowScopeData | null) => {
+  const status = scopeStatus(scope);
+  return status === 'pending' || status === 'suspended' || (status === 'unsupported' && hasGrants(scope));
+};
+
+/** Header chip of a workflow: the level in force, a wide reach written out, a
+ *  scope waiting for validation. One button, it opens the « Accès » panel. */
+export function WorkflowAccessChip({ workflowId, open, onOpen }: { workflowId: string; open: boolean; onOpen: () => void }) {
+  const { t } = useT();
+  const { view } = useAccessLevel({ scope: 'workflow', id: workflowId });
+  const { scope } = useWorkflowScope(workflowId);
+  if (!view) return null;
+  const level = view.effective.level;
+  const wide = !!scope?.all;
+  const levelText = t(`trust.level.${level}`);
+  const status = scopeStatus(scope);
+  return (
+    <button
+      type="button"
+      className="access-chip"
+      data-level={level}
+      data-wide={wide}
+      aria-expanded={open}
+      aria-controls="wf-access-panel"
+      onClick={onOpen}
+      data-testid="wf-access-chip"
+    >
+      <StatusBadge tone={wide ? 'danger' : accessLevelTone(level)} icon={<ShieldCheck />}>
+        <span className="ui-visually-hidden">{t('access.chip.prefix')}</span>
+        <span className="access-chip-text">{wide ? t('access.chip.labelWide', levelText) : levelText}</span>
+      </StatusBadge>
+      {needsAction(scope) && (
+        <span className="access-chip-pending" data-testid="wf-access-chip-attention">{t(`wf.scopeStatus.${status}`)}</span>
+      )}
+    </button>
+  );
 }
 
 function accessLabel(t: T, access: ScopeAccess) {
   return access === 'plan' ? t('disc.scopePlan') : t('disc.scopeRead');
-}
-
-function chipAccess(t: T, access: ScopeAccess) {
-  return (access === 'plan' ? t('wf.scopeLevelPlan') : t('wf.scopeLevelRead')).toLocaleLowerCase();
 }
 
 /** On a launch card: what this workflow's run will reach, and whether the
@@ -149,6 +209,7 @@ export function WorkflowScopeEditor({
       setDraft(null);
       setTyped('');
       toast(done, 'success');
+      window.dispatchEvent(new CustomEvent(SCOPE_CHANGED, { detail: workflowId }));
     } catch (error) {
       toast(userError(error), 'error');
     } finally {
@@ -167,198 +228,120 @@ export function WorkflowScopeEditor({
     t('disc.scopeRevoked'),
   );
 
-  // Never validated, or suspended by an edit of the workflow.
-  const status = !supported
-    ? 'unsupported'
-    : !hasScope ? 'unset'
-      : valid ? 'valid'
-        : scope?.validated_by ? 'suspended' : 'pending';
-  // Folded unless a human has something to do: validate the scope, or revoke
-  // what a workflow that can no longer carry one still holds. A manual toggle
-  // wins over this default for the workflow it was made on.
-  const needsAction = status === 'pending' || status === 'suspended' || (status === 'unsupported' && hasScope);
-  const [manualOpen, setManualOpen] = useState<{ id: string; open: boolean } | null>(null);
-  const open = manualOpen?.id === workflowId ? manualOpen.open : needsAction;
-  const bodyId = useId();
-  // Validating an auto-opened scope folds it away under the focused button:
-  // hand the focus back to Details instead of dropping it on <body>.
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef({ id: workflowId, open });
-  useEffect(() => {
-    const before = wasOpen.current;
-    wasOpen.current = { id: workflowId, open };
-    const active = document.activeElement;
-    if (before.id === workflowId && before.open && !open && (!active || active === document.body)) {
-      toggleRef.current?.focus();
-    }
-  }, [open, workflowId]);
-
-  const grants: Array<{ key: string; label: string; all: boolean; access: ScopeAccess }> = [];
-  if (scope?.all) grants.push({ key: 'all', label: t('disc.scopeAllProjects'), all: true, access: scope.all });
-  for (const entry of scope?.entries ?? []) {
-    grants.push({ key: entry.project_id, label: entry.project_name ?? entry.project_id, all: false, access: entry.access });
-  }
-  const shown = grants.slice(0, MAX_CHIPS);
-  const attention = status === 'pending' || status === 'suspended' || status === 'unsupported';
+  const status = scopeStatus(scope);
 
   return (
-    <section className="wfs" data-testid="workflow-scope-editor" data-status={status} data-open={open}>
+    <section className="wfs" data-testid="workflow-scope-editor" data-status={status}>
       <header className="wfs-head">
-        <div className="wfs-head-text">
-          {open && <span className="wfs-eyebrow">{t('wf.scopeEyebrow')}</span>}
-          <h3>{t('wf.scopeTitle')}</h3>
-        </div>
-        {!open && (
-          <ul className="wfs-chips" data-testid="workflow-scope-chips" aria-label={t('wf.scopeTitle')}>
-            {attention && (
-              <li className="wfs-chip" data-kind="status" data-status={status}>
-                <ShieldAlert size={12} />
-                <span className="wfs-chip-label">{t(status === 'suspended' ? 'wf.scopeChipSuspended' : `wf.scopeStatus.${status}`)}</span>
-              </li>
-            )}
-            {!hasScope && !attention && (
-              <li className="wfs-chip" data-kind="none">{t('wf.scopeNoAccess')}</li>
-            )}
-            {shown.map(grant => (
-              <li key={grant.key} className="wfs-chip" data-kind={grant.all ? 'all' : 'project'} data-access={grant.access}>
-                {grant.all ? <Globe2 size={12} /> : <Link2 size={12} />}
-                <span className="wfs-chip-label" title={`${grant.label} · ${chipAccess(t, grant.access)}`}>
-                  {grant.label} · {chipAccess(t, grant.access)}
-                </span>
-              </li>
-            ))}
-            {grants.length > shown.length && (
-              <li className="wfs-chip" data-kind="more">+{grants.length - shown.length}</li>
-            )}
-          </ul>
-        )}
-        <div className="wfs-head-end">
-          {open && (
-            <span className="wfs-status" data-status={status}>
-              {status === 'valid' && <CheckCircle2 size={13} />}
-              {(status === 'suspended' || status === 'pending' || status === 'unsupported') && <ShieldAlert size={13} />}
-              {t(`wf.scopeStatus.${status}`)}
-            </span>
-          )}
-          <button
-            ref={toggleRef}
-            type="button"
-            className="wfs-toggle"
-            data-testid="workflow-scope-toggle"
-            onClick={() => setManualOpen({ id: workflowId, open: !open })}
-            aria-expanded={open}
-            aria-controls={bodyId}
-            title={t(open ? 'wf.scopeDetailsHide' : 'wf.scopeDetailsShow')}
-          >
-            <ChevronDown size={12} aria-hidden="true" />
-            <span>{t('wf.scopeDetails')}</span>
-          </button>
-        </div>
+        <h3>{t('access.projects.titleWorkflow')}</h3>
+        <span className="wfs-status" data-status={status}>
+          {status === 'valid' && <CheckCircle2 size={13} />}
+          {(status === 'suspended' || status === 'pending' || status === 'unsupported') && <ShieldAlert size={13} />}
+          {t(`wf.scopeStatus.${status}`)}
+        </span>
       </header>
-      {open && (
-        <div className="wfs-body" id={bodyId}>
-          <p className="wfs-hint">{supported ? t('wf.scopeHint') : t('wf.scopeUnsupported')}</p>
-          {status === 'suspended' && <p className="wfs-note" data-tone="warning">{t('wf.scopeNeedsValidation')}</p>}
+      <div className="wfs-body">
+        <p className="wfs-hint">{supported ? t('wf.scopeHint') : t('wf.scopeUnsupported')}</p>
+        {status === 'suspended' && <p className="wfs-note" data-tone="warning">{t('wf.scopeNeedsValidation')}</p>}
 
-          {!supported ? (
-            hasScope && (
-              <ul className="wfs-kept">
-                {scope?.all && (
-                  <li data-all="true">
-                    <Globe2 size={13} /> <strong>{t('disc.scopeAllProjects')}</strong>
-                    <span className="wfs-tag" data-access={scope.all}>{accessLabel(t, scope.all)}</span>
-                    <button type="button" className="wfs-btn" data-tone="danger" disabled={busy} onClick={() => void revoke(null)}>
-                      {t('disc.scopeRevoke')}
-                    </button>
-                  </li>
-                )}
-                {scope?.entries.map(entry => (
-                  <li key={entry.project_id}>
-                    <Link2 size={13} /> <strong>{entry.project_name ?? entry.project_id}</strong>
-                    <span className="wfs-tag" data-access={entry.access}>{accessLabel(t, entry.access)}</span>
-                    <button type="button" className="wfs-btn" data-tone="danger" disabled={busy} onClick={() => void revoke(entry.project_id)}>
-                      {t('disc.scopeRevoke')}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : (
-            <>
-              <div className="wfs-all" data-level={current.all}>
-                <div className="wfs-all-text">
-                  <span className="wfs-all-title"><Globe2 size={14} /> {t('disc.scopeAllProjects')}</span>
-                  <span className="wfs-all-hint">{t('wf.scopeAllHint')}</span>
-                </div>
-                <LevelPicker value={current.all} onChange={setAll} disabled={busy} label={t('disc.scopeAllProjects')} t={t} />
-              </div>
-              {needsConfirm && (
-                <div className="wfs-confirm" role="alert">
-                  <p>{t('wf.scopeAllWriteWarning')}</p>
-                  <label>
-                    {t('disc.scopeAllWriteType', ALL_WRITE_CONFIRMATION)}
-                    <input value={typed} onChange={event => setTyped(event.target.value)} spellCheck={false} />
-                  </label>
-                </div>
-              )}
-
-              <div className="wfs-toolbar">
-                <label className="wfs-search">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={event => setQuery(event.target.value)}
-                    placeholder={t('wf.scopeSearch')}
-                    aria-label={t('wf.scopeSearch')}
-                  />
-                </label>
-                <span className="wfs-count">{t('wf.scopeChosen', chosen)}</span>
-              </div>
-              <ul className="wfs-grid">
-                {candidates.map(project => {
-                  const level: Level = current.levels[project.id] ?? 'none';
-                  return (
-                    <li key={project.id} className="wfs-project" data-level={level}>
-                      <span className="wfs-project-name" title={project.path}>{project.name}</span>
-                      <LevelPicker
-                        value={level}
-                        onChange={next => setLevel(project.id, next)}
-                        disabled={busy}
-                        label={project.name}
-                        t={t}
-                      />
-                    </li>
-                  );
-                })}
-                {candidates.length === 0 && <li className="wfs-empty">{t('wf.scopeNoProject')}</li>}
-              </ul>
-
-              <footer className="wfs-actions">
-                {scope?.validated_by && (
-                  <span className="wfs-meta">
-                    {t('wf.scopeValidatedBy', scope.validated_by, scope.validated_at ? new Date(scope.validated_at).toLocaleString() : '?')}
-                  </span>
-                )}
-                {changed && (
-                  <button type="button" className="wfs-btn" disabled={busy} onClick={() => { setDraft(null); setTyped(''); }}>
-                    {t('disc.scopeCancel')}
+        {!supported ? (
+          hasScope && (
+            <ul className="wfs-kept">
+              {scope?.all && (
+                <li data-all="true">
+                  <Globe2 size={13} /> <strong>{t('disc.scopeAllProjects')}</strong>
+                  <span className="wfs-tag" data-access={scope.all}>{accessLabel(t, scope.all)}</span>
+                  <button type="button" className="wfs-btn" data-tone="danger" disabled={busy} onClick={() => void revoke(null)}>
+                    {t('disc.scopeRevoke')}
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="wfs-btn"
-                  data-tone={allWrite ? 'danger-fill' : 'primary'}
-                  disabled={busy || blockedByConfirm || (!changed && valid) || (!changed && !hasScope)}
-                  onClick={() => void validate()}
-                >
-                  {changed || !hasScope ? t('wf.scopeValidate') : valid ? t('wf.scopeUpToDate') : t('wf.scopeRevalidate')}
+                </li>
+              )}
+              {scope?.entries.map(entry => (
+                <li key={entry.project_id}>
+                  <Link2 size={13} /> <strong>{entry.project_name ?? entry.project_id}</strong>
+                  <span className="wfs-tag" data-access={entry.access}>{accessLabel(t, entry.access)}</span>
+                  <button type="button" className="wfs-btn" data-tone="danger" disabled={busy} onClick={() => void revoke(entry.project_id)}>
+                    {t('disc.scopeRevoke')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <>
+            <div className="wfs-all" data-level={current.all}>
+              <div className="wfs-all-text">
+                <span className="wfs-all-title"><Globe2 size={14} /> {t('disc.scopeAllProjects')}</span>
+                <span className="wfs-all-hint">{t('wf.scopeAllHint')}</span>
+              </div>
+              <LevelPicker value={current.all} onChange={setAll} disabled={busy} label={t('disc.scopeAllProjects')} t={t} />
+            </div>
+            {needsConfirm && (
+              <div className="wfs-confirm" role="alert">
+                <p>{t('wf.scopeAllWriteWarning')}</p>
+                <label>
+                  {t('disc.scopeAllWriteType', ALL_WRITE_CONFIRMATION)}
+                  <input value={typed} onChange={event => setTyped(event.target.value)} spellCheck={false} />
+                </label>
+              </div>
+            )}
+
+            <div className="wfs-toolbar">
+              <label className="wfs-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
+                  placeholder={t('wf.scopeSearch')}
+                  aria-label={t('wf.scopeSearch')}
+                />
+              </label>
+              <span className="wfs-count">{t('wf.scopeChosen', chosen)}</span>
+            </div>
+            <ul className="wfs-grid">
+              {candidates.map(project => {
+                const level: Level = current.levels[project.id] ?? 'none';
+                return (
+                  <li key={project.id} className="wfs-project" data-level={level}>
+                    <span className="wfs-project-name" title={project.path}>{project.name}</span>
+                    <LevelPicker
+                      value={level}
+                      onChange={next => setLevel(project.id, next)}
+                      disabled={busy}
+                      label={project.name}
+                      t={t}
+                    />
+                  </li>
+                );
+              })}
+              {candidates.length === 0 && <li className="wfs-empty">{t('wf.scopeNoProject')}</li>}
+            </ul>
+
+            <footer className="wfs-actions">
+              {scope?.validated_by && (
+                <span className="wfs-meta">
+                  {t('wf.scopeValidatedBy', scope.validated_by, scope.validated_at ? new Date(scope.validated_at).toLocaleString() : '?')}
+                </span>
+              )}
+              {changed && (
+                <button type="button" className="wfs-btn" disabled={busy} onClick={() => { setDraft(null); setTyped(''); }}>
+                  {t('disc.scopeCancel')}
                 </button>
-              </footer>
-            </>
-          )}
-        </div>
-      )}
+              )}
+              <button
+                type="button"
+                className="wfs-btn"
+                data-tone={allWrite ? 'danger-fill' : 'primary'}
+                disabled={busy || blockedByConfirm || (!changed && valid) || (!changed && !hasScope)}
+                onClick={() => void validate()}
+              >
+                {changed || !hasScope ? t('wf.scopeValidate') : valid ? t('wf.scopeUpToDate') : t('wf.scopeRevalidate')}
+              </button>
+            </footer>
+          </>
+        )}
+      </div>
     </section>
   );
 }
