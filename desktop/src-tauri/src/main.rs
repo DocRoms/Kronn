@@ -715,6 +715,12 @@ async fn start_backend(
         Err(e) => tracing::error!("External API connection backfill failed: {e}"),
     }
 
+    match kronn::bootstrap_access_levels(&database, &app_config).await {
+        Ok(0) => {}
+        Ok(written) => tracing::info!("Access levels carried from the agent switches: {written}"),
+        Err(e) => tracing::error!("Access level migration failed: {e}"),
+    }
+
     // Match standalone boot: project the durable model/effort catalog before
     // workflows or HTTP handlers can launch a runtime.
     if let Err(e) =

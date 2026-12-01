@@ -35,10 +35,10 @@ pub async fn discover_in(agent_type: &AgentType, dir: &Path) -> DiscoveryOutcome
     let Some(acp_agent_id) = acp_agent(agent_type) else {
         return DiscoveryOutcome::Unsupported;
     };
-    // A native runtime is started only with its full-access setting on, even
+    // A native runtime is started only once enabled, even
     // to list its models: it loads the directory's plugins and tools at once.
     if crate::agents::runner::requires_explicit_full_access(agent_type)
-        && !crate::core::config::saved_full_access(agent_type)
+        && !crate::core::config::saved_native_enabled(agent_type)
     {
         return DiscoveryOutcome::ProviderError(
             crate::agents::runner::native_full_access_refusal_in(agent_type, "en"),

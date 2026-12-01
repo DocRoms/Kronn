@@ -368,7 +368,7 @@ impl Walk<'_, '_> {
                 reason: Some(crate::agents::runner::NATIVE_FULL_ACCESS_REQUIRED.into()),
                 message: crate::agents::runner::native_full_access_refusal_in(agent, "en"),
                 action: format!(
-                    "Ask the user to turn on full access in Config › Agents › {label}, or pick \
+                    "Ask the user to enable {label} in Config › Agents, or pick \
                      another agent for this step (workflow_update)."
                 ),
                 human_only: false,

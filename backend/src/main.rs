@@ -318,6 +318,12 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         Err(e) => tracing::error!("External API connection backfill failed: {e}"),
     }
 
+    match kronn::bootstrap_access_levels(&database, &app_config).await {
+        Ok(0) => {}
+        Ok(written) => tracing::info!("Access levels carried from the agent switches: {written}"),
+        Err(e) => tracing::error!("Access level migration failed: {e}"),
+    }
+
     if let Err(e) =
         kronn::core::model_catalog::migrate_hardcoded_catalog_once(&database, &app_config).await
     {

@@ -199,6 +199,7 @@ async fn bench_native_page_workflow() {
             directory.path().to_str().unwrap(),
             prompt,
             &config.tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await;

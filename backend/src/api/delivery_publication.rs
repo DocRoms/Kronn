@@ -1653,6 +1653,7 @@ mod tests {
                         project.path().to_str().unwrap(),
                         "implement KT-795",
                         &tokens,
+                        crate::agents::runner::RegisteredProjects::Known(Vec::new()),
                     )
                 },
             )
@@ -1789,6 +1790,7 @@ mod tests {
                     project.path().to_str().unwrap(),
                     "implement KT-911",
                     &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
                 )
             },
         )

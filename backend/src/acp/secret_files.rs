@@ -19,7 +19,7 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// Suffixes that make an environment file a template.
-pub(super) const TEMPLATE_SUFFIXES: [&str; 4] = ["dist", "example", "sample", "template"];
+pub const TEMPLATE_SUFFIXES: [&str; 4] = ["dist", "example", "sample", "template"];
 
 /// What an environment file name says about its content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +76,9 @@ pub fn is_secret_file(path: &Path) -> bool {
         || KRONN_SECRET_NAMES.contains(&name.as_str())
         || (name == "config.toml" && in_kronn_data_dir(path))
         || path.components().any(|component| {
-            matches!(component, Component::Normal(part) if part == ".ssh" || part == ".aws")
+            // In any letter case, like the file names above (RED-R4-3).
+            matches!(component, Component::Normal(part)
+                if part.eq_ignore_ascii_case(".ssh") || part.eq_ignore_ascii_case(".aws"))
         })
         || path
             .components()

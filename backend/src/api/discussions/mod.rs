@@ -15,6 +15,8 @@ use std::time::Duration;
 use axum::response::sse::Event;
 use futures::stream::Stream;
 
+#[cfg(all(test, feature = "full-tests"))]
+mod access_lowering_tests;
 pub mod agent_fallback;
 pub mod agent_fallback_override;
 pub mod agent_fallback_start;

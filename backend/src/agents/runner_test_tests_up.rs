@@ -100,6 +100,7 @@ fi
                 root.path().to_str().unwrap(),
                 "fixture prompt",
                 &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await
@@ -227,6 +228,7 @@ async fn claude_adapted_route_reports_cache_served_model_and_activity() {
             project.path().to_str().unwrap(),
             "orchestrate",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -293,6 +295,7 @@ async fn claude_adapted_route_replaces_a_purged_session_with_a_full_history_one(
                 project.path().to_str().unwrap(),
                 "DELTA ONLY: the new message",
                 &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await
@@ -467,6 +470,7 @@ async fn native_acp_task_worker_is_refused_before_any_session_starts() {
                 project.path().to_str().unwrap(),
                 "do the task",
                 &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await;
@@ -481,13 +485,14 @@ async fn native_acp_task_worker_is_refused_before_any_session_starts() {
 }
 
 /// Every route launches through `start_agent_with_config`, and the
-/// authority there is the agent's own saved setting, read for the agent
-/// actually launched: with it off a native launch is refused before its
+/// authority there is the agent's own saved enable (KT-2103), read for the agent
+/// actually launched: not enabled, a native launch is refused before its
 /// transport is touched, whatever `full_access` the route passed (a
 /// reviewer inheriting its author's, a value cached at the start of a run),
-/// on a fresh launch and on a resume alike. With it on, the launch runs.
+/// on a fresh launch and on a resume alike, and whatever the legacy switch says.
+/// Enabled, the launch runs; so does an agent only its old switch enables.
 #[tokio::test]
-async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transport() {
+async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
     let project = tempfile::tempdir().unwrap();
     let tokens = crate::models::setup::TokensConfig {
         anthropic: None,
@@ -504,7 +509,9 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
         AgentType::Kiro,
     ] {
         assert!(requires_explicit_full_access(&agent), "{agent:?}");
-        let _saved = crate::core::config::test_saved_access::set(&agent, false);
+        // The switch is on, the enable is not: the enable decides.
+        let _switch = crate::core::config::test_saved_access::set(&agent, true);
+        let _saved = crate::core::config::test_native_enabled::set(&agent, false);
         for (passed, resume) in [(false, None), (true, None), (true, Some("native-session"))] {
             let fixture = Arc::new(NativeRouteFixture {
                 created: std::sync::atomic::AtomicUsize::new(0),
@@ -515,7 +522,13 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
                 full_access: passed,
                 cli_resume_id: resume,
                 test_acp_transport: Some(fixture.clone()),
-                ..AgentStartConfig::new(&agent, project.path().to_str().unwrap(), "hello", &tokens)
+                ..AgentStartConfig::new(
+                    &agent,
+                    project.path().to_str().unwrap(),
+                    "hello",
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
             })
             .await;
             let error = result
@@ -527,9 +540,9 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
             );
             assert!(
                 error.contains(&format!(
-                    "Config › Agents › {} › Full access",
+                    "Config › Agents › {}, or choose another agent",
                     agent_settings_label(&agent)
-                )),
+                )) && error.contains("native_not_enabled"),
                 "{error}"
             );
             assert_eq!(fixture.created.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -541,16 +554,19 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
     for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama] {
         assert!(!requires_explicit_full_access(&agent), "{agent:?}");
     }
-    // With the setting on the launch reaches the runtime, even from a route
-    // that passed `false`: the setting is the user's choice.
-    for agent in [
-        AgentType::OpenCode,
-        AgentType::Vibe,
-        AgentType::CopilotCli,
-        AgentType::GeminiCli,
-        AgentType::Kiro,
+    // Enabled, the launch reaches the runtime, even from a route that passed
+    // `false`: the enable is the user's choice. An agent with only its old switch
+    // on is enabled (migration), one enabled with the switch off runs too.
+    for (agent, switch, enable) in [
+        (AgentType::OpenCode, true, None),
+        (AgentType::Vibe, false, Some(true)),
+        (AgentType::CopilotCli, true, Some(true)),
+        (AgentType::GeminiCli, true, None),
+        (AgentType::Kiro, false, Some(true)),
     ] {
-        let _saved = crate::core::config::test_saved_access::set(&agent, true);
+        let _switch = crate::core::config::test_saved_access::set(&agent, switch);
+        let _enabled =
+            enable.map(|value| crate::core::config::test_native_enabled::set(&agent, value));
         let fixture = Arc::new(NativeRouteFixture {
             created: std::sync::atomic::AtomicUsize::new(0),
             resumed: std::sync::atomic::AtomicUsize::new(0),
@@ -558,7 +574,13 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
         });
         let mut process = start_agent_with_config(AgentStartConfig {
             test_acp_transport: Some(fixture.clone()),
-            ..AgentStartConfig::new(&agent, project.path().to_str().unwrap(), "hello", &tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                project.path().to_str().unwrap(),
+                "hello",
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await
         .unwrap_or_else(|error| panic!("{agent:?}: {error}"));
@@ -574,10 +596,10 @@ async fn a_native_agent_without_its_saved_full_access_never_reaches_its_transpor
 #[test]
 fn the_refusal_names_the_setting_in_the_user_s_language() {
     for (language, path) in [
-        ("en", "Config › Agents › OpenCode › Full access"),
-        ("fr", "Config › Agents › OpenCode › Accès complet"),
-        ("es", "Config › Agentes › OpenCode › Acceso completo"),
-        ("zh", "配置 › 智能体 › OpenCode › 完全访问"),
+        ("en", "Config › Agents › OpenCode, or choose"),
+        ("fr", "Config › Agents › OpenCode, ou choisissez"),
+        ("es", "Config › Agentes › OpenCode, o elige"),
+        ("zh", "配置 › 智能体 › OpenCode 中启用"),
     ] {
         let message = native_full_access_refusal_in(&AgentType::OpenCode, language);
         assert!(message.contains(path), "{language}: {message}");
@@ -623,7 +645,13 @@ async fn a_project_skill_launches_only_in_its_own_project() {
             full_access: true,
             skill_ids: &skill_ids,
             project_id,
-            ..AgentStartConfig::new(&agent, project.path().to_str().unwrap(), "go", &tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                project.path().to_str().unwrap(),
+                "go",
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
     };
 
@@ -676,6 +704,7 @@ async fn start_agent_with_config_native_route_uses_only_the_explicit_resume_delt
             project.path().to_str().unwrap(),
             "full history",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -695,6 +724,7 @@ async fn start_agent_with_config_native_route_uses_only_the_explicit_resume_delt
             project.path().to_str().unwrap(),
             "new peer input",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -771,7 +801,13 @@ async fn a_repository_skill_reaches_the_agents_prompt() {
         repository_skills: std::slice::from_ref(&skill),
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
-        ..AgentStartConfig::new(&agent, project.path().to_str().unwrap(), "migrate", &tokens)
+        ..AgentStartConfig::new(
+            &agent,
+            project.path().to_str().unwrap(),
+            "migrate",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .unwrap();
@@ -815,7 +851,13 @@ async fn a_cli_agents_prompt_carries_the_headless_no_popup_note() {
     let mut process = start_agent_with_config(AgentStartConfig {
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
-        ..AgentStartConfig::new(&agent, project.path().to_str().unwrap(), "go", &tokens)
+        ..AgentStartConfig::new(
+            &agent,
+            project.path().to_str().unwrap(),
+            "go",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .unwrap();
@@ -1414,6 +1456,7 @@ async fn claude_adapter_route_reports_the_cli_cost() {
                 project.path().to_str().unwrap(),
                 "orchestrate",
                 &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await
@@ -6248,7 +6291,13 @@ async fn configured_litellm_endpoint_is_used_by_agent_start_config() {
         tier: crate::models::ModelTier::Default,
         model_tiers: Some(&tiers),
         http_endpoints: Some(&endpoints),
-        ..AgentStartConfig::new(&AgentType::LiteLlm, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::LiteLlm,
+            "",
+            "hello",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .expect("configured corporate proxy should be reachable");
@@ -6528,7 +6577,13 @@ async fn configured_nvidia_endpoint_is_used_and_never_the_litellm_proxy() {
         tier: crate::models::ModelTier::Default,
         model_tiers: Some(&tiers),
         http_endpoints: Some(&endpoints),
-        ..AgentStartConfig::new(&AgentType::Nvidia, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Nvidia,
+            "",
+            "hello",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .expect("a configured NVIDIA endpoint should be reachable");
@@ -6591,7 +6646,13 @@ async fn named_external_connection_uses_its_endpoint_key_and_model() {
     let mut process = start_agent_with_config(AgentStartConfig {
         external_http: Some(&runtime),
         model_override: Some("z-ai/glm-5.3"),
-        ..AgentStartConfig::new(&AgentType::Custom, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Custom,
+            "",
+            "hello",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .expect("named OpenAI-compatible connection should be executable");
@@ -6659,7 +6720,13 @@ async fn the_tools_learn_the_model_the_launch_really_runs() {
         external_http: Some(&runtime),
         model_override: Some("model-b"),
         tools: Some(recorder.clone()),
-        ..AgentStartConfig::new(&AgentType::Custom, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Custom,
+            "",
+            "hello",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     {
@@ -6705,7 +6772,13 @@ fn gated(
         tools: Some(Arc::new(FakeTools { seen })),
         http_endpoints: Some(&endpoints),
         external_http: (*agent == AgentType::Custom).then_some(&runtime),
-        ..AgentStartConfig::new(agent, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            agent,
+            "",
+            "hello",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     };
     gate_http_tools(&config)
 }
@@ -12641,7 +12714,13 @@ fn an_agent_start_config_defaults_to_the_backends_own_priority() {
         keys: Vec::new(),
         disabled_overrides: Vec::new(),
     };
-    let config = AgentStartConfig::new(&AgentType::ClaudeCode, "/tmp", "p", &tokens);
+    let config = AgentStartConfig::new(
+        &AgentType::ClaudeCode,
+        "/tmp",
+        "p",
+        &tokens,
+        crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+    );
     assert_eq!(config.priority, Priority::Normal);
 }
 
@@ -15040,6 +15119,365 @@ fn codex_native_restricted_access_keeps_default_sandbox() {
     );
 }
 
+// KT-2103 — only a Codex room turn that the access decision puts behind Kronn's
+// profile gets the typed room policy: never a worker, another agent or an
+// unconfined launch.
+#[test]
+fn only_a_confined_codex_room_turn_takes_the_room_profile() {
+    use crate::core::access::{Confinement, EffectiveAccess};
+    let access = |confinement| -> EffectiveAccess {
+        let level = (
+            crate::models::TrustLevel::Standard,
+            crate::core::access::AccessSource {
+                scope: crate::models::TrustScope::Instance,
+                id: None,
+                agent_exception: false,
+                migrated: false,
+            },
+            crate::models::TrustLevel::Standard,
+        );
+        let mut access =
+            crate::core::access_launch::discussion_access(&AgentType::Codex, level, true, &[]);
+        access.confinement = confinement;
+        access
+    };
+    let profile = access(Confinement::KronnCodexProfile);
+    assert!(codex_room_confined(
+        &AgentType::Codex,
+        false,
+        Some(&profile)
+    ));
+    assert!(!codex_room_confined(
+        &AgentType::Codex,
+        true,
+        Some(&profile)
+    ));
+    assert!(!codex_room_confined(
+        &AgentType::ClaudeCode,
+        false,
+        Some(&profile)
+    ));
+    assert!(!codex_room_confined(&AgentType::Codex, false, None));
+    for other in [
+        Confinement::None,
+        Confinement::Restricted,
+        Confinement::ClaudeSandbox,
+    ] {
+        assert!(!codex_room_confined(
+            &AgentType::Codex,
+            false,
+            Some(&access(other))
+        ));
+    }
+}
+
+// Argon A Y-6 — Claude Code on a host with no OS sandbox (Restricted) keeps the
+// CLI's own rules: the project's settings are not loaded and the own repository's
+// secrets, hooks and agent settings are denied to the file tools.
+#[cfg(unix)] // git init and a canonical temp dir: the room policy refuses Windows
+#[test]
+fn a_restricted_claude_room_launch_keeps_the_cli_rules() {
+    use crate::core::access::{Confinement, EffectiveAccess};
+    let access = |confinement| -> EffectiveAccess {
+        let level = (
+            crate::models::TrustLevel::Standard,
+            crate::core::access::AccessSource {
+                scope: crate::models::TrustScope::Instance,
+                id: None,
+                agent_exception: false,
+                migrated: false,
+            },
+            crate::models::TrustLevel::Standard,
+        );
+        let mut access =
+            crate::core::access_launch::discussion_access(&AgentType::ClaudeCode, level, true, &[]);
+        access.confinement = confinement;
+        access
+    };
+    let restricted = access(Confinement::Restricted);
+    assert!(claude_restricted(
+        &AgentType::ClaudeCode,
+        false,
+        Some(&restricted)
+    ));
+    assert!(!claude_restricted(
+        &AgentType::ClaudeCode,
+        true,
+        Some(&restricted)
+    ));
+    assert!(!claude_restricted(
+        &AgentType::Codex,
+        false,
+        Some(&restricted)
+    ));
+    assert!(!claude_restricted(&AgentType::ClaudeCode, false, None));
+    for other in [Confinement::None, Confinement::ClaudeSandbox] {
+        assert!(!claude_restricted(
+            &AgentType::ClaudeCode,
+            false,
+            Some(&access(other))
+        ));
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let work = temp.path().canonicalize().unwrap();
+    assert!(std::process::Command::new("git")
+        .arg("-C")
+        .arg(&work)
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    let args = crate::agents::read_only_repos::restricted_claude_args(&work).unwrap();
+    assert_eq!(
+        &args[..2],
+        &["--setting-sources".to_string(), String::new()]
+    );
+    let settings: serde_json::Value = serde_json::from_str(&args[3]).unwrap();
+    let deny: Vec<&str> = settings["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|rule| rule.as_str())
+        .collect();
+    let root = work.display();
+    for rule in [
+        format!("Read(/{root}/.env*)"),
+        format!("Edit(/{root}/.git/hooks)"),
+        format!("Write(/{root}/.claude/**)"),
+        format!("Edit(/{root}/.husky/**)"),
+    ] {
+        assert!(deny.contains(&rule.as_str()), "{rule}: {deny:?}");
+    }
+    assert!(
+        settings.get("sandbox").is_none(),
+        "no OS sandbox to turn on"
+    );
+    // A working directory no rule can name refuses the launch, and says it is
+    // this launch's own working directory, not a read-only repository.
+    let odd = temp.path().canonicalize().unwrap().join("work [1]");
+    std::fs::create_dir_all(&odd).unwrap();
+    let refused = crate::agents::read_only_repos::restricted_claude_args(&odd).unwrap_err();
+    assert!(
+        refused.contains("working directory") && refused.contains("Restricted"),
+        "{refused}"
+    );
+    assert!(!refused.contains("read_only_repos"), "{refused}");
+}
+
+// KT-2103 (round 9, RED-1; round 10) — a Claude Code launch carries the same
+// policy on the ACP adapter route (the default) as on the direct CLI: the
+// settings of a launch with no access decision, the Restricted level's, and on
+// every launch Kronn's own vault rules: (a) no decision with nothing to hide,
+// (b) full access with no decision, (c) an unconfined decision, (d) an audit.
+// A scripted `claude` first on `PATH` records the argv each route spawns.
+#[cfg(unix)] // a POSIX shell script stands in for the CLI
+#[tokio::test]
+#[serial(acp_adapter_env_toggle)]
+async fn both_claude_launch_routes_carry_the_same_policy() {
+    use crate::core::access::Confinement;
+    struct RestorePath(Option<std::ffi::OsString>);
+    impl Drop for RestorePath {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(path) => crate::core::child_env::set_var("PATH", path),
+                None => crate::core::child_env::remove_var("PATH"),
+            }
+        }
+    }
+    let _restore = RestoreAdapterToggles::capture();
+    let saved_path = RestorePath(crate::core::child_env::var_os("PATH"));
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let (bin, work, other) = (base.join("bin"), base.join("work"), base.join("other"));
+    for dir in [&bin, &work, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(std::process::Command::new("git")
+        .arg("-C")
+        .arg(&work)
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    let argv_file = base.join("argv");
+    let script = bin.join("claude");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
+            argv_file.display(),
+            crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    crate::core::child_env::set_var(
+        "PATH",
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+            &saved_path.0.clone().unwrap_or_default(),
+        )))
+        .unwrap(),
+    );
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let mut restricted = crate::core::access_launch::discussion_access(
+        &AgentType::ClaudeCode,
+        (
+            crate::models::TrustLevel::Standard,
+            crate::core::access::AccessSource {
+                scope: crate::models::TrustScope::Instance,
+                id: None,
+                agent_exception: false,
+                migrated: false,
+            },
+            crate::models::TrustLevel::Standard,
+        ),
+        true,
+        &[],
+    );
+    restricted.confinement = Confinement::Restricted;
+    let mut unconfined = restricted.clone();
+    unconfined.confinement = Confinement::None;
+    let mut audit = restricted.clone();
+    audit.confinement = Confinement::AuditForced;
+    // Kronn's vault rules name the data directory, which a parallel test may
+    // point elsewhere for a while: sampled around each launch.
+    let vault_rules = || -> Vec<serde_json::Value> {
+        let vault: serde_json::Value = serde_json::from_str(
+            &crate::core::vault_guard::claude_vault_settings().expect("the vault protection is on"),
+        )
+        .unwrap();
+        let rules = vault["permissions"]["deny"].as_array().unwrap().clone();
+        assert!(!rules.is_empty());
+        rules
+    };
+    let work_text = work.to_str().unwrap().to_owned();
+    let cases = [
+        ("registered", None, false, vec![other.clone()]),
+        ("restricted", Some(&restricted), false, vec![other.clone()]),
+        ("(a) nothing registered", None, false, Vec::new()),
+        ("(a) only its own project", None, false, vec![work.clone()]),
+        (
+            "(b) full access, no decision",
+            None,
+            true,
+            vec![other.clone()],
+        ),
+        (
+            "(c) unconfined",
+            Some(&unconfined),
+            true,
+            vec![other.clone()],
+        ),
+        ("(d) audit", Some(&audit), true, vec![other.clone()]),
+    ];
+    for (case, access, full_access, registered) in cases {
+        // Per route: the `--settings` document, and whether project settings are ignored.
+        let mut seen = Vec::new();
+        for adapter in [false, true] {
+            if adapter {
+                crate::core::child_env::remove_var("KRONN_ACP_ADAPTER_CLAUDE");
+            } else {
+                crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", "0");
+            }
+            let _ = std::fs::remove_file(&argv_file);
+            let before = vault_rules();
+            let mut process = start_agent_with_config(AgentStartConfig {
+                access,
+                full_access,
+                ..AgentStartConfig::new(
+                    &AgentType::ClaudeCode,
+                    &work_text,
+                    "hello",
+                    &tokens,
+                    RegisteredProjects::Known(registered.clone()),
+                )
+            })
+            .await
+            .unwrap();
+            while process.next_line().await.is_some() {}
+            let argv: Vec<String> = std::fs::read_to_string(&argv_file)
+                .expect("the CLI was spawned")
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            let documents: Vec<serde_json::Value> = argv
+                .windows(2)
+                .filter(|pair| pair[0] == "--settings")
+                .map(|pair| serde_json::from_str(&pair[1]).unwrap())
+                .collect();
+            assert_eq!(documents.len(), 1, "{case}, adapter {adapter}: {argv:?}");
+            // Kronn's own protections hold on every route.
+            let after = vault_rules();
+            let denied = documents[0]["permissions"]["deny"].as_array().unwrap();
+            assert!(
+                [&before, &after]
+                    .iter()
+                    .any(|rules| rules.iter().all(|rule| denied.contains(rule))),
+                "{case}, adapter {adapter}: the vault rules {after:?} missing from {argv:?}"
+            );
+            // The routes are compared without them, for the same reason.
+            let mut document = documents[0].clone();
+            document["permissions"]["deny"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|rule| !before.contains(rule) && !after.contains(rule));
+            let sources = argv.iter().any(|arg| arg == "--setting-sources");
+            seen.push((document, sources));
+        }
+        assert_eq!(seen[0], seen[1], "{case}");
+        let (settings, sources) = &seen[0];
+        if case == "registered" {
+            // The registered project it does not work in is denied.
+            let rule = format!("Read(/{}/**)", other.display());
+            assert!(
+                settings["permissions"]["deny"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|denied| denied == rule.as_str()),
+                "{settings}"
+            );
+        } else if case == "restricted" {
+            // Restricted: the project's settings are not loaded, reads stay inside.
+            assert!(sources);
+            assert_eq!(
+                settings["permissions"]["blockReadsOutsideWorkingDirectories"],
+                true
+            );
+        }
+    }
+}
+
+// The adapter's argv for a Claude Code policy is the direct one but the prompt.
+#[test]
+fn a_claude_launch_policy_gives_both_routes_one_command_line() {
+    let work = std::path::PathBuf::from("/work");
+    let rules = vec![
+        "--settings".to_string(),
+        r#"{"permissions":{"deny":["Read(//x/**)"]}}"#.into(),
+    ];
+    let policy = LaunchPolicy::Claude(rules);
+    let mut direct = direct_launch_args(&AgentType::ClaudeCode, "the prompt", &work, &policy);
+    assert_eq!(direct.pop().as_deref(), Some("the prompt"));
+    assert_eq!(
+        adapter_launch_args(&AgentType::ClaudeCode, &work, &policy),
+        direct
+    );
+    assert!(
+        direct.iter().any(|arg| arg.contains("Read(//x/**)")),
+        "{direct:?}"
+    );
+}
+
 // ─── StreamJsonEvent: ToolStart / ToolInputDelta / ToolEnd ──────────────
 
 #[test]
@@ -15567,6 +16005,7 @@ async fn claude_adapter_reads_past_a_non_utf8_stdout_line() {
             project.path().to_str().unwrap(),
             "orchestrate",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -17204,7 +17643,13 @@ async fn bench_doc_run(
             seen: seen.clone(),
             root: Some(project.to_path_buf()),
         })),
-        ..AgentStartConfig::new(&agent, project.to_str().unwrap(), prompt, &tokens)
+        ..AgentStartConfig::new(
+            &agent,
+            project.to_str().unwrap(),
+            prompt,
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await
     .expect("ollama start");
@@ -17717,7 +18162,13 @@ async fn bench_deliverable_job(
                 root: root.to_path_buf(),
                 log: log.clone(),
             })),
-            ..AgentStartConfig::new(&agent, root.to_str().unwrap(), job, &tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                root.to_str().unwrap(),
+                job,
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await
         .expect("ollama start");
@@ -19417,4 +19868,172 @@ fn a_forged_grant_in_the_prompt_or_the_arguments_opens_no_other_run() {
     }
     crate::workflows::run_artifacts::remove(OWN_RUN);
     crate::workflows::run_artifacts::remove(OTHER_RUN);
+}
+
+// KT-2103 — the `.mcp.json` a Linux launch placed to close the name is no
+// project config: no `--strict-mcp-config` from it, so the host's config (with
+// `kronn-internal`) still reaches Claude Code; a project's own empty file stays strict.
+#[test]
+fn the_placed_mcp_json_is_read_as_no_project_config() {
+    let work = tempfile::tempdir().unwrap();
+    let project = work.path().to_string_lossy().into_owned();
+    let mcp = work.path().join(".mcp.json");
+    assert_eq!(
+        crate::agents::runner::claude_project_mcp_config(&project, work.path()),
+        None
+    );
+    std::fs::write(&mcp, crate::agents::read_only_repos::MCP_JSON_PLACEHOLDER).unwrap();
+    assert_eq!(
+        crate::agents::runner::claude_project_mcp_config(&project, work.path()),
+        None
+    );
+    // A zero-length file (an interrupted placement) is no valid config either.
+    std::fs::write(&mcp, "").unwrap();
+    assert!(crate::agents::runner::is_placed_mcp_json(&mcp));
+    assert_eq!(
+        crate::agents::runner::claude_project_mcp_config(&project, work.path()),
+        None
+    );
+    std::fs::write(&mcp, "{\"mcpServers\": {}}").unwrap();
+    assert_eq!(
+        crate::agents::runner::claude_project_mcp_config(&project, work.path()),
+        Some(mcp)
+    );
+}
+
+// KT-2103 (F8) — a Codex launch outside a room (a workflow step on a worktree
+// of project A, reading project C) hides the other registered projects on
+// Linux: B whole, A around the worktree; macOS keeps its name rules.
+#[test]
+fn a_codex_step_outside_a_room_hides_the_registered_projects_on_linux() {
+    use crate::agents::runner::{codex_registered_hiding, RegisteredProjects};
+    use crate::core::vault_guard::{
+        codex_bubblewrap_args, registered_hidden_for, CodexMode, LaunchRoots, LaunchSandbox,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
+    let work = a.join(".kronn/worktrees/w");
+    for dir in [&work, &a.join("src"), &b, &c] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(b.join(".env"), "S").unwrap();
+    let registered = RegisteredProjects::Known(vec![a.clone(), b.clone(), c.clone()]);
+    let hidden =
+        codex_registered_hiding(true, &work, std::slice::from_ref(&c), &registered).unwrap();
+    assert!(hidden.contains(&b), "{hidden:?}");
+    assert!(hidden.contains(&a.join("src")), "{hidden:?}");
+    for kept in [&a, &c, &work, &a.join(".kronn")] {
+        assert!(!hidden.contains(kept), "{kept:?}: {hidden:?}");
+    }
+    assert!(
+        codex_registered_hiding(false, &work, std::slice::from_ref(&c), &registered)
+            .unwrap()
+            .is_empty()
+    );
+    // Only a Codex launch outside a room whose sandbox Kronn replaces takes them...
+    let sandbox = LaunchSandbox::Codex(CodexMode::ReadOnly);
+    let taken = registered_hidden_for(sandbox, false, true, &Ok(hidden.clone())).unwrap();
+    assert_eq!(taken, hidden);
+    // ...and `bwrap` then puts an empty directory over each.
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        registered_hidden: taken,
+        ..LaunchRoots::default()
+    };
+    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]);
+    let b = b.display().to_string();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair[0] == "--tmpfs" && pair[1] == b),
+        "{args:?}"
+    );
+}
+
+// KT-2103 (F8) — a site that could not read the registered projects refuses a
+// confined Codex launch on Linux, and only that launch.
+#[test]
+fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
+    use crate::agents::runner::{codex_registered_hiding, RegisteredProjects};
+    use crate::core::vault_guard::{registered_hidden_for, CodexMode, LaunchSandbox};
+    let work = tempfile::tempdir().unwrap();
+    let unknown = RegisteredProjects::Unknown("database locked".into());
+    let hiding = codex_registered_hiding(true, work.path(), &[], &unknown);
+    assert!(
+        hiding
+            .as_ref()
+            .is_err_and(|why| why.contains("database locked")),
+        "{hiding:?}"
+    );
+    let codex = LaunchSandbox::Codex(CodexMode::WorkspaceWrite);
+    assert!(registered_hidden_for(codex, false, true, &hiding).is_err());
+    // A room launch has its own list, an unconfined or full-access one hides nothing.
+    assert_eq!(
+        registered_hidden_for(codex, true, true, &hiding),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        registered_hidden_for(codex, false, false, &hiding),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        registered_hidden_for(LaunchSandbox::None, false, true, &hiding),
+        Ok(Vec::new())
+    );
+    // macOS denies the secret names on the whole disk: nothing to refuse there.
+    assert_eq!(
+        codex_registered_hiding(false, work.path(), &[], &unknown),
+        Ok(Vec::new())
+    );
+}
+
+// KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list
+// that could not be read is refused before anything starts (its work
+// directory does not even exist, so a launch past the gate fails otherwise).
+#[tokio::test]
+async fn the_spawn_refuses_a_confined_codex_launch_whose_registered_list_is_unknown() {
+    use crate::core::vault_guard::{
+        launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
+    };
+    let missing = tempfile::tempdir().unwrap().path().join("gone");
+    let args = vec!["exec".to_string(), "-".to_string()];
+    set_test_wrap(true);
+    let confined = launch_confinement_for(
+        crate::core::child_env::AgentFamily::from_launch(
+            "codex",
+            Some("@openai/codex"),
+            "OPENAI_API_KEY",
+        ),
+        LaunchSandbox::Codex(CodexMode::ReadOnly),
+        false,
+    )
+    .is_some();
+    let spawned = crate::agents::runner::try_spawn_granted(
+        "codex",
+        Some("@openai/codex"),
+        &args,
+        &missing,
+        "OPENAI_API_KEY",
+        None,
+        crate::agents::runner::SpawnIo::Direct(None),
+        None,
+        None,
+        None,
+        None,
+        None,
+        &[],
+        None,
+        crate::core::background_priority::Priority::Normal,
+        false,
+        &[],
+        None,
+        &Err("refused: database locked".to_string()),
+    );
+    set_test_wrap(false);
+    let error = spawned.err().unwrap_or_default();
+    if confined {
+        assert!(error.contains("database locked"), "{error}");
+    } else {
+        eprintln!("no sandbox on this host: the gate is not reached ({error})");
+    }
 }

@@ -179,6 +179,22 @@ pub enum ApiErrorCode {
     /// The route returns a secret or destroys data and a strong confirmation is
     /// enrolled: the request must carry a valid code or grant (KT-1496).
     StrongConfirmationRequired,
+    /// The call needs the strong confirmation and none is enrolled yet: the
+    /// screen says to enrol an authenticator first (KT-2103).
+    NotEnrolled,
+    /// A raise of an access level needs the risk panel's confirmation
+    /// (`acknowledged_risks`) (KT-2103).
+    RaiseConfirmationRequired,
+    /// A raise on a host whose vault protection is missing needs
+    /// `acknowledged_vault_unprotected` (KT-2103).
+    VaultUnprotectedAcknowledgementRequired,
+    /// Too many wrong codes: the strong confirmation is locked for a while.
+    ConfirmationLocked,
+    /// An enrolment is waiting for its first code.
+    EnrolmentPending,
+    /// The access levels changed while a write was being confirmed: it would now
+    /// raise an agent's access (KT-2103).
+    AccessChanged,
 }
 
 impl ApiErrorCode {
@@ -191,6 +207,14 @@ impl ApiErrorCode {
             ApiErrorCode::UnreachableModel => "unreachable_model",
             ApiErrorCode::BriefingRequired => "briefing_required",
             ApiErrorCode::StrongConfirmationRequired => "strong_confirmation_required",
+            ApiErrorCode::NotEnrolled => "not_enrolled",
+            ApiErrorCode::RaiseConfirmationRequired => "raise_confirmation_required",
+            ApiErrorCode::VaultUnprotectedAcknowledgementRequired => {
+                "vault_unprotected_acknowledgement_required"
+            }
+            ApiErrorCode::ConfirmationLocked => "confirmation_locked",
+            ApiErrorCode::EnrolmentPending => "enrolment_pending",
+            ApiErrorCode::AccessChanged => "access_changed",
         }
     }
 }

@@ -54,6 +54,23 @@ pub struct ReadOnlyRepos {
     /// run artifacts directory), canonical. The typed source of the run
     /// artifacts grant: nothing reads it back out of the arguments.
     granted_dirs: Vec<PathBuf>,
+    /// KT-2103 — the room's own repository, writable with the working
+    /// directory: it keeps what a code root keeps, except `.git` as a whole.
+    own: Option<OwnRoot>,
+    /// KT-2103 (N8) — registered projects the launch does not open: no rule of
+    /// their own, only the secrets the scan finds there, denied to read.
+    hidden_roots: Vec<PathBuf>,
+}
+
+/// The working directory of a room policy and what stays out of its reach.
+#[derive(Debug)]
+struct OwnRoot {
+    /// `core.hooksPath` inside the repository (a hook the agent edits runs later).
+    hooks: Vec<PathBuf>,
+    /// `core.hooksPath` is the repository itself: nothing in it may be written.
+    read_only: bool,
+    /// What Git may and may not write for this repository, decided once.
+    git: GitPolicy,
 }
 
 /// What stays out of the agent's reach inside a checkout it may edit: the
@@ -65,7 +82,9 @@ pub struct ReadOnlyRepos {
 const CODE_ROOT_CREDENTIAL_FILES: &[&str] = &[
     ".env",
     ".mcp.json",
-    ".ai/mcp",
+    // Kiro's `.ai/mcp`, closed with its parent: a folder holding a closed name
+    // could be renamed away with it.
+    ".ai",
     ".kiro/settings/mcp.json",
     ".gemini/settings.json",
     ".vibe/config.toml",
@@ -132,6 +151,152 @@ const SECRET_FILE_GLOBS: &[&str] = &[
 /// two names in a row: Kronn's backups).
 const SECRET_DIR_NAMES: &[&str] = &[".ssh", ".aws", ".kronn/backups"];
 
+/// KT-2103 (N8) — where the sandbox matches a pattern (Seatbelt), the secret names
+/// are hidden across the whole disk: a registered project the room does not
+/// open, a folder reached through a link, `node_modules` and `target`. What stays
+/// readable: a template, the CA bundles a toolchain reads (`certifi/cacert.pem`),
+/// and the system and package-manager trees (`/etc/ssl/cert.pem`).
+const DISK_SECRET_KEPT_TREES: &[&str] = &[
+    "/System",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/Library",
+    "/Applications",
+    "/opt/homebrew",
+    "/private/etc",
+    "/etc",
+    "/nix",
+];
+const DISK_SECRET_KEPT_NAMES: &[&str] = &["cacert.pem", "ca-bundle*.pem", "ca-certificates*.pem"];
+const DISK_SECRET_TEMPLATES: &[&str] = &[".env*", "*.env", "*.env.*"];
+
+/// A name glob (`*` only) as a regex, every letter in both cases: the disk is
+/// case-insensitive, the sandbox's match is not.
+fn name_regex(glob: &str) -> String {
+    let mut out = String::new();
+    for c in glob.chars() {
+        match c {
+            '*' => out.push_str("[^/]*"),
+            '/' => out.push('/'),
+            c if c.is_ascii_alphabetic() => out.push_str(&format!(
+                "[{}{}]",
+                c.to_ascii_lowercase(),
+                c.to_ascii_uppercase()
+            )),
+            c if ".^$+?()[]{}|\\\"".contains(c) => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A name glob as one Claude sandbox glob, every letter in both cases
+/// (`.[eE][nN][vV]*`): the CLI's converter turns a bracket set into a regex
+/// class (KT-2103, F5; see the vault protection doc).
+fn name_glob(glob: &str) -> String {
+    glob.chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The Seatbelt rules of [`DISK_SECRET_KEPT_TREES`]'s policy, placed before the
+/// rules that hide Kronn's data (the last match wins: those stay hidden).
+pub fn disk_secret_seatbelt_rules() -> String {
+    let secrets: Vec<String> = SECRET_FILE_GLOBS
+        .iter()
+        .chain(SECRET_DIR_NAMES)
+        .map(|glob| name_regex(glob))
+        .collect();
+    let templates: Vec<String> = DISK_SECRET_TEMPLATES
+        .iter()
+        .map(|glob| name_regex(glob))
+        .collect();
+    let suffixes: Vec<String> = crate::acp::secret_files::TEMPLATE_SUFFIXES
+        .iter()
+        .map(|suffix| name_regex(suffix))
+        .collect();
+    let kept: Vec<String> = DISK_SECRET_KEPT_NAMES
+        .iter()
+        .map(|glob| name_regex(glob))
+        .collect();
+    let trees: Vec<String> = DISK_SECRET_KEPT_TREES
+        .iter()
+        .map(|tree| crate::core::task_worker_sandbox::seatbelt_regex_escape(Path::new(tree)))
+        .collect();
+    let dirs: Vec<String> = SECRET_DIR_NAMES
+        .iter()
+        .map(|glob| name_regex(glob))
+        .collect();
+    // A template or a CA bundle inside a secret directory stays closed.
+    format!(
+        "(deny file-read* (regex #\"^/(.*/)?({})(/.*)?$\"))\n\
+         (allow file-read* (regex #\"^/(.*/)?({})\\.({})$\"))\n\
+         (allow file-read* (regex #\"/({})$\"))\n\
+         (deny file-read* (regex #\"^/(.*/)?({})/\"))\n\
+         (allow file-read* (regex #\"^({})/\"))\n",
+        secrets.join("|"),
+        templates.join("|"),
+        suffixes.join("|"),
+        kept.join("|"),
+        dirs.join("|"),
+        trees.join("|"),
+    )
+}
+
+/// The same policy as Claude sandbox globs, for macOS only: `denyRead` patterns
+/// anchored at the root, and the `allowRead` ones that keep toolchains
+/// readable. The CLI's `allowRead` wins over any `denyRead` (its schema says
+/// so), so no template is re-opened: it would be re-opened inside a closed
+/// root too. On Linux the CLI expands globs at the launch: the scan's literal
+/// paths hold alone there.
+fn disk_secret_claude_globs() -> (Vec<String>, Vec<String>) {
+    let deny = SECRET_FILE_GLOBS
+        .iter()
+        .chain(SECRET_DIR_NAMES)
+        .map(|glob| format!("/**/{}", name_glob(glob)))
+        .collect();
+    let mut allow: Vec<String> = DISK_SECRET_KEPT_NAMES
+        .iter()
+        .map(|name| format!("/**/{}", name_glob(name)))
+        .collect();
+    allow.extend(
+        DISK_SECRET_KEPT_TREES
+            .iter()
+            .map(|tree| format!("{tree}/**")),
+    );
+    (deny, allow)
+}
+
+/// The first literal `denyRead` path of a Claude settings document that lies
+/// under a tree `allowRead` keeps open: the CLI would re-open it (F6).
+fn denied_under_kept_tree(document: &str, work_dir: &Path) -> Option<String> {
+    let settings: serde_json::Value = serde_json::from_str(document).ok()?;
+    let denied = settings["sandbox"]["filesystem"]["denyRead"].as_array()?;
+    denied
+        .iter()
+        .filter_map(|value| match value.as_str() {
+            Some(path) => (!path.contains(['*', '?', '['])).then_some(path),
+            None => entry_path(value),
+        })
+        .find(|path| {
+            let path = work_dir.join(path);
+            DISK_SECRET_KEPT_TREES
+                .iter()
+                .any(|tree| path.starts_with(tree))
+        })
+        .map(str::to_owned)
+}
+
 /// Bounds of the scan for the secrets already in a checkout.
 const SCAN_MAX_DEPTH: usize = 8;
 const SCAN_MAX_ENTRIES: usize = 20_000;
@@ -163,6 +328,58 @@ pub const SANDBOX_PATH_BYTES_MAX: usize = 100 * 1024;
 /// the secrets a scan finds.
 const SANDBOX_SHARE_OF_ROOTS: usize = 85;
 
+use crate::core::vault_guard::{claude_sandbox_entries, ClaudeSandboxPath};
+
+/// KT-2103 — whether a literal path can be written in a Claude permission rule.
+/// A rule has no literal form: a pattern character, a parenthesis or a brace
+/// would be read as syntax, so such a path is never spelled as a rule.
+fn rule_spells(path: &str) -> bool {
+    !path.contains(['*', '?', '[', ']', '(', ')', '{', '}', '\\', '\n', '\r'])
+}
+
+/// KT-2103 (round 10) — a project left out of a launch that lies inside an
+/// opened project is reached by the file tools there too: only a Read/Edit deny
+/// rule closes it to them. A name no rule can spell has none, so the launch is
+/// refused rather than started with that project closed to the shell alone.
+/// (One inside the work directory is never closed: `LaunchNeeds::allow_closing`.)
+fn refuse_unspellable_closed_inside<'a>(
+    closed: &[PathBuf],
+    opened: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), String> {
+    let opened: Vec<&PathBuf> = opened.collect();
+    for root in closed {
+        let Some(open) = opened.iter().find(|open| root.starts_with(open)) else {
+            continue;
+        };
+        if !rule_spells(&root.display().to_string()) {
+            return Err(format!(
+                "the project {} is left out of this launch but lies inside {}, which the \
+                 agent works in; its name holds characters (a bracket, a parenthesis, a \
+                 brace, a wildcard) that a Claude Code permission rule cannot spell, so its \
+                 files could not be closed to the agent's file tools: the launch is refused. \
+                 Rename it, or open it or remove it from the room",
+                root.display(),
+                open.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// KT-2103 (C-Y5) — adds a sandbox path once per (kind, path): a literal found on
+/// disk (`/repo/**/.envrc`, a directory named `**`) never merges with Kronn's glob
+/// of the same spelling.
+fn push_entry(list: &mut Vec<ClaudeSandboxPath>, entry: ClaudeSandboxPath) {
+    if !list.contains(&entry) {
+        list.push(entry);
+    }
+}
+
+/// The path of a sandbox entry: a string, or a literal `{path}` object.
+fn entry_path(entry: &serde_json::Value) -> Option<&str> {
+    entry.as_str().or_else(|| entry["path"].as_str())
+}
+
 /// Paths and bytes the document's sandbox would carry.
 fn sandbox_weight(document: &str) -> (usize, usize) {
     // A document that does not parse holds nothing: it weighs beyond any bound.
@@ -173,7 +390,7 @@ fn sandbox_weight(document: &str) -> (usize, usize) {
         .into_iter()
         .filter_map(|list| settings["sandbox"]["filesystem"][list].as_array())
         .flatten()
-        .filter_map(|path| path.as_str())
+        .filter_map(entry_path)
         .fold((0, 0), |(paths, bytes), path| {
             (paths + 1, bytes + path.len())
         })
@@ -326,6 +543,9 @@ struct ScannedSecrets {
     /// Existing secrets already protected by a name pattern. Literal paths add
     /// defence in depth only while the shared byte budget has room.
     named: Vec<PathBuf>,
+    /// The walk stopped at its bounds: what lies beyond is named by the
+    /// patterns only (N8).
+    truncated: bool,
 }
 
 /// A Claude permission rule for `tool` on `rel`, below `root`. Absolute roots
@@ -375,21 +595,212 @@ fn secret_rules(tools: &[&str], root: &str) -> Vec<String> {
     rules
 }
 
-/// What a later program runs, at the top and at any depth.
-fn executable_names() -> impl Iterator<Item = &'static &'static str> {
-    CODE_ROOT_EXECUTABLE_PATHS.iter().chain(KRONN_OWNED)
+/// What Git reads from a `.git` directory to find its configuration, hooks,
+/// another Git directory or commands to replay: closed in the room's own
+/// repository whether or not it exists yet, at any depth.
+const OWN_GIT_PATHS: &[&str] = &[
+    ".git/hooks",
+    ".git/config",
+    ".git/config.lock",
+    ".git/config.worktree",
+    ".git/info",
+    ".git/modules",
+    ".git/commondir",
+    ".git/gitdir",
+    ".git/worktrees",
+    ".git/rebase-merge",
+    ".git/rebase-apply",
+    ".git/sequencer",
+    ".git/packed-refs",
+    ".git/packed-refs.lock",
+    ".git/objects/info",
+    ".git/shallow",
+    ".git/branches",
+    ".git/remotes",
+    ".git/refs/replace",
+    ".git/refs/tags",
+    ".git/refs/remotes",
+];
+
+/// Entries of a main checkout's `.git` a commit on its current branch writes,
+/// besides `logs/HEAD` and that branch's ref and reflog (B1 allow-list). A commit
+/// takes `HEAD.lock` to log through HEAD but never rewrites HEAD: HEAD names the
+/// branch the next launch opens, so it stays closed as in a linked worktree.
+const COMMIT_FILES: &[&str] = &[
+    "objects",
+    "index",
+    "index.lock",
+    "HEAD.lock",
+    "ORIG_HEAD",
+    "COMMIT_EDITMSG",
+    "MERGE_MSG",
+];
+
+fn with_lock(file: &Path) -> [PathBuf; 2] {
+    let mut lock = file.as_os_str().to_owned();
+    lock.push(".lock");
+    [file.to_path_buf(), PathBuf::from(lock)]
+}
+
+/// The branch a main checkout's HEAD names, if its name is safe as a path.
+pub(crate) fn current_branch(root: &Path) -> Option<String> {
+    let git = root.join(".git");
+    if !std::fs::symlink_metadata(&git).is_ok_and(|meta| meta.is_dir()) {
+        return None;
+    }
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .filter(|name| plain_branch_name(name))
+        .map(str::to_owned)
+}
+
+/// Exactly what a commit on `branch` writes in the main checkout's `git` directory.
+fn commit_paths(git: &Path, branch: Option<&str>) -> Vec<PathBuf> {
+    let mut open: Vec<PathBuf> = COMMIT_FILES.iter().map(|name| git.join(name)).collect();
+    open.push(git.join("logs/HEAD"));
+    if let Some(branch) = branch {
+        for base in ["refs/heads", "logs/refs/heads"] {
+            open.extend(with_lock(&git.join(base).join(branch)));
+        }
+    }
+    open
+}
+
+fn sorted_entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The existing entries of `dir` beside the path `parts` (a branch's ref, split on
+/// `/`) and its lock: a sandbox that cannot allow inside a deny closes them by name.
+fn close_beside(dir: &Path, parts: &[&str], closed: &mut Vec<PathBuf>) {
+    for name in sorted_entries(dir) {
+        match parts.split_first() {
+            Some((first, rest)) if name == *first => {
+                if !rest.is_empty() {
+                    close_beside(&dir.join(&name), rest, closed);
+                }
+            }
+            Some((first, [])) if name == format!("{first}.lock") => {}
+            _ => closed.push(dir.join(name)),
+        }
+    }
+}
+
+/// What exists now in a main checkout's `.git` outside what a commit on `branch`
+/// writes. Claude's sandbox and `bwrap` cannot reopen a path below a closed one,
+/// so they close these by name; Kronn's Seatbelt profile closes `.git` whole.
+fn git_dir_beside_commit(git: &Path, branch: Option<&str>) -> Vec<PathBuf> {
+    let parts: Vec<&str> = branch.map(|b| b.split('/').collect()).unwrap_or_default();
+    let refs = |dir: &Path, closed: &mut Vec<PathBuf>| {
+        for name in sorted_entries(dir) {
+            if name == "heads" {
+                close_beside(&dir.join("heads"), &parts, closed);
+            } else {
+                closed.push(dir.join(name));
+            }
+        }
+    };
+    let mut closed = Vec::new();
+    for name in sorted_entries(git) {
+        match name.as_str() {
+            "refs" => refs(&git.join("refs"), &mut closed),
+            "logs" => {
+                for inner in sorted_entries(&git.join("logs")) {
+                    match inner.as_str() {
+                        "HEAD" => {}
+                        "refs" => refs(&git.join("logs/refs"), &mut closed),
+                        _ => closed.push(git.join("logs").join(inner)),
+                    }
+                }
+            }
+            other if COMMIT_FILES.contains(&other) => {}
+            _ => closed.push(git.join(name)),
+        }
+    }
+    closed
+}
+
+/// Whether `inside` (the names below a main checkout's `.git`) is a path a commit
+/// on `branch` writes: the allow-list of the broker and the HTTP tools.
+fn commit_writes(inside: &[&std::ffi::OsStr], branch: Option<&str>) -> bool {
+    let is = |at: usize, want: &str| {
+        inside
+            .get(at)
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(want))
+    };
+    if inside.is_empty() {
+        return false;
+    }
+    if is(0, "objects") {
+        return !is(1, "info");
+    }
+    if inside.len() == 1 {
+        return COMMIT_FILES.iter().any(|name| is(0, name));
+    }
+    let joined = inside
+        .iter()
+        .map(|name| name.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    if joined.eq_ignore_ascii_case("logs/HEAD") {
+        return true;
+    }
+    branch.is_some_and(|branch| {
+        ["refs/heads", "logs/refs/heads"].iter().any(|base| {
+            let file = format!("{base}/{branch}");
+            joined == file || joined == format!("{file}.lock")
+        })
+    })
+}
+
+/// What a later program runs, at the top and at any depth. The room's own
+/// repository leaves `.git` itself writable (objects, its branch's ref, index)
+/// and closes what Git reads its configuration or commands from.
+fn executable_names(own: bool) -> Vec<&'static str> {
+    if own {
+        CODE_ROOT_EXECUTABLE_PATHS
+            .iter()
+            .filter(|name| **name != ".git")
+            .chain(KRONN_OWNED)
+            .chain(OWN_GIT_PATHS)
+            .copied()
+            .collect()
+    } else {
+        CODE_ROOT_EXECUTABLE_PATHS
+            .iter()
+            .chain(KRONN_OWNED)
+            .copied()
+            .collect()
+    }
 }
 
 /// Claude permission rules refusing writes to what a later program runs.
-fn executable_rules(root: &Path, settings_root: &str, hooks: &[PathBuf]) -> Vec<String> {
+fn executable_rules(root: &Path, settings_root: &str, hooks: &[PathBuf], own: bool) -> Vec<String> {
     let mut rules = Vec::new();
-    for name in executable_names() {
+    for name in executable_names(own) {
         rules.extend(rules_for_name(
             &["Edit", "Write"],
             settings_root,
             name,
             true,
         ));
+    }
+    if own {
+        // A nested repository's `.git` (a submodule's pointer) is closed whole.
+        for tool in ["Edit", "Write"] {
+            for nested in NESTED_GIT {
+                rules.push(rule(tool, settings_root, nested));
+                rules.push(rule(tool, settings_root, &format!("{nested}/**")));
+            }
+        }
     }
     for hooks in hooks.iter().filter(|hooks| hooks.starts_with(root)) {
         if let Ok(rel) = hooks.strip_prefix(root) {
@@ -404,9 +815,14 @@ fn executable_rules(root: &Path, settings_root: &str, hooks: &[PathBuf]) -> Vec<
 
 /// Claude permission patterns of a code root: the secrets refused to Read, Edit
 /// and Write, what a later program runs refused to Edit and Write.
-fn code_root_deny_rules(root: &Path, settings_root: &str, hooks: &[PathBuf]) -> Vec<String> {
+fn code_root_deny_rules(
+    root: &Path,
+    settings_root: &str,
+    hooks: &[PathBuf],
+    own: bool,
+) -> Vec<String> {
     let mut rules = secret_rules(&["Read", "Edit", "Write"], settings_root);
-    rules.extend(executable_rules(root, settings_root, hooks));
+    rules.extend(executable_rules(root, settings_root, hooks, own));
     rules
 }
 
@@ -416,15 +832,17 @@ fn code_root_deny_rules(root: &Path, settings_root: &str, hooks: &[PathBuf]) -> 
 /// where the sandbox supports them), and the secrets found now by a bounded scan,
 /// as literal paths (`scanned`, selected under the room byte budget) that hold
 /// wherever patterns do not.
-fn secret_sandbox_paths(settings_root: &str, scanned: &[String]) -> Vec<String> {
-    let mut paths: Vec<String> = CODE_ROOT_CREDENTIAL_FILES
+fn secret_sandbox_paths(settings_root: &str, scanned: &[String]) -> Vec<ClaudeSandboxPath> {
+    let mut paths: Vec<ClaudeSandboxPath> = CODE_ROOT_CREDENTIAL_FILES
         .iter()
-        .map(|name| format!("{settings_root}/{name}"))
+        .map(|name| ClaudeSandboxPath::Literal(format!("{settings_root}/{name}")))
         .collect();
     for name in SECRET_FILE_GLOBS.iter().chain(SECRET_DIR_NAMES) {
-        paths.push(format!("{settings_root}/**/{name}"));
+        paths.push(ClaudeSandboxPath::Glob(format!(
+            "{settings_root}/**/{name}"
+        )));
     }
-    paths.extend(scanned.iter().cloned());
+    paths.extend(scanned.iter().cloned().map(ClaudeSandboxPath::Literal));
     paths
 }
 
@@ -435,26 +853,77 @@ fn executable_sandbox_paths(
     hooks: &[PathBuf],
     work_dir: &Path,
     compact: bool,
-) -> Vec<String> {
-    let mut paths: Vec<String> = hooks
+    own: bool,
+) -> Vec<ClaudeSandboxPath> {
+    let mut paths: Vec<ClaudeSandboxPath> = hooks
         .iter()
         .filter(|hooks| hooks.starts_with(root))
-        .map(|hooks| settings_path(hooks, work_dir, compact))
+        .map(|hooks| ClaudeSandboxPath::Literal(settings_path(hooks, work_dir, compact)))
         .collect();
-    for name in executable_names() {
-        paths.push(format!("{settings_root}/{name}"));
-        paths.push(format!("{settings_root}/**/{name}"));
+    for name in executable_names(own) {
+        paths.push(ClaudeSandboxPath::Literal(format!(
+            "{settings_root}/{name}"
+        )));
+        paths.push(ClaudeSandboxPath::Glob(format!(
+            "{settings_root}/**/{name}"
+        )));
+    }
+    if own {
+        for nested in NESTED_GIT {
+            paths.push(ClaudeSandboxPath::Glob(format!("{settings_root}/{nested}")));
+        }
     }
     paths
 }
 
+/// Any `.git` below the top of a checkout: one directory down, then any depth
+/// (the first spelled out, not left to how a sandbox reads `**`).
+const NESTED_GIT: [&str; 2] = ["*/.git", "*/**/.git"];
+
+/// Whether a scan enters `path` (a directory, or a link to one) named `name`:
+/// a linked directory is walked where it leads, once, so its secrets are hidden as
+/// read through the link (KT-2103, N8). Never a Git directory, nor a dependency
+/// or build tree: Seatbelt's patterns cover their names across the disk, and
+/// `bwrap` hides them whole ([`hidden_whole`]).
+fn scan_enters(
+    path: &Path,
+    name: &str,
+    kind: std::fs::FileType,
+    visited: &mut std::collections::HashSet<PathBuf>,
+) -> bool {
+    if SCAN_SKIPPED_DIRS.contains(&name) {
+        return false;
+    }
+    let real = if kind.is_dir() {
+        path.to_path_buf()
+    } else if kind.is_symlink() {
+        match path.canonicalize() {
+            Ok(real) if real.is_dir() => real,
+            _ => return false,
+        }
+    } else {
+        return false;
+    };
+    visited.insert(real.canonicalize().unwrap_or(real))
+}
+
+/// A dependency or build tree a scan does not walk, hidden whole where no name
+/// pattern holds (`linux`: `bwrap`), so its secrets need no walk (KT-2103, F3).
+fn hidden_whole(linux: bool, name: &str, kind: std::fs::FileType) -> bool {
+    linux && (kind.is_dir() || kind.is_symlink()) && matches!(name, "node_modules" | "target")
+}
+
 /// The secrets a checkout holds now: a breadth-first, bounded walk (depth, entry
-/// count, no link followed, no dependency or Git directory entered). A dangling
-/// link named like a secret is one. Shallowest first.
-fn existing_secrets(root: &Path) -> Vec<PathBuf> {
+/// count, a linked directory entered once where it leads, see [`scan_enters`]).
+/// A dangling link named like a secret is one. Shallowest first, and whether the
+/// walk stopped at its bounds.
+fn existing_secrets(root: &Path) -> (Vec<PathBuf>, bool) {
     let mut found = Vec::new();
     let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);
-    let mut seen = 0usize;
+    let mut visited = std::collections::HashSet::from([root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())]);
+    let (mut seen, mut truncated) = (0usize, false);
     while let Some((dir, depth)) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -462,7 +931,7 @@ fn existing_secrets(root: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             seen += 1;
             if seen > SCAN_MAX_ENTRIES {
-                return found;
+                return (found, true);
             }
             let path = entry.path();
             let Ok(kind) = entry.file_type() else {
@@ -478,16 +947,27 @@ fn existing_secrets(root: &Path) -> Vec<PathBuf> {
                 found.push(path);
                 continue;
             }
-            let skipped = entry
-                .file_name()
+            let name = entry.file_name();
+            if name
                 .to_str()
-                .is_some_and(|name| SCAN_SKIPPED_DIRS.contains(&name));
-            if kind.is_dir() && !skipped && depth < SCAN_MAX_DEPTH {
-                queue.push_back((path, depth + 1));
+                .is_some_and(|name| hidden_whole(cfg!(target_os = "linux"), name, kind))
+            {
+                found.push(path);
+                continue;
+            }
+            if name
+                .to_str()
+                .is_some_and(|name| scan_enters(&path, name, kind, &mut visited))
+            {
+                if depth < SCAN_MAX_DEPTH {
+                    queue.push_back((path, depth + 1));
+                } else {
+                    truncated = true;
+                }
             }
         }
     }
-    found
+    (found, truncated)
 }
 
 /// `name` against a pattern with `*` only at its ends (`.env*`, `*.pem`,
@@ -589,10 +1069,27 @@ fn collapse_once(root: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
 /// pattern already protects them. The shared byte budget is assigned only after
 /// every root has been scanned.
 fn scan_secrets(root: &Path) -> ScannedSecrets {
-    let (named, unnamed) = existing_secrets(root)
+    let (found, truncated) = existing_secrets(root);
+    let (mut named, mut unnamed): (Vec<PathBuf>, Vec<PathBuf>) = found
         .into_iter()
         .partition(|path| path.strip_prefix(root).is_ok_and(named_by_patterns));
-    ScannedSecrets { unnamed, named }
+    // A secret reached through a link is also denied where it really lies: the
+    // sandbox matches the resolved path (YELLOW-NEW-4), whose name no pattern
+    // may spell, so that literal is never dropped (RED-R4-3).
+    let real: Vec<PathBuf> = named
+        .iter()
+        .chain(&unnamed)
+        .filter_map(|path| path.canonicalize().ok().filter(|real| real != path))
+        .collect();
+    for path in real {
+        named.retain(|kept| kept != &path);
+        push_unique(&mut unnamed, path);
+    }
+    ScannedSecrets {
+        unnamed,
+        named,
+        truncated,
+    }
 }
 
 /// Where a checkout's `core.hooksPath` leads.
@@ -665,8 +1162,1197 @@ fn hooks_path(root: &Path) -> Result<HooksPath, String> {
     })
 }
 
+/// The room's own repository as a confined launch edits it.
+fn own_root(work_dir: &Path) -> OwnRoot {
+    let git = git_policy(work_dir, true);
+    match hooks_path(work_dir) {
+        Ok(HooksPath::Inside(hooks)) => OwnRoot {
+            hooks,
+            read_only: false,
+            git,
+        },
+        Ok(HooksPath::Elsewhere) => OwnRoot {
+            hooks: Vec::new(),
+            read_only: false,
+            git,
+        },
+        // Unreadable settings fail closed like a hooks path at the root.
+        Ok(HooksPath::Root) | Err(_) => OwnRoot {
+            hooks: Vec::new(),
+            read_only: true,
+            git,
+        },
+    }
+}
+
+/// KT-2103 — most paths a Codex room profile carries (Seatbelt rules, `bwrap`
+/// mounts). A room above it is refused, not partly protected.
+const CODEX_ROOM_PATHS_MAX: usize = 4000;
+
+/// What a root's Git directory keeps closed, and what a linked worktree opens
+/// outside its tree. One place for the Git policy of both engines.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct GitPolicy {
+    closed: Vec<PathBuf>,
+    /// Outside the root: exactly what a commit on the worktree's own branch writes.
+    writable: Vec<PathBuf>,
+    /// A main checkout's `.git`, closed whole where the sandbox can reopen a path
+    /// below a deny (Kronn's Seatbelt profile)...
+    sealed: Vec<PathBuf>,
+    /// ...and what a commit on the current branch writes, reopened below it.
+    reopened: Vec<PathBuf>,
+}
+
+/// A linked worktree of the room's own repository, as its `.git` file names it.
+struct LinkedWorktree {
+    gitdir: PathBuf,
+    common: PathBuf,
+    /// `None` on a detached HEAD: no branch ref is opened.
+    branch: Option<String>,
+}
+
+/// A branch name safe to turn into file paths: nothing that climbs, hides or
+/// collides with a lock file.
+fn plain_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['\0', '\\', '\n', '*', '?', '[', '~', '^', ':', ' '])
+        && !name.ends_with(".lock")
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
+    let pointer = std::fs::read_to_string(root.join(".git")).ok()?;
+    let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+    let gitdir = root.join(target).canonicalize().ok()?;
+    let worktrees = gitdir.parent()?;
+    if worktrees.file_name()? != "worktrees" {
+        return None;
+    }
+    let common = worktrees.parent()?.to_path_buf();
+    let declared = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    if gitdir.join(declared.trim()).canonicalize().ok()? != common
+        || overlaps_protected_dir(&common)
+    {
+        return None;
+    }
+    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let branch = head
+        .trim()
+        .strip_prefix("ref: refs/heads/")
+        .filter(|name| plain_branch_name(name))
+        .map(str::to_owned);
+    Some(LinkedWorktree {
+        gitdir,
+        common,
+        branch,
+    })
+}
+
+/// The Git policy of a root. The room's own repository opens in `.git` only what
+/// a commit on its current branch writes (objects, that branch's ref and reflog,
+/// index); an opened project closes `.git` whole. A `.git` that is a file is
+/// closed in both: it names the Git directory the next `git` reads. A linked
+/// worktree of the room's own repository opens, outside its tree, only what a
+/// commit on its own branch writes.
+fn git_policy(root: &Path, own: bool) -> GitPolicy {
+    let mut policy = GitPolicy {
+        closed: git_closed(root, own),
+        ..GitPolicy::default()
+    };
+    let git = root.join(".git");
+    if own && std::fs::symlink_metadata(&git).is_ok_and(|meta| meta.file_type().is_dir()) {
+        policy.reopened = commit_paths(&git, current_branch(root).as_deref());
+        policy.sealed.push(git);
+        return policy;
+    }
+    let is_file = std::fs::symlink_metadata(&git).is_ok_and(|meta| meta.file_type().is_file());
+    let Some(worktree) = own
+        .then(|| linked_worktree(root))
+        .flatten()
+        .filter(|_| is_file)
+    else {
+        return policy;
+    };
+    let LinkedWorktree {
+        gitdir,
+        common,
+        branch,
+    } = worktree;
+    // The pointer files decide where the next `git` reads its config and hooks;
+    // a rebase or sequencer state is replayed (its `exec` lines run) later.
+    for name in [
+        "config.worktree",
+        "commondir",
+        "gitdir",
+        "hooks",
+        "info",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ] {
+        policy.closed.push(gitdir.join(name));
+    }
+    policy.closed.push(common.join("objects").join("info"));
+    policy.writable.push(common.join("objects"));
+    // HEAD names the branch the next launch opens: never the agent's to rewrite.
+    // A commit on a branch moves its ref only; a detached HEAD cannot commit.
+    policy.closed.push(gitdir.join("HEAD"));
+    policy.writable.push(gitdir);
+    if let Some(branch) = branch {
+        for base in ["refs/heads", "logs/refs/heads"] {
+            let file = common.join(base).join(&branch);
+            let mut lock = file.clone().into_os_string();
+            lock.push(".lock");
+            policy.writable.push(file);
+            policy.writable.push(PathBuf::from(lock));
+        }
+    }
+    policy
+}
+
+/// A root's Git paths closed without a worktree decision: an opened project, a
+/// plain checkout, or a nested repository.
+fn git_closed(root: &Path, own: bool) -> Vec<PathBuf> {
+    let git = root.join(".git");
+    let is_dir = std::fs::symlink_metadata(&git).is_ok_and(|meta| meta.file_type().is_dir());
+    if !own || !is_dir {
+        return vec![git];
+    }
+    let mut closed: Vec<PathBuf> = OWN_GIT_PATHS.iter().map(|name| root.join(name)).collect();
+    for path in git_dir_beside_commit(&git, current_branch(root).as_deref()) {
+        if !closed.contains(&path) {
+            closed.push(path);
+        }
+    }
+    closed
+}
+
+/// What a Codex room profile closes inside one writable root: the Git policy,
+/// the names a later program runs or loads, the credential files (so none is
+/// created), at the top and, found by a bounded walk, at any depth.
+struct RootFindings {
+    read_only: Vec<PathBuf>,
+    hidden: Vec<PathBuf>,
+    /// Git paths a linked worktree opens outside its tree.
+    writable: Vec<PathBuf>,
+    sealed: Vec<PathBuf>,
+    reopened: Vec<PathBuf>,
+    /// The walk stopped before the end: a secret past it would stay readable.
+    truncated: bool,
+}
+
+/// Deepest directory the Codex walk enters: Codex has no name pattern to fall
+/// back on, so a deeper one is a truncated walk, refused rather than half-hidden.
+const CODEX_SCAN_MAX_DEPTH: usize = 64;
+
+fn guard_root(root: &Path, own: bool, hooks: &[PathBuf]) -> RootFindings {
+    let git = git_policy(root, own);
+    let mut read_only: Vec<PathBuf> = git.closed;
+    read_only.extend(
+        hooks
+            .iter()
+            .filter(|hooks| hooks.starts_with(root))
+            .cloned(),
+    );
+    let (plain, nested): (Vec<&str>, Vec<&str>) = CODE_ROOT_EXECUTABLE_PATHS
+        .iter()
+        .chain(KRONN_OWNED)
+        .chain(CODE_ROOT_CREDENTIAL_FILES)
+        .copied()
+        .filter(|name| *name != ".git")
+        .partition(|name| !name.contains('/'));
+    for name in plain.iter().chain(&nested) {
+        read_only.push(root.join(name));
+    }
+    let mut hidden = Vec::new();
+    let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);
+    let mut visited = std::collections::HashSet::from([root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())]);
+    let mut seen = 0usize;
+    let mut truncated = false;
+    'walk: while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > SCAN_MAX_ENTRIES {
+                truncated = true;
+                break 'walk;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if crate::acp::secret_files::is_secret_file(relative) {
+                hidden.push(path.clone());
+                if kind.is_dir() {
+                    continue;
+                }
+            }
+            if hidden_whole(cfg!(target_os = "linux"), &name, kind) {
+                hidden.push(path.clone());
+                continue;
+            }
+            if name == ".git" {
+                // A nested repository's `.git` (a submodule's pointer included) is
+                // closed whole, as the broker closes it.
+                if depth > 0 {
+                    read_only.extend(git_closed(&dir, false));
+                }
+                continue;
+            }
+            if depth > 0 {
+                if plain.contains(&name.as_str()) {
+                    read_only.push(path.clone());
+                }
+                for slashed in &nested {
+                    if let Some((first, rest)) = slashed.split_once('/') {
+                        if first == name {
+                            read_only.push(path.join(rest));
+                        }
+                    }
+                }
+            }
+            if scan_enters(&path, &name, kind, &mut visited) {
+                if depth < CODEX_SCAN_MAX_DEPTH {
+                    queue.push_back((path, depth + 1));
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+    }
+    RootFindings {
+        truncated,
+        read_only,
+        hidden,
+        writable: git.writable,
+        sealed: git.sealed,
+        reopened: git.reopened,
+    }
+}
+
+/// The registered projects' directories a launch hides the secrets of: each a
+/// directory, neither the work directory, inside it, nor one it opens, and
+/// never Kronn's data (hidden whole anyway). Taken literally, whatever its
+/// name holds (C-RED-1); one gone from the disk has nothing left to hide.
+fn hidden_roots<'a>(
+    registered: &[PathBuf],
+    work_dir: &Path,
+    opened: impl Iterator<Item = &'a PathBuf>,
+) -> Result<Vec<PathBuf>, String> {
+    let opened: Vec<&PathBuf> = opened.collect();
+    let mut roots = Vec::new();
+    for path in registered {
+        if !path.canonicalize().is_ok_and(|real| real.is_dir()) {
+            continue;
+        }
+        let root = literal_directory(path)?;
+        // One inside an opened root is walked with it.
+        if root.starts_with(work_dir)
+            || opened.iter().any(|open| root.starts_with(open))
+            || overlaps_protected_dir(&root)
+            || is_shared_directory(&root)
+        {
+            continue;
+        }
+        push_unique(&mut roots, root);
+    }
+    Ok(roots)
+}
+
+/// Where no name pattern holds (`linux`: `bwrap`), a registered project the
+/// launch does not open is hidden whole rather than walked (KT-2103, F3);
+/// one holding the work directory or an opened root is hidden around them
+/// ([`masked_around`]).
+fn masked_whole(linux: bool, root: &Path, work_dir: &Path, opened: &[&PathBuf]) -> bool {
+    linux && !work_dir.starts_with(root) && !opened.iter().any(|open| open.starts_with(root))
+}
+
+/// KT-2103 (RED-R4-2) — where no name pattern holds (`bwrap`), a registered
+/// project holding the work directory or an opened root is hidden around them:
+/// each entry on the way that leads to none of them is hidden whole, so no walk
+/// is left to be cut short. What stays: the work directory, the opened roots,
+/// and their Git directories (a linked worktree's common one lies here).
+fn masked_around(
+    root: &Path,
+    work_dir: &Path,
+    opened: &[&PathBuf],
+) -> Result<Vec<PathBuf>, String> {
+    let kept: Vec<&Path> = std::iter::once(work_dir)
+        .chain(opened.iter().map(|open| open.as_path()))
+        .collect();
+    hidden_around(root, &kept)
+}
+
+/// What hides `root` but the `kept` paths inside it (and their Git
+/// directories): each entry on the way that leads to none of them, whole.
+/// A link is hidden where it leads (A-RED-2: `bwrap` mounts over the target),
+/// unless that is a system tree, a shared directory, or holds or lies in what
+/// is kept.
+pub(crate) fn hidden_around(root: &Path, kept: &[&Path]) -> Result<Vec<PathBuf>, String> {
+    // A launch root that is the root itself keeps it whole (C-Y7, equal case).
+    if kept.contains(&root) {
+        return Ok(Vec::new());
+    }
+    let mut keep: Vec<PathBuf> = kept
+        .iter()
+        .filter(|kept| kept.starts_with(root))
+        .flat_map(|kept| std::iter::once(kept.to_path_buf()).chain(git_common_dir(kept)))
+        .collect();
+    keep.sort();
+    keep.dedup();
+    let mut hidden = Vec::new();
+    let mut queue = vec![root.to_path_buf()];
+    while let Some(dir) = queue.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|error| {
+            format!(
+                "{} cannot be listed ({error}): the registered project holding this launch's \
+                 directory cannot be hidden around it, so the launch does not start",
+                dir.display()
+            )
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+            let path = entry.path();
+            if keep.contains(&path) {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                // A dangling link leads to nothing to read.
+                if let Ok(real) = path.canonicalize() {
+                    let near = |kept: &Path| kept.starts_with(&real) || real.starts_with(kept);
+                    let near_kept =
+                        keep.iter().any(|kept| near(kept)) || kept.iter().any(|kept| near(kept));
+                    if !near_kept && !system_tree(&real) {
+                        hidden.push(real);
+                    }
+                }
+                continue;
+            }
+            if keep.iter().any(|kept| kept.starts_with(&path)) {
+                queue.push(path);
+            } else {
+                hidden.push(path);
+            }
+        }
+    }
+    hidden.sort();
+    Ok(hidden)
+}
+
+/// KT-2103 (F8) — what a Codex launch outside a room hides of the `registered`
+/// projects where no name pattern holds (`bwrap`): each one it does not open
+/// whole, one holding the work directory or an opened root around them, like a
+/// room launch.
+pub fn registered_hidden_outside_room(
+    work_dir: &Path,
+    opened: &[PathBuf],
+    registered: &[PathBuf],
+) -> Result<Vec<PathBuf>, String> {
+    // `bwrap` takes these paths literally: no pattern check (C-RED-1).
+    let work_dir = literal_directory(work_dir)?;
+    let opened: Vec<PathBuf> = opened
+        .iter()
+        .filter_map(|open| literal_directory(open).ok())
+        .collect();
+    let opened: Vec<&PathBuf> = opened.iter().collect();
+    let mut hidden = Vec::new();
+    for root in hidden_roots(registered, &work_dir, opened.iter().copied())? {
+        if masked_whole(true, &root, &work_dir, &opened) {
+            hidden.push(root);
+        } else {
+            hidden.extend(masked_around(&root, &work_dir, &opened)?);
+        }
+    }
+    hidden.sort();
+    hidden.dedup();
+    Ok(hidden)
+}
+
+/// KT-2103 — the profile of a Codex room launch: the working directory (the
+/// room's own repository) and the projects opened for editing are writable, and
+/// what a later program runs or loads, and what holds a secret, is not. Built
+/// once at the launch from the validated checkouts, like the Claude policy.
+pub fn codex_room_launch(
+    work_dir: &Path,
+    checkouts: &[VerifiedCheckout],
+) -> Result<crate::core::vault_guard::CodexRoomLaunch, String> {
+    codex_room_launch_hiding(work_dir, checkouts, &[])
+}
+
+/// [`codex_room_launch`] that also hides the secrets of the `registered`
+/// projects' directories the launch does not open (N8).
+pub fn codex_room_launch_hiding(
+    work_dir: &Path,
+    checkouts: &[VerifiedCheckout],
+    registered: &[PathBuf],
+) -> Result<crate::core::vault_guard::CodexRoomLaunch, String> {
+    codex_room_launch_on(cfg!(target_os = "linux"), work_dir, checkouts, registered)
+}
+
+/// [`codex_room_launch_hiding`] where no name pattern holds (`linux`: `bwrap`) or
+/// where one does.
+fn codex_room_launch_on(
+    linux: bool,
+    work_dir: &Path,
+    checkouts: &[VerifiedCheckout],
+    registered: &[PathBuf],
+) -> Result<crate::core::vault_guard::CodexRoomLaunch, String> {
+    check_platform(&AgentType::Codex)?;
+    let work_dir = canonical_directory(work_dir)?;
+    refuse_protected_overlap(&work_dir)?;
+    if is_shared_directory(&work_dir) {
+        return Err(format!(
+            "{} is a shared directory, not a project repository: it is not opened for editing",
+            work_dir.display()
+        ));
+    }
+    // The roots and their checks are the Claude room's: same checkouts, same rules.
+    let rules = ReadOnlyRepos::room_rules(&AgentType::ClaudeCode, &work_dir, checkouts)?;
+    let own = own_root(&work_dir);
+    if !own.read_only {
+        place_closed_names_here(&work_dir)?;
+    }
+    for root in &rules.code_roots {
+        place_closed_names_here(root)?;
+    }
+    let mut read_only = Vec::new();
+    let mut hidden = Vec::new();
+    let mut writable = rules.code_roots.clone();
+    let found = guard_root(&work_dir, true, &own.hooks);
+    if linux && !own.read_only {
+        refuse_linked(&work_dir, &found.read_only)?;
+    }
+    read_only.extend(found.read_only);
+    hidden.extend(found.hidden);
+    let git_outside = found.writable.clone();
+    writable.extend(found.writable);
+    let (git_sealed, mut git_reopened) = (found.sealed, found.reopened);
+    if own.read_only {
+        read_only.push(work_dir.clone());
+        // Nothing is reopened inside a repository closed whole.
+        git_reopened.clear();
+    }
+    let mut truncated = found.truncated.then(|| work_dir.clone());
+    for root in &rules.code_roots {
+        let found = guard_root(root, false, &rules.code_hooks);
+        if linux {
+            refuse_linked(root, &found.read_only)?;
+        }
+        read_only.extend(found.read_only);
+        hidden.extend(found.hidden);
+        truncated = truncated.or(found.truncated.then(|| root.clone()));
+    }
+    // Codex reads the whole disk: the secrets of a project opened to read are
+    // hidden like those of a writable one.
+    for root in &rules.roots {
+        let found = guard_root(root, false, &[]);
+        hidden.extend(found.hidden);
+        truncated = truncated.or(found.truncated.then(|| root.clone()));
+    }
+    // A walk cut short is refused for an opened root only; a project not
+    // opened is hidden whole where no name pattern holds (`bwrap`).
+    let opened: Vec<&PathBuf> = rules.roots.iter().chain(&rules.code_roots).collect();
+    for root in hidden_roots(registered, &work_dir, opened.iter().copied())? {
+        if masked_whole(linux, &root, &work_dir, &opened) {
+            hidden.push(root);
+        } else if linux {
+            hidden.extend(masked_around(&root, &work_dir, &opened)?);
+        } else {
+            hidden.extend(guard_root(&root, false, &[]).hidden);
+        }
+    }
+    if let Some(root) = truncated {
+        return Err(format!(
+            "{} holds more files than Kronn scans for secrets ({SCAN_MAX_ENTRIES}): Codex \
+             cannot be confined with its secrets hidden. Open fewer projects, or use Claude Code",
+            root.display()
+        ));
+    }
+    read_only.sort();
+    read_only.dedup();
+    hidden.sort();
+    hidden.dedup();
+    if read_only.len() + hidden.len() > CODEX_ROOM_PATHS_MAX {
+        return Err(format!(
+            "this room's repositories need {} protected paths, above the {CODEX_ROOM_PATHS_MAX} \
+             Codex's sandbox profile carries. Grant fewer projects for editing",
+            read_only.len() + hidden.len()
+        ));
+    }
+    Ok(crate::core::vault_guard::CodexRoomLaunch::workspace_write(
+        crate::core::vault_guard::CodexRoomRoots {
+            extra_writable: writable,
+            extra_read_only_inside: read_only,
+            extra_hidden: hidden,
+            git_sealed,
+            git_reopened,
+            git_outside,
+        },
+    ))
+}
+
+/// Names an agent's own instruction files hold: closed to a confined agent,
+/// open at full access, where the owner decided a project's instructions are
+/// the agent's to edit.
+fn is_instruction_entry(name: &str) -> bool {
+    matches!(
+        name,
+        "AGENTS.md"
+            | "CLAUDE.md"
+            | "GEMINI.md"
+            | ".cursorrules"
+            | ".windsurfrules"
+            | ".clinerules"
+            | ".github/copilot-instructions.md"
+            | ".github/instructions"
+    )
+}
+
+/// Whether `relative` holds the `/`-separated `entry` as consecutive names, at
+/// any depth, whatever the case: a case-insensitive disk reads `.GITHOOKS` as `.githooks`.
+fn holds_entry(relative: &[&std::ffi::OsStr], entry: &str) -> bool {
+    let parts: Vec<&str> = entry.split('/').collect();
+    relative.windows(parts.len()).any(|window| {
+        window
+            .iter()
+            .zip(&parts)
+            .all(|(name, part)| name.to_string_lossy().eq_ignore_ascii_case(part))
+    })
+}
+
+/// Whether a write to `resolved` (canonical, `relative` to its root) lands on
+/// what Git, a hook manager, an editor or an agent runs or loads later: the
+/// same names the Claude and Codex policies close. `own` is the room's own
+/// repository, whose `.git` opens only what a commit on `branch` (its current
+/// branch at the launch) writes. The agents' instruction files stay open when
+/// `instructions_open` (full access).
+pub fn write_is_closed(
+    root: &Path,
+    resolved: &Path,
+    relative: &Path,
+    own: bool,
+    hooks: &[PathBuf],
+    branch: Option<&str>,
+    instructions_open: bool,
+) -> bool {
+    if hooks.iter().any(|hooks| resolved.starts_with(hooks)) {
+        return true;
+    }
+    let names: Vec<&std::ffi::OsStr> = relative
+        .components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    if let Some(at) = names
+        .iter()
+        .position(|name| name.to_string_lossy().eq_ignore_ascii_case(".git"))
+    {
+        // Only the top `.git` of the own repository, a directory, is partly open.
+        let top_dir = own
+            && at == 0
+            && std::fs::symlink_metadata(root.join(".git")).is_ok_and(|meta| meta.is_dir());
+        if !top_dir || !commit_writes(&names[1..], branch) {
+            return true;
+        }
+    }
+    CODE_ROOT_EXECUTABLE_PATHS
+        .iter()
+        .filter(|entry| **entry != ".git")
+        .chain(
+            KRONN_OWNED
+                .iter()
+                .filter(|entry| !instructions_open || !is_instruction_entry(entry)),
+        )
+        .chain(CODE_ROOT_CREDENTIAL_FILES)
+        .any(|entry| holds_entry(&names, entry))
+}
+
+/// KT-2103 — the roots a native ACP agent's permission broker limits it to: the
+/// room's own repository and the validated checkouts, each as the launch opens
+/// it. Built once at the launch, like the Claude and Codex policies.
+pub fn native_room_roots(
+    work_dir: &Path,
+    checkouts: &[VerifiedCheckout],
+) -> Result<Vec<crate::acp::BrokerRoot>, String> {
+    use crate::acp::BrokerRoot;
+    check_room_platform(&AgentType::OpenCode)?;
+    let work_dir = canonical_directory(work_dir)?;
+    refuse_protected_overlap(&work_dir)?;
+    if is_shared_directory(&work_dir) {
+        return Err(format!(
+            "{} is a shared directory, not a project repository: it is not opened for editing",
+            work_dir.display()
+        ));
+    }
+    let own = own_root(&work_dir);
+    let mut roots = vec![BrokerRoot {
+        branch: current_branch(&work_dir),
+        path: work_dir.clone(),
+        writable: !own.read_only,
+        own: true,
+        hooks: own.hooks,
+    }];
+    for checkout in checkouts.iter().filter(|checkout| !checkout.closed) {
+        checkout.still_holds()?;
+        refuse_overlap(&checkout.root, &work_dir)?;
+        let mut root = BrokerRoot::new(checkout.root.clone(), false, false);
+        if checkout.writable {
+            refuse_protected_overlap(&checkout.root)?;
+            // `core.hooksPath` may have changed since the plan.
+            match hooks_path(&checkout.root)? {
+                HooksPath::Root => {}
+                HooksPath::Inside(paths) => {
+                    root.writable = true;
+                    root.hooks = paths;
+                }
+                HooksPath::Elsewhere => root.writable = true,
+            }
+        }
+        roots.push(root);
+    }
+    Ok(roots)
+}
+
+/// KT-2103 — a registered project an HTTP agent reaches at Accès complet, as a
+/// root: `None` for what Kronn never opens (its data, a shared directory). A
+/// `core.hooksPath` at the root leaves it read-only.
+pub fn registered_project_root(path: &Path) -> Option<crate::acp::BrokerRoot> {
+    use crate::acp::BrokerRoot;
+    let root = canonical_directory(path).ok()?;
+    refuse_protected_overlap(&root).ok()?;
+    if is_shared_directory(&root) {
+        return None;
+    }
+    let mut out = BrokerRoot::new(root.clone(), true, false);
+    match hooks_path(&root) {
+        Ok(HooksPath::Elsewhere) => {}
+        Ok(HooksPath::Inside(paths)) => out.hooks = paths,
+        // Unreadable settings fail closed like a hooks path at the root.
+        Ok(HooksPath::Root) | Err(_) => out.writable = false,
+    }
+    Some(out)
+}
+
+/// KT-2103 (F1) — what a later launch or tool reads, closed on Linux before it
+/// exists: `bwrap` mounts only over a path that exists, so the launch places an
+/// empty one first. The agents' configuration directories and Kronn's own,
+/// the hook managers' directories (an empty directory is not in `git status`).
+const PLACEHOLDER_DIRS: &[&str] = &[
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".kiro",
+    ".vibe",
+    ".opencode",
+    ".cursor",
+    ".kronn",
+    ".ai",
+    ".husky",
+    ".githooks",
+    ".lefthook",
+];
+/// What the placed `.mcp.json` holds: no server. The runner reads it as no file.
+pub const MCP_JSON_PLACEHOLDER: &str = "{\"mcpServers\":{}}\n";
+/// The MCP and configuration files an agent loads at its next launch, with a
+/// content each reads as "nothing configured". `.envrc` is loaded by the
+/// owner's shell, whose `direnv` Kronn cannot see.
+pub const PLACEHOLDER_FILES: &[(&str, &str)] = &[
+    (".mcp.json", MCP_JSON_PLACEHOLDER),
+    ("opencode.json", "{}\n"),
+    ("opencode.jsonc", "{}\n"),
+    (".envrc", ""),
+];
+/// Read by lefthook, which only a Git hook starts.
+const LEFTHOOK_FILES: &[&str] = &[
+    "lefthook.yml",
+    "lefthook.yaml",
+    "lefthook-local.yml",
+    ".lefthook.yml",
+];
+
+/// Whether a hook of `root` (its Git hooks, or `core.hooksPath` inside it)
+/// starts lefthook: only then is a lefthook file read by a later commit.
+fn hooks_start_lefthook(root: &Path) -> bool {
+    let mut dirs: Vec<PathBuf> = git_common_dir(root)
+        .map(|dir| dir.join("hooks"))
+        .into_iter()
+        .collect();
+    dirs.extend(hooks_inside(root).unwrap_or_default());
+    dirs.iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.len() <= 64 * 1024))
+        .filter_map(|entry| std::fs::read(entry.path()).ok())
+        .any(|text| text.windows(8).any(|window| window == b"lefthook"))
+}
+
+/// The placeholders a Linux launch places in `root`: the directories, the
+/// configuration files, and lefthook's files where a lefthook file exists or a
+/// hook starts lefthook.
+fn placeholders(root: &Path) -> Vec<(&'static str, Option<&'static str>)> {
+    let mut out: Vec<(&str, Option<&str>)> =
+        PLACEHOLDER_DIRS.iter().map(|dir| (*dir, None)).collect();
+    out.extend(
+        PLACEHOLDER_FILES
+            .iter()
+            .map(|(name, content)| (*name, Some(*content))),
+    );
+    if LEFTHOOK_FILES
+        .iter()
+        .any(|name| std::fs::symlink_metadata(root.join(name)).is_ok())
+        || hooks_start_lefthook(root)
+    {
+        out.extend(LEFTHOOK_FILES.iter().map(|name| (*name, Some(""))));
+    }
+    out
+}
+
+/// KT-2103 (R1) — `bwrap` mounts on a link's target, never on the link: the
+/// agent could remove the link and create the name. A closed name that a later
+/// launch loads, or a hooks path inside the tree with a link on its way, is
+/// refused on Linux.
+fn refuse_linked_closed_names(root: &Path) -> Result<(), String> {
+    let mut paths: Vec<PathBuf> = placeholders(root)
+        .into_iter()
+        .map(|(name, _)| root.join(name))
+        .collect();
+    paths.extend(
+        hooks_inside(root)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|hooks| hooks.starts_with(root)),
+    );
+    refuse_linked(root, &paths)
+}
+
+/// KT-2103 (A-RED-3) — every closed path of a writable `root`, at any depth
+/// (`apps/web/.claude`, `.kiro/settings/mcp.json`), with a link on its way
+/// from the root: refused on Linux, where the mount lands on the target.
+fn refuse_linked_closed_paths(
+    linux: bool,
+    root: &Path,
+    own: bool,
+    hooks: &[PathBuf],
+) -> Result<(), String> {
+    if !linux {
+        return Ok(());
+    }
+    refuse_linked(root, &guard_root(root, own, hooks).read_only)
+}
+
+/// The first path of `paths` below `root` with a link on its way, refused.
+fn refuse_linked(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    for path in paths {
+        let mut at = path.as_path();
+        while at != root && at.starts_with(root) {
+            if std::fs::symlink_metadata(at).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(format!(
+                    "{} is a symbolic link: on this system Kronn closes the link's target, \
+                     not the name, so a confined agent could replace it. Replace the link \
+                     with a copy, or raise the room to Accès complet",
+                    at.display()
+                ));
+            }
+            let Some(parent) = at.parent() else { break };
+            at = parent;
+        }
+    }
+    Ok(())
+}
+
+/// KT-2103 (F1) — places the absent [`placeholders`] in a writable `root`
+/// before a Linux launch binds them read-only. They stay after the turn (an
+/// empty directory, or a file that configures nothing). Each is created where
+/// nothing is, never through a link ([`place_file`], a single-name `mkdir`); one
+/// that cannot be placed, or a closed name that is a link, refuses the launch.
+pub fn place_closed_names(root: &Path) -> Result<(), String> {
+    refuse_linked_closed_names(root)?;
+    for (name, content) in placeholders(root) {
+        let path = root.join(name);
+        let placed = match content {
+            None => std::fs::create_dir(&path),
+            Some(content) => place_file(&path, content),
+        };
+        match placed {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!(
+                    "{} cannot be closed before the launch ({error}): the agent could create \
+                     it, and a later launch would read it",
+                    path.display()
+                ))
+            }
+        }
+    }
+    // A link placed between the check and the creation is refused too.
+    refuse_linked_closed_names(root)?;
+    if let Err(error) = exclude_placeholders(root) {
+        // Cosmetic: the placeholders only show in `git status`.
+        tracing::warn!(root = %root.display(), "placeholders not excluded from Git: {error}");
+    }
+    Ok(())
+}
+
+/// Kronn's block in a repository's `info/exclude` (local, never committed).
+const EXCLUDE_BEGIN: &str = "# >>> Kronn: empty files that close a name to agents (Linux)";
+const EXCLUDE_END: &str = "# <<< Kronn";
+
+/// Puts `content` at `path` whole or not at all: staged beside it, then hard
+/// linked in, which fails on any existing name (a link included) and replaces
+/// nothing. A failure never leaves a partial file at `path`.
+fn place_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(std::io::Error::other("no parent directory"));
+    };
+    let staged = staged_file(dir, &name.to_string_lossy(), content.as_bytes())?;
+    let linked = std::fs::hard_link(&staged, path);
+    let _ = std::fs::remove_file(&staged);
+    linked
+}
+
+/// A new file in `dir` holding `content`, under a name no other launch uses;
+/// only a file this call created is ever removed.
+fn staged_file(dir: &Path, stem: &str, content: &[u8]) -> std::io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..8 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let count = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!(
+            "{stem}.kronn-{}-{nanos}-{count}",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                return match std::io::Write::write_all(&mut file, content) {
+                    Ok(()) => Ok(path),
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(error)
+                    }
+                };
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free staging name",
+    ))
+}
+
+/// KT-2103 — keeps the placeholders in `root` out of `git status` through the
+/// repository's `info/exclude`, in one Kronn block. That file is shared by
+/// every checkout of the repository (main and linked worktrees), so each line
+/// is decided over all of them by [`kronn_owns`]: a name is excluded while some
+/// checkout holds Kronn's placeholder and none holds a user file; a name gone
+/// from every checkout is no longer excluded, so a file the user writes there
+/// later shows. Residuals: a user file created in another checkout after this
+/// launch stays hidden until the next launch; a user file holding exactly the
+/// placeholder's content (an empty `.envrc`) reads as Kronn's. A pattern or a
+/// negation the user wrote is never overridden; a line outside the block is
+/// never touched. The file is replaced, never written through a link.
+fn exclude_placeholders(root: &Path) -> Result<(), String> {
+    // Only a checkout's top: a pattern there is relative to it.
+    if std::fs::symlink_metadata(root.join(".git")).is_err() {
+        return Ok(());
+    }
+    let Some(common) = git_common_dir(root) else {
+        return Ok(());
+    };
+    let info = common.join("info");
+    match std::fs::symlink_metadata(&info) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(format!("{} is not a plain directory", info.display()))
+        }
+        Ok(_) => {}
+        Err(_) => std::fs::create_dir(&info).map_err(|error| error.to_string())?,
+    }
+    let exclude = info.join("exclude");
+    let current = match std::fs::symlink_metadata(&exclude) {
+        Ok(meta) if !meta.file_type().is_file() => {
+            return Err(format!("{} is not a plain file", exclude.display()))
+        }
+        Ok(_) => std::fs::read_to_string(&exclude).map_err(|error| error.to_string())?,
+        Err(_) => String::new(),
+    };
+    let checkouts = checkouts_of(&common, root);
+    // Every placeholder still in `root`, created by this launch or an earlier one.
+    let candidates: Vec<&str> = PLACEHOLDER_FILES
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(LEFTHOOK_FILES.iter().copied())
+        .filter(|name| held(root, name) == Held::Placeholder)
+        .collect();
+    let next = excluded(&current, &candidates, |name| kronn_owns(&checkouts, name));
+    if next == current {
+        return Ok(());
+    }
+    let staged =
+        staged_file(&info, "exclude", next.as_bytes()).map_err(|error| error.to_string())?;
+    std::fs::rename(&staged, &exclude).map_err(|error| {
+        let _ = std::fs::remove_file(&staged);
+        error.to_string()
+    })
+}
+
+/// Every checkout sharing the Git directory `common`, read from it without
+/// running Git: the main one above a `.git`, and each linked worktree's
+/// recorded `gitdir` (`<checkout>/.git`). `root` is always one.
+fn checkouts_of(common: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut found = vec![root.to_path_buf()];
+    if common.file_name().is_some_and(|name| name == ".git") {
+        found.extend(common.parent().map(Path::to_path_buf));
+    }
+    let linked = std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for entry in linked {
+        let gitdir = entry.path().join("gitdir");
+        if !std::fs::symlink_metadata(&gitdir)
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= 4096)
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&gitdir) else {
+            continue;
+        };
+        // A relative path (`worktree.useRelativePaths`) is relative to the entry.
+        let dot_git = entry.path().join(text.trim());
+        found.extend(dot_git.parent().map(Path::to_path_buf));
+    }
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for path in found {
+        let path = path.canonicalize().unwrap_or(path);
+        if !unique.contains(&path) {
+            unique.push(path);
+        }
+    }
+    unique
+}
+
+/// What a placeholder name holds in one checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Absent,
+    Placeholder,
+    User,
+}
+
+/// The content Kronn places at `name`; `None` for any other name.
+fn placeholder_content(name: &str) -> Option<&'static str> {
+    PLACEHOLDER_FILES
+        .iter()
+        .find(|(file, _)| *file == name)
+        .map(|(_, content)| *content)
+        .or_else(|| LEFTHOOK_FILES.contains(&name).then_some(""))
+}
+
+/// What `name` holds in `checkout`. Only Kronn's placeholder names are read,
+/// and only a plain file of the placeholder's exact length; anything else
+/// (another name, a link, a directory, an unreadable entry) is the user's.
+fn held(checkout: &Path, name: &str) -> Held {
+    let Some(wanted) = placeholder_content(name) else {
+        return Held::User;
+    };
+    let path = checkout.join(name);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Held::Absent,
+        Err(_) => return Held::User,
+        Ok(meta) => meta,
+    };
+    if !meta.file_type().is_file() || meta.len() != wanted.len() as u64 {
+        return Held::User;
+    }
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(&path).and_then(|file| {
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, meta.len() + 1), &mut bytes)
+    });
+    if read.is_ok() && bytes == wanted.as_bytes() {
+        Held::Placeholder
+    } else {
+        Held::User
+    }
+}
+
+/// Whether Kronn's line for `name` belongs in the shared exclude: some checkout
+/// holds the placeholder, and none holds a user file of that name.
+fn kronn_owns(checkouts: &[PathBuf], name: &str) -> bool {
+    let states: Vec<Held> = checkouts
+        .iter()
+        .map(|checkout| held(checkout, name))
+        .collect();
+    !states.contains(&Held::User) && states.contains(&Held::Placeholder)
+}
+
+/// `current` with Kronn's block rewritten in place (appended when there is
+/// none): its names and the `candidates` that `keep` accepts and that no user
+/// line lists or negates. Every other line keeps its bytes. Pure.
+fn excluded(current: &str, candidates: &[&str], keep: impl Fn(&str) -> bool) -> String {
+    let lines: Vec<&str> = current.split_inclusive('\n').collect();
+    let text = |line: &str| line.trim_end_matches(['\n', '\r']).to_string();
+    // A block is a BEGIN with a later END and no marker between; an orphan
+    // marker is a user line like any other.
+    let mut open = None;
+    let mut span = None;
+    for (at, line) in lines.iter().enumerate() {
+        let line = text(line);
+        if line == EXCLUDE_BEGIN {
+            open = Some(at);
+        } else if let (EXCLUDE_END, Some(begin)) = (line.as_str(), open) {
+            span = Some((begin, at));
+            break;
+        }
+    }
+    let (before, block, after) = match span {
+        Some((begin, end)) => (&lines[..begin], &lines[begin + 1..end], &lines[end + 1..]),
+        None => (&lines[..], &lines[..0], &lines[..0]),
+    };
+    let user_has = |pattern: &str| {
+        before
+            .iter()
+            .chain(after)
+            .any(|line| text(line).trim() == pattern)
+    };
+    let wanted = |name: &str| {
+        keep(name)
+            && !user_has(&format!("/{name}"))
+            && !user_has(name)
+            // Git's last match wins: Kronn's line would override the user's negation.
+            && !user_has(&format!("!/{name}"))
+            && !user_has(&format!("!{name}"))
+    };
+    let mut names: Vec<String> = Vec::new();
+    let from_block = block.iter().map(|line| {
+        let line = text(line);
+        let line = line.trim();
+        line.strip_prefix('/').unwrap_or(line).to_string()
+    });
+    let listed = from_block.chain(candidates.iter().map(|name| name.to_string()));
+    for name in listed {
+        if !name.is_empty() && !names.contains(&name) && wanted(name.as_str()) {
+            names.push(name);
+        }
+    }
+    let mut next = before.concat();
+    if !names.is_empty() {
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str(EXCLUDE_BEGIN);
+        next.push('\n');
+        for name in &names {
+            next.push('/');
+            next.push_str(name);
+            next.push('\n');
+        }
+        next.push_str(EXCLUDE_END);
+        next.push('\n');
+    }
+    next.push_str(&after.concat());
+    // A file Kronn has nothing to change in keeps its exact bytes.
+    if next.trim_end() == current.trim_end() {
+        return current.to_string();
+    }
+    next
+}
+
+/// [`place_closed_names`] on this host: Linux only.
+fn place_closed_names_here(root: &Path) -> Result<(), String> {
+    if cfg!(target_os = "linux") {
+        place_closed_names(root)
+    } else {
+        Ok(())
+    }
+}
+
+/// Names the launch closes that do not exist yet and that no placeholder
+/// covers. `bwrap` mounts only over a path that exists, so on Linux the agent
+/// can still create them; Seatbelt matches the path and closes them anyway.
+/// What is left is what no later launch loads as code or configuration: the
+/// instruction files, `.vscode`, `.env`, and lefthook's files where no hook
+/// starts lefthook.
+pub fn names_not_closable_yet(root: &Path, linux: bool) -> Vec<String> {
+    if !linux {
+        return Vec::new();
+    }
+    let covered: Vec<&str> = placeholders(root)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let names: Vec<&str> = CODE_ROOT_EXECUTABLE_PATHS
+        .iter()
+        .chain(KRONN_OWNED)
+        .chain(CODE_ROOT_CREDENTIAL_FILES)
+        .copied()
+        .filter(|name| *name != ".git")
+        .filter(|name| {
+            !covered
+                .iter()
+                .any(|placed| name == placed || name.starts_with(&format!("{placed}/")))
+        })
+        .collect();
+    // The own `.git` is bound read-only whole there: its names are closed too.
+    let mut missing: Vec<String> = names
+        .into_iter()
+        .filter(|name| std::fs::symlink_metadata(root.join(name)).is_err())
+        .map(str::to_owned)
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+/// The hooks `core.hooksPath` puts inside `root`; `None` when it is the root
+/// itself (every file a hook) or unreadable: nothing in it may then be written.
+pub fn hooks_inside(root: &Path) -> Option<Vec<PathBuf>> {
+    match hooks_path(root) {
+        Ok(HooksPath::Inside(paths)) => Some(paths),
+        Ok(HooksPath::Elsewhere) => Some(Vec::new()),
+        Ok(HooksPath::Root) | Err(_) => None,
+    }
+}
+
+/// The room's own repository has `core.hooksPath` at its root: every file in it
+/// would be a hook, so the launch cannot open it for editing.
+pub fn own_hooks_at_root(work_dir: &Path) -> bool {
+    work_dir
+        .canonicalize()
+        .ok()
+        .is_some_and(|dir| matches!(hooks_path(&dir), Ok(HooksPath::Root)))
+}
+
 /// A code root may not contain, or be inside, the Kronn data directory (or the
 /// backup directory): its shell would write the vault from there.
+pub fn overlaps_protected_dir(root: &Path) -> bool {
+    crate::core::trust_sandbox::protected_dirs()
+        .iter()
+        .any(|protected| root.starts_with(protected) || protected.starts_with(root))
+}
+
 fn refuse_protected_overlap(root: &Path) -> Result<(), String> {
     for protected in crate::core::trust_sandbox::protected_dirs() {
         if root.starts_with(&protected) || protected.starts_with(root) {
@@ -678,6 +2364,14 @@ fn refuse_protected_overlap(root: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The filesystem root, the home or the temporary directory: never a repository.
+pub fn is_shared_directory(path: &Path) -> bool {
+    let real = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
+    path.parent().is_none()
+        || path == real(std::env::temp_dir())
+        || crate::core::child_env::var("HOME").is_ok_and(|home| path == real(PathBuf::from(home)))
 }
 
 fn push_unique_string(list: &mut Vec<String>, value: String) {
@@ -711,7 +2405,7 @@ impl VerifiedCheckout {
     /// to another project's checkout), as is anything that is not the root of
     /// a Git checkout or overlaps the working directory.
     pub fn verify(agent: &AgentType, work_dir: &Path, location: &str) -> Result<Self, String> {
-        check_platform(agent)?;
+        check_room_platform(agent)?;
         let work_dir = canonical_directory(work_dir)?;
         let path = crate::core::scanner::resolve_host_path(location);
         if !path.is_absolute() || location.trim().is_empty() {
@@ -779,14 +2473,10 @@ impl VerifiedCheckout {
         if !path.is_absolute() || location.trim().is_empty() {
             return None;
         }
-        // A sandbox path is no permission rule: parentheses are plain there.
-        // Only what a sandbox would read as a pattern cannot be named.
+        // A closed root is a literal sandbox entry (KT-2103, YELLOW-A): any name
+        // but a line break, which no settings line or profile carries as such.
         let root = path.canonicalize().ok()?;
-        if !root.is_dir()
-            || root
-                .to_str()?
-                .contains(['*', '?', '[', ']', '{', '}', '\\', '\n', '\r'])
-        {
+        if !root.is_dir() || root.to_str()?.contains(['\n', '\r']) {
             return None;
         }
         let (device, inode, born) = identity(&root).ok()?;
@@ -844,6 +2534,28 @@ impl VerifiedCheckout {
     }
 }
 
+/// A room's checkout is opened for Claude Code, Codex, and a native ACP agent
+/// whose broker limits it to the room's roots (KT-2103).
+fn check_room_platform(agent: &AgentType) -> Result<(), String> {
+    // An HTTP agent's file tools run in Kronn, like a native runtime's broker.
+    let native = matches!(
+        agent,
+        AgentType::OpenCode
+            | AgentType::GeminiCli
+            | AgentType::CopilotCli
+            | AgentType::Kiro
+            | AgentType::Vibe
+            | AgentType::Ollama
+            | AgentType::LiteLlm
+            | AgentType::Nvidia
+            | AgentType::Custom
+    );
+    if native && !cfg!(windows) {
+        return Ok(());
+    }
+    check_platform(agent)
+}
+
 fn check_platform(agent: &AgentType) -> Result<(), String> {
     if !matches!(agent, AgentType::ClaudeCode | AgentType::Codex) {
         return Err("read_only_repos requires Claude Code or Codex".into());
@@ -880,6 +2592,34 @@ const SYSTEM_DIRS: &[&str] = &[
     "/System",
     "/Library",
 ];
+
+/// Trees a link may lead into and stay readable: read-only toolchains and the
+/// kernel's interfaces. Deeper under any other system directory (`/run/secrets`,
+/// `/opt/app`, `/etc/app`, `/var/lib`, `/Library/…`) a link is hidden where it leads.
+const LINK_KEPT_TREES: &[&str] = &[
+    "/usr",
+    "/nix/store",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/System",
+    "/dev",
+    "/proc",
+    "/sys",
+];
+
+/// KT-2103 (YELLOW-B) — a link target a launch cannot lose: in a kept tree, a
+/// system directory itself or a directory holding one (`/etc`, `/opt`, `/`), or a
+/// shared directory (the root, the home, the temporary directory).
+fn system_tree(path: &Path) -> bool {
+    LINK_KEPT_TREES.iter().any(|tree| path.starts_with(tree))
+        || SYSTEM_DIRS
+            .iter()
+            .chain(&["/private/etc", "/private/var"])
+            .any(|dir| Path::new(dir).starts_with(path))
+        || is_shared_directory(path)
+}
 
 /// The Git directory a linked worktree keeps outside its checkout.
 fn git_common_dir(checkout: &Path) -> Option<PathBuf> {
@@ -1154,6 +2894,8 @@ impl ReadOnlyRepos {
             compact_paths: false,
             closed_roots: Vec::new(),
             granted_dirs,
+            own: None,
+            hidden_roots: Vec::new(),
         }))
     }
 
@@ -1182,18 +2924,132 @@ impl ReadOnlyRepos {
         if checkouts.is_empty() {
             return Ok(None);
         }
+        Self::room_policy(agent, work_dir, checkouts, max_bytes, None).map(Some)
+    }
+
+    /// KT-2103 — the policy of a confined room launch (Standard, Confiance):
+    /// built with or without opened projects, so the room's own repository is
+    /// writable either way. The work directory is a writable root, so it may
+    /// not overlap Kronn's data and may not be a shared directory.
+    pub fn resolve_room_confined(
+        agent: &AgentType,
+        work_dir: &Path,
+        checkouts: &[VerifiedCheckout],
+    ) -> Result<Self, String> {
+        Self::resolve_room_confined_hiding(agent, work_dir, checkouts, &[])
+    }
+
+    /// [`Self::resolve_room_confined`] that also hides the secrets of the
+    /// `registered` projects' directories the launch does not open (N8).
+    pub fn resolve_room_confined_hiding(
+        agent: &AgentType,
+        work_dir: &Path,
+        checkouts: &[VerifiedCheckout],
+        registered: &[PathBuf],
+    ) -> Result<Self, String> {
+        let canonical = canonical_directory(work_dir)?;
+        refuse_protected_overlap(&canonical)?;
+        if is_shared_directory(&canonical) {
+            return Err(format!(
+                "{} is a shared directory, not a project repository: it is not opened for editing",
+                canonical.display()
+            ));
+        }
+        Self::room_policy(
+            agent,
+            work_dir,
+            checkouts,
+            ROOM_SETTINGS_MAX_BYTES,
+            Some(registered),
+        )
+    }
+
+    /// `registered` is `Some` for a confined launch: the projects whose secrets
+    /// it hides besides the ones it opens.
+    fn room_policy(
+        agent: &AgentType,
+        work_dir: &Path,
+        checkouts: &[VerifiedCheckout],
+        max_bytes: usize,
+        registered: Option<&[PathBuf]>,
+    ) -> Result<Self, String> {
+        let confined = registered.is_some();
         let work_dir = canonical_directory(work_dir)?;
         let mut policy = Self::room_rules(agent, &work_dir, checkouts)?;
+        // A confined launch edits its own repository: it keeps what a code root keeps.
+        policy.own = confined.then(|| own_root(&work_dir));
+        if confined {
+            let linux = cfg!(target_os = "linux");
+            if let Some(own) = policy.own.as_ref().filter(|own| !own.read_only) {
+                place_closed_names_here(&work_dir)?;
+                refuse_linked_closed_paths(linux, &work_dir, true, &own.hooks)?;
+            }
+            for root in &policy.code_roots {
+                place_closed_names_here(root)?;
+                refuse_linked_closed_paths(linux, root, false, &policy.code_hooks)?;
+            }
+        }
+        policy.hidden_roots = hidden_roots(
+            registered.unwrap_or_default(),
+            &work_dir,
+            policy.roots.iter().chain(&policy.code_roots),
+        )?;
         // The walk happens here, once, at the launch. Selection happens only
         // after every root has contributed to the same settings byte budget.
-        let scans = policy
+        let mut scans = policy
             .roots
             .iter()
             .chain(&policy.code_roots)
+            .chain(confined.then_some(&work_dir))
             .map(|root| (root.clone(), scan_secrets(root)))
             .collect::<Vec<_>>();
+        // Where no pattern holds, a walk cut short would leave secrets readable:
+        // refused for an opened root.
+        let linux = cfg!(target_os = "linux");
+        if let Some((root, _)) = scans.iter().find(|(_, scan)| linux && scan.truncated) {
+            return Err(format!(
+                "{} holds more files than Kronn scans for secrets ({SCAN_MAX_ENTRIES}, depth \
+                 {SCAN_MAX_DEPTH}): Claude Code cannot hide them by name on this system, so \
+                 the room does not start",
+                root.display()
+            ));
+        }
+        let opened: Vec<&PathBuf> = policy.roots.iter().chain(&policy.code_roots).collect();
+        for root in &policy.hidden_roots {
+            let scan = if masked_whole(linux, root, &work_dir, &opened) {
+                ScannedSecrets {
+                    unnamed: vec![root.clone()],
+                    ..ScannedSecrets::default()
+                }
+            } else if linux {
+                ScannedSecrets {
+                    unnamed: masked_around(root, &work_dir, &opened)?,
+                    ..ScannedSecrets::default()
+                }
+            } else {
+                scan_secrets(root)
+            };
+            scans.push((root.clone(), scan));
+        }
+        // Where no pattern holds (`bwrap`), every secret found is a must.
+        if linux {
+            for (_, scan) in &mut scans {
+                let named = std::mem::take(&mut scan.named);
+                scan.unnamed.extend(named);
+            }
+        }
         policy.fit_scanned_to_room_budget(&work_dir, &scans, max_bytes, true)?;
-        Ok(Some(policy))
+        // The CLI's `allowRead` re-opens a denied path below a kept tree.
+        if policy.guard_secrets && cfg!(target_os = "macos") {
+            let args = policy.args(&AgentType::ClaudeCode, &work_dir);
+            if let Some(path) = denied_under_kept_tree(policy.settings_document(&args), &work_dir) {
+                return Err(format!(
+                    "{path} must stay hidden but lies in a system or package-manager tree \
+                     Claude Code keeps readable: move Kronn's data or the project elsewhere"
+                ));
+            }
+        }
+        Ok(policy)
     }
 
     /// How many of `checkouts`, in their order, a launch can open: the rules
@@ -1328,6 +3184,7 @@ impl ReadOnlyRepos {
                 .iter()
                 .any(|other| other != root && root.starts_with(other))
         });
+        refuse_unspellable_closed_inside(&closed, roots.iter().chain(&code_roots))?;
         Ok(Self {
             roots,
             code_roots,
@@ -1337,6 +3194,8 @@ impl ReadOnlyRepos {
             guard_secrets: true,
             compact_paths: false,
             granted_dirs: Vec::new(),
+            own: None,
+            hidden_roots: Vec::new(),
         })
     }
 
@@ -1434,20 +3293,17 @@ impl ReadOnlyRepos {
         let current = self.args(&AgentType::ClaudeCode, work_dir);
         let settings: serde_json::Value =
             serde_json::from_str(self.settings_document(&current)).expect("settings are JSON");
-        let mut deny_read: std::collections::HashSet<String> = settings["sandbox"]["filesystem"]
-            ["denyRead"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect();
-        let mut deny_write: std::collections::HashSet<String> = settings["sandbox"]["filesystem"]
-            ["denyWrite"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect();
+        // Entries as encoded: a literal and a glob of one spelling are two.
+        let encoded_entries = |list: &str| -> std::collections::HashSet<String> {
+            settings["sandbox"]["filesystem"][list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(serde_json::Value::to_string)
+                .collect()
+        };
+        let mut deny_read = encoded_entries("denyRead");
+        let mut deny_write = encoded_entries("denyWrite");
         let mut bytes = self.settings_document(&current).len();
         // Paths a pattern already closes: never what makes a file of an
         // argument, nor what fills the sandbox.
@@ -1461,13 +3317,14 @@ impl ReadOnlyRepos {
             SETTINGS_INLINE_MAX_BYTES
         };
         for (root, scan) in scans {
-            let code = self.code_roots.contains(root);
+            let code = self.code_roots.contains(root)
+                || (self.own.is_some() && root.as_path() == work_dir);
             for path in &scan.named {
                 let path = settings_path(path, work_dir, self.compact_paths);
-                let encoded = serde_json::to_string(&path).expect("validated UTF-8 path");
-                let read_bytes = usize::from(!deny_read.contains(&path)) * (encoded.len() + 1);
+                let encoded = ClaudeSandboxPath::Literal(path.clone()).entry().to_string();
+                let read_bytes = usize::from(!deny_read.contains(&encoded)) * (encoded.len() + 1);
                 let write_bytes =
-                    usize::from(code && !deny_write.contains(&path)) * (encoded.len() + 1);
+                    usize::from(code && !deny_write.contains(&encoded)) * (encoded.len() + 1);
                 let added = usize::from(read_bytes > 0) + usize::from(write_bytes > 0);
                 if bytes + read_bytes + write_bytes > named_bytes_max
                     || sandbox_paths + added + SANDBOX_PATHS_OF_THE_FILE > SANDBOX_PATHS_MAX
@@ -1479,9 +3336,9 @@ impl ReadOnlyRepos {
                 bytes += read_bytes + write_bytes;
                 sandbox_paths += added;
                 sandbox_bytes += added * path.len();
-                deny_read.insert(path.clone());
+                deny_read.insert(encoded.clone());
                 if code {
-                    deny_write.insert(path.clone());
+                    deny_write.insert(encoded);
                 }
                 let selected = self
                     .scanned
@@ -1540,18 +3397,23 @@ impl ReadOnlyRepos {
                     .iter()
                     .map(|path| rule("Edit", &self.settings_root(path, work_dir), "**"))
                     .collect();
-                let mut allow_write = vec![settings_path(work_dir, work_dir, self.compact_paths)];
+                let literal = ClaudeSandboxPath::Literal;
+                let mut allow_write = vec![literal(settings_path(
+                    work_dir,
+                    work_dir,
+                    self.compact_paths,
+                ))];
                 allow_write.extend(
                     self.code_roots
                         .iter()
-                        .map(|root| self.settings_root(root, work_dir)),
+                        .map(|root| literal(self.settings_root(root, work_dir))),
                 );
-                let mut deny_write: Vec<String> = self
+                let mut deny_write: Vec<ClaudeSandboxPath> = self
                     .roots
                     .iter()
-                    .map(|root| self.settings_root(root, work_dir))
+                    .map(|root| literal(self.settings_root(root, work_dir)))
                     .collect();
-                let mut deny_read: Vec<String> = Vec::new();
+                let mut deny_read: Vec<ClaudeSandboxPath> = Vec::new();
                 // KT-2100 — a linked worktree's `.git` pointer names the repository Kronn and
                 // the owner's git trust there: read, never written (as for a task worker).
                 if git_pointer_file(work_dir) {
@@ -1563,16 +3425,16 @@ impl ReadOnlyRepos {
                             deny.push(rule(tool, &root, &name));
                         }
                     }
-                    deny_write.push(format!("{root}/.git"));
+                    push_entry(&mut deny_write, literal(format!("{root}/.git")));
                 }
                 // A granted project the launch does not open has no rule of its
                 // own: its directory is closed whole, secrets included.
                 for closed in &self.closed_roots {
                     let root = self.settings_root(closed, work_dir);
                     // Inside an opened project the file tools reach it too. A
-                    // name with parentheses cannot be written in a rule: the
-                    // sandbox paths alone hold then, on the shell.
-                    if !root.contains(['(', ')'])
+                    // name no rule spells never gets here
+                    // (`refuse_unspellable_closed_inside` refused the launch).
+                    if rule_spells(&root)
                         && self
                             .roots
                             .iter()
@@ -1582,8 +3444,8 @@ impl ReadOnlyRepos {
                         deny.push(rule("Read", &root, "**"));
                         deny.push(rule("Edit", &root, "**"));
                     }
-                    push_unique_string(&mut deny_read, root.clone());
-                    push_unique_string(&mut deny_write, root);
+                    push_entry(&mut deny_read, literal(root.clone()));
+                    push_entry(&mut deny_write, literal(root));
                 }
                 // A room's read-only checkouts keep their secrets closed too: a
                 // lower level never reads what `code` cannot.
@@ -1592,16 +3454,26 @@ impl ReadOnlyRepos {
                         let settings_root = self.settings_root(root, work_dir);
                         deny.extend(secret_rules(&["Read"], &settings_root));
                         for path in secret_sandbox_paths(&settings_root, self.scanned_for(root)) {
-                            push_unique_string(&mut deny_read, path);
+                            push_entry(&mut deny_read, path);
                         }
+                    }
+                }
+                for root in &self.hidden_roots {
+                    for path in self.scanned_for(root) {
+                        push_entry(&mut deny_read, literal(path.clone()));
                     }
                 }
                 for root in &self.code_roots {
                     let settings_root = self.settings_root(root, work_dir);
-                    deny.extend(code_root_deny_rules(root, &settings_root, &self.code_hooks));
+                    deny.extend(code_root_deny_rules(
+                        root,
+                        &settings_root,
+                        &self.code_hooks,
+                        false,
+                    ));
                     for path in secret_sandbox_paths(&settings_root, self.scanned_for(root)) {
-                        push_unique_string(&mut deny_read, path.clone());
-                        push_unique_string(&mut deny_write, path);
+                        push_entry(&mut deny_read, path.clone());
+                        push_entry(&mut deny_write, path);
                     }
                     for path in executable_sandbox_paths(
                         root,
@@ -1609,10 +3481,76 @@ impl ReadOnlyRepos {
                         &self.code_hooks,
                         work_dir,
                         self.compact_paths,
+                        false,
                     ) {
-                        push_unique_string(&mut deny_write, path);
+                        push_entry(&mut deny_write, path);
                     }
                 }
+                if let Some(own) = &self.own {
+                    let settings_root = self.settings_root(work_dir, work_dir);
+                    deny.extend(code_root_deny_rules(
+                        work_dir,
+                        &settings_root,
+                        &own.hooks,
+                        true,
+                    ));
+                    for path in secret_sandbox_paths(&settings_root, self.scanned_for(work_dir)) {
+                        push_entry(&mut deny_read, path.clone());
+                        push_entry(&mut deny_write, path);
+                    }
+                    for path in executable_sandbox_paths(
+                        work_dir,
+                        &settings_root,
+                        &own.hooks,
+                        work_dir,
+                        self.compact_paths,
+                        true,
+                    ) {
+                        push_entry(&mut deny_write, path);
+                    }
+                    // The Git policy shared with Codex: a `.git` file stays closed,
+                    // a linked worktree opens only what its own branch commits write.
+                    for path in &own.git.closed {
+                        push_entry(
+                            &mut deny_write,
+                            literal(settings_path(path, work_dir, self.compact_paths)),
+                        );
+                        for tool in ["Edit", "Write"] {
+                            for suffix in ["", "/**"] {
+                                push_unique_string(
+                                    &mut deny,
+                                    format!("{tool}(/{}{suffix})", path.display()),
+                                );
+                            }
+                        }
+                    }
+                    // `bwrap` binds only what exists: a name Git would obey there
+                    // cannot be closed before it is created, so Linux keeps the
+                    // own `.git` and a linked worktree's Git directory read-only.
+                    if cfg!(target_os = "linux") {
+                        for git in &own.git.sealed {
+                            push_entry(
+                                &mut deny_write,
+                                literal(settings_path(git, work_dir, self.compact_paths)),
+                            );
+                        }
+                    } else {
+                        for path in &own.git.writable {
+                            push_entry(
+                                &mut allow_write,
+                                literal(settings_path(path, work_dir, self.compact_paths)),
+                            );
+                        }
+                    }
+                    if own.read_only {
+                        for tool in ["Edit", "Write"] {
+                            deny.push(rule(tool, &settings_root, "**"));
+                        }
+                        push_entry(&mut deny_write, literal(settings_root));
+                    }
+                }
+                let allow_write = claude_sandbox_entries(&allow_write);
+                let deny_write = claude_sandbox_entries(&deny_write);
                 let mut settings = serde_json::json!({
                     "permissions": {
                         "blockReadsOutsideWorkingDirectories": true,
@@ -1631,8 +3569,22 @@ impl ReadOnlyRepos {
                         }
                     }
                 });
+                // KT-2103 (N8) — the secret names across the whole disk, toolchains
+                // kept readable; on macOS only, where the CLI matches globs.
+                let mut allow_read = Vec::new();
+                if self.guard_secrets && cfg!(target_os = "macos") {
+                    let (deny, allow) = disk_secret_claude_globs();
+                    for glob in deny {
+                        push_entry(&mut deny_read, ClaudeSandboxPath::Glob(glob));
+                    }
+                    allow_read = allow;
+                }
                 if !deny_read.is_empty() {
-                    settings["sandbox"]["filesystem"]["denyRead"] = serde_json::json!(deny_read);
+                    settings["sandbox"]["filesystem"]["denyRead"] =
+                        claude_sandbox_entries(&deny_read);
+                }
+                if !allow_read.is_empty() {
+                    settings["sandbox"]["filesystem"]["allowRead"] = serde_json::json!(allow_read);
                 }
                 let mut args = vec![
                     "--setting-sources".into(),
@@ -1727,7 +3679,111 @@ fn git_name_cases() -> Vec<String> {
         .collect()
 }
 
+/// KT-2103 (RED-R4-1) — the Claude settings of a launch with no access decision
+/// (a general or overlapping debate, a project-less turn) below full access:
+/// its shell is not allowed, so the file tools are what reach the disk. Each
+/// registered project it does not work in is denied to them whole, one holding
+/// its directory around it ([`hidden_around`]). A path no rule can spell
+/// (pattern characters) blocks every read outside the working directories
+/// instead. `None` when there is nothing to deny.
+pub fn claude_registered_settings(
+    work_dir: &Path,
+    registered: &[PathBuf],
+) -> Result<Option<String>, String> {
+    let work_dir = literal_directory(work_dir)?;
+    let spellable = |path: &Path| rule_spells(&path.display().to_string());
+    let mut deny = Vec::new();
+    let mut block_outside = false;
+    for root in hidden_roots(registered, &work_dir, std::iter::empty())? {
+        let holds = work_dir.starts_with(&root);
+        let closed = if holds {
+            hidden_around(&root, &[work_dir.as_path()])?
+        } else {
+            vec![root.clone()]
+        };
+        for path in closed {
+            if !spellable(&path) {
+                block_outside = true;
+                continue;
+            }
+            for suffix in ["", "/**"] {
+                push_unique_string(&mut deny, format!("Read(/{}{suffix})", path.display()));
+            }
+        }
+    }
+    if deny.is_empty() && !block_outside {
+        return Ok(None);
+    }
+    let mut permissions = serde_json::json!({ "deny": deny });
+    if block_outside {
+        permissions["blockReadsOutsideWorkingDirectories"] = serde_json::json!(true);
+    }
+    Ok(Some(
+        serde_json::json!({ "permissions": permissions }).to_string(),
+    ))
+}
+
+/// KT-2103 — Claude Code on a host with no OS sandbox (Restricted): no sandbox to
+/// turn on, but the CLI's own rules still hold. The project's settings are not
+/// loaded (they could allow what Kronn refuses), and the own repository's
+/// secrets and executables are denied to the file tools, as in a confined room.
+pub fn restricted_claude_args(work_dir: &Path) -> Result<Vec<String>, String> {
+    let work_dir = canonical_directory_named(
+        work_dir,
+        "the working directory of this Claude Code launch, held by its own rules on a host \
+         with no system sandbox (Restricted),",
+    )?;
+    let own = own_root(&work_dir);
+    let root = work_dir.display().to_string();
+    let mut deny = code_root_deny_rules(&work_dir, &root, &own.hooks, true);
+    for path in &own.git.closed {
+        for tool in ["Edit", "Write"] {
+            for suffix in ["", "/**"] {
+                push_unique_string(&mut deny, format!("{tool}(/{}{suffix})", path.display()));
+            }
+        }
+    }
+    let settings = serde_json::json!({
+        "permissions": {
+            "blockReadsOutsideWorkingDirectories": true,
+            "deny": deny
+        }
+    });
+    let mut args = vec![
+        "--setting-sources".into(),
+        String::new(),
+        "--settings".into(),
+        settings.to_string(),
+    ];
+    crate::core::vault_guard::fold_vault_into_claude_settings(&mut args, &[]);
+    Ok(args)
+}
+
 fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
+    canonical_directory_named(path, "read_only_repos path")
+}
+
+/// [`canonical_directory`], the refusal naming `what` the path is for, so it
+/// says why this launch needs a rule there.
+fn canonical_directory_named(path: &Path, what: &str) -> Result<PathBuf, String> {
+    let canonical = literal_directory(path)?;
+    // Claude permission paths are patterns. Refuse ambiguous literal names.
+    if canonical
+        .to_string_lossy()
+        .contains(['*', '?', '[', ']', '(', ')', '\n', '\r', '\\'])
+    {
+        return Err(format!(
+            "{what} contains permission-pattern characters: {}",
+            path.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// KT-2103 (C-RED-1) — a directory as `bwrap` and a literal sandbox entry take
+/// it: any name, pattern characters included. Only a root a launch opens needs
+/// [`canonical_directory`]; one it hides never goes through a pattern.
+fn literal_directory(path: &Path) -> Result<PathBuf, String> {
     let canonical = path.canonicalize().map_err(|error| {
         format!(
             "Cannot resolve read_only_repos path {}: {error}",
@@ -1737,16 +3793,6 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     if !canonical.is_dir() || canonical.to_str().is_none() {
         return Err(format!(
             "read_only_repos requires a UTF-8 directory: {}",
-            path.display()
-        ));
-    }
-    // Claude permission paths are patterns. Refuse ambiguous literal names.
-    if canonical
-        .to_string_lossy()
-        .contains(['*', '?', '[', ']', '(', ')', '\n', '\r', '\\'])
-    {
-        return Err(format!(
-            "read_only_repos path contains permission-pattern characters: {}",
             path.display()
         ));
     }
@@ -1763,7 +3809,6 @@ fn push_unique(roots: &mut Vec<PathBuf>, path: PathBuf) {
 mod tests {
     use super::*;
 
-    #[cfg(unix)] // used only by tests that call ReadOnlyRepos::resolve*, see above
     fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let work = temp.path().join("work");
@@ -2260,5 +4305,1690 @@ mod tests {
             "{root_rule} not in {deny:?}"
         );
         assert!(settings["sandbox"]["filesystem"]["allowRead"].is_null());
+    }
+    // KT-2103 — Standard and Confiance: the room's own repository is editable
+    // with no opened project, and Kronn's data stays out of reach.
+    // N8 — a confined Claude room hides the secrets of a registered project it does
+    // not open and of a folder reached through a link, by path; on macOS the names
+    // are denied across the disk too, templates and CA bundles allowed back.
+    #[cfg(unix)] // links made with std::os::unix::fs::symlink
+    #[test]
+    fn a_confined_claude_room_hides_registered_and_linked_secrets() {
+        let (temp, work, registered) = fixture();
+        let linked = temp.path().canonicalize().unwrap().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(registered.join(".env"), "x").unwrap();
+        std::fs::write(registered.join(".env.example"), "x").unwrap();
+        std::fs::write(linked.join("credentials.json"), "x").unwrap();
+        std::os::unix::fs::symlink(&linked, work.join("vendor")).unwrap();
+        let settings_of = |registered: &[PathBuf]| -> serde_json::Value {
+            let policy = ReadOnlyRepos::resolve_room_confined_hiding(
+                &AgentType::ClaudeCode,
+                &work,
+                &[],
+                registered,
+            )
+            .unwrap();
+            let args = policy.args(&AgentType::ClaudeCode, &work);
+            let at = args.iter().position(|arg| arg == "--settings").unwrap();
+            serde_json::from_str(&args[at + 1]).unwrap()
+        };
+        let settings = settings_of(std::slice::from_ref(&registered));
+        let list = |name: &str| -> Vec<String> {
+            settings["sandbox"]["filesystem"][name]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|path| path.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let deny = list("denyRead");
+        // A secret reached through a link is denied where it really lies too;
+        // a project not opened is walked (macOS) or hidden whole (Linux, F3).
+        let hidden_project = if cfg!(target_os = "linux") {
+            registered.clone()
+        } else {
+            registered.join(".env")
+        };
+        for secret in [
+            hidden_project,
+            work.join("vendor/credentials.json"),
+            linked.join("credentials.json"),
+        ] {
+            assert!(
+                deny.contains(&secret.display().to_string()),
+                "{secret:?}: {deny:?}"
+            );
+        }
+        assert!(!deny.contains(&registered.join(".env.example").display().to_string()));
+        let allow = list("allowRead");
+        // One bracketed glob per name, which the CLI's converter turns into a
+        // class (F5); globs on macOS only; no template re-opened, as
+        // `allowRead` wins (F6).
+        assert!(
+            !allow.iter().any(|glob| glob.contains("xample")),
+            "{allow:?}"
+        );
+        assert_eq!(
+            deny.contains(&"/**/.[eE][nN][vV]*".to_string()),
+            cfg!(target_os = "macos"),
+            "{deny:?}"
+        );
+        assert!(!deny
+            .iter()
+            .any(|glob| glob == "/**/.env*" || glob == "/**/.ENV*"));
+        assert_eq!(
+            allow.contains(&"/**/[cC][aA][cC][eE][rR][tT].[pP][eE][mM]".to_string()),
+            cfg!(target_os = "macos")
+        );
+        // The work directory and Kronn's data are never a hidden root.
+        let own = settings_of(&[work.clone(), registered.clone()]);
+        assert_eq!(
+            own["sandbox"]["filesystem"]["denyRead"],
+            settings["sandbox"]["filesystem"]["denyRead"]
+        );
+    }
+
+    #[test]
+    fn a_denied_path_under_a_kept_tree_is_named_and_a_glob_is_not() {
+        let document = |deny: &[&str]| {
+            serde_json::json!({"sandbox": {"filesystem": {"denyRead": deny}}}).to_string()
+        };
+        let work = Path::new("/Users/me/work");
+        assert_eq!(
+            denied_under_kept_tree(&document(&["/opt/homebrew/var/kronn/vault"]), work),
+            Some("/opt/homebrew/var/kronn/vault".to_string())
+        );
+        assert_eq!(
+            denied_under_kept_tree(&document(&["/etc/kronn"]), work),
+            Some("/etc/kronn".to_string())
+        );
+        assert_eq!(
+            denied_under_kept_tree(
+                &document(&["/Users/me/work/.env", "/**/.env*", "a/.env"]),
+                work
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_secret_name_becomes_one_bracketed_claude_glob() {
+        assert_eq!(name_glob(".env*"), ".[eE][nN][vV]*");
+        assert_eq!(name_glob("*.pem"), "*.[pP][eE][mM]");
+        assert_eq!(
+            name_glob(".kronn/backups"),
+            ".[kK][rR][oO][nN][nN]/[bB][aA][cC][kK][uU][pP][sS]"
+        );
+        let (deny, allow) = disk_secret_claude_globs();
+        // One glob per name: the room budget pays for each name once.
+        assert_eq!(deny.len(), SECRET_FILE_GLOBS.len() + SECRET_DIR_NAMES.len());
+        assert!(deny.contains(&"/**/[iI][dD]_[rR][sS][aA]*".to_string()));
+        assert_eq!(
+            allow.len(),
+            DISK_SECRET_KEPT_NAMES.len() + DISK_SECRET_KEPT_TREES.len()
+        );
+        assert!(allow.contains(&"/opt/homebrew/**".to_string()));
+    }
+
+    // RED-R4-3 — the scan names a
+    // secret by its pattern's own case only, so any other case (`id_RSA`,
+    // `KEY.PEM`, `.SSH`) and the real path behind a link are literals that are
+    // never dropped, whatever the bracketed globs also cover.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_secret_no_glob_spells_is_a_literal_that_is_never_dropped() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".SSH")).unwrap();
+        std::fs::create_dir_all(root.join("apps/.ssh")).unwrap();
+        for name in [
+            "id_RSA",
+            "KEY.PEM",
+            ".SSH/config",
+            "apps/.ssh/config",
+            ".env.Prod",
+            ".env",
+            "prod-secrets.txt",
+        ] {
+            std::fs::write(root.join(name), "S").unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("prod-secrets.txt"), root.join(".env.local")).unwrap();
+        let scan = scan_secrets(&root);
+        for must in ["id_RSA", "KEY.PEM", "prod-secrets.txt"] {
+            assert!(scan.unnamed.contains(&root.join(must)), "{must}: {scan:?}");
+        }
+        assert!(
+            scan.unnamed
+                .iter()
+                .any(|path| path.starts_with(root.join(".SSH"))),
+            "{scan:?}"
+        );
+        // A-RED-1 — a directory glob denies what lies below it too: the CLI
+        // reads a `denyRead` glob with `XPo` (`…(/.*)?$`, functions `NF`/`gi`
+        // of the 2.1.332 binary), so a lowercase `.ssh/config` may be dropped.
+        let (deny, _) = disk_secret_claude_globs();
+        for named in &scan.named {
+            let relative = named.strip_prefix(&root).unwrap();
+            let name = named.file_name().unwrap().to_str().unwrap();
+            let by_file = SECRET_FILE_GLOBS.iter().any(|pattern| {
+                name_matches(pattern, name) && deny.contains(&format!("/**/{}", name_glob(pattern)))
+            });
+            let by_dir = SECRET_DIR_NAMES.iter().any(|dir| {
+                relative
+                    .to_str()
+                    .is_some_and(|path| format!("/{path}/").contains(&format!("/{dir}/")))
+                    && deny.contains(&format!("/**/{}", name_glob(dir)))
+            });
+            assert!(
+                by_file || by_dir,
+                "{named:?} is droppable but no glob spells it: {deny:?}"
+            );
+        }
+        assert!(scan.named.contains(&root.join(".env.Prod")), "{scan:?}");
+        assert!(
+            scan.named
+                .iter()
+                .any(|path| path.starts_with(root.join("apps/.ssh"))),
+            "{scan:?}"
+        );
+    }
+
+    // RED-R4-2 — the registered main checkout holding the room's worktree
+    // (`<project>/.kronn/worktrees/x`) is hidden around it, nothing walked.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_registered_project_holding_the_work_dir_is_hidden_around_it() {
+        let (_temp, _work, repo) = fixture();
+        let work = repo.join(".kronn/worktrees/x");
+        let sibling = repo.join(".kronn/worktrees/y");
+        let opened = repo.join("libs/opened");
+        for dir in [
+            &work,
+            &sibling,
+            &opened,
+            &repo.join("apps/api"),
+            &repo.join("libs/other"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(repo.join("apps/api/.env.Prod"), "S").unwrap();
+        std::fs::write(repo.join("README.md"), "r").unwrap();
+        std::os::unix::fs::symlink("/usr", repo.join("link")).unwrap();
+        let hidden = masked_around(&repo, &work, &[&opened]).unwrap();
+        for path in ["apps", "README.md", ".kronn/worktrees/y", "libs/other"] {
+            assert!(hidden.contains(&repo.join(path)), "{path}: {hidden:?}");
+        }
+        // The way to what is kept, what is kept, its Git directory and a link stay.
+        for path in [
+            ".kronn",
+            ".kronn/worktrees",
+            ".kronn/worktrees/x",
+            "libs",
+            "libs/opened",
+            ".git",
+            "link",
+        ] {
+            assert!(!hidden.contains(&repo.join(path)), "{path}: {hidden:?}");
+        }
+    }
+
+    // A-RED-2 — a link beside the work directory is hidden where it leads,
+    // never skipped; one leading to what is kept or to a system tree stays.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_link_beside_the_work_dir_is_hidden_where_it_leads() {
+        let (temp, _work, repo) = fixture();
+        let outside = temp.path().canonicalize().unwrap().join("outside");
+        let work = repo.join(".kronn/worktrees/x");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(outside.join("secrets")).unwrap();
+        std::fs::write(outside.join("dotenv"), "S").unwrap();
+        std::os::unix::fs::symlink(outside.join("dotenv"), repo.join(".env")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secrets"), repo.join("secrets")).unwrap();
+        std::os::unix::fs::symlink(&work, repo.join("current")).unwrap();
+        std::os::unix::fs::symlink("/usr", repo.join("tools")).unwrap();
+        std::os::unix::fs::symlink(outside.join("gone"), repo.join("dangling")).unwrap();
+        let hidden = masked_around(&repo, &work, &[]).unwrap();
+        for path in [outside.join("dotenv"), outside.join("secrets")] {
+            assert!(hidden.contains(&path), "{path:?}: {hidden:?}");
+        }
+        for path in [work.clone(), PathBuf::from("/usr"), outside.join("gone")] {
+            assert!(!hidden.contains(&path), "{path:?}: {hidden:?}");
+        }
+    }
+
+    // C-RED-1, C-Y5 — a registered project whose name holds pattern characters
+    // is hidden like any other, and a found path with a bracket set is a
+    // literal entry for Claude, never a pattern.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_registered_project_named_with_pattern_characters_is_still_hidden() {
+        let (temp, work, _repo) = fixture();
+        let base = temp.path().canonicalize().unwrap();
+        let archive = base.join("client (archive)");
+        let site = base.join("site");
+        let routes = site.join("src/routes/[slug]");
+        std::fs::create_dir_all(&archive).unwrap();
+        std::fs::create_dir_all(&routes).unwrap();
+        std::fs::write(archive.join(".env"), "S").unwrap();
+        std::fs::write(routes.join(".env"), "S").unwrap();
+        let registered = vec![archive.clone(), site.clone()];
+        // `bwrap`: both hidden whole, by their literal paths.
+        let hidden = registered_hidden_outside_room(&work, &[], &registered).unwrap();
+        assert!(
+            hidden.contains(&archive) && hidden.contains(&site),
+            "{hidden:?}"
+        );
+        let policy = ReadOnlyRepos::resolve_room_confined_hiding(
+            &AgentType::ClaudeCode,
+            &work,
+            &[],
+            &registered,
+        )
+        .unwrap();
+        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let at = args.iter().position(|arg| arg == "--settings").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        let deny = settings["sandbox"]["filesystem"]["denyRead"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let text = |path: &Path| serde_json::json!(path.display().to_string());
+        if cfg!(target_os = "linux") {
+            assert!(
+                deny.contains(&text(&archive)) && deny.contains(&text(&site)),
+                "{deny:?}"
+            );
+        } else {
+            assert!(deny.contains(&text(&archive.join(".env"))), "{deny:?}");
+            let literal = serde_json::json!({
+                "path": routes.join(".env").display().to_string(),
+                "literal": true
+            });
+            assert!(deny.contains(&literal), "{deny:?}");
+            assert!(!deny.contains(&text(&routes.join(".env"))), "{deny:?}");
+        }
+    }
+
+    // KT-2103 (round 9, YELLOW-A) — a path is typed where it is made. A literal
+    // holding a glob character is `{path, literal: true}` whatever its source (a
+    // closed project, a hooks directory, a secret's real path behind a link), and
+    // a directory named `**` adds its literal beside Kronn's glob of the same
+    // spelling instead of turning that glob into a literal.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn literal_and_glob_entries_are_typed_at_their_source() {
+        let (temp, _work, repo) = fixture();
+        let base = temp.path().canonicalize().unwrap();
+        let lists = |policy: &ReadOnlyRepos, work: &Path| {
+            let args = policy.args(&AgentType::ClaudeCode, work);
+            let at = args.iter().position(|arg| arg == "--settings").unwrap();
+            let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+            let list = |name: &str| {
+                settings["sandbox"]["filesystem"][name]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            (list("denyRead"), list("denyWrite"))
+        };
+        let literal = |path: &Path| serde_json::json!({ "path": path.display().to_string(), "literal": true });
+        let text = |path: &Path| serde_json::json!(path.display().to_string());
+
+        // A granted project left out of the launch, named with a bracket set.
+        let odd = base.join("odd [1]");
+        std::fs::create_dir_all(&odd).unwrap();
+        let closed = VerifiedCheckout::closed_at(odd.to_str().unwrap()).unwrap();
+        let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &repo, &[closed])
+            .unwrap()
+            .unwrap();
+        let (deny_read, deny_write) = lists(&policy, &repo);
+        for list in [&deny_read, &deny_write] {
+            assert!(list.contains(&literal(&odd)), "{list:?}");
+            assert!(!list.contains(&text(&odd)), "{list:?}");
+        }
+
+        // The own repository: a hooks directory with a bracket set, a directory
+        // named `**` holding `.envrc`, a registered project's secret behind a link.
+        let hooks = repo.join("hooks[1]");
+        std::fs::create_dir_all(&hooks).unwrap();
+        assert!(crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(&repo)
+            .args(["config", "core.hooksPath", "hooks[1]"])
+            .status()
+            .unwrap()
+            .success());
+        std::fs::create_dir_all(repo.join("**")).unwrap();
+        std::fs::write(repo.join("**/.envrc"), "S").unwrap();
+        let (vault, client) = (base.join("vault[1]"), base.join("client"));
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::create_dir_all(&client).unwrap();
+        std::fs::write(vault.join(".env"), "S").unwrap();
+        std::os::unix::fs::symlink(vault.join(".env"), client.join(".env")).unwrap();
+        // A registered project named with a bracket set, hidden whole on Linux.
+        let archive = base.join("archive [2]");
+        std::fs::create_dir_all(&archive).unwrap();
+        std::fs::write(archive.join(".env"), "S").unwrap();
+        let policy = ReadOnlyRepos::resolve_room_confined_hiding(
+            &AgentType::ClaudeCode,
+            &repo,
+            &[],
+            &[client.clone(), archive.clone()],
+        )
+        .unwrap();
+        let (deny_read, deny_write) = lists(&policy, &repo);
+        assert!(deny_write.contains(&literal(&hooks)), "{deny_write:?}");
+        assert!(!deny_write.contains(&text(&hooks)), "{deny_write:?}");
+        let envrc = repo.join("**/.envrc");
+        assert!(deny_write.contains(&literal(&envrc)), "{deny_write:?}");
+        assert!(
+            deny_write.contains(&text(&envrc)),
+            "the glob stays: {deny_write:?}"
+        );
+        // Linux hides the registered project whole, by its literal path, a
+        // bracket set included; elsewhere its secrets by path.
+        if cfg!(target_os = "linux") {
+            assert!(deny_read.contains(&text(&client)), "{deny_read:?}");
+            assert!(deny_read.contains(&literal(&archive)), "{deny_read:?}");
+            assert!(!deny_read.contains(&text(&archive)), "{deny_read:?}");
+        } else {
+            let real = vault.join(".env");
+            assert!(deny_read.contains(&literal(&real)), "{deny_read:?}");
+        }
+    }
+
+    // A-RED-3 — a closed path at any depth with a link on its way from the
+    // root refuses the launch on Linux.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_closed_path_behind_a_link_at_any_depth_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (root, real) = (base.join("root"), base.join("real"));
+        std::fs::create_dir_all(real.join("web/.claude")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        assert!(refuse_linked_closed_paths(true, &root, true, &[]).is_ok());
+        std::os::unix::fs::symlink(&real, root.join("apps")).unwrap();
+        let error = refuse_linked_closed_paths(true, &root, true, &[]).unwrap_err();
+        assert!(
+            error.contains(&root.join("apps").display().to_string()),
+            "{error}"
+        );
+        assert!(refuse_linked_closed_paths(false, &root, true, &[]).is_ok());
+        std::fs::remove_file(root.join("apps")).unwrap();
+        // A real `.kiro` holding a linked `settings`.
+        std::fs::create_dir_all(root.join(".kiro")).unwrap();
+        std::fs::create_dir_all(real.join("settings")).unwrap();
+        std::os::unix::fs::symlink(real.join("settings"), root.join(".kiro/settings")).unwrap();
+        let error = refuse_linked_closed_paths(true, &root, false, &[]).unwrap_err();
+        assert!(error.contains(".kiro/settings"), "{error}");
+    }
+
+    // RED-R4-1 — a Claude Code launch with no access decision below full
+    // access denies its file tools the registered projects it does not work
+    // in; a name no rule spells blocks reads outside its directories.
+    #[cfg(unix)] // Read() deny rules spell POSIX paths: rule_spells refuses a backslash
+    #[test]
+    fn a_launch_with_no_access_decision_hides_the_registered_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (main, other) = (base.join("main"), base.join("other"));
+        let work = main.join(".kronn/worktrees/x");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(main.join("apps")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let registered =
+            crate::agents::runner::RegisteredProjects::Known(vec![main.clone(), other.clone()]);
+        let settings_of =
+            |access: Option<&crate::core::access::EffectiveAccess>,
+             full: bool,
+             agent: &AgentType,
+             registered: &crate::agents::runner::RegisteredProjects| {
+                crate::agents::runner::claude_undecided_settings(
+                    agent, false, access, full, &work, registered,
+                )
+                .unwrap()
+                .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+            };
+        let settings = settings_of(None, false, &AgentType::ClaudeCode, &registered).unwrap();
+        let deny: Vec<&str> = settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|rule| rule.as_str())
+            .collect();
+        for path in [&other, &main.join("apps")] {
+            assert!(
+                deny.contains(&format!("Read(/{}/**)", path.display()).as_str()),
+                "{deny:?}"
+            );
+        }
+        assert!(
+            !deny.iter().any(|rule| rule.contains(".kronn/worktrees/x")),
+            "{deny:?}"
+        );
+        assert!(settings["permissions"]["blockReadsOutsideWorkingDirectories"].is_null());
+        // Full access, a decided launch or another agent take nothing.
+        assert!(settings_of(None, true, &AgentType::ClaudeCode, &registered).is_none());
+        assert!(settings_of(None, false, &AgentType::Codex, &registered).is_none());
+        // A name no rule spells, or a list not read, blocks reads outside.
+        let odd = base.join("q (old)");
+        std::fs::create_dir_all(&odd).unwrap();
+        let known = crate::agents::runner::RegisteredProjects::Known(vec![odd]);
+        let unknown = crate::agents::runner::RegisteredProjects::Unknown("db".into());
+        for registered in [&known, &unknown] {
+            let settings = settings_of(None, false, &AgentType::ClaudeCode, registered).unwrap();
+            assert_eq!(
+                settings["permissions"]["blockReadsOutsideWorkingDirectories"], true,
+                "{settings}"
+            );
+        }
+    }
+
+    #[test]
+    fn linux_hides_dependency_trees_and_projects_not_opened_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("node_modules")).unwrap();
+        let kind = |name: &str| {
+            std::fs::symlink_metadata(root.join(name))
+                .unwrap()
+                .file_type()
+        };
+        assert!(hidden_whole(true, "node_modules", kind("node_modules")));
+        assert!(!hidden_whole(false, "node_modules", kind("node_modules")));
+        let work = root.join("work");
+        let opened = root.join("opened");
+        let (registered, around) = (root.join("other"), root.clone());
+        assert!(masked_whole(true, &registered, &work, &[&opened]));
+        assert!(!masked_whole(false, &registered, &work, &[&opened]));
+        // A project holding the work directory or an opened one is walked.
+        assert!(!masked_whole(true, &around, &work, &[&opened]));
+        assert!(!masked_whole(true, &around, &root.join("x"), &[&opened]));
+    }
+
+    #[test]
+    fn a_linux_launch_places_what_a_later_launch_reads_before_binding_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".claude/settings.json"), "{\"kept\":1}").unwrap();
+        place_closed_names(&root).unwrap();
+        for dir in [
+            ".codex",
+            ".gemini",
+            ".kiro",
+            ".vibe",
+            ".opencode",
+            ".husky",
+            ".ai",
+        ] {
+            assert!(root.join(dir).is_dir(), "{dir}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join(".mcp.json")).unwrap(),
+            MCP_JSON_PLACEHOLDER
+        );
+        // `.envrc` whatever Kronn's own PATH holds: the owner's shell loads it.
+        assert!(root.join(".envrc").is_file());
+        // What exists is left as it is; lefthook's files only where lefthook runs.
+        assert_eq!(
+            std::fs::read_to_string(root.join(".claude/settings.json")).unwrap(),
+            "{\"kept\":1}"
+        );
+        assert!(!root.join("lefthook-local.yml").exists());
+        std::fs::write(root.join("lefthook.yml"), "pre-commit: {}\n").unwrap();
+        let own = "{\"mcpServers\":{\"own\":{\"command\":\"x\"}}}";
+        std::fs::write(root.join(".mcp.json"), own).unwrap();
+        place_closed_names(&root).unwrap();
+        assert!(root.join("lefthook-local.yml").is_file());
+        assert_eq!(
+            std::fs::read_to_string(root.join(".mcp.json")).unwrap(),
+            own
+        );
+        // What is left open on Linux is what no later launch loads as code.
+        let missing = names_not_closable_yet(&root, true);
+        for name in [
+            ".mcp.json",
+            ".gemini/settings.json",
+            ".kiro/settings/mcp.json",
+            ".envrc",
+        ] {
+            assert!(!missing.contains(&name.to_string()), "{name}: {missing:?}");
+        }
+        assert!(missing.contains(&"AGENTS.md".to_string()), "{missing:?}");
+        // A placeholder that cannot be placed refuses the launch.
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, "a file").unwrap();
+        assert!(place_closed_names(&blocked).is_err());
+    }
+
+    // R1 — a closed name that is a link, or a hook (lefthook started by a Git
+    // hook with no lefthook file yet), on a fresh repository.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_linked_closed_name_is_refused_and_a_hook_starting_lefthook_closes_its_files() {
+        let (_temp, _work, repo) = fixture();
+        let outside = repo.parent().unwrap().join("shared-claude");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join(".claude")).unwrap();
+        let refused = place_closed_names(&repo).unwrap_err();
+        assert!(
+            refused.contains(".claude") && refused.contains("symbolic link"),
+            "{refused}"
+        );
+        // Nothing was created through the link.
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        std::fs::remove_file(repo.join(".claude")).unwrap();
+        // A dangling link at a file name is refused, never written through.
+        std::os::unix::fs::symlink(outside.join("planted.json"), repo.join(".mcp.json")).unwrap();
+        assert!(place_closed_names(&repo).is_err());
+        assert!(!outside.join("planted.json").exists());
+        std::fs::remove_file(repo.join(".mcp.json")).unwrap();
+        // Instruction files may stay links: they are left to the prompt anyway.
+        std::fs::write(repo.join("AGENTS.md"), "x").unwrap();
+        std::os::unix::fs::symlink(repo.join("AGENTS.md"), repo.join("CLAUDE.md")).unwrap();
+        std::fs::write(
+            repo.join(".git/hooks/pre-commit"),
+            "#!/bin/sh\nlefthook run pre-commit\n",
+        )
+        .unwrap();
+        place_closed_names(&repo).unwrap();
+        for name in LEFTHOOK_FILES {
+            assert!(repo.join(name).is_file(), "{name}");
+        }
+    }
+
+    fn untracked(repo: &Path) -> String {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(repo)
+            .args(["status", "--porcelain", "--untracked-files=all"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    // A placeholder Kronn creates is kept out of `git status` through the local
+    // `info/exclude`, until the user writes their own content there; a line the
+    // user wrote is never added twice nor touched.
+    #[test]
+    fn a_placeholder_is_excluded_from_git_until_the_user_owns_the_file() {
+        let (_temp, _work, repo) = fixture();
+        let exclude = repo.join(".git/info/exclude");
+        let theirs = std::fs::read_to_string(&exclude).unwrap_or_default() + "*.log\n/.envrc\n";
+        std::fs::write(&exclude, &theirs).unwrap();
+        place_closed_names(&repo).unwrap();
+        let text = std::fs::read_to_string(&exclude).unwrap();
+        assert!(text.starts_with(&theirs), "{text}");
+        for line in [
+            EXCLUDE_BEGIN,
+            "/.mcp.json",
+            "/opencode.json",
+            "/opencode.jsonc",
+            EXCLUDE_END,
+        ] {
+            assert!(text.lines().any(|kept| kept == line), "{line}: {text}");
+        }
+        assert_eq!(text.matches("/.envrc").count(), 1, "{text}");
+        assert_eq!(untracked(&repo), "", "the placeholders show in git status");
+        // A second launch changes nothing.
+        place_closed_names(&repo).unwrap();
+        assert_eq!(std::fs::read_to_string(&exclude).unwrap(), text);
+        // The user's own `.mcp.json` is theirs again at the next launch.
+        std::fs::write(repo.join(".mcp.json"), "{\"mcpServers\":{\"db\":{}}}").unwrap();
+        place_closed_names(&repo).unwrap();
+        let text = std::fs::read_to_string(&exclude).unwrap();
+        assert!(!text.contains("/.mcp.json"), "{text}");
+        assert!(
+            text.contains("/opencode.json") && text.starts_with(&theirs),
+            "{text}"
+        );
+        assert_eq!(untracked(&repo).trim(), "?? .mcp.json");
+    }
+
+    // The exclude file is replaced, never written through a link; one that
+    // cannot be written leaves the launch going.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn the_git_exclude_is_never_written_through_a_link() {
+        let (temp, _work, repo) = fixture();
+        let outside = temp.path().join("outside-exclude");
+        std::fs::write(&outside, "kept\n").unwrap();
+        let exclude = repo.join(".git/info/exclude");
+        std::fs::remove_file(&exclude).unwrap();
+        std::os::unix::fs::symlink(&outside, &exclude).unwrap();
+        place_closed_names(&repo).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept\n");
+        assert!(std::fs::symlink_metadata(&exclude)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    fn exclude_lines(repo: &Path) -> Vec<String> {
+        std::fs::read_to_string(repo.join(".git/info/exclude"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    // A BEGIN marker with no END after it is a user line: the lines after it
+    // are kept byte for byte and a complete block is appended.
+    #[test]
+    fn an_orphan_kronn_marker_never_takes_the_user_lines_after_it() {
+        let current = format!("*.log\n{EXCLUDE_BEGIN}\nsecret.txt\n/build\n");
+        let next = excluded(&current, &[".mcp.json"], |_| true);
+        assert_eq!(
+            next,
+            format!("{current}{EXCLUDE_BEGIN}\n/.mcp.json\n{EXCLUDE_END}\n")
+        );
+        // The next pass reads only the complete block.
+        assert_eq!(excluded(&next, &[], |_| true), next);
+        assert_eq!(excluded(&next, &[], |_| false), current);
+        // An END with no BEGIN before it is a user line too.
+        let ended = format!("{EXCLUDE_END}\nkept\n");
+        assert_eq!(excluded(&ended, &[], |_| true), ended);
+    }
+
+    // Git's last match wins: Kronn never adds, nor keeps, a line for a name
+    // the user negates.
+    #[test]
+    fn a_user_negation_of_a_placeholder_is_never_overridden() {
+        let next = excluded("!/.mcp.json\n", &[".mcp.json", "opencode.json"], |_| true);
+        assert_eq!(
+            next,
+            format!("!/.mcp.json\n{EXCLUDE_BEGIN}\n/opencode.json\n{EXCLUDE_END}\n")
+        );
+        let later =
+            format!("{EXCLUDE_BEGIN}\n/.mcp.json\n/opencode.json\n{EXCLUDE_END}\n!.mcp.json\n");
+        assert_eq!(
+            excluded(&later, &[".mcp.json"], |_| true),
+            format!("{EXCLUDE_BEGIN}\n/opencode.json\n{EXCLUDE_END}\n!.mcp.json\n")
+        );
+    }
+
+    // `info/exclude` is shared by every checkout of a repository: a line is
+    // kept only while no checkout holds a user file of that name.
+    #[test]
+    fn the_shared_exclude_is_decided_over_every_checkout_of_the_repository() {
+        let (temp, _work, repo) = fixture();
+        git_in(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        let linked = temp.path().join("linked");
+        git_in(
+            &repo,
+            &["worktree", "add", "--detach", linked.to_str().unwrap()],
+        );
+        let linked = linked.canonicalize().unwrap();
+        let kronn_line = || exclude_lines(&repo).iter().any(|line| line == "/.mcp.json");
+        // The user's `.mcp.json` in the main checkout stays visible.
+        std::fs::write(repo.join(".mcp.json"), "{\"mcpServers\":{\"db\":{}}}").unwrap();
+        place_closed_names(&linked).unwrap();
+        assert!(!kronn_line(), "{:?}", exclude_lines(&repo));
+        let status = untracked(&repo);
+        assert!(status.contains("?? .mcp.json"), "{status}");
+        // Absent there, the linked placeholder is excluded...
+        std::fs::remove_file(repo.join(".mcp.json")).unwrap();
+        place_closed_names(&linked).unwrap();
+        assert!(kronn_line(), "{:?}", exclude_lines(&repo));
+        let status = untracked(&linked);
+        assert!(!status.contains(".mcp.json"), "{status}");
+        // ...until any checkout holds a user file of that name.
+        std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
+        place_closed_names(&linked).unwrap();
+        assert!(!kronn_line(), "{:?}", exclude_lines(&repo));
+        let status = untracked(&repo);
+        assert!(status.contains("?? .mcp.json"), "{status}");
+    }
+
+    // A name gone from every checkout is no longer Kronn's: the user who later
+    // writes their own file sees it (as a launch elsewhere decides).
+    #[test]
+    fn a_placeholder_gone_from_every_checkout_is_no_longer_excluded() {
+        let (_temp, _work, repo) = fixture();
+        place_closed_names(&repo).unwrap();
+        assert!(exclude_lines(&repo).iter().any(|line| line == "/.mcp.json"));
+        std::fs::remove_file(repo.join(".mcp.json")).unwrap();
+        exclude_placeholders(&repo).unwrap();
+        let lines = exclude_lines(&repo);
+        assert!(!lines.iter().any(|line| line == "/.mcp.json"), "{lines:?}");
+        assert!(
+            lines.iter().any(|line| line == "/opencode.json"),
+            "{lines:?}"
+        );
+        std::fs::write(repo.join(".mcp.json"), "{\"mcpServers\":{}}").unwrap();
+        assert_eq!(untracked(&repo).trim(), "?? .mcp.json");
+    }
+
+    // Only Kronn's placeholder names are read, as a plain file of the
+    // placeholder's length; any other block line is dropped.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn only_kronn_placeholder_names_are_read_or_kept_in_the_block() {
+        let (_temp, _work, repo) = fixture();
+        place_closed_names(&repo).unwrap();
+        let exclude = repo.join(".git/info/exclude");
+        // Empty, like the empty placeholders: only its name tells it apart.
+        std::fs::write(repo.join("build"), "").unwrap();
+        let text = std::fs::read_to_string(&exclude).unwrap().replace(
+            &format!("{EXCLUDE_BEGIN}\n"),
+            &format!("{EXCLUDE_BEGIN}\n/build\n"),
+        );
+        std::fs::write(&exclude, &text).unwrap();
+        assert_eq!(held(&repo, "build"), Held::User);
+        exclude_placeholders(&repo).unwrap();
+        let lines = exclude_lines(&repo);
+        assert!(!lines.iter().any(|line| line == "/build"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "/.mcp.json"), "{lines:?}");
+        // A longer file, or a link of the placeholder's length to its content.
+        let big = format!("{MCP_JSON_PLACEHOLDER}{}", " ".repeat(1 << 20));
+        std::fs::write(repo.join(".mcp.json"), big).unwrap();
+        assert_eq!(held(&repo, ".mcp.json"), Held::User);
+        assert_eq!(held(&repo, "opencode.json"), Held::Placeholder);
+        std::fs::remove_file(repo.join("opencode.json")).unwrap();
+        std::fs::write(repo.join("pla"), "{}\n").unwrap();
+        std::os::unix::fs::symlink("pla", repo.join("opencode.json")).unwrap();
+        assert_eq!(held(&repo, "opencode.json"), Held::User);
+    }
+
+    // A placeholder already there (an earlier or concurrent launch placed it
+    // before the exclude was written) is excluded too.
+    #[test]
+    fn a_placeholder_this_launch_did_not_create_is_excluded_too() {
+        let (_temp, _work, repo) = fixture();
+        std::fs::write(repo.join(".mcp.json"), MCP_JSON_PLACEHOLDER).unwrap();
+        place_closed_names(&repo).unwrap();
+        let lines = exclude_lines(&repo);
+        assert!(lines.iter().any(|line| line == "/.mcp.json"), "{lines:?}");
+        assert_eq!(untracked(&repo), "");
+    }
+
+    // Each write stages under its own name: another launch's staged file is
+    // never touched, none of ours is left, and a placed file replaces nothing.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn placement_and_exclude_stage_under_their_own_names_and_replace_nothing() {
+        let (_temp, _work, repo) = fixture();
+        let info = repo.join(".git/info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(info.join("exclude.kronn-new"), "theirs\n").unwrap();
+        std::fs::write(repo.join("opencode.json"), "{\"own\":1}").unwrap();
+        place_closed_names(&repo).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(info.join("exclude.kronn-new")).unwrap(),
+            "theirs\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("opencode.json")).unwrap(),
+            "{\"own\":1}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join(".mcp.json")).unwrap(),
+            MCP_JSON_PLACEHOLDER
+        );
+        let lines = exclude_lines(&repo);
+        assert!(lines.iter().any(|line| line == "/.mcp.json"), "{lines:?}");
+        let leftovers = |dir: &Path| -> Vec<String> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.contains(".kronn-") && name != "exclude.kronn-new")
+                .collect()
+        };
+        assert_eq!(leftovers(&repo), Vec::<String>::new());
+        assert_eq!(leftovers(&info), Vec::<String>::new());
+        let refused = place_file(&repo.join("opencode.json"), "{}\n").unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        std::os::unix::fs::symlink(repo.join("nowhere"), repo.join("dangling")).unwrap();
+        let refused = place_file(&repo.join("dangling"), "x").unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(!repo.join("nowhere").exists());
+        assert_eq!(leftovers(&repo), Vec::<String>::new());
+    }
+
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_confined_room_with_no_opened_project_edits_its_own_repository() {
+        let (_temp, work, _repo) = fixture();
+        let policy =
+            ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
+        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let at = args
+            .iter()
+            .position(|arg| arg == "--permission-mode")
+            .unwrap();
+        assert_eq!(args[at + 1], "acceptEdits");
+        let at = args.iter().position(|arg| arg == "--settings").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        let filesystem = &settings["sandbox"]["filesystem"];
+        assert_eq!(
+            filesystem["allowWrite"],
+            serde_json::json!([work.display().to_string()])
+        );
+        assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--setting-sources", ""]));
+        // Kronn's data directory is denied to the shell by the vault fold of `apply`.
+        let mut launch = vec!["--print".to_string(), "prompt".to_string()];
+        policy.apply(&AgentType::ClaudeCode, &work, &mut launch);
+        let at = launch.iter().position(|arg| arg == "--settings").unwrap();
+        let document = &launch[at + 1];
+        let data = crate::core::config::config_dir().unwrap();
+        assert!(document.contains(&data.display().to_string()), "{document}");
+        assert!(!launch
+            .iter()
+            .any(|arg| arg == "--dangerously-skip-permissions"));
+    }
+
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_confined_room_refuses_a_work_dir_that_is_shared_or_holds_kronn_data() {
+        for dir in [
+            std::env::temp_dir(),
+            crate::core::config::config_dir().unwrap(),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+            assert!(
+                ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &dir, &[]).is_err(),
+                "{}",
+                dir.display()
+            );
+        }
+        assert!(
+            ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, Path::new("/"), &[])
+                .is_err()
+        );
+    }
+    // KT-2103 — the own repository is writable for source and Git objects, and
+    // closed to what runs later and to its secrets.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn the_own_repository_keeps_hooks_git_config_agent_files_and_secrets_closed() {
+        let (_temp, work, _repo) = fixture();
+        git_in(&work, &["init"]);
+        std::fs::write(work.join(".env"), "TOKEN=1").unwrap();
+        let policy =
+            ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
+        let mut launch = vec!["--print".to_string(), "prompt".to_string()];
+        policy.apply(&AgentType::ClaudeCode, &work, &mut launch);
+        let at = launch.iter().position(|arg| arg == "--settings").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&launch[at + 1]).unwrap();
+        let strings = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item.as_str().unwrap().to_string())
+                .collect()
+        };
+        let deny = strings(&settings["permissions"]["deny"]);
+        let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+        let deny_read = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+        let root = work.display().to_string();
+        for name in [
+            ".git/hooks",
+            ".git/config",
+            ".git/info",
+            ".husky",
+            ".githooks",
+            ".claude",
+            ".mcp.json",
+            ".envrc",
+            ".vscode",
+        ] {
+            for tool in ["Edit", "Write"] {
+                let denied = format!("{tool}(/{root}/{name}");
+                assert!(
+                    deny.iter().any(|rule| rule.starts_with(&denied)),
+                    "{tool} {name}"
+                );
+            }
+            assert!(
+                deny_write.contains(&format!("{root}/{name}")),
+                "denyWrite {name}: {deny_write:?}"
+            );
+        }
+        // The seeded `.env` is closed to reading and writing, by name and as found.
+        assert!(deny.contains(&format!("Read(/{root}/.env*)")));
+        assert!(deny_read.contains(&format!("{root}/.env")), "{deny_read:?}");
+        assert!(
+            deny_write.contains(&format!("{root}/.env")),
+            "{deny_write:?}"
+        );
+        // Source and Git objects stay writable: nothing denies them. HEAD names the
+        // next launch's branch (closed); on Linux the own `.git` is sealed whole.
+        let open_paths: &[&str] = if cfg!(target_os = "linux") {
+            &["src"]
+        } else {
+            &["src", ".git/objects", ".git/refs/heads", ".git/index"]
+        };
+        for open in open_paths {
+            // `.git/objects/info` is closed: only the path itself or all below it counts.
+            let covered = |rule: &str| {
+                [format!("/{root}/{open})"), format!("/{root}/{open}/**)")]
+                    .iter()
+                    .any(|end| rule.ends_with(end.as_str()))
+                    || rule == format!("{root}/{open}")
+                    || rule == format!("{root}/{open}/**")
+            };
+            assert!(!deny.iter().any(|r| covered(r)), "{open}");
+            assert!(!deny_write.iter().any(|r| covered(r)), "{open}");
+        }
+        assert!(!deny
+            .iter()
+            .any(|rule| rule == &format!("Edit(/{root}/.git/**)")));
+        assert_eq!(
+            deny_write.contains(&format!("{root}/.git")),
+            cfg!(target_os = "linux")
+        );
+        assert_eq!(
+            strings(&settings["sandbox"]["filesystem"]["allowWrite"]),
+            vec![root]
+        );
+    }
+
+    // KT-2103 — a linked worktree's `.git` is a file: closed for Claude as for
+    // Codex, and exactly what a commit on its own branch writes is opened, the
+    // same paths on both engines.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_linked_worktree_opens_one_branch_for_both_engines_and_closes_its_pointer() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (main, work) = (base.join("main"), base.join("work"));
+        std::fs::create_dir(&main).unwrap();
+        git_in(&main, &["init", "-b", "main"]);
+        git_in(
+            &main,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        git_in(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "kronn/task/x",
+                work.to_str().unwrap(),
+            ],
+        );
+        let common = main.join(".git");
+        let gitdir = common.join("worktrees/work");
+        let settings_of = |policy: &ReadOnlyRepos| -> serde_json::Value {
+            let args = policy.args(&AgentType::ClaudeCode, &work);
+            let at = args.iter().position(|arg| arg == "--settings").unwrap();
+            serde_json::from_str(&args[at + 1]).unwrap()
+        };
+        let list = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item.as_str().unwrap().to_string())
+                .collect()
+        };
+        let policy =
+            ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
+        let settings = settings_of(&policy);
+        let allow = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
+        let deny_write = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
+        let deny = list(&settings["permissions"]["deny"]);
+        let path = |p: PathBuf| p.display().to_string();
+        let opened = [
+            common.join("objects"),
+            gitdir.clone(),
+            common.join("refs/heads/kronn/task/x"),
+            common.join("refs/heads/kronn/task/x.lock"),
+            common.join("logs/refs/heads/kronn/task/x"),
+            common.join("logs/refs/heads/kronn/task/x.lock"),
+        ];
+        // `bwrap` binds only what exists: on Linux Claude keeps the linked
+        // worktree's Git directory read-only, so none of these is opened there.
+        let linux = cfg!(target_os = "linux");
+        for open in &opened {
+            assert_eq!(
+                allow.contains(&path(open.clone())),
+                !linux,
+                "{open:?}: {allow:?}"
+            );
+        }
+        for dir in ["refs/heads", "refs/heads/kronn/task", "refs", "logs"] {
+            assert!(!allow.contains(&path(common.join(dir))), "{dir}");
+        }
+        for closed in [
+            work.join(".git"),
+            gitdir.join("commondir"),
+            gitdir.join("gitdir"),
+            gitdir.join("config.worktree"),
+            gitdir.join("HEAD"),
+            common.join("objects/info"),
+        ] {
+            assert!(deny_write.contains(&path(closed.clone())), "{closed:?}");
+            assert!(
+                deny.contains(&format!("Edit(/{})", closed.display())),
+                "{closed:?}"
+            );
+        }
+        // Codex gets the very same writable and closed Git paths.
+        let launch = codex_room_launch(&work, &[]).unwrap();
+        for open in &opened {
+            assert!(launch.roots.extra_writable.contains(open), "{open:?}");
+        }
+        for closed in [
+            work.join(".git"),
+            gitdir.join("commondir"),
+            gitdir.join("HEAD"),
+        ] {
+            assert!(
+                launch.roots.extra_read_only_inside.contains(&closed),
+                "{closed:?}"
+            );
+        }
+        // A detached HEAD opens no branch ref.
+        git_in(&work, &["checkout", "--detach"]);
+        let settings = settings_of(
+            &ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap(),
+        );
+        let allow = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
+        assert_eq!(allow.contains(&path(common.join("objects"))), !linux);
+        assert!(!allow.iter().any(|p| p.contains("/refs/")), "{allow:?}");
+        // Argon A RED-3 — HEAD stays closed detached too: rewritten, it would
+        // name the branch the next launch opens.
+        let deny_write = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
+        assert!(
+            deny_write.contains(&path(gitdir.join("HEAD"))),
+            "{deny_write:?}"
+        );
+    }
+
+    /// B1 — a main checkout on `main` with a branch `other` and the planted
+    /// paths that redirect or replay Git.
+    #[cfg(unix)]
+    fn main_checkout_with_planted_git_state() -> (tempfile::TempDir, PathBuf) {
+        let (temp, work, _repo) = fixture();
+        git_in(&work, &["init", "-b", "main"]);
+        git_in(
+            &work,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        git_in(&work, &["branch", "other"]);
+        git_in(&work, &["branch", "feature/y"]);
+        (temp, work)
+    }
+
+    #[cfg(unix)]
+    const B1_CLOSED: [&str; 8] = [
+        ".git/commondir",
+        ".git/worktrees/x/commondir",
+        ".git/rebase-merge/git-rebase-todo",
+        ".git/rebase-apply",
+        ".git/sequencer/todo",
+        ".git/packed-refs",
+        ".git/refs/heads/other",
+        ".git/refs/heads/feature/y",
+    ];
+
+    // B1 — Claude's sandbox cannot reopen below a deny: every Git path outside
+    // a commit on the current branch is closed by name, existing or not.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn claude_closes_every_own_git_path_but_a_commit_on_the_current_branch() {
+        let (_temp, work) = main_checkout_with_planted_git_state();
+        let policy =
+            ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
+        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let at = args.iter().position(|arg| arg == "--settings").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        let deny_write: Vec<String> = settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap().to_string())
+            .collect();
+        let covered = |path: &Path| {
+            deny_write
+                .iter()
+                .any(|denied| path.starts_with(denied) && !denied.contains('*'))
+        };
+        for closed in B1_CLOSED {
+            assert!(covered(&work.join(closed)), "{closed}: {deny_write:?}");
+        }
+        // KT-2103 — HEAD names the next launch's branch: a commit only takes its lock.
+        assert!(covered(&work.join(".git/HEAD")), "{deny_write:?}");
+        // On Linux `bwrap` cannot close a name before it exists: `.git` is closed whole.
+        for open in [
+            ".git/objects/ab/cdef",
+            ".git/index",
+            ".git/index.lock",
+            ".git/HEAD.lock",
+            ".git/refs/heads/main",
+            ".git/refs/heads/main.lock",
+            ".git/logs/HEAD",
+            ".git/logs/refs/heads/main",
+        ] {
+            assert_eq!(
+                covered(&work.join(open)),
+                cfg!(target_os = "linux"),
+                "{open}"
+            );
+        }
+        // A nested repository's `.git`, a submodule pointer included, is closed
+        // whole, one directory down included (KT-2103).
+        let deny: Vec<String> = settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap().to_string())
+            .collect();
+        for nested in ["*/.git", "*/**/.git"] {
+            assert!(deny_write.contains(&format!("{}/{nested}", work.display())));
+            for tool in ["Edit", "Write"] {
+                for rule in [
+                    format!("{tool}(/{}/{nested})", work.display()),
+                    format!("{tool}(/{}/{nested}/**)", work.display()),
+                ] {
+                    assert!(deny.contains(&rule), "{rule}: {deny:?}");
+                }
+            }
+        }
+    }
+
+    // B1 — the broker and the HTTP tools apply the allow-list itself.
+    #[cfg(unix)] // shares the room tests' fixture: the room policy refuses Windows in check_platform
+    #[test]
+    fn write_is_closed_opens_only_a_commit_on_the_launch_branch_in_the_own_git_dir() {
+        let (_temp, work) = main_checkout_with_planted_git_state();
+        let closed = |relative: &str, branch: Option<&str>| {
+            write_is_closed(
+                &work,
+                &work.join(relative),
+                Path::new(relative),
+                true,
+                &[],
+                branch,
+                false,
+            )
+        };
+        for path in B1_CLOSED.iter().chain(&[
+            ".git/objects/info/alternates",
+            ".git/config.worktree",
+            ".git/refs/tags/v1",
+            ".git/refs/heads/fresh",
+            ".git/FETCH_HEAD",
+            ".git",
+            // KT-2103 — HEAD names the branch the next launch opens.
+            ".git/HEAD",
+        ]) {
+            assert!(closed(path, Some("main")), "{path}");
+        }
+        for path in [
+            ".git/objects/ab/cdef",
+            ".git/index",
+            ".git/index.lock",
+            ".git/HEAD.lock",
+            ".git/ORIG_HEAD",
+            ".git/COMMIT_EDITMSG",
+            ".git/refs/heads/main",
+            ".git/refs/heads/main.lock",
+            ".git/logs/HEAD",
+            ".git/logs/refs/heads/main",
+        ] {
+            assert!(!closed(path, Some("main")), "{path}");
+        }
+        // The branch is the launch's: a HEAD rewritten later opens no other ref,
+        // and a detached HEAD opens none.
+        assert!(closed(".git/refs/heads/main", None));
+        assert!(closed(".git/refs/heads/other", Some("main")));
+        assert_eq!(current_branch(&work).as_deref(), Some("main"));
+        let root = crate::acp::BrokerRoot::new(work.clone(), true, true);
+        assert_eq!(root.branch.as_deref(), Some("main"));
+        assert_eq!(
+            native_room_roots(&work, &[]).unwrap()[0].branch.as_deref(),
+            Some("main")
+        );
+    }
+
+    #[test]
+    fn a_branch_name_that_climbs_hides_or_locks_opens_no_ref() {
+        for bad in [
+            "", "../x", "a/../b", ".hidden", "a/.b", "x.lock", "a/x.lock", "a//b", "a b",
+        ] {
+            assert!(!plain_branch_name(bad), "{bad}");
+        }
+        for good in ["main", "kronn/task/x", "feat-1_2"] {
+            assert!(plain_branch_name(good), "{good}");
+        }
+    }
+
+    #[cfg(unix)] // a link made with std::os::unix::fs::symlink
+    #[test]
+    fn a_work_dir_that_is_a_link_into_kronn_data_is_refused() {
+        let data = crate::core::config::config_dir().unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("work");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        assert!(ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &link, &[]).is_err());
+        let inside = data.join("sub");
+        std::fs::create_dir_all(&inside).unwrap();
+        let link = temp.path().join("deep");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        assert!(ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &link, &[]).is_err());
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = crate::core::cmd::git_cmd()
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    fn codex_checkout(work: &Path, repo: &Path, writable: bool) -> VerifiedCheckout {
+        let checkout =
+            VerifiedCheckout::verify(&AgentType::Codex, work, &repo.display().to_string()).unwrap();
+        if writable {
+            checkout.writable().unwrap()
+        } else {
+            checkout
+        }
+    }
+
+    // KT-2103 — a Codex room profile writes the room's own repository and the
+    // projects opened for editing, and closes what runs later and the secrets.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_codex_room_profile_closes_what_runs_later_and_the_secrets_in_every_writable_root() {
+        let (temp, work, code) = fixture();
+        git_in(&work, &["init"]);
+        let read = temp.path().join("read-only");
+        std::fs::create_dir(&read).unwrap();
+        git_in(&read, &["init"]);
+        let read = read.canonicalize().unwrap();
+        for root in [&work, &code] {
+            std::fs::write(root.join(".env"), "TOKEN=1").unwrap();
+            std::fs::create_dir_all(root.join("apps/api/.claude")).unwrap();
+            std::fs::write(root.join("apps/api/.env.production"), "X=1").unwrap();
+        }
+        std::fs::write(read.join(".env"), "TOKEN=2").unwrap();
+        // A nested repository and a submodule pointer file.
+        std::fs::create_dir_all(work.join("vendor/lib")).unwrap();
+        git_in(&work.join("vendor/lib"), &["init"]);
+        std::fs::create_dir_all(work.join("vendor/sub")).unwrap();
+        std::fs::write(
+            work.join("vendor/sub/.git"),
+            "gitdir: ../../.git/modules/sub",
+        )
+        .unwrap();
+        let launch = codex_room_launch(
+            &work,
+            &[
+                codex_checkout(&work, &code, true),
+                codex_checkout(&work, &read, false),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            launch.mode,
+            crate::core::vault_guard::CodexMode::WorkspaceWrite
+        );
+        let roots = &launch.roots;
+        // Writable: the opened `code` project, never the read-only one.
+        assert_eq!(roots.extra_writable, vec![code.clone()]);
+        let closed = |path: PathBuf| roots.extra_read_only_inside.contains(&path);
+        for name in [
+            ".git/hooks",
+            ".git/config",
+            ".git/info",
+            ".git/modules",
+            ".husky",
+            ".githooks",
+            ".envrc",
+            ".vscode",
+            ".claude",
+            ".mcp.json",
+            "AGENTS.md",
+            "lefthook.yml",
+            "apps/api/.claude",
+        ] {
+            assert!(closed(work.join(name)), "own {name}");
+        }
+        // Argon A RED-3 — a nested `.git` is closed whole.
+        for nested in ["vendor/lib/.git", "vendor/sub/.git"] {
+            assert!(closed(work.join(nested)), "{nested}");
+        }
+        // The own repository commits: `.git` as a whole, its objects and refs stay open.
+        for open in [".git", ".git/objects", ".git/refs", ".git/index", "src"] {
+            assert!(!closed(work.join(open)), "own {open} stays writable");
+        }
+        // HEAD names the branch the next launch opens: a commit only takes its lock.
+        assert!(closed(work.join(".git/HEAD")));
+        // An opened project closes `.git` whole, and the same names.
+        for name in [".git", ".husky", ".envrc", ".claude", "apps/api/.claude"] {
+            assert!(closed(code.join(name)), "code {name}");
+        }
+        assert!(!closed(read.join(".git")) && !closed(read.clone()));
+        // Secrets are hidden in the writable roots, wherever they sit.
+        for hidden in [
+            work.join(".env"),
+            work.join("apps/api/.env.production"),
+            code.join(".env"),
+            code.join("apps/api/.env.production"),
+        ] {
+            assert!(roots.extra_hidden.contains(&hidden), "{hidden:?}");
+        }
+        // A project opened to read hides its secrets too: Codex reads the whole disk.
+        assert!(roots.extra_hidden.contains(&read.join(".env")));
+    }
+
+    // KT-2103 — a linked worktree keeps its Git pointer closed: rewriting it would
+    // send the next `git` run to a directory the agent made.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_codex_room_in_a_linked_worktree_closes_its_git_file_and_not_the_common_dir() {
+        let (temp, _work, main) = fixture();
+        git_in(
+            &main,
+            &[
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "user.name=a",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        let linked = temp.path().join("linked");
+        git_in(&main, &["worktree", "add", linked.to_str().unwrap()]);
+        let linked = linked.canonicalize().unwrap();
+        let launch = codex_room_launch(&linked, &[]).unwrap();
+        let roots = &launch.roots;
+        assert!(roots.extra_read_only_inside.contains(&linked.join(".git")));
+        // Only what a commit on its own branch writes is opened in the common
+        // Git directory, never its config, hooks, packed refs or another ref.
+        let common = main.join(".git");
+        for path in &roots.extra_writable {
+            let inside = path.strip_prefix(&common).unwrap().display().to_string();
+            assert!(
+                inside == "objects"
+                    || inside == "worktrees/linked"
+                    || inside.starts_with("refs/heads/linked")
+                    || inside.starts_with("logs/refs/heads/linked"),
+                "{inside}"
+            );
+        }
+        assert!(!roots.extra_writable.is_empty());
+    }
+
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_codex_room_follows_the_hooks_path_of_each_writable_root() {
+        let (_temp, work, code) = fixture();
+        git_in(&work, &["init"]);
+        git_in(&work, &["config", "core.hooksPath", "tools/hooks"]);
+        std::fs::create_dir_all(work.join("tools/hooks")).unwrap();
+        git_in(&code, &["config", "core.hooksPath", "ci/hooks"]);
+        std::fs::create_dir_all(code.join("ci/hooks")).unwrap();
+        let launch = codex_room_launch(&work, &[codex_checkout(&work, &code, true)]).unwrap();
+        let closed = &launch.roots.extra_read_only_inside;
+        assert!(closed.contains(&work.join("tools/hooks")), "{closed:?}");
+        assert!(closed.contains(&code.join("ci/hooks")), "{closed:?}");
+        // A hooks path that is the repository itself closes the whole own repository.
+        git_in(&work, &["config", "core.hooksPath", "."]);
+        let launch = codex_room_launch(&work, &[]).unwrap();
+        assert!(launch.roots.extra_read_only_inside.contains(&work));
+    }
+
+    #[cfg(unix)] // links made with std::os::unix::fs::symlink
+    #[test]
+    fn a_codex_room_never_opens_kronn_data_a_shared_directory_or_too_many_paths() {
+        let data = crate::core::config::config_dir().unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("work");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        assert!(codex_room_launch(&link, &[]).is_err());
+        assert!(codex_room_launch(&std::env::temp_dir(), &[]).is_err());
+        // More secrets than the profile carries is a refusal, not a partial protection.
+        let work = temp.path().join("big");
+        std::fs::create_dir(&work).unwrap();
+        for at in 0..=CODEX_ROOM_PATHS_MAX {
+            std::fs::write(work.join(format!("key{at}.pem")), "k").unwrap();
+        }
+        assert!(codex_room_launch(&work, &[]).is_err());
+    }
+
+    // KT-2103 (round 9) — where `bwrap` closes a link's target and not its name,
+    // a Codex room refuses a closed path behind a link, in its own repository and
+    // in a project opened for editing.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_codex_room_refuses_a_closed_path_behind_a_link_in_each_writable_root() {
+        let (temp, work, code) = fixture();
+        git_in(&work, &["init"]);
+        let real = temp.path().canonicalize().unwrap().join("real");
+        std::fs::create_dir_all(real.join("web/.claude")).unwrap();
+        std::os::unix::fs::symlink(&real, work.join("apps")).unwrap();
+        let error = codex_room_launch_on(true, &work, &[], &[]).unwrap_err();
+        assert!(
+            error.contains(&work.join("apps").display().to_string()),
+            "{error}"
+        );
+        // Where a name pattern holds, the link is no refusal.
+        assert!(codex_room_launch_on(false, &work, &[], &[]).is_ok());
+        std::fs::remove_file(work.join("apps")).unwrap();
+        assert!(codex_room_launch_on(true, &work, &[], &[]).is_ok());
+        std::os::unix::fs::symlink(&real, code.join("apps")).unwrap();
+        let opened = [codex_checkout(&work, &code, true)];
+        let error = codex_room_launch_on(true, &work, &opened, &[]).unwrap_err();
+        assert!(
+            error.contains(&code.join("apps").display().to_string()),
+            "{error}"
+        );
+    }
+
+    // KT-2103 (round 9, YELLOW-B) — a link stays open only to a read-only
+    // toolchain, a kernel interface, a system directory itself or a directory
+    // holding one; deeper under `/run`, `/opt`, `/var`, `/etc` or `/Library` it
+    // is hidden where it leads.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    #[test]
+    fn a_link_into_a_system_directory_is_hidden_unless_it_is_a_toolchain() {
+        for kept in [
+            "/usr",
+            "/usr/lib",
+            "/usr/local/bin",
+            "/nix/store/abc-gcc",
+            "/bin/sh",
+            "/System/Library",
+            "/dev/null",
+            "/etc",
+            "/opt",
+            "/var",
+            "/run",
+            "/Library",
+            "/private/etc",
+            "/",
+        ] {
+            assert!(system_tree(Path::new(kept)), "{kept}");
+        }
+        for hidden in [
+            "/run/secrets/app_env",
+            "/opt/app/prod",
+            "/etc/app/secret",
+            "/private/etc/app",
+            "/var/lib/app",
+            "/private/var/db/app",
+            "/Library/Keychains",
+            "/nix/var/nix/profiles",
+        ] {
+            assert!(!system_tree(Path::new(hidden)), "{hidden}");
+        }
+        // Through `hidden_around`: a real file under `/etc` is hidden, `/usr/bin` stays.
+        let (_temp, _work, repo) = fixture();
+        let work = repo.join(".kronn/worktrees/x");
+        std::fs::create_dir_all(&work).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", repo.join("hosts")).unwrap();
+        std::os::unix::fs::symlink("/usr/bin", repo.join("tools")).unwrap();
+        let hidden = masked_around(&repo, &work, &[]).unwrap();
+        let hosts = Path::new("/etc/hosts").canonicalize().unwrap();
+        assert!(hidden.contains(&hosts), "{hidden:?}");
+        let tools = Path::new("/usr/bin").canonicalize().unwrap();
+        assert!(!hidden.contains(&tools), "{hidden:?}");
+    }
+
+    // KT-2103 (round 9, C-Y7 equal case) — a launch root that is the hidden
+    // project itself keeps it whole: the launch writes there, so nothing in it
+    // is hidden; one inside it is still hidden around.
+    #[test]
+    fn a_kept_path_equal_to_the_root_keeps_it_whole() {
+        let (_temp, _work, repo) = fixture();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join(".env"), "S").unwrap();
+        assert_eq!(
+            hidden_around(&repo, &[repo.as_path()]).unwrap(),
+            Vec::<PathBuf>::new()
+        );
+        let inner = repo.join("src");
+        let hidden = hidden_around(&repo, &[inner.as_path()]).unwrap();
+        assert!(hidden.contains(&repo.join(".env")), "{hidden:?}");
+    }
+
+    // Argon A YELLOW-2 — a walk cut short would leave the secrets past it readable:
+    // the Codex launch is refused instead.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_codex_room_whose_secret_walk_is_cut_short_is_refused() {
+        let (_temp, work, _repo) = fixture();
+        git_in(&work, &["init"]);
+        let bulk = work.join("bulk");
+        std::fs::create_dir(&bulk).unwrap();
+        for at in 0..=SCAN_MAX_ENTRIES {
+            std::fs::write(bulk.join(format!("f{at}")), "").unwrap();
+        }
+        let error = codex_room_launch(&work, &[]).unwrap_err();
+        assert!(error.contains("secrets"), "{error}");
+    }
+
+    // KT-2103 — the roots of a native agent's broker follow the checkouts the
+    // launch opened, and what Codex's profile and Claude's rules close is closed
+    // there too: one set of names, two enforcement points.
+    #[cfg(unix)] // the room policy refuses Windows in check_platform
+    #[test]
+    fn a_native_room_gets_the_roots_the_launch_opened_and_the_same_closed_names() {
+        let (temp, work, code) = fixture();
+        git_in(&work, &["init"]);
+        git_in(&work, &["config", "core.hooksPath", "tools/hooks"]);
+        std::fs::create_dir_all(work.join("tools/hooks")).unwrap();
+        let read = temp.path().join("read-only");
+        std::fs::create_dir(&read).unwrap();
+        git_in(&read, &["init"]);
+        let read = read.canonicalize().unwrap();
+        let verify = |repo: &Path, writable: bool| {
+            let checkout =
+                VerifiedCheckout::verify(&AgentType::OpenCode, &work, &repo.display().to_string())
+                    .unwrap();
+            if writable {
+                checkout.writable().unwrap()
+            } else {
+                checkout
+            }
+        };
+        let roots = native_room_roots(&work, &[verify(&code, true), verify(&read, false)]).unwrap();
+        assert_eq!(roots.len(), 3);
+        assert!(roots[0].path == work && roots[0].writable && roots[0].own);
+        assert_eq!(roots[0].hooks, vec![work.join("tools/hooks")]);
+        assert!(roots[1].path == code && roots[1].writable && !roots[1].own);
+        assert!(roots[2].path == read && !roots[2].writable);
+        // Everything the Codex profile keeps read-only inside a root is closed to a write.
+        for (root, own) in [(&work, true), (&code, false)] {
+            let hooks = if own {
+                roots[0].hooks.clone()
+            } else {
+                Vec::new()
+            };
+            let found = guard_root(root, own, &hooks);
+            for closed in &found.read_only {
+                let Ok(relative) = closed.strip_prefix(root) else {
+                    continue;
+                };
+                // The agents' instruction files stay open only at full access.
+                assert!(
+                    write_is_closed(root, closed, relative, own, &hooks, None, false),
+                    "{closed:?}"
+                );
+            }
+            assert!(!write_is_closed(
+                root,
+                &root.join("src/main.rs"),
+                Path::new("src/main.rs"),
+                own,
+                &hooks,
+                None,
+                false
+            ));
+        }
+        // A hooks path that is the repository itself leaves the own root read-only.
+        git_in(&work, &["config", "core.hooksPath", "."]);
+        assert!(!native_room_roots(&work, &[]).unwrap()[0].writable);
+    }
+
+    #[cfg(unix)] // links made with std::os::unix::fs::symlink
+    #[serial_test::serial] // reads KRONN_DATA_DIR, which room_reach tests point elsewhere
+    #[test]
+    fn a_native_room_never_opens_kronn_data_or_a_shared_directory() {
+        let data = crate::core::config::config_dir().unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("work");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        assert!(native_room_roots(&link, &[]).is_err());
+        assert!(native_room_roots(&std::env::temp_dir(), &[]).is_err());
     }
 }

@@ -266,6 +266,53 @@ pub fn running_room_agent_job(
     Ok((&effective == agent).then_some(job))
 }
 
+/// Rooms with a running turn of their own agents (those of `agent` only, when
+/// given); a task worker's dispatch keeps its fixed policy and is left out.
+pub fn rooms_with_running_turn(
+    conn: &Connection,
+    agent: Option<&AgentType>,
+) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT j.discussion_id, j.agent_override_json, d.agent FROM agent_dispatch_jobs j
+         JOIN discussions d ON d.id = j.discussion_id
+         WHERE j.status = 'Running'
+           AND NOT EXISTS (SELECT 1 FROM task_executions e WHERE e.dispatch_job_id = j.id)",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rooms = Vec::new();
+    for (room, override_json, room_agent) in rows {
+        let running = override_json
+            .and_then(|json| serde_json::from_str::<AgentType>(&json).ok())
+            .or_else(|| agent_type_from_db(&room_agent).ok());
+        if agent.is_none_or(|wanted| running.as_ref() == Some(wanted)) && !rooms.contains(&room) {
+            rooms.push(room);
+        }
+    }
+    Ok(rooms)
+}
+
+/// Every running dispatch of a room: a room can run several agents at once, and
+/// a lowered access must stop each of them (KT-2103).
+pub fn running_ids_for_discussion(conn: &Connection, discussion_id: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT id FROM agent_dispatch_jobs
+         WHERE discussion_id = ?1 AND status = 'Running'
+         ORDER BY created_at, id",
+    )?;
+    let ids = statement
+        .query_map([discussion_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
 pub fn find_active_for_discussion(
     conn: &Connection,
     discussion_id: &str,

@@ -89,10 +89,11 @@ pub enum CheckoutState {
 pub enum EditBlock {
     /// The grant is `read` or `plan`: only `code` lets an agent edit.
     GrantLevel,
-    /// Codex with its full access off: its sandbox writes no project.
+    /// Codex that Kronn's profile does not carry (no sandbox on the host, or
+    /// the plain default): its own sandbox writes no project.
     CodexSandbox,
-    /// A native ACP runtime: its permission broker refuses every file outside
-    /// the session's own project, full access or not (KT-2103).
+    /// A native ACP runtime whose launch has no access decision: its permission
+    /// broker holds the session's own project only (KT-2103).
     NativeBroker,
     /// An HTTP model: its file tools reach the room's own project only.
     HttpTools,
@@ -130,6 +131,22 @@ pub fn edit_access(
     access: ScopeAccess,
     checkout: CheckoutState,
 ) -> EditAccess {
+    edit_access_with(agent, full_access, false, access, checkout)
+}
+
+/// [`edit_access`] where `codex_confined` says an engine profile carries the
+/// launch (KT-2103): Kronn's workspace-write profile for Codex, which then edits
+/// what Claude Code's sandbox opens, or the permission broker's roots for a
+/// native ACP agent, or Kronn's file tools for an HTTP model. Where it is false,
+/// Codex keeps its default sandbox and a native or HTTP agent holds its own
+/// project only.
+pub fn edit_access_with(
+    agent: &AgentType,
+    full_access: bool,
+    codex_confined: bool,
+    access: ScopeAccess,
+    checkout: CheckoutState,
+) -> EditAccess {
     if access != ScopeAccess::Code {
         return EditAccess::Blocked(EditBlock::GrantLevel);
     }
@@ -138,18 +155,71 @@ pub fn edit_access(
         | AgentType::GeminiCli
         | AgentType::CopilotCli
         | AgentType::Kiro
-        | AgentType::Vibe => EditAccess::Blocked(EditBlock::NativeBroker),
+        | AgentType::Vibe
+            if full_access =>
+        {
+            EditAccess::Unconfined
+        }
+        AgentType::OpenCode
+        | AgentType::GeminiCli
+        | AgentType::CopilotCli
+        | AgentType::Kiro
+        | AgentType::Vibe
+            if !codex_confined =>
+        {
+            EditAccess::Blocked(EditBlock::NativeBroker)
+        }
+        AgentType::OpenCode
+        | AgentType::GeminiCli
+        | AgentType::CopilotCli
+        | AgentType::Kiro
+        | AgentType::Vibe => native_checkout_access(checkout),
+        // Kronn's file tools carry the launch: they open what the room grants, and
+        // every registered project at full access.
+        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
+            if codex_confined && full_access =>
+        {
+            EditAccess::Unconfined
+        }
+        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
+            if codex_confined =>
+        {
+            native_checkout_access(checkout)
+        }
         AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom => {
             EditAccess::Blocked(EditBlock::HttpTools)
         }
         AgentType::ClaudeCode | AgentType::Codex if full_access => EditAccess::Unconfined,
-        AgentType::Codex => EditAccess::Blocked(EditBlock::CodexSandbox),
-        AgentType::ClaudeCode => match checkout {
+        AgentType::Codex if !codex_confined => EditAccess::Blocked(EditBlock::CodexSandbox),
+        AgentType::ClaudeCode | AgentType::Codex => match checkout {
             CheckoutState::Openable => EditAccess::Opened,
             CheckoutState::HooksAtRoot => EditAccess::Blocked(EditBlock::HooksAtRoot),
             CheckoutState::NotOpenable => EditAccess::Blocked(EditBlock::NotOpenable),
             CheckoutState::LeftOut => EditAccess::Blocked(EditBlock::BeyondTheSandbox),
         },
+    }
+}
+
+/// A native ACP agent (OpenCode, Gemini CLI, Copilot, Kiro, Vibe): the system
+/// does not confine it, Kronn's permission broker limits what it asks for.
+pub fn is_native_agent(agent: &AgentType) -> bool {
+    matches!(
+        agent,
+        AgentType::OpenCode
+            | AgentType::GeminiCli
+            | AgentType::CopilotCli
+            | AgentType::Kiro
+            | AgentType::Vibe
+    )
+}
+
+/// A native agent under the broker edits what the launch opened for it.
+fn native_checkout_access(checkout: CheckoutState) -> EditAccess {
+    match checkout {
+        CheckoutState::Openable => EditAccess::Opened,
+        CheckoutState::HooksAtRoot => EditAccess::Blocked(EditBlock::HooksAtRoot),
+        CheckoutState::NotOpenable => EditAccess::Blocked(EditBlock::NotOpenable),
+        CheckoutState::LeftOut => EditAccess::Blocked(EditBlock::BeyondTheSandbox),
     }
 }
 

@@ -193,11 +193,13 @@ async fn an_agent_that_is_not_installed_is_not_ready_and_nothing_starts() {
 }
 
 #[tokio::test]
-async fn a_native_agent_without_full_access_is_not_ready_and_never_spawned() {
+async fn a_native_agent_that_is_not_enabled_is_not_ready_and_never_spawned() {
     let project = Project::new();
     let agent = ProbeAgent::new(Session::Opens);
     let _route = project.route(&agent);
-    let _access = test_saved_access::set(&AgentType::CopilotCli, false);
+    // The legacy switch is on and the enable is off: the enable decides.
+    let _access = test_saved_access::set(&AgentType::CopilotCli, true);
+    let _enabled = crate::core::config::test_native_enabled::set(&AgentType::CopilotCli, false);
     let ctx = project.context(vec![detection("CopilotCli", true, None)]);
     let result = one(&ctx, AgentType::CopilotCli).await;
     assert_eq!(result.status, AgentReadinessStatus::NotReady);

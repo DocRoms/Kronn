@@ -1,4 +1,4 @@
-//! KT-1086 — an Agent step on a native ACP agent whose full access is off
+//! KT-1086 — an Agent step on a native ACP agent that is not enabled
 //! fails at once with the runtime's typed refusal: not a quota wait, not
 //! retried, and the rollback chain runs as for any failed step.
 
@@ -6,7 +6,7 @@ use super::quota_wait_runs::{fixture, stored, SESSION_LIMIT};
 use super::*;
 
 #[tokio::test]
-async fn a_native_step_without_full_access_fails_typed_without_retry_or_quota() {
+async fn a_native_step_that_is_not_enabled_fails_typed_without_retry_or_quota() {
     let _off = crate::core::config::test_saved_access::set(&AgentType::CopilotCli, false);
     // Claude answers every prompt: only the Copilot step can fail.
     let mut fx = fixture("native-access", SESSION_LIMIT, 0, 3600).await;
@@ -48,8 +48,8 @@ async fn a_native_step_without_full_access_fails_typed_without_retry_or_quota() 
     assert_eq!(refused.status, RunStatus::Failed);
     assert_eq!(
         refused.output,
-        "native_full_access_required: GitHub Copilot runs only with full access. Enable it in \
-         Config › Agents › GitHub Copilot › Full access, or choose another agent."
+        "native_full_access_required: GitHub Copilot runs only once enabled (native_not_enabled). \
+         Enable it in Config › Agents › GitHub Copilot, or choose another agent."
     );
     assert_eq!(refused.quota_wait, None, "not a quota refusal");
     assert_eq!(refused.terminal_stop, None, "an ordinary failure");
@@ -70,7 +70,7 @@ async fn a_native_step_without_full_access_fails_typed_without_retry_or_quota() 
 }
 
 #[tokio::test]
-async fn a_native_debate_reviewer_without_full_access_fails_the_step_typed_without_retry() {
+async fn a_native_debate_reviewer_that_is_not_enabled_fails_the_step_typed_without_retry() {
     let _off = crate::core::config::test_saved_access::set(&AgentType::CopilotCli, false);
     // Claude authors and would answer: only the Copilot reviewer can refuse.
     let mut fx = fixture("native-reviewer", SESSION_LIMIT, 0, 3600).await;
@@ -112,8 +112,8 @@ async fn a_native_debate_reviewer_without_full_access_fails_the_step_typed_witho
     assert_eq!(refused.status, RunStatus::Failed);
     assert_eq!(
         refused.output,
-        "native_full_access_required: GitHub Copilot runs only with full access. Enable it in \
-         Config › Agents › GitHub Copilot › Full access, or choose another agent."
+        "native_full_access_required: GitHub Copilot runs only once enabled (native_not_enabled). \
+         Enable it in Config › Agents › GitHub Copilot, or choose another agent."
     );
     assert_eq!(refused.quota_wait, None, "not a quota refusal");
     assert_eq!(refused.terminal_stop, None, "an ordinary failure");

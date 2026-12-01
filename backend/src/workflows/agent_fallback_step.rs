@@ -152,8 +152,18 @@ pub async fn start_on_fallback(
     agents: &AgentsConfig,
     step: &WorkflowStep,
     project_path: &str,
+    run_id: &str,
 ) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
-    start_on_fallback_with(state, &AgentQuotaProbe, agents, step, None, project_path).await
+    start_on_fallback_in(
+        state,
+        &AgentQuotaProbe,
+        agents,
+        step,
+        None,
+        project_path,
+        Some(run_id),
+    )
+    .await
 }
 
 /// [`start_on_fallback`] with the provider probe and the usable agents given.
@@ -164,6 +174,20 @@ pub async fn start_on_fallback_with(
     step: &WorkflowStep,
     usable: Option<Vec<AgentType>>,
     project_path: &str,
+) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
+    start_on_fallback_in(state, probe, agents, step, usable, project_path, None).await
+}
+
+/// [`start_on_fallback_with`] for the run whose workflow level the re-check of
+/// the provider runs at; no run reads the instance level.
+pub async fn start_on_fallback_in(
+    state: &AppState,
+    probe: &dyn QuotaProbe,
+    agents: &AgentsConfig,
+    step: &WorkflowStep,
+    usable: Option<Vec<AgentType>>,
+    project_path: &str,
+    run_id: Option<&str>,
 ) -> Option<(WorkflowStep, WorkflowAgentFallback)> {
     if step.step_type != StepType::Agent || step.agent == AgentType::Custom {
         return None;
@@ -205,7 +229,7 @@ pub async fn start_on_fallback_with(
     // KT-2048 — the step would leave its agent: the provider is asked first,
     // on the model the step runs. An answer clears the cooldown; the step runs
     // as configured.
-    if probe_cooled_start(state, probe, agents, step, &model, project_path, now).await {
+    if probe_cooled_start(state, probe, agents, step, project_path, run_id, now).await {
         return None;
     }
     let next = apply(step, &link).ok()?;
@@ -248,21 +272,39 @@ pub async fn probe_cooled_start(
     probe: &dyn QuotaProbe,
     agents: &AgentsConfig,
     step: &WorkflowStep,
-    model: &str,
     project_path: &str,
+    run_id: Option<&str>,
     now: DateTime<Utc>,
 ) -> bool {
     let agent = step.agent.clone();
+    let model = scope_model(step, agents);
     if !claim_probe(&format!("{agent:?}|{model}"), now) {
         return false;
     }
-    let (tokens, full_access) = {
+    let (tokens, switch_on) = {
         let config = state.config.read().await;
         (config.tokens.clone(), agents.full_access_for(&agent))
     };
-    let model_arg = (!model.is_empty()).then_some(model);
+    // The probe runs at the level of the run it serves, never unconfined.
+    let full_access = crate::core::access_launch::step_full_access(
+        Some(&state.db),
+        None,
+        run_id,
+        &agent,
+        switch_on,
+    )
+    .await;
+    let model_arg = (!model.is_empty()).then_some(model.as_str());
+    let registered = crate::agents::runner::RegisteredProjects::read(&state.db).await;
     let answer = probe
-        .quota_is_back(&agent, project_path, &tokens, full_access, model_arg)
+        .quota_is_back(
+            &agent,
+            project_path,
+            &tokens,
+            full_access,
+            model_arg,
+            registered,
+        )
         .await;
     if answer != Some(true) {
         return false;
@@ -289,6 +331,30 @@ pub async fn start_on_fallback_among(
     start_on_fallback_with(state, &AgentQuotaProbe, agents, step, usable, "").await
 }
 
+/// Where a link's access is read from: the run's workflow, else the instance.
+fn unconfined_origin(run_id: Option<&str>) -> crate::db::trust::TrustOrigin {
+    crate::db::trust::TrustOrigin {
+        workflow_run_id: run_id.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+/// Whether `agent` would launch with no confinement in this scope; `None` when
+/// the level cannot be read (the selection then fails closed).
+fn link_runs_unconfined(
+    conn: &rusqlite::Connection,
+    origin: &crate::db::trust::TrustOrigin,
+    agent: &AgentType,
+    agents: &AgentsConfig,
+) -> Option<bool> {
+    crate::core::access_launch::fallback_runs_unconfined(
+        conn,
+        origin,
+        agent,
+        agents.full_access_for(agent),
+    )
+}
+
 /// After a launch: what to do with `outcome`. `origin` is the agent the step
 /// started on (its chain is the one walked), `step` what was just launched.
 pub async fn continue_after(
@@ -297,8 +363,9 @@ pub async fn continue_after(
     origin: &AgentType,
     step: &WorkflowStep,
     outcome: &StepOutcome,
+    run_id: &str,
 ) -> Next {
-    continue_after_among(state, agents, origin, step, outcome, None).await
+    continue_after_in(state, agents, origin, step, outcome, None, Some(run_id)).await
 }
 
 pub async fn continue_after_among(
@@ -308,6 +375,20 @@ pub async fn continue_after_among(
     step: &WorkflowStep,
     outcome: &StepOutcome,
     usable: Option<Vec<AgentType>>,
+) -> Next {
+    continue_after_in(state, agents, origin, step, outcome, usable, None).await
+}
+
+/// [`continue_after_among`] for the run whose workflow level the access of each
+/// link is read from; no run reads the instance level.
+pub async fn continue_after_in(
+    state: &AppState,
+    agents: &AgentsConfig,
+    origin: &AgentType,
+    step: &WorkflowStep,
+    outcome: &StepOutcome,
+    usable: Option<Vec<AgentType>>,
+    run_id: Option<&str>,
 ) -> Next {
     use crate::models::RunStatus;
     if step.step_type != StepType::Agent || outcome.result.status != RunStatus::Failed {
@@ -385,6 +466,7 @@ pub async fn continue_after_among(
     } else {
         String::new()
     };
+    let trust_origin = unconfined_origin(run_id);
     let selected = state
         .db
         .with_conn(move |conn| {
@@ -401,7 +483,15 @@ pub async fn continue_after_among(
             Ok((
                 until,
                 fallback::select_refusing(
-                    &config, &chain, &origin, &failing, &usable, &needs, &lookup, &refused,
+                    &config,
+                    &chain,
+                    &origin,
+                    &failing,
+                    &usable,
+                    &needs,
+                    &lookup,
+                    &refused,
+                    &|agent| link_runs_unconfined(conn, &trust_origin, agent, &config),
                 ),
             ))
         })
@@ -442,6 +532,17 @@ pub async fn link_for_waiting_step_among(
     step: &WorkflowStep,
     usable: Option<Vec<AgentType>>,
 ) -> Option<crate::models::AgentFallback> {
+    link_for_waiting_step_in(state, agents, step, usable, None).await
+}
+
+/// [`link_for_waiting_step_among`] for the run whose workflow level judges each link.
+pub async fn link_for_waiting_step_in(
+    state: &AppState,
+    agents: &AgentsConfig,
+    step: &WorkflowStep,
+    usable: Option<Vec<AgentType>>,
+    run_id: Option<&str>,
+) -> Option<crate::models::AgentFallback> {
     if step.step_type != StepType::Agent || step.agent == AgentType::Custom {
         return None;
     }
@@ -457,6 +558,7 @@ pub async fn link_for_waiting_step_among(
     let now = Utc::now();
     let tokens = state.config.read().await.tokens.clone();
     let refusing_step = step.clone();
+    let trust_origin = unconfined_origin(run_id);
     let selection = state
         .db
         .with_read_conn(move |conn| {
@@ -469,7 +571,15 @@ pub async fn link_for_waiting_step_among(
             };
             let refused = |agent: &AgentType| link_refusal(&refusing_step, agent, &tokens);
             Ok(fallback::select_refusing(
-                &agents, &chain, &failing, &failing, &usable, &needs, &lookup, &refused,
+                &agents,
+                &chain,
+                &failing,
+                &failing,
+                &usable,
+                &needs,
+                &lookup,
+                &refused,
+                &|agent| link_runs_unconfined(conn, &trust_origin, agent, &agents),
             ))
         })
         .await

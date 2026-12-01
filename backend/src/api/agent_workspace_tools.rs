@@ -31,6 +31,8 @@ use std::path::{Component, Path, PathBuf};
 
 use super::agent_workspace_structure;
 
+pub mod roots;
+
 use futures::StreamExt;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -229,6 +231,16 @@ pub enum Refusal {
     ProtectedGitPointer(String),
     /// The discussion has no declared workspace, so there is nothing to scope to.
     NoWorkspace,
+    /// Outside every project this room opens for the agent.
+    OutsideRoots(String),
+    /// A project opened read-only.
+    ReadOnlyRoot(String),
+    /// A credential file: never read or written through Kronn's tools.
+    SecretFile(String),
+    /// Kronn's own data directory.
+    KronnData(String),
+    /// What Git, a hook manager, an editor or an agent runs or loads later.
+    ClosedPath(String),
 }
 
 impl Refusal {
@@ -251,6 +263,27 @@ impl Refusal {
             Refusal::ProtectedGitPointer(path) => format!(
                 "refused: `{path}` is the repository pointer of this worktree. Kronn runs git \
                  in it for you (task_exec_commit, git_commit…); it is never written by a worker."
+            ),
+            Refusal::OutsideRoots(path) => format!(
+                "refused: `{path}` is outside the projects this room opens for you. Paths are \
+                 relative to your project; an absolute path works only inside a project granted \
+                 to the room (call `room_scope` to ask for one)."
+            ),
+            Refusal::ReadOnlyRoot(path) => format!(
+                "refused: `{path}` is in a project opened read-only for you: only a `code` \
+                 grant lets you edit it."
+            ),
+            Refusal::SecretFile(path) => format!(
+                "refused: `{path}` holds credentials: it is never read or written through \
+                 these tools."
+            ),
+            Refusal::KronnData(path) => {
+                format!("refused: `{path}` is Kronn's own data, closed to every agent.")
+            }
+            Refusal::ClosedPath(path) => format!(
+                "refused: `{path}` is read by Git, a hook manager, an editor or an agent \
+                 outside this tool (hooks, Git config, agent settings, instruction files): \
+                 leave it to the human."
             ),
             Refusal::NoWorkspace => "refused: this discussion is not attached to any \
                  directory — it has no project and no workspace — so there is nothing to \
@@ -408,6 +441,16 @@ pub fn resolve_in_workspace(root: &Path, requested: &str) -> Result<PathBuf, Ref
     let target = root_canonical.join(requested_path);
     // Canonicalise the deepest existing ancestor: this is what catches a symlink
     // that leaves the workspace even though the textual path looks innocent.
+    // A credential file is never reached, whatever the caller; a link with
+    // nothing behind it would be created wherever it points.
+    if crate::acp::secret_files::is_secret_path(&target) {
+        return Err(Refusal::SecretFile(requested.to_string()));
+    }
+    if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink())
+        && target.canonicalize().is_err()
+    {
+        return Err(Refusal::OutsideWorkspace(requested.to_string()));
+    }
     let mut probe = target.clone();
     loop {
         match probe.canonicalize() {
@@ -416,6 +459,11 @@ pub fn resolve_in_workspace(root: &Path, requested: &str) -> Result<PathBuf, Ref
                     return Err(Refusal::OutsideWorkspace(requested.to_string()));
                 }
                 break;
+            }
+            // A dangling link on the way (`dangling_dir/file`) would be followed by
+            // the write: refused like a dangling link at the end.
+            Err(_) if std::fs::symlink_metadata(&probe).is_ok() => {
+                return Err(Refusal::OutsideWorkspace(requested.to_string()))
             }
             Err(_) => match probe.parent() {
                 Some(parent) if parent != probe => probe = parent.to_path_buf(),
@@ -553,22 +601,80 @@ pub fn git_diff_payload(
         // Reuse the workspace guard so a diff cannot reach outside either.
         resolve_in_workspace(root, rel).map_err(|refusal| refusal.message())?;
     }
-    let mut args: Vec<&str> = vec!["diff"];
+    // Fixed prefixes and no colour whatever the user's config (`diff.noprefix`),
+    // paths relative to the workspace for the list and the exclusions alike.
+    let mut base: Vec<&str> = vec![
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
     if let Some(rev) = revision_range {
-        args.push(rev);
+        base.push(rev);
     }
-    if let Some(rel) = path {
-        args.push("--");
-        args.push(rel);
-    }
+    // The secret files are found from the file list, unmerged ones included, and
+    // left out by pathspec: no header parsing decides what reaches the model.
+    let mut listing = base.clone();
+    listing.extend(["--name-only", "-z", "--"]);
+    listing.extend(path);
+    let mut secrets: Vec<String> = git_read(root, &listing)?
+        .split('\0')
+        .filter(|name| {
+            !name.is_empty() && crate::acp::secret_files::is_secret_path(&root.join(name))
+        })
+        .map(|name| format!(":(exclude,literal){name}"))
+        .collect();
+    secrets.sort();
+    secrets.dedup();
+    let mut args = base;
+    args.push("--");
+    args.extend(path);
+    args.extend(secrets.iter().map(String::as_str));
     let raw = git_read(root, &args)?;
+    let (raw, stray) = omit_secret_hunks(root, &raw);
+    let omitted = secrets.len() + stray;
     let (text, truncated) = truncated_payload(raw);
     Ok(json!({
         "revision_range": revision_range.unwrap_or(""),
         "path": path.unwrap_or(""),
         "truncated": truncated,
-        "diff": text,
+        "secret_files_omitted": omitted,
+        "diff": if omitted > 0 {
+            format!("[{omitted} secret file(s) omitted from this diff]\n{text}")
+        } else {
+            text
+        },
     }))
+}
+
+/// A diff never carries a credential file's lines into the model's context: the
+/// hunks of those files are dropped by their header, and counted.
+fn omit_secret_hunks(root: &Path, diff: &str) -> (String, usize) {
+    let mut kept = String::with_capacity(diff.len());
+    let mut omitted = 0;
+    let mut skipping = false;
+    for line in diff.split_inclusive('\n') {
+        if let Some(header) = ["diff --git ", "diff --cc ", "diff --combined "]
+            .iter()
+            .find_map(|head| line.strip_prefix(head))
+        {
+            let header = header.trim_end().replace('"', "");
+            let secret = header.split(" b/").any(|part| {
+                let name = part.strip_prefix("a/").unwrap_or(part);
+                !name.is_empty() && crate::acp::secret_files::is_secret_path(&root.join(name))
+            });
+            skipping = secret;
+            if secret {
+                omitted += 1;
+            }
+        }
+        if !skipping {
+            kept.push_str(line);
+        }
+    }
+    (kept, omitted)
 }
 
 /// Recent commits, one line each: enough to situate work without reading the diff.
@@ -2196,6 +2302,18 @@ pub fn search_text_payload(
     path_glob: Option<&str>,
     case_sensitive: bool,
 ) -> Result<Value, String> {
+    search_text_payload_guarded(root, query, path_glob, case_sensitive, false)
+}
+
+/// [`search_text_payload`] that, under an access decision, never opens a
+/// credential file: a hit would put its line in the model's context.
+pub fn search_text_payload_guarded(
+    root: &Path,
+    query: &str,
+    path_glob: Option<&str>,
+    case_sensitive: bool,
+    skip_secrets: bool,
+) -> Result<Value, String> {
     if query.is_empty() {
         return Err("search_text needs a non-empty `query`.".into());
     }
@@ -2241,6 +2359,9 @@ pub fn search_text_payload(
             }
         }
         if entry["size"].as_u64().unwrap_or_default() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        if skip_secrets && crate::acp::secret_files::is_secret_path(&root.join(relative)) {
             continue;
         }
         let Ok(body) = std::fs::read(root.join(relative)) else {
@@ -3645,6 +3766,86 @@ mod tests {
             paths.contains(&"new.txt"),
             "untracked file missing: {paths:?}"
         );
+    }
+
+    #[test]
+    fn a_diff_omits_the_hunks_of_secret_files_and_keeps_templates() {
+        let repo = tiny_repo();
+        let git = |args: &[&str]| {
+            crate::core::cmd::git_cmd()
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap()
+        };
+        std::fs::write(repo.path().join(".env"), "TOKEN=old\n").unwrap();
+        std::fs::write(repo.path().join(".env.example"), "TOKEN=\n").unwrap();
+        git(&["add", "-f", ".env", ".env.example"]);
+        git(&["commit", "-q", "-m", "env"]);
+        std::fs::write(repo.path().join(".env"), "TOKEN=hunter2\n").unwrap();
+        std::fs::write(repo.path().join(".env.example"), "TOKEN=changed\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "change"]);
+        for range in ["HEAD~1..HEAD", "HEAD~1"] {
+            let payload = git_diff_payload(repo.path(), Some(range), None).unwrap();
+            let diff = payload["diff"].as_str().unwrap();
+            assert!(
+                !diff.contains("hunter2") && !diff.contains("TOKEN=old"),
+                "{diff}"
+            );
+            assert!(diff.contains("TOKEN=changed"), "{diff}");
+            assert_eq!(payload["secret_files_omitted"], json!(1));
+            assert!(diff.contains("1 secret file(s) omitted"));
+        }
+    }
+
+    // S2 — a conflicted secret (`diff --cc`) and a user `diff.noprefix` used to
+    // pass the header parser; the secret is now left out by pathspec.
+    #[test]
+    fn a_diff_omits_a_conflicted_secret_and_ignores_the_prefix_config() {
+        let repo = tiny_repo();
+        let git = |args: &[&str]| {
+            crate::core::cmd::git_cmd()
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap()
+        };
+        std::fs::write(repo.path().join(".env"), "TOKEN=base\n").unwrap();
+        git(&["add", "-f", ".env"]);
+        git(&["commit", "-q", "-m", "env"]);
+        git(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(repo.path().join(".env"), "TOKEN=side-secret\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "side"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(repo.path().join(".env"), "TOKEN=main-secret\n").unwrap();
+        std::fs::write(repo.path().join("a.txt"), "one\nvisible\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "main"]);
+        git(&["merge", "-q", "side"]);
+        assert!(std::fs::read_to_string(repo.path().join(".env"))
+            .unwrap()
+            .contains("<<<<<<<"));
+        std::fs::write(repo.path().join("a.txt"), "one\nvisible\nedited\n").unwrap();
+        let payload = git_diff_payload(repo.path(), None, None).unwrap();
+        let diff = payload["diff"].as_str().unwrap();
+        assert!(!diff.contains("-secret"), "{diff}");
+        assert!(diff.contains("edited"), "{diff}");
+        assert_eq!(payload["secret_files_omitted"], json!(1));
+
+        git(&["merge", "--abort"]);
+        git(&["config", "diff.noprefix", "true"]);
+        std::fs::write(repo.path().join(".env"), "TOKEN=noprefix-secret\n").unwrap();
+        for (range, path) in [(None, None), (Some("HEAD"), None), (None, Some(".env"))] {
+            let payload = git_diff_payload(repo.path(), range, path);
+            if path.is_some() {
+                // Naming the secret itself is refused before any git runs.
+                assert!(payload.is_err());
+                continue;
+            }
+            let payload = payload.unwrap();
+            let diff = payload["diff"].as_str().unwrap();
+            assert!(!diff.contains("noprefix-secret"), "{diff}");
+            assert_eq!(payload["secret_files_omitted"], json!(1), "{diff}");
+        }
     }
 
     #[cfg(unix)] // creates symlinks through std::os::unix

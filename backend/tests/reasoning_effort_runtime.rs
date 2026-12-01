@@ -261,6 +261,7 @@ esac
                         project.to_str().unwrap(),
                         "fixture prompt",
                         &base.tokens,
+                        kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
                     )
                 };
                 let mut process =
@@ -337,6 +338,7 @@ esac
                 project.to_str().unwrap(),
                 "must not spawn",
                 &base.tokens,
+                kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
         })
         .await;

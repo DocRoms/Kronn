@@ -567,7 +567,7 @@ pub fn seatbelt_profile_read_only(
 }
 
 /// `path` as the literal text of a Seatbelt regular expression.
-fn seatbelt_regex_escape(path: &Path) -> String {
+pub fn seatbelt_regex_escape(path: &Path) -> String {
     let mut escaped = String::new();
     for c in path.to_string_lossy().chars() {
         if ".^$*+?()[]{}|\\\"".contains(c) {

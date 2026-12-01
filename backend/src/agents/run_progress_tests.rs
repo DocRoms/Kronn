@@ -334,6 +334,7 @@ async fn launch(
             project.path().to_str().unwrap(),
             "hello",
             &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await

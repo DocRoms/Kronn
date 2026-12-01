@@ -317,7 +317,6 @@ pub async fn orchestrate(
 
     let (
         tokens,
-        agent_access,
         model_tiers_config,
         http_endpoints,
         global_timeout,
@@ -325,13 +324,8 @@ pub async fn orchestrate(
         ollama_context_overrides,
     ) = {
         let config = state.config.read().await;
-        let access_map: std::collections::HashMap<String, bool> = agents
-            .iter()
-            .map(|a| (format!("{:?}", a), config.agents.full_access_for(a)))
-            .collect();
         (
             config.tokens.clone(),
-            access_map,
             config.agents.model_tiers.clone(),
             crate::models::setup::HttpEndpoints::from_agents(&config.agents),
             configured_agent_global_timeout(config.server.agent_global_timeout_min),
@@ -340,14 +334,11 @@ pub async fn orchestrate(
         )
     };
 
-    // A native participant without full access is refused before anything
+    // A native participant that is not enabled is refused before anything
     // is written or spawned (the runner refuses it too).
     if let Some(agent) = agents.iter().find(|agent| {
         runner::requires_explicit_full_access(agent)
-            && !agent_access
-                .get(&format!("{agent:?}"))
-                .copied()
-                .unwrap_or(false)
+            && !crate::core::config::saved_native_enabled(agent)
     }) {
         let error = runner::native_full_access_refusal_in(agent, &disc_language);
         let stream: SseStream = Box::pin(futures::stream::once(async move {
@@ -481,6 +472,15 @@ pub async fn orchestrate(
         String::new()
     };
 
+    // KT-2103 — a debate participant runs at the level its room turn would, read
+    // again before each spawn (F7); the debate stops with the room's turn.
+    let has_project = disc.project_id.is_some();
+    let own_overlaps = has_project
+        && runner::resolve_agent_work_dir(orch_workspace_path.as_deref(), &project_path)
+            .ok()
+            .and_then(|dir| dir.canonicalize().ok())
+            .as_deref()
+            .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
     // For general discussions (no project), write .mcp.json + build MCP context
     let global_mcp_context = if project_path.is_empty() {
         crate::api::disc_git::prepare_general_mcp(&state, &orch_workspace_path).await
@@ -536,6 +536,10 @@ pub async fn orchestrate(
                 return;
             }
         };
+
+        // KT-2103 (F7) — a stop of the room's turn (a lowered level, a switch
+        // turned off) reaches the debate: its process is dropped, so killed.
+        let debate_cancel = debate_cancel_guard(&state, &disc_id);
 
         // Helper macro to send events — silently drops if client disconnected
         macro_rules! emit {
@@ -635,9 +639,12 @@ pub async fn orchestrate(
                 }})
             });
 
-            let fa = *agent_access
-                .get(&format!("{:?}", primary_agent_type))
-                .unwrap_or(&false);
+            let (fa, summary_access) =
+                debate_turn_access(&state, &id, &primary_agent_type, has_project, own_overlaps)
+                    .await;
+            if debate_cancel.token.is_cancelled() {
+                return;
+            }
             debug_assert!(!spawn_uses_native_tools(
                 SpawnToolPolicy::ToolFreeSummary,
                 &primary_agent_type
@@ -668,6 +675,7 @@ pub async fn orchestrate(
                 project_id: orch_project_id.as_deref(),
                 work_dir: orch_workspace_path.as_deref(),
                 full_access: fa,
+                access: summary_access.as_ref(),
                 mcp_context_override: global_mcp_context.as_deref(),
                 tier: primary_tier,
                 model_tiers: Some(&model_tiers_config),
@@ -688,13 +696,16 @@ pub async fn orchestrate(
                     &project_path,
                     &summary_prompt,
                     &tokens,
+                    runner::RegisteredProjects::read(&state.db).await,
                 )
             })
             .await
             {
                 Ok(process) => {
-                    let summary =
-                        run_agent_collect(process, timeout_for_agent(&primary_agent_type)).await;
+                    let summary = tokio::select! {
+                        summary = run_agent_collect(process, timeout_for_agent(&primary_agent_type)) => summary,
+                        () = debate_cancel.token.cancelled() => return,
+                    };
                     if summary.is_empty() {
                         String::new()
                     } else {
@@ -785,13 +796,16 @@ pub async fn orchestrate(
                     conversation_context: &conv_context,
                 });
 
-                let fa = *agent_access
-                    .get(&format!("{:?}", agent_type))
-                    .unwrap_or(&false);
+                let (fa, round_access) =
+                    debate_turn_access(&state, &id, agent_type, has_project, own_overlaps).await;
+                if debate_cancel.token.is_cancelled() {
+                    return;
+                }
                 match runner::start_agent_with_config(runner::AgentStartConfig {
                     project_id: orch_project_id.as_deref(),
                     work_dir: orch_workspace_path.as_deref(),
                     full_access: fa,
+                    access: round_access.as_ref(),
                     skill_ids: &orch_skill_ids,
                     repository_skills: &orch_repository_skills.resolved,
                     directive_ids: &orch_directive_ids,
@@ -831,7 +845,13 @@ pub async fn orchestrate(
                             }
                         },
                     ),
-                    ..runner::AgentStartConfig::new(agent_type, &project_path, &prompt, &tokens)
+                    ..runner::AgentStartConfig::new(
+                        agent_type,
+                        &project_path,
+                        &prompt,
+                        &tokens,
+                        runner::RegisteredProjects::read(&state.db).await,
+                    )
                 })
                 .await
                 {
@@ -841,14 +861,16 @@ pub async fn orchestrate(
                             agent_type: agent_type.clone(),
                             round_label: serde_json::json!(round),
                         };
-                        let result = run_agent_streaming(
-                            process,
-                            &tx,
-                            &meta,
-                            agent_type,
-                            timeout_for_agent(agent_type),
-                        )
-                        .await;
+                        let result = tokio::select! {
+                            result = run_agent_streaming(
+                                process,
+                                &tx,
+                                &meta,
+                                agent_type,
+                                timeout_for_agent(agent_type),
+                            ) => result,
+                            () = debate_cancel.token.cancelled() => return,
+                        };
 
                         // Empty-response detection — when a CLI exits cleanly but
                         // produces no output, `run_agent_streaming` substitutes
@@ -979,9 +1001,12 @@ pub async fn orchestrate(
 
             let synth_prompt =
                 build_synthesis_prompt(&original_question, &round_responses, &disc_language);
-            let synth_fa = *agent_access
-                .get(&format!("{:?}", primary_agent_type))
-                .unwrap_or(&false);
+            let (synth_fa, synthesis_access) =
+                debate_turn_access(&state, &id, &primary_agent_type, has_project, own_overlaps)
+                    .await;
+            if debate_cancel.token.is_cancelled() {
+                return;
+            }
             let (synthesis_connection, synthesis_model_override) = match checked_launch_connection(
                 &state,
                 &primary_agent_type,
@@ -1008,6 +1033,7 @@ pub async fn orchestrate(
                 project_id: orch_project_id.as_deref(),
                 work_dir: orch_workspace_path.as_deref(),
                 full_access: synth_fa,
+                access: synthesis_access.as_ref(),
                 skill_ids: &orch_skill_ids,
                 repository_skills: &orch_repository_skills.resolved,
                 directive_ids: &orch_directive_ids,
@@ -1048,6 +1074,7 @@ pub async fn orchestrate(
                     &project_path,
                     &synth_prompt,
                     &tokens,
+                    runner::RegisteredProjects::read(&state.db).await,
                 )
             })
             .await
@@ -1058,14 +1085,16 @@ pub async fn orchestrate(
                         agent_type: primary_agent_type.clone(),
                         round_label: serde_json::json!("synthesis"),
                     };
-                    let result = run_agent_streaming(
-                        process,
-                        &tx,
-                        &meta,
-                        &primary_agent_type,
-                        timeout_for_agent(&primary_agent_type),
-                    )
-                    .await;
+                    let result = tokio::select! {
+                        result = run_agent_streaming(
+                            process,
+                            &tx,
+                            &meta,
+                            &primary_agent_type,
+                            timeout_for_agent(&primary_agent_type),
+                        ) => result,
+                        () = debate_cancel.token.cancelled() => return,
+                    };
 
                     // Save synthesis to DB — always runs even if client is gone
                     {
@@ -2783,4 +2812,126 @@ mod debate_context_tests {
         let ctx = build_debate_context(&[msg(MessageRole::Agent, &huge)]);
         assert!(ctx.contains("omitted"), "a total drop went unannounced");
     }
+}
+/// KT-2103 — whether a debate participant runs unconfined: the decision of a room
+/// turn (level of (room, agent), the switch lifting only where no human set one).
+/// A native agent's switch is its enable, and an HTTP agent keeps its switch.
+pub(crate) fn debate_full_access(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    agent: &AgentType,
+    has_project: bool,
+    own_overlaps: bool,
+    switch_on: bool,
+) -> anyhow::Result<bool> {
+    debate_access(
+        conn,
+        discussion_id,
+        agent,
+        has_project,
+        own_overlaps,
+        switch_on,
+    )
+    .map(|(full, _)| full)
+}
+
+/// [`debate_full_access`], and for a confined Claude Code or Codex turn the
+/// room decision the runner confines it with, its registered projects read
+/// (Argon N1): a debate turn is held like a room turn on its own repository.
+pub(crate) fn debate_access(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    agent: &AgentType,
+    has_project: bool,
+    own_overlaps: bool,
+    switch_on: bool,
+) -> anyhow::Result<(bool, Option<crate::core::access::EffectiveAccess>)> {
+    let native = runner::requires_explicit_full_access(agent);
+    if !native && !matches!(agent, AgentType::ClaudeCode | AgentType::Codex) {
+        return Ok((switch_on, None));
+    }
+    if has_project {
+        if own_overlaps {
+            return Ok((false, None));
+        }
+        let level = crate::core::access_launch::room_level(
+            conn,
+            discussion_id,
+            agent,
+            switch_on && !native,
+        )?;
+        let own = crate::core::access::ProjectInput {
+            project_id: None,
+            kind: crate::core::access::ProjectKind::Own,
+            checkout: crate::models::discussion_scope::CheckoutState::Openable,
+            overlaps_kronn_data: false,
+        };
+        let mut access = crate::core::access_launch::discussion_access(
+            agent,
+            level,
+            crate::core::config::saved_native_enabled(agent),
+            &[own],
+        );
+        let full = access.confinement == crate::core::access::Confinement::None;
+        if native || full {
+            return Ok((full, None));
+        }
+        if matches!(
+            access.confinement,
+            crate::core::access::Confinement::ClaudeSandbox
+                | crate::core::access::Confinement::KronnCodexProfile
+        ) {
+            match crate::db::projects::list_projects(conn) {
+                Ok(projects) => {
+                    access.registered = projects
+                        .into_iter()
+                        .filter(|project| !project.path.trim().is_empty())
+                        .map(|project| crate::core::scanner::resolve_host_path(&project.path))
+                        .collect();
+                }
+                Err(error) => access.registered_unread = Some(error.to_string()),
+            }
+        }
+        return Ok((false, Some(access)));
+    }
+    if native {
+        return Ok((false, None));
+    }
+    let level = crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)?;
+    Ok((level.0 == TrustLevel::Full, None))
+}
+
+/// The debate's stop, under a key of its own: the bare discussion id belongs to
+/// a native peer's run (`try_insert`), which a shared key would overwrite and
+/// whose drop would remove the debate's. `stop_running_turn` cancels both.
+pub(crate) fn debate_cancel_guard(state: &AppState, discussion_id: &str) -> crate::CancelGuard {
+    crate::CancelGuard::insert(
+        &state.cancel_registry,
+        super::messaging::debate_cancel_key(discussion_id),
+    )
+}
+
+/// [`debate_access`] read now, before one spawn: the switch from the config in
+/// memory, the level from the database; held at Standard when unreadable.
+async fn debate_turn_access(
+    state: &AppState,
+    discussion_id: &str,
+    agent: &AgentType,
+    has_project: bool,
+    own_overlaps: bool,
+) -> (bool, Option<crate::core::access::EffectiveAccess>) {
+    let switch_on = state.config.read().await.agents.full_access_for(agent);
+    let (did, agent) = (discussion_id.to_owned(), agent.clone());
+    state
+        .db
+        .with_read_conn(move |conn| {
+            debate_access(conn, &did, &agent, has_project, own_overlaps, switch_on)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                "Unable to read the access level; the debate turn is held at Standard: {error}"
+            );
+            (false, None)
+        })
 }

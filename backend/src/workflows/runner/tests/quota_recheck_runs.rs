@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 struct StubProbe {
     verdict: Option<bool>,
     asked: Mutex<Vec<AgentType>>,
+    unconfined: Mutex<Vec<bool>>,
 }
 
 impl StubProbe {
@@ -20,6 +21,7 @@ impl StubProbe {
         Arc::new(Self {
             verdict,
             asked: Mutex::new(Vec::new()),
+            unconfined: Mutex::new(Vec::new()),
         })
     }
 
@@ -35,9 +37,11 @@ impl QuotaProbe for StubProbe {
         agent: &AgentType,
         _project_path: &str,
         _tokens: &crate::models::TokensConfig,
-        _full_access: bool,
+        full_access: bool,
         _model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
+        self.unconfined.lock().unwrap().push(full_access);
         self.asked.lock().unwrap().push(agent.clone());
         self.verdict
     }
@@ -84,6 +88,38 @@ async fn a_paused_run_resumes_as_soon_as_its_provider_answers_before_the_announc
     assert_eq!(done.status, RunStatus::Success);
     assert_eq!(done.step_results[1].status, RunStatus::Success);
     assert_eq!(fx.prompt_markers(), vec!["prepare", "analyse", "analyse"]);
+}
+
+#[tokio::test]
+async fn the_probe_of_a_run_is_launched_at_its_workflows_level() {
+    let fx = fixture("recheck-level", SESSION_LIMIT, 1, THREE_DAYS).await;
+    let paused = run_until_paused(&fx, "run-recheck-level").await;
+    let t0 = wake_of(&paused) - Duration::hours(3);
+    let state = restarted(&fx.state);
+    let workflow_id = paused.workflow_id.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::trust::set_agent_level(
+                conn,
+                crate::models::TrustScope::Workflow,
+                Some(&workflow_id),
+                &crate::db::trust::agent_key(&AgentType::ClaudeCode),
+                crate::models::TrustLevel::Full,
+                crate::db::trust::AgentLevelOrigin::Human,
+                "t",
+            )
+        })
+        .await
+        .unwrap();
+    let probe = StubProbe::new(Some(false));
+    let rechecker = QuotaRechecker::new(probe.clone(), Duration::minutes(20));
+    rechecker.recheck_due(&state, t0).await;
+    rechecker
+        .recheck_due(&state, t0 + Duration::minutes(21))
+        .await;
+    // The switch is off; the workflow's own level for the agent frees the probe.
+    assert_eq!(probe.unconfined.lock().unwrap().as_slice(), &[true]);
 }
 
 #[tokio::test]
@@ -263,6 +299,7 @@ impl QuotaProbe for CliDefaultOnlyProbe {
         _tokens: &crate::models::TokensConfig,
         _full_access: bool,
         model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         self.asked.lock().unwrap().push(model.map(str::to_string));
         Some(model.is_none())

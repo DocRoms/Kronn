@@ -9,9 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use crate::models::discussion_scope::{
-    edit_access, CheckoutState, DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest,
-    EditAccess, EditBlock, ScopeAccess, ScopeGrantSource, ScopeRequestStatus, WorkflowScope,
-    WorkflowScopeEntry,
+    edit_access_with, CheckoutState, DiscussionProjectGrant, DiscussionScope,
+    DiscussionScopeRequest, EditAccess, EditBlock, ScopeAccess, ScopeGrantSource,
+    ScopeRequestStatus, WorkflowScope, WorkflowScopeEntry,
 };
 
 use super::discussion_scope_grants::{
@@ -426,15 +426,15 @@ fn insert_grant(
 /// KT-2102 — what the receipt of a `code` grant adds when the agent that asked
 /// cannot edit the project as it runs now: without it the grant read as usable
 /// and the agent worked on a copy. `asked_by` is a request's `requested_by`.
-fn cannot_edit_yet(asked_by: &str) -> Option<String> {
+fn cannot_edit_yet(conn: &Connection, discussion_id: &str, asked_by: &str) -> Option<String> {
     let agent = crate::db::discussions::parse_agent_type(asked_by.strip_prefix('@')?).ok()?;
-    // The agent's own saved setting, read now: its next launch runs with it.
-    let full_access = crate::core::config::saved_effective_full_access(&agent);
+    let (full_access, confined) = launch_confinement(conn, discussion_id, &agent);
     let label = crate::agents::runner::agent_settings_label(&agent);
     // A checkout is looked at by a launch only: one it cannot open says so there.
-    let why = match edit_access(
+    let why = match edit_access_with(
         &agent,
         full_access,
+        confined,
         ScopeAccess::Code,
         CheckoutState::Openable,
     ) {
@@ -452,11 +452,72 @@ fn cannot_edit_yet(asked_by: &str) -> Option<String> {
     Some(format!(". {label} cannot edit it yet: {why}"))
 }
 
+/// KT-2103 — what the next launch of `agent` in the room runs with: the level of
+/// (room, agent) decided as for a turn (the switch lifts only where no human set
+/// a level; a native agent's switch is its enable). Unconfined, and whether an
+/// engine profile (Kronn's Codex profile, the broker, the file tools) carries it.
+/// An unreadable level is a confined launch with no profile.
+/// (`api::discussions::streaming` decides a turn the same way.)
+fn launch_confinement(
+    conn: &Connection,
+    discussion_id: &str,
+    agent: &crate::models::AgentType,
+) -> (bool, bool) {
+    use crate::core::access::{Confinement, ProjectInput, ProjectKind};
+    let native = crate::models::discussion_scope::is_native_agent(agent);
+    let switch_on = crate::core::config::saved_full_access(agent) && !native;
+    let Ok(level) = crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
+    else {
+        return (false, false);
+    };
+    // A project-less room has no profile to open a grant with: only its level lifts it.
+    let has_project = crate::db::discussions::get_discussion(conn, discussion_id)
+        .ok()
+        .flatten()
+        .is_some_and(|discussion| discussion.project_id.is_some());
+    if !has_project {
+        let lifted = !native
+            && !matches!(
+                agent,
+                crate::models::AgentType::Ollama
+                    | crate::models::AgentType::LiteLlm
+                    | crate::models::AgentType::Nvidia
+                    | crate::models::AgentType::Custom
+            )
+            && level.0 == crate::models::TrustLevel::Full;
+        return (lifted, false);
+    }
+    let own = ProjectInput {
+        project_id: None,
+        kind: ProjectKind::Own,
+        checkout: CheckoutState::Openable,
+        overlaps_kronn_data: false,
+    };
+    let access = crate::core::access_launch::discussion_access(
+        agent,
+        level,
+        crate::core::config::saved_native_enabled(agent),
+        &[own],
+    );
+    (
+        access.confinement == Confinement::None,
+        matches!(
+            access.confinement,
+            Confinement::KronnCodexProfile | Confinement::Broker | Confinement::WorkspaceTools
+        ),
+    )
+}
+
 /// KT-2102 — what the reply of a request granted at once tells the agent that asked. One
 /// that cannot edit a `code` grant as it runs now learns it here, before it tries: the
 /// room's scope block only lists the project at its next turn.
-pub fn trust_grant_next(granted: ScopeAccess, asked_by: &str) -> &'static str {
-    if granted == ScopeAccess::Code && cannot_edit_yet(asked_by).is_some() {
+pub fn trust_grant_next(
+    conn: &Connection,
+    discussion_id: &str,
+    granted: ScopeAccess,
+    asked_by: &str,
+) -> &'static str {
+    if granted == ScopeAccess::Code && cannot_edit_yet(conn, discussion_id, asked_by).is_some() {
         "Granted by this room's trust level and journalled, but you cannot edit this project \
          as you run now: the grant line in the room says why and what to do. Do not \
          clone or copy the project elsewhere to work around it: say so and stop."
@@ -474,7 +535,7 @@ fn grant_receipt(
     let target = grant_target(conn, grant)?;
     let blocked = asked_by
         .filter(|_| grant.access == ScopeAccess::Code && grant.source != ScopeGrantSource::General)
-        .and_then(cannot_edit_yet)
+        .and_then(|asked_by| cannot_edit_yet(conn, &grant.discussion_id, asked_by))
         .unwrap_or_default();
     let what = match (grant.source, grant.access) {
         (ScopeGrantSource::General, _) => "write",

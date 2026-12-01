@@ -1,0 +1,402 @@
+//! KT-2103: an HTTP agent's file tools in a room follow the room's access.
+use super::*;
+use crate::models::{TrustLevel, TrustScope};
+
+struct Rooms {
+    _temp: tempfile::TempDir,
+    own: std::path::PathBuf,
+    other: std::path::PathBuf,
+    state: AppState,
+}
+
+async fn rooms() -> Rooms {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().canonicalize().unwrap();
+    let mut paths = Vec::new();
+    for name in ["own", "other"] {
+        let dir = parent.join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(dir.join(".env"), "TOKEN=secret\n").unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "rules\n").unwrap();
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        paths.push(dir.canonicalize().unwrap());
+    }
+    let state = super::quick_prompt_tests::state_with_prompts().await;
+    let (own, other) = (
+        paths[0].to_string_lossy().into_owned(),
+        paths[1].to_string_lossy().into_owned(),
+    );
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute("UPDATE projects SET path=?1 WHERE id='a'", [own])?;
+            conn.execute("UPDATE projects SET path=?1 WHERE id='b'", [other])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    Rooms {
+        own: paths[0].clone(),
+        other: paths[1].clone(),
+        _temp: temp,
+        state,
+    }
+}
+
+async fn run(executor: &KronnToolExecutor, name: &str, arguments: Value) -> ToolOutcome {
+    executor
+        .execute(&ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments,
+        })
+        .await
+}
+
+fn room(rooms: &Rooms) -> KronnToolExecutor {
+    KronnToolExecutor::new(rooms.state.clone(), Some("room-a".into()))
+}
+
+async fn set_room(rooms: &Rooms, level: TrustLevel, grant: Option<(&str, &str)>) {
+    let grant = grant.map(|(project, access)| (project.to_string(), access.to_string()));
+    rooms
+        .state
+        .db
+        .with_conn(move |conn| {
+            crate::db::trust::set_level(conn, TrustScope::Room, Some("room-a"), level, "t")?;
+            if let Some((project, access)) = grant {
+                crate::db::discussion_scope::grant(
+                    conn,
+                    "room-a",
+                    Some(&project),
+                    match access.as_str() {
+                        "code" => crate::models::discussion_scope::ScopeAccess::Code,
+                        _ => crate::models::discussion_scope::ScopeAccess::Read,
+                    },
+                    crate::models::discussion_scope::ScopeGrantSource::Link,
+                    "human",
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+fn executor(rooms: &Rooms) -> KronnToolExecutor {
+    let mut executor = room(rooms);
+    executor.actor_type = Some(AgentType::Ollama);
+    executor
+}
+
+#[tokio::test]
+async fn standard_keeps_the_own_project_and_never_hands_over_a_credential() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    let agent = executor(&rooms);
+    assert!(
+        run(&agent, "read_file", json!({"path": "src/lib.rs"}))
+            .await
+            .ok
+    );
+    let outside = rooms.other.join("src/lib.rs");
+    let refused = run(&agent, "read_file", json!({"path": outside})).await;
+    assert!(!refused.ok, "{}", refused.content);
+    let secret = run(&agent, "read_file", json!({"path": ".env"})).await;
+    assert!(!secret.ok, "{}", secret.content);
+    // A search never quotes a credential line either.
+    let found = run(&agent, "search_text", json!({"query": "TOKEN"})).await;
+    assert_eq!(found.content["count"], 0, "{}", found.content);
+    let rules = run(
+        &agent,
+        "write_file",
+        json!({"path": "CLAUDE.md", "content": "x"}),
+    )
+    .await;
+    assert!(!rules.ok, "{}", rules.content);
+}
+
+#[tokio::test]
+async fn a_code_grant_opens_its_project_and_a_read_grant_does_not() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Standard, Some(("b", "code"))).await;
+    let agent = executor(&rooms);
+    let target = rooms.other.join("src/new.rs");
+    let written = run(
+        &agent,
+        "write_file",
+        json!({"path": target, "content": "pub fn x() {}\n"}),
+    )
+    .await;
+    assert!(written.ok, "{}", written.content);
+    assert!(rooms.other.join("src/new.rs").is_file());
+    set_room(&rooms, TrustLevel::Standard, Some(("b", "read"))).await;
+    let read = run(
+        &agent,
+        "read_file",
+        json!({"path": rooms.other.join("src/lib.rs")}),
+    )
+    .await;
+    assert!(read.ok, "{}", read.content);
+    let refused = run(
+        &agent,
+        "write_file",
+        json!({"path": rooms.other.join("src/other.rs"), "content": "x"}),
+    )
+    .await;
+    assert!(!refused.ok, "{}", refused.content);
+}
+
+#[tokio::test]
+async fn full_access_reaches_every_registered_project_and_lowering_applies_at_once() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = executor(&rooms);
+    let target = rooms.other.join("src/lib.rs");
+    assert!(run(&agent, "read_file", json!({"path": target})).await.ok);
+    assert!(
+        run(&agent, "write_file", json!({"path": "CLAUDE.md", "content": "new\n", "expected_sha256": content_sha(&rooms.own, "CLAUDE.md")}))
+            .await
+            .ok
+    );
+    assert!(
+        !run(&agent, "read_file", json!({"path": rooms.own.join(".env")}))
+            .await
+            .ok
+    );
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    assert!(!run(&agent, "read_file", json!({"path": target})).await.ok);
+}
+
+#[tokio::test]
+async fn full_access_keeps_a_read_grant_read() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Full, Some(("b", "read"))).await;
+    let agent = executor(&rooms);
+    let read = run(
+        &agent,
+        "read_file",
+        json!({"path": rooms.other.join("src/lib.rs")}),
+    )
+    .await;
+    assert!(read.ok, "{}", read.content);
+    let target = rooms.other.join("notes.txt");
+    let refused = run(
+        &agent,
+        "write_file",
+        json!({"path": target, "content": "x\n"}),
+    )
+    .await;
+    assert!(!refused.ok, "{}", refused.content);
+    assert!(!target.exists());
+}
+
+fn content_sha(root: &std::path::Path, relative: &str) -> String {
+    crate::api::agent_workspace_tools::content_sha256(&std::fs::read(root.join(relative)).unwrap())
+}
+
+#[tokio::test]
+#[cfg(unix)] // creates symlinks through std::os::unix::fs
+async fn the_single_root_refuses_credential_files_and_dangling_links() {
+    let rooms = rooms().await;
+    std::fs::write(rooms.own.join(".env.example"), "TOKEN=\n").unwrap();
+    std::os::unix::fs::symlink(rooms.own.join("nowhere"), rooms.own.join("dangling")).unwrap();
+    let step = KronnToolExecutor::workflow_executor(
+        rooms.state.clone(),
+        Some("a".into()),
+        "run".into(),
+        "step".into(),
+        false,
+    );
+    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let mut worker = executor(&rooms);
+    worker.worker_room = true;
+    for (name, agent) in [("step", &step), ("worker", &worker)] {
+        for tool in ["read_file", "git_diff"] {
+            let refused = run(agent, tool, json!({"path": ".env"})).await;
+            assert!(!refused.ok, "{name} {tool}: {}", refused.content);
+        }
+        let written = run(agent, "write_file", json!({"path": ".env", "content": "x"})).await;
+        assert!(!written.ok, "{name}: {}", written.content);
+        assert_eq!(
+            std::fs::read_to_string(rooms.own.join(".env")).unwrap(),
+            "TOKEN=secret\n"
+        );
+        assert!(
+            run(agent, "read_file", json!({"path": ".env.example"}))
+                .await
+                .ok,
+            "{name}"
+        );
+        let dangling = run(agent, "read_file", json!({"path": "dangling"})).await;
+        assert!(!dangling.ok, "{name}: {}", dangling.content);
+        let found = run(agent, "search_text", json!({"query": "TOKEN=secret"})).await;
+        assert_eq!(found.content["count"], 0, "{name}: {}", found.content);
+    }
+    for (tool, arguments) in [
+        ("read_file", json!({"path": ".env"})),
+        ("read_file", json!({"path": "dangling"})),
+    ] {
+        let refused = audit
+            .execute(&ToolCall {
+                id: "r".into(),
+                name: tool.into(),
+                arguments,
+            })
+            .await;
+        assert!(!refused.ok, "audit: {}", refused.content);
+    }
+    let example = audit
+        .execute(&ToolCall {
+            id: "r".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": ".env.example"}),
+        })
+        .await;
+    assert!(example.ok, "{}", example.content);
+}
+
+#[tokio::test]
+async fn a_step_an_audit_and_a_worker_room_keep_the_single_root() {
+    let rooms = rooms().await;
+    let absolute = rooms.other.join("src/lib.rs");
+    let step = KronnToolExecutor::workflow_executor(
+        rooms.state.clone(),
+        Some("a".into()),
+        "run".into(),
+        "step".into(),
+        false,
+    );
+    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let mut worker = executor(&rooms);
+    worker.worker_room = true;
+    for (name, agent) in [("step", &step), ("worker", &worker)] {
+        assert!(
+            agent.http_roots(&rooms.own).await.unwrap().is_none(),
+            "{name}"
+        );
+        let refused = run(agent, "read_file", json!({"path": absolute})).await;
+        assert!(!refused.ok, "{name}: {}", refused.content);
+        assert!(
+            run(agent, "read_file", json!({"path": "src/lib.rs"}))
+                .await
+                .ok,
+            "{name}"
+        );
+    }
+    let refused = audit
+        .execute(&ToolCall {
+            id: "r".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": absolute}),
+        })
+        .await;
+    assert!(!refused.ok, "{}", refused.content);
+}
+
+// Item 9 — the single root (a step, an audit, a worker room) closes what a room's
+// own root closes: Git hooks and config, hook managers, direnv, agent settings
+// and Kronn's files. A step closes the instruction files too; an audit or a
+// worker delivers them.
+#[tokio::test]
+async fn the_single_root_closes_what_a_room_closes() {
+    let rooms = rooms().await;
+    std::fs::create_dir_all(rooms.own.join("tools/hooks")).unwrap();
+    assert!(std::process::Command::new("git")
+        .arg("-C")
+        .arg(&rooms.own)
+        .args(["config", "core.hooksPath", "tools/hooks"])
+        .status()
+        .unwrap()
+        .success());
+    let step: std::sync::Arc<dyn ToolExecutor> =
+        std::sync::Arc::new(KronnToolExecutor::workflow_executor(
+            rooms.state.clone(),
+            Some("a".into()),
+            "run".into(),
+            "step".into(),
+            false,
+        ));
+    let audit = KronnToolExecutor::audit_arc_for_step(rooms.state.clone(), rooms.own.clone(), None);
+    let mut worker = executor(&rooms);
+    worker.worker_room = true;
+    let worker: std::sync::Arc<dyn ToolExecutor> = std::sync::Arc::new(worker);
+    for (name, agent, instructions) in [
+        ("step", &step, false),
+        ("audit", &audit, true),
+        ("worker", &worker, true),
+    ] {
+        std::fs::create_dir(rooms.own.join(name)).unwrap();
+        let write = |path: &str| {
+            let agent = agent.clone();
+            let path = path.to_string();
+            let call = ToolCall {
+                id: "w".into(),
+                name: "write_file".into(),
+                arguments: json!({"path": path, "content": "x"}),
+            };
+            async move { agent.execute(&call).await }
+        };
+        for closed in [
+            ".husky/pre-commit",
+            ".envrc",
+            ".claude/settings.json",
+            ".git/hooks/pre-commit",
+            ".git/config",
+            "tools/hooks/pre-commit",
+            ".mcp.json",
+            "vendor/.git/config",
+        ] {
+            let before = std::fs::read(rooms.own.join(closed)).ok();
+            let refused = write(closed).await;
+            assert!(!refused.ok, "{name} {closed}: {}", refused.content);
+            assert_eq!(
+                std::fs::read(rooms.own.join(closed)).ok(),
+                before,
+                "{name} {closed}"
+            );
+        }
+        // A new file: overwriting one asks for its receipt, whoever writes.
+        let delivered = write(&format!("{name}/AGENTS.md")).await;
+        assert_eq!(delivered.ok, instructions, "{name}: {}", delivered.content);
+        let open = write(&format!("{name}/new.txt")).await;
+        assert!(open.ok, "{name}: {}", open.content);
+    }
+}
+
+// Argon B RED-1 — a link to a credential file is refused through every path
+// tool on the single root, as in a room.
+#[tokio::test]
+#[cfg(unix)] // creates symlinks through std::os::unix::fs
+async fn the_single_root_refuses_a_link_to_a_credential_file() {
+    let rooms = rooms().await;
+    std::os::unix::fs::symlink(rooms.own.join(".env"), rooms.own.join("notes.txt")).unwrap();
+    let step = KronnToolExecutor::workflow_executor(
+        rooms.state.clone(),
+        Some("a".into()),
+        "run".into(),
+        "step".into(),
+        false,
+    );
+    let mut worker = executor(&rooms);
+    worker.worker_room = true;
+    for (name, agent) in [("step", &step), ("worker", &worker)] {
+        for tool in ["read_file", "git_diff"] {
+            let refused = run(agent, tool, json!({"path": "notes.txt"})).await;
+            assert!(!refused.ok, "{name} {tool}: {}", refused.content);
+            assert!(
+                !refused.content.to_string().contains("TOKEN=secret"),
+                "{name} {tool}"
+            );
+        }
+        let found = run(agent, "search_text", json!({"query": "TOKEN=secret"})).await;
+        assert_eq!(found.content["count"], 0, "{name}: {}", found.content);
+    }
+}

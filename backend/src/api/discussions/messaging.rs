@@ -1562,36 +1562,130 @@ pub async fn stop_agent(
 
 /// KT-1491 — a revoked `code` grant must not outlive the turn that already has
 /// the checkout open for writing: the room's access is read once per turn, so
-/// the running reply is stopped and the next one launches without it. Only the
-/// running reply is stopped; a queued one reads the scope when it starts, so it
+/// the running replies are stopped and the next one launches without it. Only
+/// running replies are stopped; a queued one reads the scope when it starts, so it
 /// already runs under the revoke. Returns whether something was stopped.
 pub async fn stop_running_turn(state: &AppState, discussion_id: &str) -> bool {
     let lookup = discussion_id.to_owned();
+    // Every running reply, not the first: two agents may answer in parallel.
     let running = state
         .db
-        .with_conn(move |conn| crate::db::agent_dispatch::find_active_for_discussion(conn, &lookup))
-        .await
-        .ok()
-        .flatten()
-        .filter(|job| job.status == crate::db::agent_dispatch::DispatchStatus::Running);
-    let mut stopped = false;
-    if let Some(job) = running {
-        let reply = stop_agent_dispatch(
-            State(state.clone()),
-            Path((discussion_id.to_owned(), job.id)),
-        )
+        .with_conn(move |conn| crate::db::agent_dispatch::running_ids_for_discussion(conn, &lookup))
         .await;
-        stopped = reply.0.data.is_some_and(|data| data["cancelled"] == true);
+    let running = match running {
+        Ok(running) => running,
+        // None can be shown to keep the old access: every running process stops.
+        Err(error) => {
+            stop_everything_running(state, &format!("running replies not read: {error}"));
+            return true;
+        }
+    };
+    let mut stopped = false;
+    for job in running {
+        let reply =
+            stop_agent_dispatch(State(state.clone()), Path((discussion_id.to_owned(), job))).await;
+        stopped |= reply.0.data.is_some_and(|data| data["cancelled"] == true);
     }
-    // A stream launched without a durable dispatch is keyed by the discussion.
-    let legacy = state
+    // A stream launched without a durable dispatch is keyed by the discussion,
+    // a running debate by its own key.
+    let legacy: Vec<_> = state
         .cancel_registry
         .lock()
-        .ok()
-        .and_then(|mut registry| registry.remove(discussion_id));
-    if let Some(token) = legacy {
+        .map(|mut registry| {
+            [discussion_id.to_owned(), debate_cancel_key(discussion_id)]
+                .iter()
+                .filter_map(|key| registry.remove(key))
+                .collect()
+        })
+        .unwrap_or_default();
+    for token in legacy {
         token.cancel();
         stopped = true;
+    }
+    stopped
+}
+
+/// The cancel-registry key of a discussion's running debate.
+pub(crate) fn debate_cancel_key(discussion_id: &str) -> String {
+    format!("debate:{discussion_id}")
+}
+
+/// A lowering whose affected turns or runs cannot be read fails closed: every
+/// running process is stopped, since none can be shown to keep its level.
+pub fn stop_everything_running(state: &AppState, why: &str) {
+    tracing::error!(
+        "access lowered but the running work could not be read ({why}): stopping all of it"
+    );
+    if let Ok(mut registry) = state.cancel_registry.lock() {
+        for (_, token) in registry.drain() {
+            token.cancel();
+        }
+    }
+}
+
+/// A system line in each of `rooms` (KT-2103).
+pub async fn post_access_notice(state: &AppState, rooms: &[String], text: &str) {
+    for room in rooms {
+        let notice = DiscussionMessage {
+            recovered_partial: false,
+            session_tokens_at_message: None,
+            author_cli_ordinal: None,
+            session_continuity: None,
+            kind: Default::default(),
+            model: None,
+            lint_report: None,
+            id: Uuid::new_v4().to_string(),
+            role: MessageRole::System,
+            channel: MessageChannel::Main,
+            content: text.to_string(),
+            agent_type: None,
+            timestamp: Utc::now(),
+            tokens_used: 0,
+            auth_mode: None,
+            model_tier: None,
+            cost_usd: None,
+            author_pseudo: None,
+            author_avatar_email: None,
+            source_msg_id: None,
+            duration_ms: None,
+            target_agent: None,
+            reply_to_message_id: None,
+        };
+        let (id, message) = (room.clone(), notice);
+        if let Err(error) = state
+            .db
+            .with_conn(move |conn| crate::db::discussions::insert_message(conn, &id, &message))
+            .await
+        {
+            tracing::warn!(room, "The access notice could not be written: {error}");
+        }
+    }
+}
+
+/// KT-2103 — a lowered access level stops the running turns it tightens: a
+/// Claude or Codex process was launched under the old confinement and cannot be
+/// narrowed in flight, so it is stopped, and the room says so. The next turn
+/// launches at the new level. Returns the rooms it stopped.
+pub async fn stop_turns_for_lowered_access(
+    state: &AppState,
+    rooms: &[String],
+    level: TrustLevel,
+) -> Vec<String> {
+    let mut stopped = Vec::new();
+    for room in rooms {
+        if !stop_running_turn(state, room).await {
+            continue;
+        }
+        post_access_notice(
+            state,
+            std::slice::from_ref(room),
+            &format!(
+                "Access was lowered to {}: the running turn kept the old level, so it was stopped. The next turn starts at the new level.",
+                level.as_str()
+            ),
+        )
+        .await;
+        stopped.push(room.clone());
     }
     stopped
 }

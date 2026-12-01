@@ -3095,6 +3095,15 @@ pub struct AgentStartConfig<'a> {
     /// opened read-only under the room policy, which reads nothing beyond them
     /// and the working directory.
     pub room_checkouts: &'a [super::read_only_repos::VerifiedCheckout],
+    /// KT-2103 — what the access level lets this discussion turn do. Only a
+    /// Claude Code or Codex room launch reads it: a confined one always gets the
+    /// room policy, with or without opened projects. `None` = the launch decides
+    /// from `full_access` and `room_checkouts` as before.
+    pub access: Option<&'a crate::core::access::EffectiveAccess>,
+    /// KT-2103 (F8) — the registered projects, as the launch site read them. A
+    /// Codex launch outside a room hides them on Linux, and refuses when they
+    /// are [`RegisteredProjects::Unknown`]. No default: every site decides.
+    pub registered: RegisteredProjects,
     /// KT-1406 — the room's project-scope block (granted and requestable
     /// projects), built by the discussion dispatcher from the grants read for
     /// this turn. Empty for every other launch.
@@ -3255,7 +3264,7 @@ impl<'a> AgentStartConfig<'a> {
     ///     full_access: true,
     ///     skill_ids: &skills,
     ///     tier: ModelTier::Reasoning,
-    ///     ..AgentStartConfig::new(&agent_type, &project_path, &prompt, &tokens)
+    ///     ..AgentStartConfig::new(&agent_type, &project_path, &prompt, &tokens, registered)
     /// }
     /// ```
     /// `Default` can't be derived because `agent_type` + `tokens` are
@@ -3269,6 +3278,7 @@ impl<'a> AgentStartConfig<'a> {
         project_path: &'a str,
         prompt: &'a str,
         tokens: &'a TokensConfig,
+        registered: RegisteredProjects,
     ) -> Self {
         Self {
             agent_type,
@@ -3282,6 +3292,8 @@ impl<'a> AgentStartConfig<'a> {
             read_only_repos: &[],
             read_only_dirs: &[],
             room_checkouts: &[],
+            access: None,
+            registered,
             room_scope_prompt: "",
             step_tools: None,
             full_access: false,
@@ -3986,10 +3998,11 @@ pub async fn start_agent(
     prompt: &str,
     tokens: &TokensConfig,
     full_access: bool,
+    registered: RegisteredProjects,
 ) -> Result<AgentProcess, String> {
     start_agent_with_config(AgentStartConfig {
         full_access,
-        ..AgentStartConfig::new(agent_type, project_path, prompt, tokens)
+        ..AgentStartConfig::new(agent_type, project_path, prompt, tokens, registered)
     })
     .await
 }
@@ -4014,11 +4027,10 @@ pub fn reach_is_full_access(launch_full_access: bool, has_read_only_grants: bool
     launch_full_access && !has_read_only_grants
 }
 
-/// Whether `agent` runs only with its full-access setting on: a native ACP
-/// runtime (OpenCode, Vibe, GitHub Copilot, Gemini CLI, Kiro) loads repository
-/// plugins, tools, hooks and MCP servers before any permission check, so no
-/// restricted mode can be promised for it (0.14.3; an isolated runner is the
-/// 0.15 plan).
+/// Whether `agent` runs only once enabled in the config: a native ACP runtime
+/// (OpenCode, Vibe, GitHub Copilot, Gemini CLI, Kiro) loads repository plugins,
+/// tools, hooks and MCP servers before any permission check, so the system does
+/// not confine it; Kronn's permission broker limits what it asks for.
 pub fn requires_explicit_full_access(agent: &AgentType) -> bool {
     crate::acp::resolve_acp_route(agent) == crate::acp::AcpProductionRoute::NativeAcp
 }
@@ -4040,11 +4052,11 @@ pub fn agent_settings_label(agent: &AgentType) -> &'static str {
     }
 }
 
-/// The refusal of a native launch whose agent does not have full access on.
+/// The refusal of a native launch whose agent is not enabled.
 pub fn native_full_access_refusal(agent: &AgentType) -> String {
     let label = agent_settings_label(agent);
     format!(
-        "{NATIVE_FULL_ACCESS_REQUIRED}: {label} runs only with full access. Enable it in Config › Agents › {label} › Full access, or choose another agent."
+        "{NATIVE_FULL_ACCESS_REQUIRED}: {label} runs only once enabled (native_not_enabled). Enable it in Config › Agents › {label}, or choose another agent."
     )
 }
 
@@ -4054,16 +4066,16 @@ pub fn native_full_access_refusal_in(agent: &AgentType, language: &str) -> Strin
     let label = agent_settings_label(agent);
     match language {
         "fr" => format!(
-            "{label} ne fonctionne qu'avec l'accès complet. Activez-le dans Config › Agents › {label} › Accès complet, ou choisissez un autre agent."
+            "{label} ne fonctionne qu'une fois activé (native_not_enabled). Activez-le dans Config › Agents › {label}, ou choisissez un autre agent."
         ),
         "es" => format!(
-            "{label} solo funciona con acceso completo. Actívalo en Config › Agentes › {label} › Acceso completo, o elige otro agente."
+            "{label} solo funciona una vez activado (native_not_enabled). Actívalo en Config › Agentes › {label}, o elige otro agente."
         ),
         "zh" => format!(
-            "{label} 只能在完全访问模式下运行。请在 配置 › 智能体 › {label} › 完全访问 中启用，或选择其他智能体。"
+            "{label} 只有启用后才能运行 (native_not_enabled)。请在 配置 › 智能体 › {label} 中启用，或选择其他智能体。"
         ),
         _ => format!(
-            "{label} runs only with full access. Enable it in Config › Agents › {label} › Full access, or choose another agent."
+            "{label} runs only once enabled (native_not_enabled). Enable it in Config › Agents › {label}, or choose another agent."
         ),
     }
 }
@@ -4098,6 +4110,210 @@ pub fn task_worker_route_policy(
     }
 }
 
+/// Whether a launch keeps the shared credential stores of the home (KT-2103). A
+/// native runtime has them only where its access level is Accès complet: with no
+/// access decision it gets the Standard reach, its switch being only its enable.
+pub fn native_launch_reach(
+    native: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+    given: bool,
+) -> bool {
+    match (native, access) {
+        (true, Some(access)) => access.confinement == crate::core::access::Confinement::None,
+        (true, None) => false,
+        (false, _) => given,
+    }
+}
+
+/// KT-2103 — whether a launch is a Codex room turn carried by Kronn's
+/// workspace-write profile: the access decision says so, and it is no task worker.
+pub fn codex_room_confined(
+    agent: &AgentType,
+    task_worker: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+) -> bool {
+    *agent == AgentType::Codex
+        && !task_worker
+        && access.is_some_and(|access| {
+            access.confinement == crate::core::access::Confinement::KronnCodexProfile
+        })
+}
+
+/// A Claude Code room launch the access decision restricts (no OS sandbox on the host).
+pub fn claude_restricted(
+    agent: &AgentType,
+    task_worker: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+) -> bool {
+    *agent == AgentType::ClaudeCode
+        && !task_worker
+        && access.is_some_and(|access| {
+            access.confinement == crate::core::access::Confinement::Restricted
+        })
+}
+
+/// KT-2103 (RED-R4-1) — the settings a Claude Code launch with no access decision
+/// takes below full access, so it still hides the registered projects it does
+/// not work in; when they could not be read, every read outside its working
+/// directories is blocked. `None`: nothing to add.
+pub fn claude_undecided_settings(
+    agent: &AgentType,
+    task_worker: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+    full_access: bool,
+    work_dir: &Path,
+    registered: &RegisteredProjects,
+) -> Result<Option<String>, String> {
+    if *agent != AgentType::ClaudeCode || task_worker || access.is_some() || full_access {
+        return Ok(None);
+    }
+    match registered {
+        RegisteredProjects::Known(paths) => {
+            super::read_only_repos::claude_registered_settings(work_dir, paths)
+        }
+        RegisteredProjects::Unknown(_) => Ok(Some(
+            serde_json::json!({
+                "permissions": { "blockReadsOutsideWorkingDirectories": true, "deny": [] }
+            })
+            .to_string(),
+        )),
+    }
+}
+
+/// KT-2103 — Claude Code's own rules for a launch no read-only policy holds: the
+/// Restricted level's, or the settings of a launch with no access decision. `None`:
+/// nothing to add.
+pub fn claude_launch_policy(
+    agent: &AgentType,
+    task_worker: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+    full_access: bool,
+    work_dir: &Path,
+    registered: &RegisteredProjects,
+) -> Result<Option<Vec<String>>, String> {
+    if claude_restricted(agent, task_worker, access) {
+        return super::read_only_repos::restricted_claude_args(work_dir).map(Some);
+    }
+    Ok(claude_undecided_settings(
+        agent,
+        task_worker,
+        access,
+        full_access,
+        work_dir,
+        registered,
+    )?
+    .map(|settings| vec!["--settings".to_string(), settings]))
+}
+
+/// KT-2103 — what a launch adds to its CLI's own command line, decided once
+/// before the route: the direct CLI and the ACP adapter apply the same.
+pub enum LaunchPolicy<'a> {
+    /// Read-only repositories, or a room's checkouts.
+    Repos(&'a super::read_only_repos::ReadOnlyRepos),
+    /// [`claude_launch_policy`].
+    Claude(Vec<String>),
+    /// A Claude Code launch no other policy holds: nothing to add, the CLI's
+    /// own builder already carries Kronn's vault rules. Through it the adapter
+    /// route receives that command line too (KT-2103, [`claude_vault_policy`]).
+    Vault,
+}
+
+impl LaunchPolicy<'_> {
+    /// Applies the policy to `args`, which end with the prompt.
+    pub fn apply(&self, agent: &AgentType, work_dir: &Path, args: &mut Vec<String>) {
+        match self {
+            Self::Repos(policy) => policy.apply(agent, work_dir, args),
+            Self::Claude(rules) => {
+                let prompt = args.pop().expect("command builder ends with a prompt");
+                args.extend(rules.iter().cloned());
+                crate::core::vault_guard::fold_vault_into_claude_settings(args, &[]);
+                args.push(prompt);
+            }
+            Self::Vault => {}
+        }
+    }
+}
+
+/// KT-2103 — every Claude Code launch that is no task worker keeps Kronn's own
+/// protections on both routes: one with no other policy (no access decision and
+/// nothing to hide, full access, an unconfined or audit launch) gets
+/// [`LaunchPolicy::Vault`], so the ACP adapter spawns the builder's command
+/// line, vault `--settings` included, instead of its bare default. Codex is not
+/// concerned: its adapter keys its own behaviour on having no policy.
+pub fn claude_vault_policy(agent: &AgentType, task_worker: bool) -> Option<LaunchPolicy<'static>> {
+    (*agent == AgentType::ClaudeCode && !task_worker).then_some(LaunchPolicy::Vault)
+}
+
+/// The registered projects a confined launch hides the secrets of; refused when
+/// they could not be read (KT-2103, F4).
+pub fn registered_for_launch(
+    access: Option<&crate::core::access::EffectiveAccess>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    match access {
+        Some(access) => match &access.registered_unread {
+            Some(error) => Err(format!(
+                "refused: the registered projects could not be read ({error}), so their \
+                 secrets cannot be hidden from this launch"
+            )),
+            None => Ok(access.registered.clone()),
+        },
+        None => Ok(Vec::new()),
+    }
+}
+
+/// KT-2103 (F8) — the registered projects as a launch site read them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegisteredProjects {
+    Known(Vec<PathBuf>),
+    /// The site could not read them, and why: a confined Codex launch is
+    /// refused on Linux, where it could not hide them (as F4 for a room).
+    Unknown(String),
+}
+
+impl RegisteredProjects {
+    pub fn from_conn(conn: &rusqlite::Connection) -> Self {
+        match crate::db::projects::list_projects(conn) {
+            Ok(projects) => Self::Known(
+                projects
+                    .into_iter()
+                    .filter(|project| !project.path.trim().is_empty())
+                    .map(|project| crate::core::scanner::resolve_host_path(&project.path))
+                    .collect(),
+            ),
+            Err(error) => Self::Unknown(error.to_string()),
+        }
+    }
+
+    pub async fn read(db: &crate::db::Database) -> Self {
+        db.with_read_conn(|conn| Ok(Self::from_conn(conn)))
+            .await
+            .unwrap_or_else(|error| Self::Unknown(error.to_string()))
+    }
+}
+
+/// KT-2103 (F8) — what a Codex launch outside a room hides of the registered
+/// projects. Only `linux` needs it: macOS denies the secret names across the
+/// disk. `Err` refuses the launch once it is known to be confined.
+pub fn codex_registered_hiding(
+    linux: bool,
+    work_dir: &Path,
+    opened: &[PathBuf],
+    registered: &RegisteredProjects,
+) -> Result<Vec<PathBuf>, String> {
+    if !linux {
+        return Ok(Vec::new());
+    }
+    match registered {
+        RegisteredProjects::Known(paths) => {
+            super::read_only_repos::registered_hidden_outside_room(work_dir, opened, paths)
+        }
+        RegisteredProjects::Unknown(why) => Err(format!(
+            "refused: the registered projects could not be read ({why}), so their secrets \
+             cannot be hidden from this Codex launch"
+        )),
+    }
+}
+
 /// Start an agent process with full configuration.
 pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<AgentProcess, String> {
     // Every route (discussion, room, workflow step, Quick Prompt, audit,
@@ -4107,7 +4323,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // actually launched: no boolean a route passes (a reviewer inheriting its
     // author's, a value cached at the start of a run) can stand in for it.
     let native = requires_explicit_full_access(config.agent_type);
-    if native && !crate::core::config::saved_full_access(config.agent_type) {
+    if native && !crate::core::config::saved_native_enabled(config.agent_type) {
         return Err(native_full_access_refusal(config.agent_type));
     }
     let has_read_only_paths =
@@ -4119,7 +4335,129 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             "read_only_repos is a workflow Agent policy, not a task-worker override".into(),
         );
     }
-    let read_only_repos = if !config.room_checkouts.is_empty() {
+    let confined_room = *config.agent_type == AgentType::ClaudeCode
+        && config.task_worker_context.is_none()
+        && config.access.is_some_and(|access| {
+            access.confinement == crate::core::access::Confinement::ClaudeSandbox
+        });
+    // KT-2103 — a Codex room launch confined by Kronn's profile: the room's own
+    // repository and the opened `code` projects are written inside it.
+    let confined_codex = codex_room_confined(
+        config.agent_type,
+        config.task_worker_context.is_some(),
+        config.access,
+    );
+    // KT-2103 — a native runtime is limited by Kronn's permission broker to the
+    // roots its access level opens; `None` for a launch with no access decision
+    // (the session's own project only, as before).
+    let native_room = native
+        && config.task_worker_context.is_none()
+        && config.access.is_some_and(|access| {
+            matches!(
+                access.confinement,
+                crate::core::access::Confinement::Broker | crate::core::access::Confinement::None
+            )
+        });
+    let broker_roots = if native_room {
+        let unlimited = config
+            .access
+            .is_some_and(|access| access.confinement == crate::core::access::Confinement::None);
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let checkouts = config.room_checkouts.to_vec();
+        let roots = tokio::task::spawn_blocking(move || {
+            let roots = super::read_only_repos::native_room_roots(&work_dir, &checkouts);
+            // Unlimited needs the roots for their hooks only: a work dir the room
+            // policy refuses keeps its own hooks and branch read now.
+            let fallback = || {
+                work_dir
+                    .canonicalize()
+                    .ok()
+                    .filter(|dir| !super::read_only_repos::overlaps_protected_dir(dir))
+                    .map(|dir| crate::acp::BrokerRoot::new(dir, true, true))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+            let fallback = if roots.is_err() {
+                fallback()
+            } else {
+                Vec::new()
+            };
+            (roots, fallback)
+        })
+        .await
+        .map_err(|error| format!("room policy resolution failed: {error}"))?;
+        match (roots, unlimited) {
+            ((Ok(roots), _), true) => Some(crate::acp::BrokerRoots::Unlimited(roots)),
+            ((Ok(roots), _), false) => Some(crate::acp::BrokerRoots::Within(roots)),
+            ((Err(_), fallback), true) => Some(crate::acp::BrokerRoots::Unlimited(fallback)),
+            ((Err(error), _), false) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let codex_room = if confined_codex {
+        if has_read_only_paths {
+            return Err("room checkouts and read_only_repos are separate read policies".into());
+        }
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let checkouts = config.room_checkouts.to_vec();
+        let registered = registered_for_launch(config.access)?;
+        Some(
+            tokio::task::spawn_blocking(move || {
+                super::read_only_repos::codex_room_launch_hiding(&work_dir, &checkouts, &registered)
+            })
+            .await
+            .map_err(|error| format!("room policy resolution failed: {error}"))??,
+        )
+    } else {
+        None
+    };
+    // KT-2103 (F8) — a Codex launch outside a room hides the registered projects
+    // too (Linux); applied at the spawn, once its sandbox is known.
+    let codex_registered = if *config.agent_type == AgentType::Codex && !confined_codex {
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let opened: Vec<PathBuf> = config
+            .read_only_repos
+            .iter()
+            .chain(config.read_only_dirs)
+            .map(PathBuf::from)
+            .chain(
+                config
+                    .room_checkouts
+                    .iter()
+                    .map(|checkout| checkout.root().to_path_buf()),
+            )
+            .collect();
+        let registered = config.registered.clone();
+        tokio::task::spawn_blocking(move || {
+            codex_registered_hiding(cfg!(target_os = "linux"), &work_dir, &opened, &registered)
+        })
+        .await
+        .map_err(|error| format!("registered projects resolution failed: {error}"))?
+    } else {
+        Ok(Vec::new())
+    };
+    let read_only_repos = if confined_room {
+        if has_read_only_paths {
+            return Err("room checkouts and read_only_repos are separate read policies".into());
+        }
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let agent_type = config.agent_type.clone();
+        let checkouts = config.room_checkouts.to_vec();
+        let registered = registered_for_launch(config.access)?;
+        Some(
+            tokio::task::spawn_blocking(move || {
+                super::read_only_repos::ReadOnlyRepos::resolve_room_confined_hiding(
+                    &agent_type,
+                    &work_dir,
+                    &checkouts,
+                    &registered,
+                )
+            })
+            .await
+            .map_err(|error| format!("room policy resolution failed: {error}"))??,
+        )
+    } else if !config.room_checkouts.is_empty() && !confined_codex && !native_room {
         if has_read_only_paths {
             return Err("room checkouts and read_only_repos are separate read policies".into());
         }
@@ -4150,8 +4488,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     )?;
     let launch_full_access = task_worker_route_policy(
         config.agent_type,
-        // A native runtime runs only with full access, granted above.
-        native || config.full_access,
+        native_launch_reach(native, config.access, config.full_access),
         config.task_worker_context.is_some(),
     )
     .map_err(|reason| format!("{TASK_WORKER_REFUSED_PREFIX} {reason}"))?;
@@ -4670,6 +5007,20 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     }
     // Use work_dir (or project_path) for the agent's CWD
     let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+    // KT-2103 — one policy, whichever route spawns the CLI.
+    let launch_policy = match &read_only_repos {
+        Some(policy) => Some(LaunchPolicy::Repos(policy)),
+        None => claude_launch_policy(
+            config.agent_type,
+            task_worker,
+            config.access,
+            launch_full_access,
+            &work_dir,
+            &config.registered,
+        )?
+        .map(LaunchPolicy::Claude)
+        .or_else(|| claude_vault_policy(config.agent_type, task_worker)),
+    };
     // OpenCode is an ACP-native CLI. It must never enter the generic text
     // runner: `opencode acp` speaks bidirectional JSON-RPC, not line-oriented
     // model output. The ACP host owns initialize/session/prompt/cancel and
@@ -4744,6 +5095,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 // credential stores of the home, as on the other routes.
                 full_access: launch_full_access,
                 read_only_grants: read_only_repos.is_some(),
+                broker_roots,
             };
             return start_native_acp(request, launch_full_access, native_env)
                 .await
@@ -4805,10 +5157,10 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                     &work_dir,
                     config.project_path,
                 )?)
-            } else if let Some(policy) = &read_only_repos {
-                Some(adapter_policy_args(config.agent_type, &work_dir, policy))
             } else {
-                None
+                launch_policy
+                    .as_ref()
+                    .map(|policy| adapter_launch_args(config.agent_type, &work_dir, policy))
             };
             let launch = AdapterLaunchOptions {
                 worker_context: config.task_worker_context.cloned(),
@@ -4825,6 +5177,9 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                     .as_ref()
                     .map(|policy| policy.granted_dirs().to_vec())
                     .unwrap_or_default(),
+                codex_room: codex_room.clone(),
+                codex_registered_hidden: codex_registered.clone().unwrap_or_default(),
+                codex_registered_unread: codex_registered.clone().err(),
             };
             // Read-only repositories need the adapter's restricted policy.
             return start_adapted_acp(
@@ -4863,7 +5218,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             (!task_worker).then_some(config.cli_resume_id).flatten(),
         );
 
-    if let Some(policy) = &read_only_repos {
+    if let Some(policy) = &launch_policy {
         policy.apply(config.agent_type, &work_dir, &mut args);
     }
 
@@ -4885,27 +5240,19 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             let project_root = crate::core::scanner::resolve_host_path(config.project_path);
             let worker_mcp = claude_task_worker_mcp_config(&project_root)?;
             insert_claude_mcp_config(&mut args, worker_mcp, true);
-        } else {
-            // A project whose agent files live outside its repository (KT-971)
-            // keeps Claude's MCP config in Kronn's stand-in directory.
-            let mcp_json = crate::core::mcp_scanner::outside_agent_files_dir(config.project_path)
-                .map(|dir| dir.join(".mcp.json"))
-                .filter(|path| path.is_file())
-                .unwrap_or_else(|| work_dir.join(".mcp.json"));
-            if mcp_json.exists() {
-                // Strict, so the agent gets exactly the servers Kronn declares
-                // — the ones its own UI lists — and nothing else. Without it
-                // Claude Code merges the host's personal MCP config on top:
-                // measured with an EMPTY `.mcp.json`, it still mounted 155
-                // tools from 3 unrelated servers, worth ~7 000 tokens of cache
-                // creation on every single turn. Issue 202 saw the same thing
-                // as a project-less discussion starting `gcloud` and `uvx`
-                // servers it never asked for, one of them failing to connect.
-                //
-                // `kronn-internal` survives because Kronn injects it into that
-                // file; strict only removes what Kronn did not put there.
-                insert_claude_mcp_config(&mut args, mcp_json.to_string_lossy().to_string(), true);
-            }
+        } else if let Some(mcp_json) = claude_project_mcp_config(config.project_path, &work_dir) {
+            // Strict, so the agent gets exactly the servers Kronn declares
+            // — the ones its own UI lists — and nothing else. Without it
+            // Claude Code merges the host's personal MCP config on top:
+            // measured with an EMPTY `.mcp.json`, it still mounted 155
+            // tools from 3 unrelated servers, worth ~7 000 tokens of cache
+            // creation on every single turn. Issue 202 saw the same thing
+            // as a project-less discussion starting `gcloud` and `uvx`
+            // servers it never asked for, one of them failing to connect.
+            //
+            // `kronn-internal` survives because Kronn injects it into that
+            // file; strict only removes what Kronn did not put there.
+            insert_claude_mcp_config(&mut args, mcp_json.to_string_lossy().to_string(), true);
         }
     }
 
@@ -4980,6 +5327,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
         config.priority,
         reach_is_full_access(launch_full_access, read_only_repos.is_some()),
         &run_artifacts,
+        codex_room.as_ref(),
+        &codex_registered,
     ) {
         Ok(c) => c,
         Err(e) => {
@@ -5016,6 +5365,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                     config.priority,
                     reach_is_full_access(launch_full_access, read_only_repos.is_some()),
                     &run_artifacts,
+                    codex_room.as_ref(),
+                    &codex_registered,
                 )
                 .map_err(|error| {
                     format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
@@ -5281,6 +5632,13 @@ pub struct AdapterLaunchOptions {
     /// `ReadOnlyRepos::granted_dirs`, handed to the spawn of every turn (the
     /// adapters spawn the CLI themselves, so the grant cannot be lost here).
     pub run_artifacts: Vec<PathBuf>,
+    /// KT-2103 — the typed profile of a Codex room launch, handed to the spawn
+    /// of every turn, a resumed one included.
+    pub codex_room: Option<crate::core::vault_guard::CodexRoomLaunch>,
+    /// KT-2103 (F8) — what the Codex spawn of every turn hides of the registered
+    /// projects outside a room, or why they could not be read (refused).
+    pub codex_registered_hidden: Vec<PathBuf>,
+    pub codex_registered_unread: Option<String>,
 }
 
 /// Reuse the authoritative direct worker policy, including its isolated MCP
@@ -5451,10 +5809,16 @@ pub fn adapter_policy_args(
     work_dir: &Path,
     policy: &super::read_only_repos::ReadOnlyRepos,
 ) -> Vec<String> {
-    let (_, _, mut args, _, _, _) = agent_command_with_task_worker_policy(
-        agent_type, "", false, "", None, None, false, None, None,
-    );
-    policy.apply(agent_type, work_dir, &mut args);
+    adapter_launch_args(agent_type, work_dir, &LaunchPolicy::Repos(policy))
+}
+
+/// [`adapter_policy_args`] for any [`LaunchPolicy`].
+pub fn adapter_launch_args(
+    agent_type: &AgentType,
+    work_dir: &Path,
+    policy: &LaunchPolicy<'_>,
+) -> Vec<String> {
+    let mut args = direct_launch_args(agent_type, "", work_dir, policy);
     args.pop();
     args
 }
@@ -5468,6 +5832,16 @@ pub fn direct_policy_args(
     prompt: &str,
     work_dir: &Path,
     policy: &super::read_only_repos::ReadOnlyRepos,
+) -> Vec<String> {
+    direct_launch_args(agent_type, prompt, work_dir, &LaunchPolicy::Repos(policy))
+}
+
+/// The CLI's own builder below full access, `policy` applied, the prompt last.
+pub fn direct_launch_args(
+    agent_type: &AgentType,
+    prompt: &str,
+    work_dir: &Path,
+    policy: &LaunchPolicy<'_>,
 ) -> Vec<String> {
     let (_, _, mut args, _, _, _) = agent_command_with_task_worker_policy(
         agent_type, prompt, false, "", None, None, false, None, None,
@@ -13949,9 +14323,9 @@ pub async fn run_copilot_task_worker_preflight_with_timeout(
     work_dir: &Path,
     timeout: Duration,
 ) -> Result<std::process::Output, CopilotTaskWorkerPreflight> {
-    // The CLI starts here only with its saved setting on, read for each
+    // The CLI starts here only once enabled, read for each
     // attempt (the direct one and the npx fallback alike).
-    if !crate::core::config::saved_full_access(&AgentType::CopilotCli) {
+    if !crate::core::config::saved_native_enabled(&AgentType::CopilotCli) {
         return Err(CopilotTaskWorkerPreflight::FullAccessOff);
     }
     let (command, args, via_wsl) = resolved;
@@ -14137,6 +14511,34 @@ pub fn claude_task_worker_mcp_config(project_root: &Path) -> Result<String, Stri
         "mcpServers": {"kronn-internal": internal}
     }))
     .map_err(|error| format!("Unable to encode the Claude task-worker MCP config: {error}"))
+}
+
+/// The project's Claude MCP config passed with `--strict-mcp-config`, if any.
+/// A project whose agent files live outside its repository (KT-971) keeps it in
+/// Kronn's stand-in directory. KT-2103 — the empty `.mcp.json` a Linux launch
+/// places to close the name is no project config: read as no file, so the
+/// host's config (with `kronn-internal`) still reaches the agent.
+pub fn claude_project_mcp_config(project_path: &str, work_dir: &Path) -> Option<PathBuf> {
+    let mcp_json = crate::core::mcp_scanner::outside_agent_files_dir(project_path)
+        .map(|dir| dir.join(".mcp.json"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| work_dir.join(".mcp.json"));
+    (mcp_json.exists() && !is_placed_mcp_json(&mcp_json)).then_some(mcp_json)
+}
+
+/// Whether `path` is the `.mcp.json` placeholder a Linux launch placed, byte
+/// for byte, or a zero-length file (an interrupted placement from an older
+/// release, never a valid config); a project's own config keeps
+/// `--strict-mcp-config`. Only a file of the placeholder's length is read.
+pub fn is_placed_mcp_json(path: &Path) -> bool {
+    let placeholder = super::read_only_repos::MCP_JSON_PLACEHOLDER.as_bytes();
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() == 0 => true,
+        Ok(meta) if meta.is_file() && meta.len() == placeholder.len() as u64 => {
+            std::fs::read(path).is_ok_and(|bytes| bytes == placeholder)
+        }
+        _ => false,
+    }
 }
 
 pub fn insert_claude_mcp_config(args: &mut Vec<String>, config: String, strict: bool) {
@@ -15079,6 +15481,8 @@ pub fn try_spawn(
         priority,
         full_access,
         &[],
+        None,
+        &Ok(Vec::new()),
     )
 }
 
@@ -15101,6 +15505,25 @@ pub mod spawn_grants {
         let seen = SEEN.lock().unwrap();
         let (_, granted) = seen.iter().rev().find(|(name, _)| name == binary)?;
         Some(granted.clone())
+    }
+
+    type Room = Option<crate::core::vault_guard::CodexRoomLaunch>;
+    static ROOMS: Mutex<Vec<(String, Room)>> = Mutex::new(Vec::new());
+
+    pub fn record_room(binary: &str, room: Option<&crate::core::vault_guard::CodexRoomLaunch>) {
+        ROOMS
+            .lock()
+            .unwrap()
+            .push((binary.to_owned(), room.cloned()));
+    }
+
+    /// The typed Codex room profile of each spawn of `binary`, in order.
+    pub fn rooms_for(binary: &str) -> Vec<Room> {
+        let seen = ROOMS.lock().unwrap();
+        seen.iter()
+            .filter(|(name, _)| name == binary)
+            .map(|(_, room)| room.clone())
+            .collect()
     }
 }
 
@@ -15127,9 +15550,14 @@ pub fn try_spawn_granted(
     priority: Priority,
     full_access: bool,
     run_artifacts: &[PathBuf],
+    codex_room: Option<&crate::core::vault_guard::CodexRoomLaunch>,
+    codex_registered: &Result<Vec<PathBuf>, String>,
 ) -> Result<tokio::process::Child, String> {
     #[cfg(any(test, feature = "test-support"))]
-    spawn_grants::record(binary, run_artifacts);
+    {
+        spawn_grants::record(binary, run_artifacts);
+        spawn_grants::record_room(binary, codex_room);
+    }
     let stdin_payload = match io {
         SpawnIo::Direct(payload) => payload,
         SpawnIo::Adapter(_) => None,
@@ -15202,7 +15630,7 @@ pub fn try_spawn_granted(
     let (final_cmd, final_args, browser_env) = if runs_in_wsl || resolved_via_wsl {
         (final_cmd, final_args, None)
     } else {
-        let roots = crate::core::vault_guard::LaunchRoots::discover(
+        let mut roots = crate::core::vault_guard::LaunchRoots::discover(
             Path::new(&effective_work_dir),
             npx_package.is_some() && cmd_name != binary,
         )
@@ -15210,14 +15638,30 @@ pub fn try_spawn_granted(
         .with_run_artifacts(run_artifacts);
         // KT-1656 — and the credential files of the home that this agent does
         // not own (`~/.gemini` for a Claude, `~/.codex` for a Gemini, …).
-        let sandbox = crate::core::vault_guard::launch_sandbox(binary, npx_package, args);
+        // KT-2103 — a Codex room launch takes its typed mode and roots, so a
+        // resumed turn (`-c sandbox_mode`, no `--sandbox`) keeps its profile.
+        let sandbox = crate::core::vault_guard::with_codex_room(
+            crate::core::vault_guard::launch_sandbox(binary, npx_package, args),
+            &mut roots,
+            codex_room,
+        );
         let family = crate::core::child_env::AgentFamily::from_launch(binary, npx_package, env_key);
         // The launch's trust level, not the kind of its sandbox: a task worker
         // never has the owner's full access, whatever agent it runs.
         let owner_full_access = full_access && task_worker_context.is_none();
-        let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(
+        let confinement = if codex_room.is_some() {
+            crate::core::vault_guard::codex_room_confinement(family, sandbox, owner_full_access)
+        } else {
             crate::core::vault_guard::launch_confinement_for(family, sandbox, owner_full_access)
-                .as_ref(),
+        };
+        roots.registered_hidden = crate::core::vault_guard::registered_hidden_for(
+            sandbox,
+            codex_room.is_some(),
+            confinement.is_some(),
+            codex_registered,
+        )?;
+        let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(
+            confinement.as_ref(),
             sandbox,
             &roots,
             final_cmd,
@@ -16435,6 +16879,7 @@ mod acp_resume_tests {
                         project.path().to_str().unwrap(),
                         "unseen-turn-only",
                         &tokens,
+                        crate::agents::runner::RegisteredProjects::Known(Vec::new()),
                     )
                 })
                 .await

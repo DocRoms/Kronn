@@ -156,6 +156,7 @@ esac
                             project.to_str().unwrap(),
                             "fixture prompt",
                             &base.tokens,
+                            kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
                         )
                     }),
                 )

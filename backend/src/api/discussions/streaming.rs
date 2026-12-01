@@ -4179,41 +4179,227 @@ pub(super) async fn make_agent_stream_inner(
     // as read-only directories (Codex keeps its default sandbox), and named in
     // the context of both with the way to ask for more. A task worker and a
     // project-less room reach none, and a failed read opens nothing.
-    let room_reach_plan =
-        if tool_free_judge || cli_task_worker_context.is_some() || disc.project_id.is_none() {
-            crate::agents::room_reach::RoomReachPlan::default()
-        } else {
-            let did = discussion_id.clone();
+    // KT-2103 — a Claude Code or Codex room launch follows the access level of
+    // (room, agent); until the access UI ships, an agent whose old switch is on
+    // stays unconfined.
+    let native_agent = runner::requires_explicit_full_access(&agent_type);
+    let native_enabled = crate::core::config::saved_native_enabled(&agent_type);
+    let mut access_level = None;
+    let mut level_unread = false;
+    if (native_agent
+        || matches!(
+            agent_type,
+            crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
+        ))
+        && !tool_free_judge
+        && cli_task_worker_context.is_none()
+        && disc.project_id.is_some()
+    {
+        let work_dir = runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path)
+            .ok()
+            .and_then(|dir| dir.canonicalize().ok());
+        let own_overlaps = work_dir
+            .as_deref()
+            .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
+        if !own_overlaps {
+            // A native agent's switch is its enable: it never lifts its level.
+            let (did, agent, switch_on) = (
+                discussion_id.clone(),
+                agent_type.clone(),
+                full_access && !native_agent,
+            );
             match state
                 .db
-                .with_read_conn(move |conn| crate::db::discussion_scope::room_reach(conn, &did))
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::room_level(conn, &did, &agent, switch_on)
+                })
                 .await
             {
-                Ok(reach) => {
-                    let work_dir =
-                        runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path)
-                            .ok();
-                    // The block states what the process really runs with (KT-2102);
-                    // the launch below still receives the stored switch.
-                    crate::agents::room_reach::plan_as_launched(
-                        &agent_type,
-                        work_dir.as_deref(),
-                        full_access,
-                        crate::core::env::is_docker(),
-                        reach,
-                    )
-                }
+                Ok(level) => access_level = Some(level),
                 Err(error) => {
+                    level_unread = true;
                     tracing::warn!(
                         discussion_id,
-                        "Unable to read the room's project scope; no project opened: {error}"
-                    );
-                    crate::agents::room_reach::RoomReachPlan::default()
+                        "Unable to read the access level; the launch is held at Standard: {error}"
+                    )
                 }
             }
+        }
+    }
+    let own_confinement = access_level.as_ref().map(|level| {
+        let own = crate::core::access::ProjectInput {
+            project_id: disc.project_id.clone(),
+            kind: crate::core::access::ProjectKind::Own,
+            checkout: crate::models::discussion_scope::CheckoutState::Openable,
+            overlaps_kronn_data: false,
         };
+        crate::core::access_launch::discussion_access(
+            &agent_type,
+            level.clone(),
+            native_enabled,
+            &[own],
+        )
+        .confinement
+    });
+    // A project-less room has no checkout to confine, but its level still decides
+    // whether the switch lifts it; a work dir over Kronn's data never is lifted.
+    let mut levelless_full = None;
+    if own_confinement.is_none()
+        && !level_unread
+        && !tool_free_judge
+        && cli_task_worker_context.is_none()
+        && matches!(
+            agent_type,
+            crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
+        )
+    {
+        levelless_full = Some(if disc.project_id.is_some() {
+            false
+        } else {
+            let (did, agent) = (discussion_id.clone(), agent_type.clone());
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::room_level(conn, &did, &agent, full_access)
+                })
+                .await
+                .map(|level| level.0 == crate::models::TrustLevel::Full)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        discussion_id,
+                        "Unable to read the access level; the launch is held at Standard: {error}"
+                    );
+                    false
+                })
+        });
+    }
+    // No decision: a failed read is Standard, and a native agent's switch is only
+    // its enable, never Accès complet.
+    let full_access = match (own_confinement, levelless_full) {
+        (Some(confinement), _) => confinement == crate::core::access::Confinement::None,
+        (None, Some(lifted)) => lifted,
+        (None, None) if level_unread || native_agent => false,
+        (None, None) => full_access,
+    };
+    // Kronn's Codex profile, or a native agent held to the broker's roots.
+    let codex_confined = matches!(
+        own_confinement,
+        Some(
+            crate::core::access::Confinement::KronnCodexProfile
+                | crate::core::access::Confinement::Broker
+        )
+    );
+    // KT-2103 — an HTTP agent's file tools follow the room's access too: the same
+    // decision the executor reads at each call.
+    let http_room_plan = if runner::is_http_chat_agent(&agent_type)
+        && !tool_free_judge
+        && disc.project_id.is_some()
+    {
+        match runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path) {
+            Ok(work_dir) => {
+                let (did, agent) = (discussion_id.clone(), agent_type.clone());
+                state
+                    .db
+                    .with_read_conn(move |conn| {
+                        crate::agents::room_reach::http_room_access(conn, &did, &agent, &work_dir)
+                    })
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(
+                            discussion_id,
+                            "Unable to read the HTTP agent's access; its file tools keep the own project: {error}"
+                        );
+                        None
+                    })
+                    .map(|room| room.plan)
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let room_reach_plan = if let Some(plan) = http_room_plan {
+        plan
+    } else if tool_free_judge || cli_task_worker_context.is_some() || disc.project_id.is_none() {
+        crate::agents::room_reach::RoomReachPlan::default()
+    } else {
+        let did = discussion_id.clone();
+        match state
+            .db
+            .with_read_conn(move |conn| crate::db::discussion_scope::room_reach(conn, &did))
+            .await
+        {
+            Ok(reach) => {
+                let work_dir =
+                    runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok();
+                // The block states what the process really runs with (KT-2102);
+                // the launch below still receives the stored switch.
+                crate::agents::room_reach::plan_as_launched_with(
+                    &agent_type,
+                    work_dir.as_deref(),
+                    full_access,
+                    crate::core::env::is_docker(),
+                    codex_confined,
+                    reach,
+                )
+            }
+            Err(error) => {
+                tracing::warn!(
+                    discussion_id,
+                    "Unable to read the room's project scope; no project opened: {error}"
+                );
+                crate::agents::room_reach::RoomReachPlan::default()
+            }
+        }
+    };
     let room_scope_prompt = room_reach_plan.prompt();
     let room_checkouts = room_reach_plan.checkouts();
+    let mut room_access = access_level.map(|level| {
+        crate::core::access_launch::discussion_access(
+            &agent_type,
+            level,
+            native_enabled,
+            &room_reach_plan.access_projects(disc.project_id.as_deref(), false),
+        )
+    });
+    // KT-2103 (N8) — a confined Claude or Codex launch hides every registered
+    // project's secrets: their directories are read here, the scan at the launch.
+    if let Some(access) = room_access.as_mut().filter(|access| {
+        matches!(
+            access.confinement,
+            crate::core::access::Confinement::ClaudeSandbox
+                | crate::core::access::Confinement::KronnCodexProfile
+        )
+    }) {
+        match state
+            .db
+            .with_read_conn(crate::db::projects::list_projects)
+            .await
+        {
+            Ok(projects) => {
+                access.registered = projects
+                    .into_iter()
+                    .filter(|project| !project.path.trim().is_empty())
+                    .map(|project| crate::core::scanner::resolve_host_path(&project.path))
+                    .collect();
+            }
+            // Their secrets cannot be hidden: the launch refuses (F4).
+            Err(error) => {
+                tracing::warn!(discussion_id, "registered projects not read: {error}");
+                access.registered_unread = Some(error.to_string());
+            }
+        }
+    }
+
+    // KT-2103 — what this turn runs with, stored on its reply.
+    let access_record = serde_json::to_string(&match room_access.as_ref() {
+        Some(access) => access.record(),
+        None => crate::core::access::AccessRecord::without_decision(
+            full_access,
+            cli_task_worker_context.is_some(),
+        ),
+    })
+    .ok();
 
     // Estimate extra_context size so build_agent_prompt can respect the agent's budget.
     // This mirrors what runner::start_agent_with_config will build.
@@ -4824,6 +5010,7 @@ pub(super) async fn make_agent_stream_inner(
             project_id: disc_project_id.as_deref(),
             work_dir: workspace_path.as_deref(),
             room_checkouts: &room_checkouts,
+            access: room_access.as_ref(),
             room_scope_prompt: &room_scope_prompt,
             full_access,
             skill_ids: &skill_ids,
@@ -4858,7 +5045,13 @@ pub(super) async fn make_agent_stream_inner(
             tools: native_http_tools,
             run_progress: Some(run_progress.clone()),
             run_snapshot_id: pinned_snapshot_key.as_deref(),
-            ..runner::AgentStartConfig::new(&agent_type, &project_path, &prompt, &tokens)
+            ..runner::AgentStartConfig::new(
+                &agent_type,
+                &project_path,
+                &prompt,
+                &tokens,
+                runner::RegisteredProjects::read(&state.db).await,
+            )
         })
         .await
         {
@@ -6121,6 +6314,13 @@ pub(super) async fn make_agent_stream_inner(
                             crate::db::message_usage::record(conn, &msg.id, &usage_record)
                         {
                             tracing::warn!("Failed to record message usage: {error}");
+                        }
+                        if let Some(access) = access_record.as_deref() {
+                            if let Err(error) =
+                                crate::db::discussions::record_message_access(conn, &msg.id, access)
+                            {
+                                tracing::warn!("Failed to record the turn's access: {error}");
+                            }
                         }
                         Ok(outcome)
                     })
@@ -9446,7 +9646,13 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
-            ..runner::AgentStartConfig::new(&AgentType::OpenCode, project_path, &prompt1, &tokens)
+            ..runner::AgentStartConfig::new(
+                &AgentType::OpenCode,
+                project_path,
+                &prompt1,
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await
         .unwrap();
@@ -9551,7 +9757,13 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
-            ..runner::AgentStartConfig::new(&AgentType::OpenCode, project_path, &prompt2, &tokens)
+            ..runner::AgentStartConfig::new(
+                &AgentType::OpenCode,
+                project_path,
+                &prompt2,
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await
         .unwrap();

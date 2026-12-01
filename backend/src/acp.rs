@@ -29,6 +29,7 @@ pub use claude_adapter::ClaudeAcpAdapter;
 pub use codex_adapter::CodexAcpAdapter;
 pub use permission_broker::{
     AcpAuditEntry, AcpPermissionBroker, AcpPermissionVerdict, AcpSessionPolicy, AcpSessionScope,
+    BrokerRoot, BrokerRoots,
 };
 
 /// Shared by the Claude/Codex adapter test modules.
@@ -834,6 +835,10 @@ pub struct NativeLaunchEnv {
     /// The launch carries read-only grants (a read policy): it is a restricted
     /// launch, so it loses the shared stores whatever `full_access` says.
     pub read_only_grants: bool,
+    /// KT-2103 — the locations the room's access level opens to the session.
+    /// `None`: the session's own project only, the broker's ops follow
+    /// `full_access`.
+    pub broker_roots: Option<BrokerRoots>,
 }
 
 /// Whether a native launch keeps the shared credential stores readable: the
@@ -856,7 +861,15 @@ fn native_session_broker(
     launch: &NativeLaunchEnv,
     scope: Option<AcpSessionScope>,
 ) -> AcpPermissionBroker {
-    session_broker(launch.full_access, scope)
+    match (&launch.broker_roots, scope) {
+        // The roots decide where an edit lands; a launch with read-only grants
+        // still changes nothing.
+        (Some(roots), Some(scope)) => session_broker(
+            !launch.read_only_grants,
+            Some(scope.with_roots(roots.clone())),
+        ),
+        (_, scope) => session_broker(launch.full_access, scope),
+    }
 }
 
 fn native_family(agent: AcpAgent) -> crate::core::child_env::AgentFamily {
@@ -997,11 +1010,12 @@ impl AcpJsonRpcTransport {
             AcpError::Transport(format!("no verified production ACP command for {agent:?}"))
         })?;
         // A native runtime loads repository plugins, tools and servers before
-        // any permission check: it never starts restricted (the runner refuses
-        // first; this seam holds for any other caller).
-        if !full_access || !crate::core::config::saved_full_access(&native_agent_type(agent)) {
+        // any permission check: it starts only once enabled (the runner refuses
+        // first; this seam holds for any other caller). `full_access` is the
+        // launch's reach, not the enable.
+        if !crate::core::config::saved_native_enabled(&native_agent_type(agent)) {
             return Err(AcpError::Transport(format!(
-                "{}: {agent:?} starts only with its full-access setting on",
+                "{}: {agent:?} starts only once enabled (native_not_enabled)",
                 crate::agents::runner::NATIVE_FULL_ACCESS_REQUIRED
             )));
         }
@@ -2238,6 +2252,7 @@ mod tests {
             github_env: Vec::new(),
             full_access: true,
             read_only_grants: false,
+            broker_roots: None,
         };
         let command = crate::core::child_env::with_parent_env(
             &[
@@ -2648,9 +2663,10 @@ mod tests {
         }
     }
 
-    /// The spawn seam holds on its own: a native runtime never starts restricted.
+    /// The spawn seam holds on its own: a native runtime never starts unless it
+    /// is enabled, whatever reach the caller passes or the old switch says.
     #[tokio::test]
-    async fn a_native_runtime_is_never_spawned_without_full_access() {
+    async fn a_native_runtime_is_never_spawned_unless_it_is_enabled() {
         let project = tempfile::tempdir().unwrap();
         for agent in [
             AcpAgent::OpenCode,
@@ -2659,11 +2675,13 @@ mod tests {
             AcpAgent::GeminiCli,
             AcpAgent::Kiro,
         ] {
-            // Neither a `false` from the caller nor a `true` against the saved
-            // setting gets a native runtime spawned.
-            for (passed, saved) in [(false, true), (true, false), (false, false)] {
+            // Neither reach the caller passes nor the old switch gets a native
+            // runtime spawned when its enable is off.
+            for (passed, saved) in [(false, true), (true, true), (true, false), (false, false)] {
                 let _saved =
                     crate::core::config::test_saved_access::set(&native_agent_type(agent), saved);
+                let _enabled =
+                    crate::core::config::test_native_enabled::set(&native_agent_type(agent), false);
                 let refused = AcpJsonRpcTransport::spawn_native(
                     agent,
                     &project.path().to_string_lossy(),

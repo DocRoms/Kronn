@@ -11,7 +11,6 @@ fn every_route_of_the_inventory_is_protected() {
         ("POST", "/api/config/auth-token/regenerate"),
         ("POST", "/api/config/network-exposure"),
         ("POST", "/api/config/sync-agent-tokens"),
-        ("POST", "/api/config/agent-access"),
         ("POST", "/api/config/server"),
         ("PUT", "/api/projects/{id}/github"),
         ("POST", "/api/agents/install"),

@@ -816,15 +816,40 @@ pub async fn save_workers_config(
 
 /// GET /api/config/agent-access
 pub async fn get_agent_access(State(state): State<AppState>) -> Json<ApiResponse<AgentsConfig>> {
-    let config = state.config.read().await;
-    Json(ApiResponse::ok(config.agents.clone()))
+    let mut agents = state.config.read().await.agents.clone();
+    derive_switches_from_levels(&state, &mut agents).await;
+    Json(ApiResponse::ok(agents))
+}
+
+/// KT-2103 — the old switch of Claude Code and Codex reads the level a launch
+/// would run under at the instance (a human exception included): Accès complet
+/// is on. A level unreadable leaves the stored switch.
+async fn derive_switches_from_levels(state: &AppState, agents: &mut AgentsConfig) {
+    for agent in [AgentType::ClaudeCode, AgentType::Codex] {
+        let (probe, stored) = (agent.clone(), agents.full_access_for(&agent));
+        let found = state
+            .db
+            .with_read_conn(move |conn| {
+                crate::core::access_launch::level_for(
+                    conn,
+                    &crate::db::trust::TrustOrigin::default(),
+                    &probe,
+                    stored,
+                )
+            })
+            .await;
+        if let Ok((level, _, _)) = found {
+            let _ = agents.set_full_access(&agent, level == crate::models::TrustLevel::Full);
+        }
+    }
 }
 
 /// GET /api/config/agent-access/effective
 pub async fn get_agent_access_effective(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<AgentEffectiveAccess>>> {
-    let config = state.config.read().await;
+    let mut agents = state.config.read().await.agents.clone();
+    derive_switches_from_levels(&state, &mut agents).await;
     let in_container = crate::core::env::is_docker();
     let rows = [
         AgentType::ClaudeCode,
@@ -837,7 +862,7 @@ pub async fn get_agent_access_effective(
     ]
     .into_iter()
     .map(|agent| {
-        let (full_access, reason) = config.agents.effective_full_access(&agent, in_container);
+        let (full_access, reason) = agents.effective_full_access(&agent, in_container);
         AgentEffectiveAccess {
             agent,
             full_access,
@@ -849,19 +874,88 @@ pub async fn get_agent_access_effective(
 }
 
 /// POST /api/config/agent-access
-/// Toggle full_access for an agent
+/// Toggle full_access for an agent. Turning it on, or any call on the bridge
+/// channel, asks the strong confirmation of the trust routes (KT-2103).
 pub async fn set_agent_access(
     State(state): State<AppState>,
+    confirm: crate::api::trust::Confirm,
     Json(req): Json<SetAgentAccessRequest>,
-) -> Json<ApiResponse<()>> {
+) -> (axum::http::StatusCode, Json<ApiResponse<()>>) {
+    let ok = axum::http::StatusCode::OK;
+    // Validated on a copy: nothing is written for an agent the switch refuses.
+    let mut agents = state.config.read().await.agents.clone();
+    if let Err(message) = agents.set_full_access(&req.agent, req.full_access) {
+        return (ok, Json(ApiResponse::err(message)));
+    }
+    // Turning it on is what the screen's dialog confirms: the server asks for
+    // that confirmation too, with or without an authenticator (decision 7).
+    if req.full_access && !req.acknowledged_risks {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::RaiseConfirmationRequired,
+                "turning full access on needs acknowledged_risks: true — the screen's confirmation"
+                    .to_owned(),
+            )),
+        );
+    }
+    let mut gated = None;
+    if req.full_access || confirm.is_bridge() {
+        match crate::api::trust::require_switch_proof(&state, &confirm, &req.agent).await {
+            Ok(token) => gated = Some(token),
+            Err(refusal) => return refusal,
+        }
+    }
+    // Off: the switch launches read goes off first, then the rows and the stops,
+    // so no launch starts unconfined in between. On: the rows first, so a failure
+    // there leaves config.toml as it was. No config lock is held while stopping.
+    if !req.full_access {
+        let saved = save_agent_switch(&state, &req).await;
+        return switch_off_after_save(&state, &req.agent, saved).await;
+    }
+    if let Err(e) = crate::api::trust::apply_legacy_switch(&state, &req.agent, true, gated).await {
+        let message = format!("The access level was not saved, the switch is unchanged: {e}");
+        return (ok, Json(ApiResponse::err(message)));
+    }
+    if let Err(message) = save_agent_switch(&state, &req).await {
+        return (ok, Json(ApiResponse::err(message)));
+    }
+    (ok, Json(ApiResponse::ok(())))
+}
+
+/// The switch goes off: its rows and the stops apply even when config.toml could
+/// not be saved, since the switch read in memory is already off (F2).
+async fn switch_off_after_save(
+    state: &AppState,
+    agent: &crate::models::AgentType,
+    saved: Result<(), String>,
+) -> (axum::http::StatusCode, Json<ApiResponse<()>>) {
+    let ok = axum::http::StatusCode::OK;
+    // Turning it off never lifts an agent: it needs no gate.
+    let applied = crate::api::trust::apply_legacy_switch(state, agent, false, None).await;
+    match (saved, applied) {
+        (Ok(()), Ok(())) => (ok, Json(ApiResponse::ok(()))),
+        (Err(message), Ok(())) => (
+            ok,
+            Json(ApiResponse::err(format!(
+                "The switch is off and every running turn was stopped, but config.toml was not saved: {message}"
+            ))),
+        ),
+        (_, Err(e)) => (
+            ok,
+            Json(ApiResponse::err(format!(
+                "The switch is off and every running turn was stopped, but the access level was not saved: turn it off again: {e}"
+            ))),
+        ),
+    }
+}
+
+async fn save_agent_switch(state: &AppState, req: &SetAgentAccessRequest) -> Result<(), String> {
     let mut config = state.config.write().await;
-    if let Err(message) = config.agents.set_full_access(&req.agent, req.full_access) {
-        return Json(ApiResponse::err(message));
-    }
-    match config::save(&config).await {
-        Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
-    }
+    config.agents.set_full_access(&req.agent, req.full_access)?;
+    config::save(&config)
+        .await
+        .map_err(|e| format!("Failed to save: {e}"))
 }
 
 /// POST /api/config/agent-concurrency
@@ -4649,6 +4743,99 @@ mod tests {
         let usage = measure_db_size(&weighted_db(), 123, 45).unwrap();
         assert_eq!((usage.file_bytes, usage.wal_bytes), (123, 45));
         assert!(usage.tables.is_empty());
+    }
+
+    // KT-2103 S4, N3 — turning the switch off flips what launches read first:
+    // rows that cannot be written then stop everything running and say so.
+    // The switch's success path saves config.toml: KRONN_DATA_DIR is set here,
+    // not inherited from the developer's shell (CI does not set it).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_switch_off_whose_rows_fail_is_off_and_stops_everything() {
+        with_data_dir(|_| async {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let db = std::sync::Arc::new(
+                crate::db::Database::open_path(&tmp.path().join("switch.db")).unwrap(),
+            );
+            let state = AppState::new_defaults(
+                std::sync::Arc::new(tokio::sync::RwLock::new(config::default_config())),
+                db.clone(),
+                crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+            );
+            let claude = crate::models::AgentType::ClaudeCode;
+            state
+                .config
+                .write()
+                .await
+                .agents
+                .set_full_access(&claude, true)
+                .unwrap();
+            let token = tokio_util::sync::CancellationToken::new();
+            state
+                .cancel_registry
+                .lock()
+                .unwrap()
+                .insert("a-turn".into(), token.clone());
+            db.with_conn(|conn| {
+                conn.execute_batch("DROP TABLE trust_agent_levels")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let (_, reply) = set_agent_access(
+                State(state.clone()),
+                crate::api::trust::Confirm::on(crate::core::trust_proof::Channel::Ui),
+                Json(crate::models::SetAgentAccessRequest {
+                    agent: claude.clone(),
+                    full_access: false,
+                    acknowledged_risks: false,
+                }),
+            )
+            .await;
+            assert!(!reply.0.success);
+            assert!(!state.config.read().await.agents.full_access_for(&claude));
+            assert!(token.is_cancelled());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_switch_off_whose_config_is_not_saved_still_lowers_and_stops() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = std::sync::Arc::new(
+            crate::db::Database::open_path(&tmp.path().join("switch.db")).unwrap(),
+        );
+        let state = AppState::new_defaults(
+            std::sync::Arc::new(tokio::sync::RwLock::new(config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let codex = crate::models::AgentType::Codex;
+        // The switch was on: its migration row lifts Codex to Accès complet.
+        crate::api::trust::apply_legacy_switch(
+            &state,
+            &codex,
+            true,
+            Some(crate::api::trust::SwitchGated::for_tests()),
+        )
+        .await
+        .unwrap();
+        let (_, reply) = switch_off_after_save(&state, &codex, Err("disk full".into())).await;
+        assert!(!reply.0.success);
+        assert!(reply.0.error.unwrap().contains("disk full"));
+        let agent = codex.clone();
+        let level = db
+            .with_read_conn(move |conn| {
+                crate::core::access_launch::level_for(
+                    conn,
+                    &crate::db::trust::TrustOrigin::default(),
+                    &agent,
+                    false,
+                )
+            })
+            .await
+            .unwrap();
+        assert_ne!(level.0, crate::models::TrustLevel::Full);
     }
 
     #[tokio::test]

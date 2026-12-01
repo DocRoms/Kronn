@@ -102,7 +102,13 @@ async fn unassigned_http_models_refuse_before_any_provider_request() {
     ] {
         let result = launch(AgentStartConfig {
             external_http: Some(&runtime),
-            ..AgentStartConfig::new(&agent, "", "hello", &tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                "",
+                "hello",
+                &tokens,
+                kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
         })
         .await;
         match result {
@@ -125,7 +131,13 @@ async fn whitespace_tier_values_do_not_become_provider_model_ids() {
         external_http: Some(&runtime),
         model_tiers: Some(&tiers),
         tier: ModelTier::Reasoning,
-        ..AgentStartConfig::new(&AgentType::Ollama, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Ollama,
+            "",
+            "hello",
+            &tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await;
     assert!(
@@ -159,7 +171,13 @@ async fn removing_a_persisted_model_does_not_revive_a_migration_seed() {
     assert!(launch(AgentStartConfig {
         external_http: Some(&runtime),
         tier: ModelTier::Reasoning,
-        ..AgentStartConfig::new(&AgentType::Ollama, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Ollama,
+            "",
+            "hello",
+            &tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new())
+        )
     })
     .await
     .unwrap()
@@ -179,7 +197,13 @@ async fn removing_a_persisted_model_does_not_revive_a_migration_seed() {
     );
     let result = launch(AgentStartConfig {
         external_http: Some(&runtime),
-        ..AgentStartConfig::new(&AgentType::Ollama, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Ollama,
+            "",
+            "hello",
+            &tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
     })
     .await;
     assert!(
@@ -194,7 +218,13 @@ async fn removing_a_persisted_model_does_not_revive_a_migration_seed() {
     assert!(launch(AgentStartConfig {
         external_http: Some(&runtime),
         model_override: Some(model),
-        ..AgentStartConfig::new(&AgentType::Ollama, "", "hello", &tokens)
+        ..AgentStartConfig::new(
+            &AgentType::Ollama,
+            "",
+            "hello",
+            &tokens,
+            kronn::agents::runner::RegisteredProjects::Known(Vec::new())
+        )
     })
     .await
     .unwrap()
@@ -221,7 +251,13 @@ async fn configured_http_default_tier_and_explicit_override_keep_exact_identity(
                 external_http: Some(&runtime),
                 model_tiers: Some(&tiers),
                 tier,
-                ..AgentStartConfig::new(&agent, "", "hello", &tokens)
+                ..AgentStartConfig::new(
+                    &agent,
+                    "",
+                    "hello",
+                    &tokens,
+                    kronn::agents::runner::RegisteredProjects::Known(Vec::new())
+                )
             })
             .await
             .unwrap()
@@ -240,7 +276,13 @@ async fn configured_http_default_tier_and_explicit_override_keep_exact_identity(
             model_tiers: Some(&tiers),
             model_override: Some("explicit/Éclair:v3"),
             tier: ModelTier::Reasoning,
-            ..AgentStartConfig::new(&agent, "", "hello", &tokens)
+            ..AgentStartConfig::new(
+                &agent,
+                "",
+                "hello",
+                &tokens,
+                kronn::agents::runner::RegisteredProjects::Known(Vec::new())
+            )
         })
         .await
         .unwrap()

@@ -59,8 +59,7 @@ pub const ALWAYS: &[(&str, &str)] = &[
     ("POST", "/api/config/network-exposure"),
     // Provider keys written into other tools' files.
     ("POST", "/api/config/sync-agent-tokens"),
-    // What an agent may do, where Kronn listens, which GitHub identity a project uses.
-    ("POST", "/api/config/agent-access"),
+    // Where Kronn listens, which GitHub identity a project uses.
     ("POST", "/api/config/server"),
     ("PUT", "/api/projects/{id}/github"),
     ("POST", "/api/agents/install"),
@@ -128,10 +127,13 @@ pub const CONDITIONAL: &[(&str, &str)] = &[
 /// Routes that stay open on purpose, though `is_destructive` lists them:
 /// - the trust routes ask for the proof themselves (`api::trust`), and take the
 ///   same code, so asking twice would spend two codes for one action;
+/// - the old per-agent full-access switch is a trust write (KT-2103): it asks
+///   the proof the same way, refused with no enrolment;
 /// - a restore carries the recovery passphrase, its own proof;
 /// - starting a new key is for a key that is lost, so the seed that would be
 ///   checked is lost with it.
 pub const OWN_PROOF: &[(&str, &str)] = &[
+    ("POST", "/api/config/agent-access"),
     ("POST", "/api/config/recovery/restore"),
     ("POST", "/api/config/recovery/start-new-key"),
 ];
@@ -148,7 +150,7 @@ pub fn protection(method: &str, pattern: &str) -> Protection {
         list.iter()
             .any(|(m, p)| m.eq_ignore_ascii_case(method) && *p == pattern)
     };
-    if pattern.starts_with("/api/trust") || is(OWN_PROOF) {
+    if pattern == "/api/trust" || pattern.starts_with("/api/trust/") || is(OWN_PROOF) {
         return Protection::Open;
     }
     if is(CONDITIONAL) {

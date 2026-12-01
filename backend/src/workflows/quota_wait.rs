@@ -449,6 +449,7 @@ pub trait QuotaProbe: Send + Sync {
         tokens: &crate::models::TokensConfig,
         full_access: bool,
         model: Option<&str>,
+        registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool>;
 }
 
@@ -464,6 +465,7 @@ impl QuotaProbe for AgentQuotaProbe {
         tokens: &crate::models::TokensConfig,
         full_access: bool,
         model: Option<&str>,
+        registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         let attempt = async {
             let process = crate::agents::runner::start_agent_with_config(
@@ -475,6 +477,7 @@ impl QuotaProbe for AgentQuotaProbe {
                         project_path,
                         PROBE_PROMPT,
                         tokens,
+                        registered,
                     )
                 },
             )
@@ -650,7 +653,14 @@ impl QuotaRechecker {
                 crate::workflows::agent_fallback_step::scope_model(&leaf.step, &config.agents)
             };
             let verdict = self
-                .verdict(state, &mut verdicts, &agent, &project_path, &model)
+                .verdict(
+                    state,
+                    &mut verdicts,
+                    &agent,
+                    &project_path,
+                    &model,
+                    Some(&run.id),
+                )
                 .await;
             if verdict != Some(true) {
                 // KT-1518 — the provider still refuses: the step's fallback chain
@@ -718,7 +728,7 @@ impl QuotaRechecker {
                 .find_map(|escalation| escalation.project_path.clone())
                 .unwrap_or_default();
             let verdict = self
-                .verdict(state, verdicts, &agent, &project_path, "")
+                .verdict(state, verdicts, &agent, &project_path, "", None)
                 .await;
             if verdict != Some(true) {
                 // KT-1518 — still refused: the agent's chain is the alternative
@@ -782,19 +792,38 @@ impl QuotaRechecker {
         agent: &crate::models::AgentType,
         project_path: &str,
         model: &str,
+        run_id: Option<&str>,
     ) -> Option<bool> {
-        let key = format!("{agent:?}|{model}");
+        // The level is the run's workflow's, so the answer is kept per run and model.
+        let key = format!("{agent:?}|{model}@{}", run_id.unwrap_or(""));
         if let Some(known) = verdicts.get(&key) {
             return *known;
         }
-        let (tokens, full_access) = {
+        let (tokens, switch_on) = {
             let config = state.config.read().await;
             (config.tokens.clone(), config.agents.full_access_for(agent))
         };
         let model_arg = (!model.is_empty()).then_some(model);
+        // The workflow's level when the probe belongs to a run, else the instance's.
+        let full_access = crate::core::access_launch::step_full_access(
+            Some(&state.db),
+            None,
+            run_id,
+            agent,
+            switch_on,
+        )
+        .await;
+        let registered = crate::agents::runner::RegisteredProjects::read(&state.db).await;
         let verdict = self
             .probe
-            .quota_is_back(agent, project_path, &tokens, full_access, model_arg)
+            .quota_is_back(
+                agent,
+                project_path,
+                &tokens,
+                full_access,
+                model_arg,
+                registered,
+            )
             .await;
         // KT-1518 — the provider answers again: its agent is back in play now,
         // not when the cooldown would have run out.
@@ -840,8 +869,14 @@ async fn offer_fallback(
     usable: Option<Vec<crate::models::AgentType>>,
 ) {
     let agents = state.config.read().await.agents.clone();
-    let Some(link) =
-        super::agent_fallback_step::link_for_waiting_step_among(state, &agents, step, usable).await
+    let Some(link) = super::agent_fallback_step::link_for_waiting_step_in(
+        state,
+        &agents,
+        step,
+        usable,
+        Some(&run.id),
+    )
+    .await
     else {
         return;
     };

@@ -476,6 +476,27 @@ pub async fn bootstrap_external_api_connections(
     Ok(changed)
 }
 
+/// KT-2103 — once, carry the per-agent "full access" switch of Claude Code and
+/// Codex into access-level rows, so no agent gains or loses access before the
+/// owner picks a level. Idempotent; returns how many rows it wrote.
+pub async fn bootstrap_access_levels(
+    database: &Database,
+    config: &AppConfig,
+) -> anyhow::Result<usize> {
+    let switches: Vec<(String, bool)> = [models::AgentType::ClaudeCode, models::AgentType::Codex]
+        .into_iter()
+        .map(|agent| {
+            (
+                db::trust::agent_key(&agent),
+                config.agents.full_access_for(&agent),
+            )
+        })
+        .collect();
+    database
+        .with_conn(move |conn| db::trust::migrate_agent_switches(conn, &switches))
+        .await
+}
+
 // ─── Auth Middleware ─────────────────────────────────────────────────────────
 
 /// Bearer token authentication middleware.
@@ -1679,6 +1700,18 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::trust::get_room)
                 .put(api::trust::put_room)
                 .delete(api::trust::delete_room),
+        )
+        .route(
+            "/api/trust/instance/agents/{agent}",
+            put(api::trust::put_instance_agent).delete(api::trust::delete_instance_agent),
+        )
+        .route(
+            "/api/trust/workflows/{id}/agents/{agent}",
+            put(api::trust::put_workflow_agent).delete(api::trust::delete_workflow_agent),
+        )
+        .route(
+            "/api/trust/rooms/{id}/agents/{agent}",
+            put(api::trust::put_room_agent).delete(api::trust::delete_room_agent),
         )
         .route(
             "/api/projects/{id}/repository-resources",
@@ -3725,7 +3758,7 @@ mod auth_tests {
     /// without a token.
     #[test]
     fn trust_levels_are_human_only() {
-        let routes: [(&str, &str); 13] = [
+        let routes: [(&str, &str); 19] = [
             ("GET", "/api/trust"),
             ("GET", "/api/trust/audit"),
             ("PUT", "/api/trust/instance"),
@@ -3739,6 +3772,12 @@ mod auth_tests {
             ("POST", "/api/trust/proof/recovery-codes"),
             ("POST", "/api/trust/proof/disable"),
             ("POST", "/api/trust/proof"),
+            ("PUT", "/api/trust/instance/agents/{agent}"),
+            ("DELETE", "/api/trust/instance/agents/{agent}"),
+            ("PUT", "/api/trust/rooms/{id}/agents/{agent}"),
+            ("DELETE", "/api/trust/rooms/{id}/agents/{agent}"),
+            ("PUT", "/api/trust/workflows/{id}/agents/{agent}"),
+            ("DELETE", "/api/trust/workflows/{id}/agents/{agent}"),
         ];
         for (method, pattern) in routes {
             assert!(
@@ -3751,6 +3790,9 @@ mod auth_tests {
                 "/api/trust/instance",
                 "/api/trust/rooms/r1",
                 "/api/trust/workflows/w1",
+                "/api/trust/instance/agents/ClaudeCode",
+                "/api/trust/rooms/r1/agents/Codex",
+                "/api/trust/workflows/w1/agents/Codex",
                 "/api/trust/proof/enroll",
                 "/api/trust/proof/confirm",
                 "/api/trust/proof/recovery-codes",

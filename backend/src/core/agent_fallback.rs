@@ -891,12 +891,21 @@ pub fn select(
         needs,
         cooling,
         &|_| None,
+        &|agent| Some(switch_unconfined(agents, agent)),
     )
+}
+
+/// Whether the old switch alone leaves `agent` unconfined: a native agent's
+/// switch is its enable, never a level (its broker holds it either way).
+pub fn switch_unconfined(agents: &AgentsConfig, agent: &AgentType) -> bool {
+    agents.full_access_for(agent) && !crate::agents::runner::requires_explicit_full_access(agent)
 }
 
 /// [`select`], where `refused` says why a link cannot be dispatched for its
 /// connection or key (KT-2055): such a link is skipped like one that cannot
-/// launch, with that reason.
+/// launch, with that reason. `unconfined` says whether an agent would run with no
+/// confinement in the turn's scope (`None` unreadable: the link counts as unconfined,
+/// the origin as confined); a link less confined than the origin is skipped.
 #[allow(clippy::too_many_arguments)]
 pub fn select_refusing(
     agents: &AgentsConfig,
@@ -907,6 +916,7 @@ pub fn select_refusing(
     needs: &TurnNeeds,
     cooling: &dyn Fn(&AgentType) -> Option<DateTime<Utc>>,
     refused: &dyn Fn(&AgentType) -> Option<String>,
+    unconfined: &dyn Fn(&AgentType) -> Option<bool>,
 ) -> Selection {
     if let Err(error) = validate_chain(agents, None, None, chain) {
         return Selection::Stop {
@@ -944,9 +954,11 @@ pub fn select_refusing(
             skipped.push(format!("{name} cannot be called: {why}"));
             continue;
         }
-        if agents.full_access_for(&link.agent) && !agents.full_access_for(origin) {
+        // `unconfined` is the access the turn's own level gives each agent, so a
+        // link is judged by how it would be launched here, not by a stored switch.
+        if unconfined(&link.agent).unwrap_or(true) && !unconfined(origin).unwrap_or(false) {
             skipped.push(format!(
-                "{name} has more access than {}",
+                "{name} has more access than {}: it would run with no confinement at this level",
                 display_name(origin)
             ));
             continue;

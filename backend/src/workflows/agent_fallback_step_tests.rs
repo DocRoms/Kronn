@@ -114,6 +114,7 @@ impl QuotaProbe for FakeProbe {
         _tokens: &crate::models::TokensConfig,
         _full_access: bool,
         model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         self.asked
             .lock()

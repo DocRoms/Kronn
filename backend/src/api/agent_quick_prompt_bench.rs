@@ -40,6 +40,7 @@ async fn bench_native_three_step_workflow() {
             directory.path().to_str().unwrap(),
             prompt,
             &config.tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
         )
     })
     .await
@@ -345,7 +346,7 @@ async fn bench_quick_prompt_native_catalogue() {
             let started = std::time::Instant::now();
             let mut process = start_agent_with_config(AgentStartConfig {
                 model_override:Some(&model), http_endpoints:Some(&endpoints), tools:Some(Arc::new(tools)),
-                ..AgentStartConfig::new(&agent,directory.path().to_str().unwrap(),prompt,&config.tokens)
+                ..AgentStartConfig::new(&agent,directory.path().to_str().unwrap(),prompt,&config.tokens, crate::agents::runner::RegisteredProjects::Known(Vec::new()))
             }).await.expect("provider start");
             let mut output = String::new();
             while let Some(line) = process.next_line().await { output.push_str(&line); }

@@ -1069,7 +1069,14 @@ pub async fn merge_step(
         .as_ref()
         .and_then(|guards| guards.timeout_seconds)
         .unwrap_or(crate::models::DEFAULT_GUARD_TIMEOUT_SECS);
-    let full_access = input.agents.full_access_for(&condense.agent);
+    let full_access = crate::core::access_launch::step_full_access(
+        Some(&state.db),
+        Some(&workflow.id),
+        Some(&run.id),
+        &condense.agent,
+        input.agents.full_access_for(&condense.agent),
+    )
+    .await;
     let answered = tokio::time::timeout(
         Duration::from_secs(limit),
         super::steps::execute_step(

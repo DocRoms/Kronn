@@ -803,7 +803,16 @@ pub const TRUST_CONFIRM_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/trust/workflows/{id}"),
     ("PUT", "/api/trust/rooms/{id}"),
     ("DELETE", "/api/trust/rooms/{id}"),
+    // One agent's exception in a scope (KT-2103).
+    ("PUT", "/api/trust/instance/agents/{agent}"),
+    ("DELETE", "/api/trust/instance/agents/{agent}"),
+    ("PUT", "/api/trust/workflows/{id}/agents/{agent}"),
+    ("DELETE", "/api/trust/workflows/{id}/agents/{agent}"),
+    ("PUT", "/api/trust/rooms/{id}/agents/{agent}"),
+    ("DELETE", "/api/trust/rooms/{id}/agents/{agent}"),
     ("POST", "/api/trust/proof/disable"),
+    // The old per-agent switch writes the same level rows (KT-2103).
+    ("POST", "/api/config/agent-access"),
 ];
 
 /// Whether this method and matched pattern is a trust write reachable with a code.

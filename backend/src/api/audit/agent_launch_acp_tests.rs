@@ -1704,13 +1704,12 @@ async fn a_partial_audit_tool_chain_without_text_shows_progress_and_stops() {
     a_tool_chain_without_text_shows_progress_and_stops(Pipeline::Partial).await;
 }
 
-/// An audit is no explicit choice: OpenCode without its own full-access
-/// setting is refused before the audit starts, and OpenCode never starts.
+/// An audit is no explicit choice: OpenCode that is not enabled is refused before the audit starts, and OpenCode never starts.
 #[cfg(unix)]
 // puts a python3-shebang fake opencode on PATH (test_support::write_fake_opencode), which Windows cannot exec
 #[tokio::test]
 #[serial_test::serial(acp_adapter_env_toggle)]
-async fn an_audit_on_opencode_without_its_full_access_setting_is_refused_before_spawn() {
+async fn an_audit_on_opencode_that_is_not_enabled_is_refused_before_spawn() {
     let bin = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir().unwrap();
     crate::acp::test_support::write_fake_opencode(bin.path());
@@ -1726,7 +1725,7 @@ async fn an_audit_on_opencode_without_its_full_access_setting_is_refused_before_
             .await
             .unwrap();
         assert!(
-            body.contains("Config › Agents › OpenCode › Full access"),
+            body.contains("Config › Agents › OpenCode, or choose another agent"),
             "{body}"
         );
     }

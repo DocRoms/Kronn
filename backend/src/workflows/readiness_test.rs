@@ -347,11 +347,11 @@ fn the_default_todo_workflows_are_ready() {
     }
 }
 
-/// A native ACP Agent step whose full access is off is a blocker before the
-/// run, with the runtime's reason code and the way out; turning the setting
-/// on lifts it. The rollback chain and a debate reviewer count too.
+/// A native ACP Agent step whose agent is not enabled is a blocker before the
+/// run, with the runtime's reason code and the way out; enabling the agent
+/// (the old switch is not needed) lifts it. The rollback chain and a debate reviewer count too.
 #[test]
-fn a_native_agent_without_full_access_blocks_the_run() {
+fn a_native_agent_that_is_not_enabled_blocks_the_run() {
     use crate::core::config::test_saved_access;
     use crate::models::{AgentType, MultiAgentReviewConfig};
     let agent_step = |name: &str, agent: AgentType| WorkflowStep {
@@ -400,14 +400,16 @@ fn a_native_agent_without_full_access_blocks_the_run() {
     assert!(
         blocker
             .message
-            .contains("GitHub Copilot runs only with full access"),
+            .contains("GitHub Copilot runs only once enabled"),
         "{}",
         blocker.message
     );
-    assert!(blocker.action.contains("Config › Agents › GitHub Copilot"));
+    assert!(blocker
+        .action
+        .contains("enable GitHub Copilot in Config › Agents"));
     assert!(blocker.action.contains("another agent"));
 
-    let _on = test_saved_access::set(&AgentType::CopilotCli, true);
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::CopilotCli, true);
     let readiness = assess(&wf, &HashMap::new());
     assert!(full_access_blockers(&readiness).is_empty());
     assert!(readiness.ready, "{:?}", readiness.blockers);

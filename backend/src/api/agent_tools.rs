@@ -3727,6 +3727,25 @@ impl KronnToolExecutor {
         let Some(root) = self.workspace_root().await else {
             return fail(call, ws::Refusal::NoWorkspace.message());
         };
+        // KT-2103 — a room turn follows its access decision, read at every call so
+        // a lowered level applies at once; any other caller keeps the single root.
+        // The single root (a step, an audit, a worker room) closes what a room does.
+        let roots = match self.http_roots(&root).await {
+            Ok(Some(roots)) => roots,
+            Ok(None) => crate::api::agent_workspace_tools::roots::single_root(
+                &root,
+                self.worker_room || self.audit_workspace.is_some(),
+            ),
+            Err(why) => return fail(call, why),
+        };
+        let scoped = match roots.scope_call(call) {
+            Err(refusal) => return fail(call, refusal.message()),
+            Ok(scoped) => scoped,
+        };
+        let (root, call) = match &scoped {
+            Some((scoped_root, scoped_call)) => (scoped_root.clone(), scoped_call),
+            None => (root, call),
+        };
         if matches!(
             call.name.as_str(),
             "write_file" | "edit_file" | "edit_lines" | "insert_after_line"
@@ -4041,11 +4060,12 @@ impl KronnToolExecutor {
             }
             "search_text" => match call.arguments["query"].as_str() {
                 None => fail(call, "missing required field `query`"),
-                Some(query) => match ws::search_text_payload(
+                Some(query) => match ws::search_text_payload_guarded(
                     &root,
                     query,
                     call.arguments["path_glob"].as_str(),
                     flag_arg(call, "case_sensitive").unwrap_or(false),
+                    true,
                 ) {
                     Ok(payload) => ok(call, payload),
                     Err(message) => fail(call, message),
@@ -4053,6 +4073,62 @@ impl KronnToolExecutor {
             },
             other => fail(call, format!("unknown workspace tool `{other}`")),
         }
+    }
+
+    /// The roots this HTTP agent's file tools reach in a room turn; `None` for a
+    /// worker room, a workflow step, an audit or a room with no project (the
+    /// single root of before), and when the access cannot be read.
+    /// `Err` when a room turn's access cannot be read: the call is refused rather
+    /// than run on the single root, which closes no Git or agent file.
+    async fn http_roots(
+        &self,
+        work_dir: &std::path::Path,
+    ) -> Result<Option<crate::api::agent_workspace_tools::roots::HttpRoots>, String> {
+        let (Some(disc_id), Some(agent)) = (self.disc_id.clone(), self.actor_type.clone()) else {
+            return Ok(None);
+        };
+        if self.worker_room
+            || self.audit_workspace.is_some()
+            || self.workflow_run_id.is_some()
+            || !crate::agents::runner::is_http_chat_agent(&agent)
+        {
+            return Ok(None);
+        }
+        let unread = |error: String| {
+            tracing::warn!("HTTP file tools refused: the room's access is unreadable: {error}");
+            format!("refused: this room's access could not be read ({error}); nothing was touched")
+        };
+        let dir = work_dir.to_path_buf();
+        let room = self
+            .state
+            .db
+            .with_read_conn(move |conn| {
+                crate::agents::room_reach::http_room_access(conn, &disc_id, &agent, &dir)
+            })
+            .await
+            .map_err(|error| unread(error.to_string()))?;
+        let Some(room) = room else { return Ok(None) };
+        let dir = work_dir.to_path_buf();
+        let read_grants: Vec<std::path::PathBuf> = room
+            .plan
+            .granted
+            .iter()
+            .filter(|entry| {
+                entry.project.access != crate::models::discussion_scope::ScopeAccess::Code
+            })
+            .map(|entry| std::path::PathBuf::from(&entry.project.path))
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            crate::api::agent_workspace_tools::roots::HttpRoots::build(
+                &dir,
+                &room.plan.checkouts(),
+                room.registered.as_deref(),
+                &read_grants,
+            )
+        })
+        .await
+        .map(Some)
+        .map_err(|error| unread(error.to_string()))
     }
 
     /// This run as an API broker caller: the identity the runner bound at
@@ -5161,6 +5237,10 @@ fn unwrap_api_compact_task(
         _ => fail(call, error.unwrap_or_else(|| "call failed".into())),
     }
 }
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "agent_tools_http_roots_tests.rs"]
+mod http_roots;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {

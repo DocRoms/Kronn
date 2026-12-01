@@ -252,18 +252,173 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(path).unwrap();
-            for needle in ["trust::set_level(", "trust::clear_level("] {
-                if text.contains(needle) {
+            // Each writer, and the one file besides the owners allowed to call it.
+            for (needle, allowed) in [
+                ("trust::set_level(", None),
+                ("trust::set_level_as(", None),
+                ("trust::clear_level(", None),
+                ("trust::set_agent_level(", None),
+                ("trust::set_agent_level_as(", None),
+                ("trust::clear_agent_level(", None),
+                ("trust::clear_agent_level_as(", None),
+                // The shim's writer: only api/trust.rs reaches it (it carries the
+                // human's identity and stops the turns the switch lowers).
+                ("trust::apply_agent_switch(", None),
+                // The boot carry of the old switch, once, at start-up.
+                ("trust::migrate_agent_switches(", Some("lib.rs")),
+                // The shim route, until slice D removes it.
+                ("trust::apply_legacy_switch(", Some("api/setup.rs")),
+            ] {
+                let permitted = allowed.is_some_and(|file| {
+                    path.strip_prefix(&root)
+                        .is_ok_and(|relative| relative == std::path::Path::new(file))
+                });
+                if text.contains(needle) && !permitted {
                     offenders.push(format!("{} calls {needle}", path.display()));
                 }
             }
         }
         assert!(offenders.is_empty(), "{offenders:?}");
-        // And the human route asks for the proof before it stores a raise.
+    }
+
+    /// KT-2103 — every write of `api/trust.rs` that stores a level, a scope's or
+    /// one agent's, goes through the gates of a raise first (`gate_raise`): the
+    /// confirmation, the vault acknowledgement and the proof. A writer reached
+    /// without them fails here, and so does one moved into a sync helper,
+    /// which this scan cannot follow. The behavioural tests of
+    /// `api/trust_gate_tests.rs` are the real protection.
+    #[test]
+    fn every_level_writer_of_the_trust_routes_passes_the_raise_gates_first() {
         let api = include_str!("../api/trust.rs");
-        let proof = api.find("require_proof::<TrustScopeView>").unwrap();
-        let store = api.find("trust::set_level(conn").unwrap();
-        assert!(proof < store, "set_level must follow the proof check");
+        // Every fn, nested ones included: a writer belongs to the nearest.
+        let mut fns: Vec<(usize, bool)> = Vec::new();
+        let mut offset = 0;
+        for line in api.split_inclusive('\n') {
+            let item = line.trim_start();
+            let item = ["pub(crate) ", "pub(super) ", "pub "]
+                .iter()
+                .find_map(|prefix| item.strip_prefix(prefix))
+                .unwrap_or(item);
+            let item = item.strip_prefix("const ").unwrap_or(item);
+            if item.starts_with("fn ") {
+                fns.push((offset, false));
+            } else if item.starts_with("async fn ") {
+                fns.push((offset, true));
+            }
+            offset += line.len();
+        }
+        let mut checked = 0;
+        for needle in [
+            "trust::set_level(",
+            "trust::set_level_as(",
+            "trust::clear_level(",
+            "trust::clear_level_withdrawing(",
+            "trust::set_agent_level(",
+            "trust::set_agent_level_as(",
+            "trust::clear_agent_level(",
+            "trust::clear_agent_level_as(",
+        ] {
+            for (at, _) in api.match_indices(needle) {
+                let (start, is_async) = *fns
+                    .iter()
+                    .rev()
+                    .find(|(start, _)| *start < at)
+                    .expect("a writer sits in a fn");
+                let body = &api[start..at];
+                let name = body.lines().next().unwrap_or_default().trim();
+                assert!(is_async, "{needle} sits in a sync helper: {name}");
+                assert!(
+                    body.contains("gate_raise("),
+                    "{needle} is reached without the raise gates: {name}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "the writers moved: {checked}");
+        // The switch's writer is measured, and raises only with the token its
+        // gates mint; no other code makes that token.
+        let mut switch_writers = 0;
+        for (at, _) in api.match_indices("trust::apply_agent_switch(") {
+            let (start, _) = *fns
+                .iter()
+                .rev()
+                .find(|(start, _)| *start < at)
+                .expect("a writer sits in a fn");
+            let body = &api[start..at];
+            let name = body.lines().next().unwrap_or_default().trim();
+            assert!(
+                body.contains("Option<SwitchGated>") && body.contains("write_measured("),
+                "the switch's rows are written unmeasured: {name}"
+            );
+            switch_writers += 1;
+        }
+        assert_eq!(switch_writers, 1, "the switch's writer moved");
+        let minted: Vec<&str> = api
+            .match_indices("SwitchGated(())")
+            .filter(|(at, _)| !api[..*at].ends_with("struct "))
+            .map(|(at, _)| {
+                let (start, _) = *fns
+                    .iter()
+                    .rev()
+                    .find(|(start, _)| *start < at)
+                    .unwrap_or(&(0, false));
+                api[start..at].lines().next().unwrap_or_default().trim()
+            })
+            .collect();
+        assert!(
+            minted
+                .iter()
+                .all(|name| name.contains("fn require_switch_proof")
+                    || name.contains("fn for_tests")),
+            "SwitchGated is minted outside its gates: {minted:?}"
+        );
+    }
+
+    /// KT-2103 — every trust write the router serves that hands back no secret
+    /// is a route a bridge token reaches with a code, and nowhere else: a new
+    /// write left out of `TRUST_CONFIRM_ROUTES` fails here.
+    #[test]
+    fn every_trust_write_of_the_router_is_a_trust_confirm_route() {
+        // They hand back the seed or the recovery codes; the grant is minted
+        // by its own gate (`api::strong_confirm`).
+        const NOT_TO_AN_AGENT: [&str; 4] = [
+            "/api/trust/proof/enroll",
+            "/api/trust/proof/confirm",
+            "/api/trust/proof/recovery-codes",
+            "/api/trust/grants",
+        ];
+        let router = include_str!("../lib.rs");
+        let mut writes = Vec::new();
+        let mut rest = router;
+        while let Some(at) = rest.find(".route(") {
+            rest = &rest[at + ".route(".len()..];
+            let Some(open) = rest.find('"') else { break };
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('"') else { break };
+            let pattern = &after[..close];
+            let end = after.find(".route(").unwrap_or(after.len());
+            let handlers = &after[close..end];
+            if !(pattern == "/api/trust" || pattern.starts_with("/api/trust/"))
+                || NOT_TO_AN_AGENT.contains(&pattern)
+            {
+                continue;
+            }
+            for (method, call) in [("PUT", "put("), ("DELETE", "delete("), ("POST", "post(")] {
+                if handlers.contains(call) {
+                    writes.push((method, pattern.to_owned()));
+                }
+            }
+        }
+        assert!(
+            writes.len() >= 12,
+            "the router's trust writes were not found: {writes:?}"
+        );
+        for (method, pattern) in writes {
+            assert!(
+                crate::core::bridge_token::trust_confirm_route(method, &pattern),
+                "{method} {pattern} is missing from TRUST_CONFIRM_ROUTES"
+            );
+        }
     }
 
     /// Autoreview 🔴 1 / 🟡 4: every secret Kronn keeps lives in the directory the

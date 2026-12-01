@@ -344,6 +344,7 @@ pub async fn file_request(
         .as_ref()
         .map(|axum::Extension(caller)| crate::db::trust::TrustOrigin::from_caller(caller));
     let asked_by = requested_by.clone();
+    let reply_room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
@@ -366,7 +367,16 @@ pub async fn file_request(
         Ok((Filed::New(request) | Filed::AlreadyPending(request), Some(_))) => {
             // KT-1492: the room's trust level granted it; the journal says so.
             let granted = request.granted_access.unwrap_or(request.access);
-            let next = discussion_scope::trust_grant_next(granted, &asked_by);
+            let (room, asker) = (reply_room, asked_by.clone());
+            let next = state
+                .db
+                .with_read_conn(move |conn| {
+                    Ok(discussion_scope::trust_grant_next(
+                        conn, &room, granted, &asker,
+                    ))
+                })
+                .await
+                .unwrap_or("Granted by this room's trust level and journalled. The grant shows in the room; continue.");
             let reply = filed("granted_by_trust", Some(request), next);
             (StatusCode::OK, Json(ApiResponse::ok(reply)))
         }

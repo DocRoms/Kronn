@@ -16735,6 +16735,7 @@ impl crate::workflows::quota_wait::QuotaProbe for StubQuotaProbe {
         _tokens: &crate::models::TokensConfig,
         _full_access: bool,
         _model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         self.asked.lock().unwrap().push(agent.clone());
         self.verdict

@@ -193,6 +193,10 @@ pub struct TrustSetting {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub set_at: Option<String>,
+    /// KT-2103 — false when the level was written without the raise gates: it
+    /// only confines, so the scope gets the lower of it and what it would get
+    /// without it. True when no level is set.
+    pub grants: bool,
 }
 
 /// GET /api/trust
@@ -308,6 +312,8 @@ pub struct TrustAuditEntry {
     /// `withdrawn` (a grant taken back because its level was lowered), `proof`
     /// (a confirmation code was spent on a call) or `proof_refused` (a code was
     /// wrong, missing or already used). Both name the channel: ui, http, bridge.
+    /// Since migration 312 the lines also carry the structured fields below,
+    /// which a reader localises; `subject` and `detail` stay English.
     pub event: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -341,6 +347,100 @@ pub struct TrustAuditEntry {
     pub object_ref: Option<String>,
     /// The object still holds the approval: lowering the level withdraws it.
     pub active: bool,
+    /// The agent a level line names. None for a scope's own level, the other
+    /// events, and the marker line of the switch migration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent: Option<String>,
+    /// Who wrote a level (a `setting` line). None on a line written before the
+    /// journal kept it: `subject` and `detail` are then the only record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set_by: Option<TrustSetBy>,
+    /// The name of the human who wrote it, when the instance has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set_by_name: Option<String>,
+    /// The level before the write. With `set_by`, None means inherited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_level: Option<TrustLevel>,
+    /// The scope's or the agent's own level was removed: `level` means nothing.
+    #[serde(default)]
+    pub cleared: bool,
+    /// Written without the raise gates: the row can only confine.
+    #[serde(default)]
+    pub confines_only: bool,
+    /// The one-time carry of the old per-agent switches into level rows.
+    #[serde(default)]
+    pub switch_migration: bool,
+    /// What authorised a `proof` line, or the kind a `proof_refused` line refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proof_kind: Option<TrustProofKind>,
+    /// Why a `proof_refused` line refused the code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proof_refusal: Option<TrustProofRefusal>,
+    /// The lockout a refusal started, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub locked_secs: Option<u32>,
+    /// The channel a proof came through: `ui`, `http` or `bridge`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub channel: Option<String>,
+    /// The route a proof was spent on, `METHOD /pattern`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub route: Option<String>,
+    /// The object of that call: `instance`, `room:<id>`, an agent…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proof_object: Option<String>,
+}
+
+/// Who wrote a level line of the journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TrustSetBy {
+    /// The owner, from a trust route.
+    Human,
+    /// The one-time boot carry of the old per-agent switch.
+    Migration,
+    /// The old per-agent switch (`/config/agent-access`), turned after the carry.
+    OldSwitch,
+}
+
+/// What let a protected call through, or what a refused one presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TrustProofKind {
+    /// An authenticator or recovery code.
+    Code,
+    /// A single-use grant the owner obtained with a code for this one call.
+    Grant,
+    /// The explicit confirmation alone: no authenticator is enrolled.
+    ConfirmationOnly,
+    /// An enrolment step authorised by the Kronn admin secret.
+    AdminSecret,
+}
+
+/// Why a code was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TrustProofRefusal {
+    /// Missing, wrong or already used.
+    Invalid,
+    /// No authenticator is enrolled.
+    NotEnrolled,
+    /// Wrong, and the failures start a lockout (`locked_secs`).
+    Locked,
+    /// A recovery code guessed during a lockout.
+    RecoveryWhileLocked,
 }
 
 /// PUT /api/trust/...
@@ -362,6 +462,23 @@ pub struct SetTrustRequest {
     #[serde(default)]
     pub proof: Option<String>,
 }
+/// DELETE /api/trust/{scope}/agents/{agent} (KT-2103) — an optional body: what
+/// a raise asks, for when dropping the agent's exception would raise its level.
+#[derive(Clone, Default, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearAgentTrustRequest {
+    #[serde(default)]
+    pub acknowledged_risks: bool,
+    #[serde(default)]
+    pub acknowledged_vault_unprotected: bool,
+    #[serde(default)]
+    pub proof: Option<String>,
+}
+crate::debug_without_secrets!(ClearAgentTrustRequest {
+    acknowledged_risks, acknowledged_vault_unprotected;
+    masked: proof
+});
+
 crate::debug_without_secrets!(SetTrustRequest {
     level, acknowledged_risks, acknowledged_vault_unprotected;
     masked: proof

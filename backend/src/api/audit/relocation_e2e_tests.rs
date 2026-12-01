@@ -1201,7 +1201,22 @@ fn an_applied_template_merge_on_a_dot_ai_project_writes_and_commits_under_its_ro
 /// What a default-root Full audit leaves in the project, one line per file:
 /// the sha256 of its bytes (dates, the project location and name masked), or
 /// `volatile` for state that embeds run ids and hashes of other files.
+/// The files a confined launch placed at the project's root to close their names
+/// (`place_closed_names`, Linux only): Kronn's placeholder content, never the
+/// audit's output. `.mcp.json` is not one here: MCP host sync writes it first.
+fn launch_placeholders(project: &Path) -> Vec<&'static str> {
+    crate::agents::read_only_repos::PLACEHOLDER_FILES
+        .iter()
+        .filter(|(name, content)| {
+            *name != ".mcp.json"
+                && std::fs::read(project.join(name)).is_ok_and(|bytes| bytes == content.as_bytes())
+        })
+        .map(|(name, _)| *name)
+        .collect()
+}
+
 fn default_root_snapshot(project: &Path, prompts: &[String]) -> String {
+    let placeholders = launch_placeholders(project);
     let date =
         regex_lite::Regex::new(r"\d{4}-\d{2}-\d{2}([T ][0-9:.]+(Z|[+-]\d{2}:?\d{2})?)?").unwrap();
     // Every step prompt opens with "(YYYYMMDD: <today>)": the compact form of
@@ -1238,7 +1253,7 @@ fn default_root_snapshot(project: &Path, prompts: &[String]) -> String {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if rel.starts_with(".git/") {
+        if rel.starts_with(".git/") || placeholders.contains(&rel.as_str()) {
             continue;
         }
         let bytes = std::fs::read(entry.path()).unwrap();
@@ -1306,6 +1321,13 @@ async fn a_default_docs_root_audit_is_byte_identical_to_its_golden() {
         actual.lines().any(|l| l.ends_with("  docs/AGENTS.md")),
         "{actual}"
     );
+    // The golden is shared by every host; only a Linux launch places these.
+    let expected: &[&str] = if cfg!(target_os = "linux") {
+        &["opencode.json", "opencode.jsonc", ".envrc"]
+    } else {
+        &[]
+    };
+    assert_eq!(launch_placeholders(h.project.path()), expected);
     let golden = include_str!("default_root.golden");
     if actual != golden {
         let proposed = tempfile::Builder::new()
