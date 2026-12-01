@@ -73,13 +73,13 @@ and reports `SessionNotFound` when the transcript is gone. The runner then opens
 a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
-[src: file: backend/src/acp/claude_adapter.rs:299]
+[src: file: backend/src/acp/claude_adapter.rs:314]
 [src: file: backend/src/agents/runner.rs:13184#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5885]
 [src: file: backend/src/agents/runner.rs:5989]
 [src: file: backend/src/api/discussions/streaming.rs:4851]
 [src: file: backend/src/agents/runner.rs:15670]
-[src: file: backend/src/acp/claude_adapter.rs:538]
+[src: file: backend/src/acp/claude_adapter.rs:553]
 
 ## Packaged desktop bridge
 
@@ -221,7 +221,7 @@ project path never reuses that identifier.
   implementation limit, not a claim that no vendor interface supports callbacks.
   [src: file: backend/src/acp/permission_broker.rs:491-505#decide_tool_call_permission]
   [src: file: backend/src/acp/permission_broker.rs:731-758#session_policy]
-  [src: file: backend/src/acp/claude_adapter.rs:361-363#claude_skip_permissions]
+  [src: file: backend/src/acp/claude_adapter.rs:376-378#claude_skip_permissions]
   [src: file: backend/src/acp/codex_adapter.rs:502-513#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
   identify either an authorized MCP server/tool or at least one path wholly
@@ -306,7 +306,7 @@ project path never reuses that identifier.
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
   [src: file: backend/src/agents/runner.rs:6380-6453#acp_project_mcp_servers]
-  [src: file: backend/src/acp/claude_adapter.rs:133-257#initialize]
+  [src: file: backend/src/acp/claude_adapter.rs:147-272#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:139-245#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
   is a limit of Kronn's current event mapping, not a claim that the protocol
@@ -333,7 +333,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   only `kronn-internal` started with `--step-tools=<list>`, with one
   `--allowedTools mcp__kronn-internal__<tool>` per tool and
   `ENABLE_TOOL_SEARCH=false` in the CLI's environment; no Kronn tool means
-  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:174-206#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:369-378#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:220-233#allowed_tools]
+  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:188-220#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:384-393#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:235-248#allowed_tools]
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
   [src: file: backend/src/acp/codex_adapter.rs:139-168#codex_project_mcp_override]
