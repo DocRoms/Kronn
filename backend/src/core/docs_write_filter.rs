@@ -507,9 +507,17 @@ impl Default for SensitiveSubstrings {
 /// extract the VALUE side of `KEY=VALUE` lines (env-style), the body of
 /// PEM blocks, and any line ≥ `BLOOM_MIN_SUBSTRING_LEN` chars in raw
 /// credential files.
+///
+/// A sensitive file whose bytes are exactly its blob in `HEAD` is skipped:
+/// what it holds is already in the repository's history, so a
+/// document citing it leaks nothing new. The committed defaults of a
+/// versioned `application/.env` or a `.env.example` (host names, public
+/// URLs, proxy ranges) failed every documentation step that named them. An
+/// untracked, ignored or locally modified file is still read whole.
 pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
     let mut subs = SensitiveSubstrings::new();
     let mut visited: HashSet<std::path::PathBuf> = HashSet::new();
+    let mut found: Vec<(std::path::PathBuf, String)> = Vec::new();
 
     walk_worktree(worktree, &mut visited, &mut |path: &Path| {
         let rel = path
@@ -526,8 +534,18 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
             || name.starts_with("credentials")
             || rel.contains(".aws/")
             || rel.contains(".ssh/");
-        if !is_sensitive {
-            return;
+        if is_sensitive {
+            found.push((path.to_path_buf(), rel));
+        }
+    });
+
+    let committed = committed_blobs(worktree, &found);
+    for (path, rel) in &found {
+        let (path, rel) = (path.as_path(), rel.as_str());
+        if let Some(oid) = committed.get(rel) {
+            if std::fs::read(path).is_ok_and(|bytes| git_blob_oid(&bytes) == *oid) {
+                continue;
+            }
         }
         // Whatever the syntax or the encoding around it, a long run of a
         // sensitive file is a known secret: the audit only warns of the
@@ -535,7 +553,7 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
         if let Ok(bytes) = std::fs::read(path) {
             if bytes.len() <= MAX_SENSITIVE_FILE_BYTES {
                 for text in sensitive_texts(&bytes) {
-                    subs.add_text(text, &rel);
+                    subs.add_text(text, rel);
                 }
             }
         }
@@ -549,19 +567,65 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
                 if let Some((_k, v)) = trimmed.split_once('=') {
                     let v = v.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
                     if v.len() >= BLOOM_MIN_SUBSTRING_LEN {
-                        subs.add(v, &rel);
+                        subs.add(v, rel);
                         continue;
                     }
                 }
                 // Otherwise, keep the raw line if long enough.
                 if trimmed.len() >= BLOOM_MIN_SUBSTRING_LEN {
-                    subs.add(trimmed, &rel);
+                    subs.add(trimmed, rel);
                 }
             }
         }
-    });
+    }
 
     subs
+}
+
+/// The `HEAD` blob id of each of `found` that `HEAD` tracks, keyed by its
+/// worktree-relative path. Empty outside a repository, before the first
+/// commit, or when git fails: every file is then read.
+fn committed_blobs(
+    worktree: &Path,
+    found: &[(std::path::PathBuf, String)],
+) -> std::collections::HashMap<String, String> {
+    let mut blobs = std::collections::HashMap::new();
+    if found.is_empty() {
+        return blobs;
+    }
+    let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"];
+    args.extend(found.iter().map(|(_, rel)| rel.as_str()));
+    let Some(out) = crate::core::lane_git::git_output(worktree, &args) else {
+        return blobs;
+    };
+    // `<mode> SP <type> SP <oid> TAB <path>` per NUL-ended entry.
+    for entry in String::from_utf8_lossy(&out).split('\0') {
+        let Some((meta, rel)) = entry.split_once('\t') else {
+            continue;
+        };
+        let mut fields = meta.split(' ');
+        if let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
+            (fields.next(), fields.next(), fields.next())
+        {
+            blobs.insert(rel.to_string(), oid.to_string());
+        }
+    }
+    blobs
+}
+
+/// Git's SHA-1 object id of a blob holding `bytes`. A repository in SHA-256
+/// or a file git filters (line endings, `filter=`) never matches: the file is
+/// then read, the safe side.
+fn git_blob_oid(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    let mut hasher = Sha1::new();
+    hasher.update(format!("blob {}\0", bytes.len()).as_bytes());
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Content identities, independent of HEAD/index status. No document contents
@@ -1550,6 +1614,57 @@ mod tests {
             !subs.is_empty(),
             "expected to capture at least one pem line"
         );
+    }
+
+    /// The committed defaults of a versioned env file are no
+    /// secret: a document may name them. What is not in `HEAD` still fails.
+    #[test]
+    fn scan_skips_sensitive_files_unchanged_since_head() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        fixture_git(root, &["init", "-q"]);
+        std::fs::create_dir_all(root.join("application")).unwrap();
+        std::fs::write(
+            root.join("application/.env"),
+            "URLS_BASE=local.example-news.com\nTRUSTED_PROXIES=127.0.0.1,10.0.0.0/8\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(".env.mcp.example"),
+            "ATLASSIAN_URL=https://acme.atlassian.net/wiki\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(".gitignore"), ".env.local\n").unwrap();
+        fixture_git(root, &["add", "."]);
+        fixture_git(root, &["commit", "-q", "-m", "defaults"]);
+        std::fs::write(root.join(".env.local"), "DB_PASSWORD=actuallySecretValue123\n").unwrap();
+
+        let subs = scan_sensitive_files(root);
+        let doc = "Local host local.example-news.com, wiki https://acme.atlassian.net/wiki, \
+                   proxies 127.0.0.1,10.0.0.0/8.";
+        assert!(check_docs_write(doc, &subs).is_ok(), "committed defaults must pass");
+        assert!(matches!(
+            check_docs_write("password actuallySecretValue123", &subs),
+            Err(SecretRejection::SensitiveFileSubstring { .. })
+        ));
+
+        // A local edit of the versioned file (a real key in place of the
+        // default) makes the whole file sensitive again.
+        std::fs::write(
+            root.join("application/.env"),
+            "URLS_BASE=local.example-news.com\nAPI_KEY=anothersecretkey4567\n",
+        )
+        .unwrap();
+        let subs = scan_sensitive_files(root);
+        for doc in ["key anothersecretkey4567", "host local.example-news.com"] {
+            assert!(
+                matches!(
+                    check_docs_write(doc, &subs),
+                    Err(SecretRejection::SensitiveFileSubstring { .. })
+                ),
+                "{doc}"
+            );
+        }
     }
 
     // ─── KT-1796 — identifiers, runs already there, line numbers ─────
