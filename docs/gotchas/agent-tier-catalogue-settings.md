@@ -129,7 +129,7 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/ChatHeader.tsx:361#customModel]
+[src: file: frontend/src/components/ChatHeader.tsx:360#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:3455-3456#currentModel]
 
@@ -187,7 +187,7 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:124#lastChecked]
 [src: file: frontend/src/components/ChatInput.tsx:519#useModelCatalogSnapshot]
 [src: file: frontend/src/components/ChatInput.tsx:741-751#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:206#useModelCatalogSnapshot]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:208#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -198,8 +198,8 @@ keep their exact session and stable ordinal, expose no model tier, and do not
 change native preferences. New-discussion submissions retain the immutable
 connection and explicitly selected tier.
 [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:515-521#applyMentionSuggestion]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:659-666#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:519-525#applyMentionSuggestion]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:663-670#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
@@ -256,7 +256,7 @@ Unavailable known entries remain disabled. Clearing an override is explicit
 and leaves tier resolution to the caller/backend.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:309-315#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4549-4564#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4554-4569#ModelCatalogPicker]
 
 Reasoning choices come from the effective model's `reasoning_modes`, not a
 fixed low/medium/high list. An existing value absent from that list is retained
@@ -287,7 +287,7 @@ clears it for a connectionless agent. A change between two connections of the
 same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:332-361#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:337-366#renderAgentTierPicker]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1283-1315#changeStepAgent]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
 
@@ -296,7 +296,7 @@ the configured named targets. Their selectors display the saved explicit model
 and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1368-1410#StepAgentSwitcher]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1370-1412#StepAgentSwitcher]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:780-830#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
@@ -309,10 +309,10 @@ agent or tier change clears the old model and reasoning override while retaining
 configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:334-363#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5029-5032#updateRb]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:334-338#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:984-1048#recover]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:339-368#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5034-5037#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:339-343#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
 Five picker controls failed against the previous compensation form; the
 unchanged-target control passed. The corrected two wizard suites pass 108 tests.

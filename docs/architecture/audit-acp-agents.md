@@ -39,7 +39,7 @@ One refused read therefore ended the whole audit step.
 The decision has to be made inside OpenCode, by pattern, before any question is
 asked. Kronn starts `opencode acp` with an inline configuration
 (`OPENCODE_CONFIG_CONTENT`, merged after the user's and the project's own files)
-[src: file: backend/src/acp.rs:957-970#apply_opencode_policy]:
+[src: file: backend/src/acp.rs:970-983#apply_opencode_policy]:
 
 - `permission.read` denies `*.env` and `*.env.*`, then allows the four template
   suffixes (`*.env.<suffix>` and `*.env.*.<suffix>`). OpenCode honours the last
@@ -54,12 +54,11 @@ An operator who already passes their own `OPENCODE_CONFIG_CONTENT` keeps it
 untouched; Kronn logs that it did not apply its policy.
 
 **Other native ACP agents report the path.** For them the broker decides: a
-`read`, `search`, `fetch` or `think` tool call whose `locations` name a secret
-file is refused — under `full_access` too, because `full_access` widens what an
-agent may do, never what it may read of a secret. A path that resolves to a
-secret file through a link (`notes.txt` → `.env`) is refused under its innocent
-name. Writes are the `full_access` gate's business and are unchanged
-[src: file: backend/src/acp/permission_broker.rs:570-585#secret_target] [src: file: backend/src/acp/permission_broker.rs:768-776#location_is_secret].
+tool call whose `locations` name a secret file is refused, a read or a write —
+under `full_access` too, because `full_access` widens what an agent may do,
+never what it may do with a secret. A path that resolves to a secret file
+through a link (`notes.txt` → `.env`) is refused under its innocent name
+[src: file: backend/src/acp/permission_broker.rs:641-654#secret_target] [src: file: backend/src/acp/permission_broker.rs:905-913#location_is_secret].
 
 A refusal is always an answer: the broker replies with the agent's own reject
 option (`selected`, not `cancelled`), which an agent reads as the tool's result.
@@ -80,18 +79,18 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 1. Both pipelines register a cancellation token per step **before** the agent
    starts (the handshake and a cold model's first answer can take long), and
    register a PID only for a direct CLI agent. `stops_with_token()` says which
-   [src: file: backend/src/api/audit/agent_launch.rs:257-265#stops_with_token].
+   [src: file: backend/src/api/audit/agent_launch.rs:260-268#stops_with_token].
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:5734-5736#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6183-6202#task_cancel] [src: file: backend/src/agents/runner.rs:6263-6269#shutdown].
+   [src: file: backend/src/agents/runner.rs:6108-6110#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6557-6576#task_cancel] [src: file: backend/src/agents/runner.rs:6637-6643#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
-   with it [src: file: backend/src/acp.rs:1073-1077#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1871-1879#shutdown].
+   with it [src: file: backend/src/acp.rs:1087-1091#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1885-1893#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:6271-6274#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:6645-6648#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -116,7 +115,7 @@ Every ACP step was recorded at 0 tokens, per step and per run. Now:
   runtime puts them on the `session/prompt` response — OpenCode sends
   `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, which
   the ACP host now keeps apart instead of dropping the cache
-  [src: file: backend/src/acp.rs:1470-1493#usage_from_prompt_result]. The counters are read as the stream goes and
+  [src: file: backend/src/acp.rs:1484-1507#usage_from_prompt_result]. The counters are read as the stream goes and
   once more when it ends, because ACP reports them with the end of the turn.
 - **What is recorded.** `audit_run_steps` keeps `input_tokens`, `output_tokens`,
   `cache_read_tokens` and `cache_write_tokens` (migration 205), and
@@ -145,7 +144,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15532-15538#total_cost_usd] [src: file: backend/src/agents/runner.rs:6167-6169#usd_micros] [src: file: backend/src/agents/runner.rs:10727-10733#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15976-15982#total_cost_usd] [src: file: backend/src/agents/runner.rs:6541-6543#usd_micros] [src: file: backend/src/agents/runner.rs:11101-11107#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost
@@ -155,7 +154,7 @@ not before.
   a sum over a silent attempt would be a floor shown as the whole. A reported
   zero is recorded as 0. `step_done` carries the same figure as
   `cost_usd_micros` (`null` when unknown)
-  [src: file: backend/src/api/audit/agent_launch.rs:547-574#StepCost].
+  [src: file: backend/src/api/audit/agent_launch.rs:562-589#StepCost].
 - **The run's model.** `audit_runs.model` is the model(s) the runtime reported
   serving, from the launch's provenance capture shared by every step (`a / b`
   when several). With none observed it is the model Settings or the named
@@ -175,7 +174,7 @@ not before.
   count on its run's usage; an ACP agent on the activity sink, which now counts
   the calls where they pass (`AgentActivity.calls`) so a reader polling it misses
   none. `AuditActivityProbe` reads either
-  [src: file: backend/src/api/audit/agent_launch.rs:412-441#AuditActivityProbe].
+  [src: file: backend/src/api/audit/agent_launch.rs:427-456#AuditActivityProbe].
 - **Ticks, not lines.** For an agent without stream-json, both pipelines look at
   the probe on every line and every `ACTIVITY_TICK` (1 s): a moved tool sends
   `tool_call` with `calls`, moved tokens send `step_progress`, and both update the
@@ -205,7 +204,7 @@ The broker auto-approves `fetch`-kind tool calls, so an ACP runtime may well
 reach the web; Kronn has no declaration of which runtimes expose such a tool,
 so it does not claim it. A `[src: deps: …]` citation is checked against the
 injected watch by the enforce gate (`lint_step_file_with_deps`).
-`[src: file: backend/src/api/audit/agent_launch.rs:375-406#version_reach]`
+`[src: file: backend/src/api/audit/agent_launch.rs:390-421#version_reach]`
 
 ## What this does not cover
 

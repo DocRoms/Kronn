@@ -31,7 +31,7 @@ fails if a component lacks one of the three.
 | `Tooltip` | Wraps one focusable element; `describe` wires it as `aria-describedby`. | opens on hover and keyboard focus, hoverable (WCAG 1.4.13); every open tooltip hides on Escape. A tooltip the user put there (pointer, or a focus the user moved with Tab or the arrows) with no layer above it takes that Escape: a Dialog, a Drawer or an anchored layer around it stays open until the next one. A tooltip shown by a focus a layer placed (initial focus, focus given back on close) still shows, hides on the Escape and lets it through to the layer. Activating the anchor (Enter, Space, a press) hides it |
 | `Dialog` | Modal layer, centred. `title` (its name, an `h2`), optional `description`, `footer` for the actions, `size` sm / md / lg (480 / 640 / 960 px), `role` dialog / alertdialog. | focus on the first control of the body (or `initialFocus`), Tab kept inside, Escape / the cross / the scrim close it, focus back to the opener |
 | `Drawer` | The same props and keyboard as `Dialog`, as a side panel the full height of the window at its end edge. | as `Dialog` |
-| `ConfirmDialog` | In place of `window.confirm`: an alertdialog, `title` is the question, `message` what happens, `confirmLabel` the verb and the object ("Delete 3 projects", never "OK"), `tone` danger (default) or primary. `useConfirm()` gives it as a promise. | focus on Cancel (Enter at once answers no); Escape, the cross and the scrim cancel |
+| `ConfirmDialog` | In place of `window.confirm`: an alertdialog, `title` is the question, `message` what happens, `confirmLabel` the verb and the object ("Delete 3 projects", never "OK"), `tone` danger (default) or primary, `children` what the answer needs besides the question (KT-2103: the authenticator code of a level raise), in the body. `useConfirm()` gives it as a promise. | focus on Cancel (Enter at once answers no); Escape, the cross and the scrim cancel |
 | `Field` | One form field: `label` above the control and bound to it, `required` (an asterisk) or `optional` (the word), `help` and `error` lines under the control, `disabled`. Wraps one control element, or a render function `control => …` for a control it cannot clone. | the control's own |
 | `Select` | The native `<select>`, one look: `options` (an entry or a group), `value`, `onChange(value)`, `placeholder`, `size` sm / md. No label of its own: a `Field` names it, or an `aria-label`. | native |
 | `Switch` | An on/off setting that applies at once: a checkbox with `role="switch"`, named by its visible `label` (`hideLabel` keeps it for assistive technology only), `description` under it. | Space; a click on the label |
@@ -790,7 +790,7 @@ replies of the previous connection read as the new one's.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1131#renderRecent]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1665#isMain]`
 `[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
-`[src: file: frontend/src/components/ChatHeader.tsx:139#droppedExact]`
+`[src: file: frontend/src/components/ChatHeader.tsx:138#droppedExact]`
 `[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 

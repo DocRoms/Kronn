@@ -35,7 +35,7 @@ The running process still reads `config.tokens.keys` and
 writes `config.toml` without them. A failure there fails the save and leaves
 the previous file untouched.
 [src: file: backend/src/core/credential_store.rs:346-403#sync_for_save]
-[src: file: backend/src/core/config.rs:654-688#save]
+[src: file: backend/src/core/config.rs:728-762#save]
 
 ## Boot order
 
@@ -444,7 +444,7 @@ all back, so local MCP secrets are never lost to a half import. GitHub
 connections are not exported; those of projects that come back by id are
 kept (the `projects` cascade no longer drops their tokens), and the report
 counts the ones whose project is gone.
-[src: file: backend/src/api/setup.rs:2602-2650#import_clear_statements]
+[src: file: backend/src/api/setup.rs:2696-2744#import_clear_statements]
 [src: file: backend/src/db/github_connections.rs:84-107#restore_rows]
 
 ## Reset

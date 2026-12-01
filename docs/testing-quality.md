@@ -350,7 +350,7 @@ observer instead of publishing a misleading timing.
 
 ## Crate size
 
-The backend is six crates (`docs/architecture/backend-crates.md`) because the
+The backend is eight crates (`docs/architecture/backend-crates.md`) because the
 memory one compilation needs follows the size of its crate. Two gates keep it
 so:
 
@@ -382,10 +382,11 @@ completeness guard fails when a new API export is missing. Use the extended
 Playwright fixture in `frontend/e2e/fixtures/kronn-fixture.ts` unless the test
 explicitly owns boot/setup behavior.
 
-Agent access and tier controls are mounted only when their settings card is
-expanded. Browser specs should call `SettingsPage.openAgentConfiguration()`
-before inspecting those controls; it waits for the mounted body and leaves an
-already-open card open without changing any setting.
+An agent's API keys are mounted only when its settings card is expanded; an
+agent with nothing else to set (OpenCode, Kiro) has no Edit button. Browser
+specs should call `SettingsPage.openAgentConfiguration()` before inspecting
+those controls; it waits for the mounted body and leaves an already-open card
+open without changing any setting.
 [src: file: frontend/e2e/pages/SettingsPage.ts:23-33#openAgentConfiguration]
 
 Media browser specs use `openMediaLauncher()` to open the current panel rail

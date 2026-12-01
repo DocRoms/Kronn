@@ -18,7 +18,7 @@ the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
 [src: file: backend/src/models/workflows.rs:2070-2076#RetryConfig]
 [src: file: backend/src/workflows/steps.rs:234-240#retry_backoff_unit]
-[src: file: backend/src/workflows/steps.rs:1037-1044#classify]
+[src: file: backend/src/workflows/steps.rs:1047-1054#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
 explicit fallback and make the switch visible]
 
@@ -54,8 +54,8 @@ discussion identity. Switching Claude to Codex or Ollama changes more than the
 Kronn already has the useful abstraction needed for routing: `ModelTier` plus a
 per-agent `ModelTierConfig`. Concrete models are resolved independently for
 Claude, Codex, Gemini, Copilot, Ollama, and LiteLLM. An explicit per-step model
-currently wins over the tier. [src: file: backend/src/models/setup.rs:2069-2115#ModelTier]
-[src: file: backend/src/agents/runner.rs:3674-3708#resolve_model_flag]
+currently wins over the tier. [src: file: backend/src/models/setup.rs:2119-2165#ModelTier]
+[src: file: backend/src/agents/runner.rs:3686-3720#resolve_model_flag]
 
 Consequently, a fallback target must be represented as:
 
@@ -70,7 +70,7 @@ FallbackTarget {
 “Installed” is not enough to select that target. Current detection separately
 tracks installed, enabled, runtime-available, authentication-ready, and runtime
 warning states. HTTP providers additionally need endpoint health, model
-availability, and model capability checks. [src: file: backend/src/models/setup.rs:2125-2200#AgentDetection]
+availability, and model capability checks. [src: file: backend/src/models/setup.rs:2175-2250#AgentDetection]
 
 ## Policy and precedence
 
@@ -119,9 +119,9 @@ The execution boundary currently exposes strings for start failures and only
 three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
-contract. [src: file: backend/src/agents/runner.rs:4101-4102#start_agent_with_config]
+contract. [src: file: backend/src/agents/runner.rs:4317-4318#start_agent_with_config]
 [src: file: backend/src/api/discussions/streaming.rs:1400-1405#AgentExecutionOutcome]
-[src: file: backend/src/api/discussions/orchestration.rs:1272-1412#detect_agent_error_hint]
+[src: file: backend/src/api/discussions/orchestration.rs:1301-1441#detect_agent_error_hint]
 
 Fallback first needs a runner-level, provider-normalized error such as:
 
@@ -164,15 +164,15 @@ must use the typed value. Unknown errors are not fallback-eligible.
 Kronn already has an Ollama `TypedSchema` quality escalation that retries on
 Claude after local validation and repair fail. That behavior is adjacent, but
 semantically different from availability fallback and should eventually use an
-explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:660-749#escalation_step]
+explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:667-757#escalation_step]
 
 ## Workflow replay and continuation safety
 
 This is the hardest part. An Agent step can modify the worktree or call tools
 before a provider error. The current executor streams output and tool markers,
 then only returns success or a string error; it does not produce a durable
-effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:1728-1740#drive_agent_to_output]
-[src: file: backend/src/workflows/steps.rs:1452-1484#run_agent_with_timeout]
+effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:1749-1761#drive_agent_to_output]
+[src: file: backend/src/workflows/steps.rs:1462-1494#run_agent_with_timeout]
 
 The router must distinguish these cases:
 
@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:500-522#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5175-5184#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5191-5200#retry_uncertain_effect]
 
 Additional workflow invariants:
 
@@ -249,13 +249,13 @@ The current spawn audit found these distinct Kronn-owned paths:
 
 | Current spawn path | What it covers |
 |---|---|
-| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:4815-4858#native_http_tools] |
+| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5001-5045#native_http_tools] |
 | Debate pre-summary | Compresses the shared context before debate. [src: file: backend/src/api/discussions/orchestration.rs:629-725#ToolFreeSummary] |
 | Debate participants | Starts every participant/round independently. [src: file: backend/src/api/discussions/orchestration.rs:803-1020#start_agent_with_config] |
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:966-1123#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:516-540#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:732-931#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:1993-2234#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4241-4326#execute_step] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2030-2271#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4250-4342#execute_step] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1931-1945#start] |
 | Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1139-1149#start] |
 

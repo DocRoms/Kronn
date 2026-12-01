@@ -19,10 +19,10 @@ pattern. [src: file: backend/src/core/strong_confirm.rs:139-172#protection]
 
 | Class | Routes |
 | --- | --- |
-| Always | `POST /api/config/recovery/set` (the passphrase that wraps the encryption key), `GET /api/config/export`, the three `…/reveal` routes (plugin env, provider API key, run variables), `POST /api/config/auth-token/regenerate`, `POST /api/config/network-exposure`, `POST /api/config/sync-agent-tokens`, `POST /api/config/agent-access`, `POST /api/config/server`, `PUT /api/projects/{id}/github`, `POST /api/agents/install`, `POST /api/human-credentials/revoke`, the instance operations (`POST /api/setup/reset`, `POST /api/config/import`, `POST /api/config/recovery/reencrypt`, `PUT /api/projects/{id}/validations-access`, which opens the host, `PUT /api/projects/{id}/lane-seeds` (KT-1438, which copies files of the main checkout into task worktrees; the owner may release this one route, see **Lane seeds** below), `POST /api/agents/uninstall`, `POST /api/pages/import`, which can bring code) and **the sensitive deletions** below |
+| Always | `POST /api/config/recovery/set` (the passphrase that wraps the encryption key), `GET /api/config/export`, the three `…/reveal` routes (plugin env, provider API key, run variables), `POST /api/config/auth-token/regenerate`, `POST /api/config/network-exposure`, `POST /api/config/sync-agent-tokens`, `POST /api/config/server`, `PUT /api/projects/{id}/github`, `POST /api/agents/install`, `POST /api/human-credentials/revoke`, the instance operations (`POST /api/setup/reset`, `POST /api/config/import`, `POST /api/config/recovery/reencrypt`, `PUT /api/projects/{id}/validations-access`, which opens the host, `PUT /api/projects/{id}/lane-seeds` (KT-1438, which copies files of the main checkout into task worktrees; the owner may release this one route, see **Lane seeds** below), `POST /api/agents/uninstall`, `POST /api/pages/import`, which can bring code) and **the sensitive deletions** below |
 | Conditional (the handler decides) | `POST /api/mcps/bundles/export` with `include_values` (a passphrase the caller chooses is the same as plaintext); `PUT /api/mcps/custom/{server_id}` when `base_url` changes and `PUT /api/external-api/connections/{id}` when `endpoint` or `media_endpoint` changes (the stored credentials are then sent to the new place); `POST /api/quick-execs` and `PUT /api/quick-execs/{id}` when the request sets the human approval flag (`unmodelled_args_approved`) on a line a human has not already approved |
 | Asked by the handler, human-only (KT-1491) | `POST /api/discussions/{id}/scope/grants` and `POST /api/discussions/{id}/scope/requests/{request_id}/approve` when the access granted is `code` (a room then edits another project's files); a planning grant, or narrowing a code request to planning, asks nothing. These routes are not in the gate's list on purpose: they stay human-only, so a bridge token is refused before the handler even with a code, and the proof is read from the headers (`X-Kronn-Confirm`, `X-Kronn-Grant`) |
-| Open on purpose | the non-secret maintenance routes `is_destructive` gates (debug log clear, API call log purge, provider quota rearm, audit-runs cleanup, rtk deactivate, `embed-origins`, context-audit baseline, audit attestation, `cleanup-orphan-env`) and every everyday `DELETE` (below); `/api/trust/*` (the trust routes ask for the code themselves; asking twice would spend two codes), `POST /api/config/recovery/restore` (it carries the recovery passphrase, its own proof), `POST /api/config/recovery/start-new-key` (the key is lost, so is the seed that would be checked) |
+| Open on purpose | the non-secret maintenance routes `is_destructive` gates (debug log clear, API call log purge, provider quota rearm, audit-runs cleanup, rtk deactivate, `embed-origins`, context-audit baseline, audit attestation, `cleanup-orphan-env`) and every everyday `DELETE` (below); `/api/trust/*` and `POST /api/config/agent-access` (KT-2103: a raise of the old full-access switch is a trust write; these routes ask for the code themselves and refuse a raise while no authenticator is enrolled; asking twice would spend two codes), `POST /api/config/recovery/restore` (it carries the recovery passphrase, its own proof), `POST /api/config/recovery/start-new-key` (the key is lost, so is the seed that would be checked) |
 
 **Lane seeds (KT-1438).** `PUT /api/projects/{id}/lane-seeds` is in `ALWAYS`: a
 seed puts files of the main checkout where a task worker and its validations
@@ -66,7 +66,7 @@ code: a message, a discussion, a task link, a workflow and its runs, a page, a
 Quick Prompt, a Quick API, a Quick Exec, a skill, a profile, a directive, a
 contact. They stay behind the destructive gate of `auth_allows` (local or token),
 which is unchanged. A new `DELETE` route is open until it is added to the list on
-purpose. [src: file: backend/src/core/strong_confirm.rs:105-112#SENSITIVE_DELETES]
+purpose. [src: file: backend/src/core/strong_confirm.rs:104-111#SENSITIVE_DELETES]
 
 Checked safe and left alone: `GET /api/config/tokens` (masked),
 `GET /api/config/server`, host discovery (env names), the custom export file
@@ -76,7 +76,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:294-297#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs:296-299#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a
@@ -100,7 +100,7 @@ A protected request carries one of:
    only exception to "refused to agents" on these routes
    (`lib.rs`, `strong_code_gate`), and only when a strong confirmation is
    enrolled. A bridge request on a route of its own list (`BRIDGE_ROUTES`) keeps
-   that list's scoping, as before. [src: file: backend/src/lib.rs:796-845#strong_code_gate]
+   that list's scoping, as before. [src: file: backend/src/lib.rs:817-866#strong_code_gate]
 
 A passkey stays UI-only by nature; the TOTP code works everywhere.
 
@@ -132,7 +132,7 @@ before the handler runs. For a *Conditional* route it stores what the request
 carried and the handler asks with `Strong::require` once it knows the call is
 sensitive. The refusal is `403` with `error_code: "strong_confirmation_required"`
 (`429` on a lockout).
-[src: file: backend/src/api/strong_confirm.rs:302-363#strong_gate]
+[src: file: backend/src/api/strong_confirm.rs:300-361#strong_gate]
 
 The production-router tests are in `backend/tests/strong_confirm_gate.rs`: one
 request per route family with no proof, a wrong code and a wrong grant; the same
