@@ -220,7 +220,7 @@ not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:14184-14201#reasoning_effort]
 [src: file: backend/src/agents/runner.rs:14316-14347#model_reasoning_effort]
-[src: file: backend/src/acp/claude_adapter.rs:337-350#reasoning_effort]
+[src: file: backend/src/acp/claude_adapter.rs:352-365#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:462-501#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:5283-5311#adapter_task_worker_args]
 

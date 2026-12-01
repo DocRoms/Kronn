@@ -156,16 +156,19 @@ fn mcp_config(args: &[String]) -> serde_json::Value {
     serde_json::from_str(value_after(args, "--mcp-config").expect("--mcp-config")).unwrap()
 }
 
-/// Every value following `--allowedTools`, up to the next flag.
+/// The rules of the one `--allowedTools=a,b` argument (KT-2180: never a
+/// separate value the CLI could take for a prompt).
 fn allowed_tools(args: &[String]) -> Vec<String> {
-    let Some(start) = args.iter().position(|arg| arg == "--allowedTools") else {
-        return Vec::new();
-    };
-    args[start + 1..]
+    assert!(!args.iter().any(|arg| arg == "--allowedTools"), "{args:?}");
+    let lists: Vec<&str> = args
         .iter()
-        .take_while(|arg| !arg.starts_with("--"))
-        .cloned()
-        .collect()
+        .filter_map(|arg| arg.strip_prefix("--allowedTools="))
+        .collect();
+    assert!(lists.len() <= 1, "{args:?}");
+    lists
+        .first()
+        .map(|list| list.split(',').map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 fn codex_mcp(args: &[String]) -> toml::Value {

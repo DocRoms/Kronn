@@ -128,6 +128,20 @@ impl ClaudeAcpAdapter {
     }
 }
 
+/// A name as Claude Code writes it in a tool name: every character outside
+/// `[A-Za-z0-9_-]` becomes `_` ("github work" → "github_work").
+fn claude_tool_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 #[async_trait]
 impl AcpTransport for ClaudeAcpAdapter {
     async fn initialize(
@@ -229,14 +243,15 @@ impl AcpTransport for ClaudeAcpAdapter {
             .map_err(|_| AcpError::Transport("Cannot serialize scoped Claude MCP config".into()))?;
         let mut allowed_tools = Vec::new();
         for server in servers {
+            let name = claude_tool_name(&server.id);
             if server.allowed_tools.is_empty() {
-                allowed_tools.push(format!("mcp__{}__*", server.id));
+                allowed_tools.push(format!("mcp__{name}__*"));
             } else {
                 allowed_tools.extend(
                     server
                         .allowed_tools
-                        .into_iter()
-                        .map(|tool| format!("mcp__{}__{}", server.id, tool)),
+                        .iter()
+                        .map(|tool| format!("mcp__{name}__{}", claude_tool_name(tool))),
                 );
             }
         }
@@ -355,8 +370,8 @@ impl AcpTransport for ClaudeAcpAdapter {
         }
         let allowed_tools = self.allowed_tools.lock().await.clone();
         if self.launch.worker_context.is_none() && !allowed_tools.is_empty() {
-            args.push("--allowedTools".into());
-            args.extend(allowed_tools);
+            // One `=` argument: the CLI refuses a separate value it could take for a prompt.
+            args.push(format!("--allowedTools={}", allowed_tools.join(",")));
         }
         if self.broker.session_policy().claude_skip_permissions {
             args.push("--dangerously-skip-permissions".into());
@@ -1256,6 +1271,82 @@ exec sleep 30"#,
             std::fs::read_to_string(discussion_file).unwrap().trim(),
             "disc-prod"
         );
+    }
+
+    /// Claude Code 2.1.333 refuses a separate `--allowedTools` value holding a
+    /// space; and Claude names a server's tools with `_` in place of it.
+    #[tokio::test]
+    async fn an_mcp_label_with_a_space_is_allowed_by_the_name_claude_gives_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"github work":{"command":"gh-server"},"docs.site":{"command":"docs-server"}}}"#,
+        )
+        .unwrap();
+        let argv_file = dir.path().join("argv.txt");
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            &format!(
+                r#"printf '%s\n' "$@" > '{}'
+                cat > /dev/null
+                printf '%s\n' '{{"type":"result","subtype":"success","usage":{{"input_tokens":1,"output_tokens":2}}}}'"#,
+                argv_file.display(),
+            ),
+        );
+        let adapter = ClaudeAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            ..ClaudeAcpAdapter::new(
+                None,
+                None,
+                false,
+                Some("disc-label".into()),
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-label"),
+            )
+        };
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(AcpInitialize {
+            protocol_version: 1,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            mcp_servers: vec![crate::acp::AcpMcpServer {
+                id: "github work".into(),
+                command: "gh-server".into(),
+                args: vec![],
+                allowed_tools: vec![],
+            }],
+        })
+        .await
+        .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        host.prompt(&target, "hello", tx).await.unwrap();
+        drain(rx).await;
+
+        let argv = std::fs::read_to_string(argv_file).unwrap();
+        let allow: Vec<&str> = argv
+            .lines()
+            .filter(|arg| arg.starts_with("--allowedTools"))
+            .collect();
+        assert_eq!(allow.len(), 1, "{argv}");
+        let rules: Vec<&str> = allow[0]
+            .strip_prefix("--allowedTools=")
+            .expect("one `=` argument")
+            .split(',')
+            .collect();
+        assert!(rules.contains(&"mcp__github_work__*"), "{rules:?}");
+        assert!(rules.iter().all(|rule| !rule.contains(' ')), "{rules:?}");
+        // No value of its own follows the flag: the next argument is another flag.
+        let after = argv
+            .lines()
+            .skip_while(|arg| !arg.starts_with("--allowedTools"))
+            .nth(1);
+        assert!(after.is_none_or(|arg| arg.starts_with("--")), "{argv}");
+    }
+
+    #[test]
+    fn a_tool_name_keeps_letters_digits_dash_and_underscore_only() {
+        assert_eq!(super::claude_tool_name("kronn-internal"), "kronn-internal");
+        assert_eq!(super::claude_tool_name("github work"), "github_work");
+        assert_eq!(super::claude_tool_name("docs.site/é"), "docs_site__");
     }
 
     const OWN_RUN: &str = "3e7f4d85-af84-4c3b-8a0d-4a5b6c7d8e9f";
