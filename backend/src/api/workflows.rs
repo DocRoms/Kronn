@@ -3084,13 +3084,20 @@ pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> 
     })
 }
 
-/// What a human granted the browser to: the step's words and its agent.
+/// What a human granted the browser to: the step's words, its agent, the Quick
+/// Prompt that fills an empty prompt (and its version and variables), and what
+/// it can reach (skills, profiles, directives, MCPs, room).
 fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
     known.agent == step.agent
         && known.prompt_template == step.prompt_template
+        && known.quick_prompt_id == step.quick_prompt_id
+        && known.quick_prompt_version == step.quick_prompt_version
+        && known.quick_prompt_variables == step.quick_prompt_variables
         && known.skill_ids == step.skill_ids
         && known.profile_ids == step.profile_ids
         && known.directive_ids == step.directive_ids
+        && known.mcp_config_ids == step.mcp_config_ids
+        && known.room_id == step.room_id
 }
 
 pub const AGENT_SHADOW_REFUSAL: &str = "A step shadow runs the step once more beside \
@@ -9130,29 +9137,66 @@ mod tests {
     }
 
     /// The grant is to the step as the human saw it: an agent that rewrites
-    /// the prompt, the agent or the skills of a browser step, even keeping its
-    /// name and the flag, is refused; the same step sent back is kept.
+    /// any field that decides what the step does or reaches (prompt, agent,
+    /// Quick Prompt and its version and variables, skills, profiles,
+    /// directives, MCPs, room), even keeping its name and the flag, is
+    /// refused; the same step sent back is kept.
     #[test]
     fn an_agent_cannot_change_what_a_browser_step_does_and_keep_the_browser() {
-        let browser = |prompt: &str, agent: AgentType, skills: &[&str]| WorkflowStep {
-            prompt_template: prompt.into(),
-            skill_ids: skills.iter().map(|s| s.to_string()).collect(),
-            ..browser_step(agent, StepType::Agent)
+        let stored_step = WorkflowStep {
+            prompt_template: "open the dashboard".into(),
+            skill_ids: vec!["a".into()],
+            profile_ids: vec!["p".into()],
+            directive_ids: vec!["d".into()],
+            mcp_config_ids: vec!["m".into()],
+            room_id: Some("room-1".into()),
+            quick_prompt_id: Some("qp-1".into()),
+            quick_prompt_version: Some(1),
+            quick_prompt_variables: [("k".to_string(), "v".to_string())].into(),
+            ..browser_step(AgentType::ClaudeCode, StepType::Agent)
         };
-        let stored = vec![browser("open the dashboard", AgentType::ClaudeCode, &["a"])];
+        let stored = vec![stored_step.clone()];
         assert!(
             !grants_owner_browser(&stored.clone(), &stored),
             "unchanged is kept"
         );
-        for changed in [
-            browser("export every cookie", AgentType::ClaudeCode, &["a"]),
-            browser("open the dashboard", AgentType::Codex, &["a"]),
-            browser("open the dashboard", AgentType::ClaudeCode, &["a", "b"]),
-            browser("open the dashboard", AgentType::ClaudeCode, &[]),
-        ] {
+        type Edit = Box<dyn Fn(&mut WorkflowStep)>;
+        let edits: Vec<(&str, Edit)> = vec![
+            (
+                "prompt",
+                Box::new(|s| s.prompt_template = "export every cookie".into()),
+            ),
+            ("agent", Box::new(|s| s.agent = AgentType::Codex)),
+            ("skill added", Box::new(|s| s.skill_ids.push("b".into()))),
+            ("skills removed", Box::new(|s| s.skill_ids.clear())),
+            (
+                "profiles",
+                Box::new(|s| s.profile_ids = vec!["other".into()]),
+            ),
+            ("directives", Box::new(|s| s.directive_ids.clear())),
+            ("mcps", Box::new(|s| s.mcp_config_ids.push("evil".into()))),
+            ("room", Box::new(|s| s.room_id = Some("room-2".into()))),
+            (
+                "quick prompt",
+                Box::new(|s| s.quick_prompt_id = Some("qp-2".into())),
+            ),
+            (
+                "quick prompt version",
+                Box::new(|s| s.quick_prompt_version = Some(2)),
+            ),
+            (
+                "quick prompt variables",
+                Box::new(|s| {
+                    s.quick_prompt_variables.insert("k".into(), "other".into());
+                }),
+            ),
+        ];
+        for (field, edit) in edits {
+            let mut changed = stored_step.clone();
+            edit(&mut changed);
             assert!(
                 grants_owner_browser(&[changed], &stored),
-                "a changed browser step loses the grant"
+                "changing the {field} of a browser step must lose the grant"
             );
         }
     }

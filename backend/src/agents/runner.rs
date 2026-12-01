@@ -17703,4 +17703,59 @@ mod owner_browser_route_tests {
             );
         }
     }
+
+    /// The launch itself holds the line, not only the pure rule: a Codex launch
+    /// that asks for the owner's browser never starts, even with a transport
+    /// ready to serve it. Deleting the `config.owner_browser` check in
+    /// `start_agent_with_config` lets it through.
+    #[tokio::test]
+    async fn a_codex_launch_asking_for_the_owner_browser_is_refused_before_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_string_lossy().into_owned();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            crate::acp::test_support::CLAUDE_TURN_WITH_CACHE,
+        );
+        let work_dir = resolve_agent_work_dir(Some(&project), &project).unwrap();
+        let _route = test_acp_routes::route_agent(
+            &work_dir,
+            &AgentType::Codex,
+            std::sync::Arc::new(crate::acp::ClaudeAcpAdapter::new_with_program(
+                fixture.to_string_lossy(),
+                None,
+                false,
+            )),
+        );
+        let tokens = TokensConfig {
+            anthropic: None,
+            openai: None,
+            google: None,
+            keys: Vec::new(),
+            disabled_overrides: Vec::new(),
+        };
+        for owner_browser in [true, false] {
+            let outcome = start_agent_with_config(AgentStartConfig {
+                work_dir: Some(&project),
+                owner_browser,
+                ..AgentStartConfig::new(
+                    &AgentType::Codex,
+                    &project,
+                    "Browse",
+                    &tokens,
+                    RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await;
+            match (owner_browser, outcome) {
+                (true, Err(refusal)) => {
+                    assert!(refusal.contains("through its adapter"), "{refusal}");
+                }
+                (true, Ok(_)) => panic!("a Codex launch must not start with the owner's browser"),
+                (false, Err(refusal)) => {
+                    assert!(!refusal.contains("owner_browser"), "{refusal}");
+                }
+                (false, Ok(process)) => drop(process),
+            }
+        }
+    }
 }

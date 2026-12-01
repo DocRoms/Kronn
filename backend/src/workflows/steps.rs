@@ -82,6 +82,19 @@ pub async fn take_owner_browser_turn<'a>(
     }
 }
 
+/// The owner's browser refused to a step that already waited for it: a typed
+/// error so the retry loop fails the step at once instead of replaying the wait.
+#[derive(Debug)]
+struct OwnerBrowserRefused(String);
+
+impl std::fmt::Display for OwnerBrowserRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OwnerBrowserRefused {}
+
 /// Optional sender for streaming partial agent output during step execution.
 pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 
@@ -605,6 +618,7 @@ pub async fn execute_step(
             room,
             run_id,
             registered,
+            catalog_db,
         )
         .await
         {
@@ -713,6 +727,7 @@ pub async fn execute_step(
                             room,
                             run_id,
                             registered,
+                            catalog_db,
                         )
                         .await;
                         if let Err(ref e) = repair_res {
@@ -826,6 +841,7 @@ pub async fn execute_step(
                                 room,
                                 run_id,
                                 registered,
+                                catalog_db,
                             )
                             .await;
                             if let Err(ref e) = esc_res {
@@ -1059,6 +1075,17 @@ pub async fn execute_step(
                 };
             }
             Err(e) => {
+                // The same on every attempt, and each would wait for the browser again.
+                if let Some(OwnerBrowserRefused(refusal)) = e.downcast_ref() {
+                    // Earlier attempts launched the browser and spent tokens: the result
+                    // keeps them, as the quota and exhausted paths do.
+                    provenance.selected_attempt = None;
+                    let mut outcome = refusal_outcome(step, refusal.clone());
+                    outcome.result.tokens_used = None;
+                    outcome.result.duration_ms = start.elapsed().as_millis() as u64;
+                    outcome.result.agent_provenance = Some(Box::new(provenance));
+                    return outcome;
+                }
                 last_error = format!("{}", e);
                 tracing::warn!(
                     "Step '{}' attempt {} failed: {}",
@@ -1568,6 +1595,8 @@ async fn run_agent_with_timeout(
     // See `execute_step`'s `run_id` doc — forwarded unchanged.
     run_id: Option<&str>,
     registered: &runner::RegisteredProjects,
+    // Read again once the owner's browser is taken: see `_chrome_turn`.
+    catalog_db: Option<&crate::db::Database>,
 ) -> Result<AgentOutput> {
     let started_at = chrono::Utc::now();
     let started = Instant::now();
@@ -1591,7 +1620,13 @@ async fn run_agent_with_timeout(
     // One Chrome step at a time across every run: the extension drives one browser.
     let chrome = crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref());
     let _chrome_turn = if chrome {
-        Some(take_owner_browser_turn(&runner::OWNER_BROWSER_LOCK, progress_tx).await)
+        let turn = take_owner_browser_turn(&runner::OWNER_BROWSER_LOCK, progress_tx).await;
+        // The wait has no bound, and the trust level is read live: a human may have
+        // lowered it while another step held the browser, so ask again now.
+        if let Some(refusal) = owner_browser_refusal(step, catalog_db, run_id).await {
+            return Err(anyhow::Error::new(OwnerBrowserRefused(refusal)));
+        }
+        Some(turn)
     } else {
         None
     };
@@ -2239,6 +2274,7 @@ async fn run_multi_agent_debate(
             None,
             run_id,
             registered,
+            catalog_db,
         )
         .await?;
         tokens = add_tokens(tokens, rev.tokens_used);
@@ -2310,6 +2346,7 @@ async fn run_multi_agent_debate(
             None,
             run_id,
             registered,
+            catalog_db,
         )
         .await?;
         tokens = add_tokens(tokens, auth.tokens_used);
@@ -2760,6 +2797,7 @@ mod tests {
             None,
             None,
             &runner::RegisteredProjects::Known(Vec::new()),
+            None,
         )
         .await
         .expect_err("a case-mismatched override must still be refused, never silently applied");
@@ -2851,7 +2889,7 @@ mod tests {
     /// run the Full trust level; the level, not the step, is what allows it.
     #[tokio::test]
     async fn an_owner_browser_step_needs_the_full_trust_level_to_start() {
-        use crate::models::{TrustLevel, TrustScope};
+        use crate::models::TrustLevel;
         if crate::core::env::is_docker() {
             return;
         }
@@ -2873,28 +2911,14 @@ mod tests {
             owner_browser_refusal(&step, None, None).await.is_some(),
             "no database, no proof"
         );
-        db.with_conn(|conn| {
-            crate::db::trust::set_level(
-                conn,
-                TrustScope::Instance,
-                None,
-                TrustLevel::Trusted,
-                "test",
-            )
-        })
-        .await
-        .unwrap();
+        owner_browser_trust::set_instance_level(&db, TrustLevel::Trusted).await;
         assert!(
             owner_browser_refusal(&step, Some(&db), None)
                 .await
                 .is_some(),
             "Trusted is not Full"
         );
-        db.with_conn(|conn| {
-            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "test")
-        })
-        .await
-        .unwrap();
+        owner_browser_trust::set_instance_level(&db, TrustLevel::Full).await;
         assert_eq!(owner_browser_refusal(&step, Some(&db), None).await, None);
         let mut other = step.clone();
         other.agent = AgentType::Codex;
@@ -3788,6 +3812,14 @@ mod drive_agent_to_output_tests {
         assert_eq!(super::add_tokens(None, Some(5)), None);
     }
 }
+
+#[cfg(test)]
+#[path = "steps_owner_browser_trust_test.rs"]
+mod owner_browser_trust;
+
+#[cfg(all(test, unix))] // runs a #!/bin/sh scripted claude, made executable with PermissionsExt
+#[path = "steps_owner_browser_wiring_test.rs"]
+mod owner_browser_wiring;
 
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "steps_attempt_session_test.rs"]
