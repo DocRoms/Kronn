@@ -77,3 +77,39 @@ export function postLivePageRuns(
     changed,
   }, '*');
 }
+
+export const LIVE_PAGE_GATE_DECISIONS = ['approve', 'request_changes', 'reject'] as const;
+export type LivePageGateDecision = typeof LIVE_PAGE_GATE_DECISIONS[number];
+export const MAX_LIVE_PAGE_GATE_COMMENT = 8000;
+
+/** A Gate decision the Page asked for, after a live click. */
+export interface LivePageGateRequest {
+  requestId: string;
+  runId: string;
+  decision: LivePageGateDecision;
+  comment: string | null;
+}
+
+/**
+ * Deciding a Gate is a second, separate opt-in:
+ * `<meta name="kronn-runs" content="decide">`. A Page that only shows runs
+ * cannot approve one, even through a click.
+ */
+export function pageDecidesGates(html: string): boolean {
+  for (const match of html.matchAll(/<meta\s[^>]*>/gi)) {
+    const tag = match[0];
+    if (!/\bname\s*=\s*["']?kronn-runs["'\s>/]/i.test(tag)) continue;
+    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const value = content ? (content[1] ?? content[2] ?? content[3] ?? '') : '';
+    if (value.split(/[\s,]+/).includes('decide')) return true;
+  }
+  return false;
+}
+
+export function postLivePageGateResult(
+  target: Window,
+  channelId: string,
+  result: { request_id: string; run_id: string; ok: boolean; status?: RunStatus; error?: string },
+): void {
+  target.postMessage({ type: 'kronn:page-gate-result', version: 1, channel_id: channelId, ...result }, '*');
+}

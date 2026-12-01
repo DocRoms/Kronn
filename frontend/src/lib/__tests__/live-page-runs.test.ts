@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isFinishedRunStatus, pageWantsRuns } from '../live-page-runs';
+import { isFinishedRunStatus, pageDecidesGates, pageWantsRuns } from '../live-page-runs';
 
 describe('pageWantsRuns', () => {
   it.each([
@@ -19,5 +19,18 @@ describe('isFinishedRunStatus', () => {
     expect(isFinishedRunStatus('WaitingApproval')).toBe(false);
     expect(isFinishedRunStatus('WaitingQuota')).toBe(false);
     expect(isFinishedRunStatus('Failed')).toBe(true);
+  });
+});
+
+describe('pageDecidesGates', () => {
+  it.each([
+    ['<meta name="kronn-runs" content="decide">', true],
+    ["<meta content='show, decide' name='kronn-runs'>", true],
+    ['<meta name=kronn-runs content=decide>', true],
+    ['<meta name="kronn-runs">', false],
+    ['<meta name="kronn-runs" content="undecided">', false],
+    ['<meta name="other" content="decide"><meta name="kronn-runs">', false],
+  ])('%s → %s', (html, expected) => {
+    expect(pageDecidesGates(html)).toBe(expected);
   });
 });

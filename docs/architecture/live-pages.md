@@ -433,8 +433,25 @@ finished; `null` for a full read). The bridge exposes the list as
 `{ runs, changed }`. A run carries `run_id`, `workflow_id`, `workflow_name`,
 `status`, `started_at`, `step_index`, `total_steps`, `current_step`,
 `awaits_decision` (status `WaitingApproval`) and `link`, the run's address in
-Kronn: `window.open(run.link)` opens it, and the Gate is decided there. The
-Artifact never decides a Gate itself.
+Kronn: `window.open(run.link)` opens it.
+
+An Artifact that also decides Gates says so with a second token:
+
+```html
+<meta name="kronn-runs" content="decide">
+```
+
+It then calls `window.KronnDecideGate(runId, decision, comment)`, with
+`decision` one of `approve`, `request_changes` (comment required) or `reject`,
+from a click handler: the bridge and the host both require a live user
+activation, like links. The request goes through the private port as
+`kronn:page-gate`; the host accepts it only for a run of the Artifact's list
+that waits for a decision, and calls
+`POST /api/workflows/{id}/runs/{run}/decide` with `gate_step` set to the step
+the Artifact showed, so a decision never lands on a later Gate. The returned
+Promise resolves with `{ ok, run_id, status, error }` once the host answers
+with `kronn:page-gate-result`. Without `content="decide"`, every request is
+refused.
 
 An Artifact without the tag costs no request and learns nothing about the
 project's workflows. Datasets stay the place for history and aggregates; the

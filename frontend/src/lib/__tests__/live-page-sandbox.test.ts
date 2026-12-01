@@ -354,6 +354,56 @@ describe('Live Page sandbox', () => {
     channel.port1.close();
   });
 
+  it('sends a Gate decision through the port and resolves it with the host\'s answer', async () => {
+    const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-gate'));
+    const channel = new MessageChannel();
+    const domPort = globalThis.MessagePort;
+    globalThis.MessagePort = channel.port2.constructor as typeof MessagePort;
+    const page: { KronnDecideGate?: (runId: unknown, decision: unknown, comment?: unknown) => Promise<unknown> } = {};
+    try { new Function('window', script!)(page); } finally { globalThis.MessagePort = domPort; }
+    // No port yet: nothing can leave the frame.
+    await expect(page.KronnDecideGate!('run-1', 'approve')).resolves.toMatchObject({ ok: false });
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'kronn:page-link-port', version: 1, channel_id: 'chan-gate' },
+      ports: [channel.port2],
+    }));
+    const received: Array<Record<string, unknown>> = [];
+    channel.port1.onmessage = event => { received.push(event.data); };
+    await expect(page.KronnDecideGate!('run-1', 'merge')).resolves.toMatchObject({ ok: false });
+    const pending = page.KronnDecideGate!('run-1', 'request_changes', 'Fix the title');
+    await vi.waitFor(() => expect(received.some(message => message.type === 'kronn:page-gate')).toBe(true));
+    const request = received.find(message => message.type === 'kronn:page-gate')!;
+    expect(request).toMatchObject({ run_id: 'run-1', decision: 'request_changes', comment: 'Fix the title' });
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'kronn:page-gate-result', version: 1, channel_id: 'chan-gate',
+      request_id: request.request_id, run_id: 'run-1', ok: true, status: 'Running',
+    } }));
+    await expect(pending).resolves.toEqual({ ok: true, run_id: 'run-1', status: 'Running', error: null });
+    channel.port1.close();
+  });
+
+  it('forwards a Gate decision only after a live click, and only a known decision', async () => {
+    const activationDescriptor = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
+    const postMessage = vi.fn();
+    const onGate = vi.fn();
+    const relay = createLivePageOpenLinkRelay('channel-1', { openExternal: vi.fn(), onGate });
+    relay.connect({ postMessage } as unknown as Window);
+    const port = (postMessage.mock.calls[0][2] as MessagePort[])[0];
+    const base = { type: 'kronn:page-gate', version: 1, channel_id: 'channel-1', request_id: 'gate-1', run_id: 'run-1' };
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false } });
+    port.postMessage({ ...base, decision: 'approve' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(onGate).not.toHaveBeenCalled();
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
+    port.postMessage({ ...base, decision: 'merge' });
+    port.postMessage({ ...base, decision: 'approve', comment: 42 });
+    await vi.waitFor(() => expect(onGate).toHaveBeenCalledTimes(1));
+    expect(onGate).toHaveBeenCalledWith({ requestId: 'gate-1', runId: 'run-1', decision: 'approve', comment: null });
+    relay.dispose();
+    if (activationDescriptor) Object.defineProperty(navigator, 'userActivation', activationDescriptor);
+    else Reflect.deleteProperty(navigator, 'userActivation');
+  });
+
   it('carries the host theme into the document before the Page paints', () => {
     const out = buildSandboxDocument('<html><head></head><body>x</body></html>', 'channel-1', 'light');
     // Avant le markup de la Page : sinon elle peint une frame dans le mauvais theme.
