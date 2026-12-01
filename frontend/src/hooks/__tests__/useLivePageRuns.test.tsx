@@ -1,0 +1,150 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ActiveRunSummary, LivePageDetail, WsMessage } from '../../types/generated';
+
+vi.mock('../../lib/api', () => ({ workflows: { activeRuns: vi.fn() } }));
+
+let wsMessage: ((message: WsMessage) => void) | null = null;
+let wsConnect: (() => void) | undefined;
+let wsEnabled = false;
+vi.mock('../useWebSocket', () => ({
+  useWebSocket: (onMessage: (message: WsMessage) => void, onConnect?: () => void, enabled = true) => {
+    wsMessage = onMessage;
+    wsConnect = onConnect;
+    wsEnabled = enabled;
+    return { connected: true, connectionState: 'connected' };
+  },
+}));
+
+import { workflows } from '../../lib/api';
+import { LIVE_PAGE_RUNS_REFRESH_MS, useLivePageRuns } from '../useLivePageRuns';
+
+const OPTED_IN = '<html><head><meta name="kronn-runs"></head><body></body></html>';
+
+function page(html: string, projectId: string | null = 'proj-a'): LivePageDetail {
+  return { id: 'page-1', project_id: projectId, revision: { html } } as unknown as LivePageDetail;
+}
+
+function summary(overrides: Partial<ActiveRunSummary>): ActiveRunSummary {
+  return {
+    run_id: 'run-1', workflow_id: 'wf-1', workflow_name: 'to-test', project_id: 'proj-a',
+    status: 'Running', started_at: '2026-12-01T10:00:00Z', ...overrides,
+  } as ActiveRunSummary;
+}
+
+function runUpdate(overrides: Partial<Extract<WsMessage, { type: 'workflow_run_updated' }>>): WsMessage {
+  return {
+    type: 'workflow_run_updated', run_id: 'run-1', workflow_id: 'wf-1', status: 'Running',
+    step_index: 1, total_steps: 4, current_step: 'build', ...overrides,
+  } as WsMessage;
+}
+
+function setup(detail: LivePageDetail) {
+  const postMessage = vi.fn();
+  const iframeRef = { current: { contentWindow: { postMessage } } as unknown as HTMLIFrameElement };
+  const onLoad = vi.fn();
+  const hook = renderHook(() => useLivePageRuns(iframeRef, 'chan', detail, onLoad));
+  const posted = () => postMessage.mock.calls.map(([message]) => message);
+  return { hook, onLoad, postMessage, posted };
+}
+
+async function flushRefresh() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_PAGE_RUNS_REFRESH_MS); });
+}
+
+describe('useLivePageRuns', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    wsMessage = null;
+    vi.mocked(workflows.activeRuns).mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('stays silent for a Page that does not ask for runs', async () => {
+    const { posted } = setup(page('<html><body>x</body></html>'));
+    await flushRefresh();
+    expect(wsEnabled).toBe(false);
+    expect(workflows.activeRuns).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
+  });
+
+  it('posts the project\'s unfinished runs, a Gate flagged as awaiting a decision', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([
+      summary({ run_id: 'run-1', status: 'WaitingApproval' }),
+      summary({ run_id: 'run-2', workflow_id: 'wf-other', project_id: 'proj-b' }),
+    ]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const last = posted().at(-1);
+    expect(last).toMatchObject({ type: 'kronn:page-runs', version: 1, channel_id: 'chan', changed: null });
+    expect(last.runs).toEqual([expect.objectContaining({
+      run_id: 'run-1', workflow_name: 'to-test', awaits_decision: true, link: '/workflows/wf-1/runs/run-1',
+    })]);
+  });
+
+  it('forwards a pushed update at once and drops the run when it finishes', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
+
+    act(() => wsMessage!(runUpdate({ status: 'WaitingApproval', step_index: 2, current_step: 'gate' })));
+    expect(posted().at(-1).changed).toMatchObject({ status: 'WaitingApproval', awaits_decision: true, current_step: 'gate' });
+    expect(posted().at(-1).runs).toHaveLength(1);
+
+    act(() => wsMessage!(runUpdate({ status: 'Success' })));
+    expect(posted().at(-1).changed).toMatchObject({ status: 'Success', awaits_decision: false });
+    expect(posted().at(-1).runs).toEqual([]);
+    // A known workflow needs no read.
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads);
+  });
+
+  it('ignores a run of another project', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({ workflow_id: 'wf-b', project_id: 'proj-b' })]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const count = posted().length;
+    act(() => wsMessage!(runUpdate({ workflow_id: 'wf-b' })));
+    expect(posted()).toHaveLength(count);
+  });
+
+  it('reads the list once for a burst from a workflow it does not know yet', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([]);
+    setup(page(OPTED_IN));
+    await flushRefresh();
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({ workflow_id: 'wf-new', run_id: 'run-9' })]);
+    const before = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => {
+      wsMessage!(runUpdate({ workflow_id: 'wf-new', run_id: 'run-9' }));
+      wsMessage!(runUpdate({ workflow_id: 'wf-new', run_id: 'run-9', step_index: 2 }));
+    });
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(before + 1);
+  });
+
+  it('reads the list again on reconnection, and gives a reloaded frame the current list', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+    const { hook, onLoad, posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const before = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => wsConnect!());
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(before + 1);
+
+    const count = posted().length;
+    act(() => hook.result.current());
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(posted()).toHaveLength(count + 1);
+    expect(posted().at(-1).runs).toHaveLength(1);
+  });
+
+  it('follows every project for a Page that belongs to none', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([
+      summary({ run_id: 'run-1' }),
+      summary({ run_id: 'run-2', workflow_id: 'wf-b', project_id: 'proj-b' }),
+    ]);
+    const { posted } = setup(page(OPTED_IN, null));
+    await flushRefresh();
+    expect(posted().at(-1).runs).toHaveLength(2);
+  });
+});

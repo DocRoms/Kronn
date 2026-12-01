@@ -67,6 +67,7 @@ import {
   usePublishPageDataWhenChanged,
 } from '../hooks/useLivePageActions';
 import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
+import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
 import { userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
@@ -1047,6 +1048,8 @@ export function PagesPage({
   usePublishPageDataWhenChanged(detail, publishToFrame);
   // Each button shows how its row's last run went, and keeps up while it runs.
   const publishAllToFrame = useActionStatesInFrame(iframeRef, bridgeChannel, pageLaunches, publishToFrame);
+  // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
+  const onFrameLoad = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
   useLivePageActionSlot(iframeRef, bridgeChannel, pageActiveAction, actionCardHeight);
@@ -1607,7 +1610,7 @@ export function PagesPage({
                   title={detail.title}
                   sandbox="allow-scripts"
                   srcDoc={document}
-                  onLoad={publishAllToFrame}
+                  onLoad={onFrameLoad}
                   data-testid="live-page-frame"
                 />
                 <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />

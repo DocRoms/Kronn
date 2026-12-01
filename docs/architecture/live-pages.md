@@ -410,6 +410,37 @@ changes nothing broadcasts nothing.
 `[src: file: backend/src/api/live_pages.rs:988-1000#announce_page_data_changed]`
 `[src: file: frontend/src/hooks/useLivePageDataPush.ts:9-13#useLivePageDataPush]`
 
+### Live workflow runs
+
+An Artifact that shows workflow activity (what runs, which step, which Gate
+waits for someone) declares it in its markup:
+
+```html
+<meta name="kronn-runs">
+```
+
+The host then reads `GET /api/workflows/active-runs` once and keeps the
+unfinished runs of the Artifact's project (every project for an Artifact that
+has none). Each `workflow_run_updated` WebSocket frame updates that list at
+once; a frame from a workflow not seen yet triggers one more read, coalesced
+over 300 ms, to learn its name and project. A WebSocket reconnection reads the
+list again, so a Gate reached while offline is not lost.
+
+The frame receives `kronn:page-runs` with `runs` (the unfinished runs, at most
+200) and `changed` (the run that just moved, still present when it has just
+finished; `null` for a full read). The bridge exposes the list as
+`window.KronnRuns` and dispatches a `kronn:page-runs` CustomEvent with
+`{ runs, changed }`. A run carries `run_id`, `workflow_id`, `workflow_name`,
+`status`, `started_at`, `step_index`, `total_steps`, `current_step`,
+`awaits_decision` (status `WaitingApproval`) and `link`, the run's address in
+Kronn: `window.open(run.link)` opens it, and the Gate is decided there. The
+Artifact never decides a Gate itself.
+
+An Artifact without the tag costs no request and learns nothing about the
+project's workflows. Datasets stay the place for history and aggregates; the
+run list only says what is happening now.
+`[src: file: frontend/src/hooks/useLivePageRuns.ts#useLivePageRuns]`
+
 ### Incremental read (KT-1819)
 
 An open view does not re-read the whole Artifact on each event or poll. It keeps

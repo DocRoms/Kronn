@@ -1,0 +1,79 @@
+import type { ActiveRunSummary, RunStatus } from '../types/generated';
+import { automationPath } from './routes';
+
+/**
+ * A workflow run as an Artifact sees it through `window.KronnRuns` and the
+ * `kronn:page-runs` event: what is running, on which step, and whether it is
+ * stopped on a Gate. `link` opens the run in Kronn (through `window.open`),
+ * where the Gate is decided.
+ */
+export interface LivePageRun {
+  run_id: string;
+  workflow_id: string;
+  workflow_name: string;
+  status: RunStatus;
+  started_at: string | null;
+  step_index: number | null;
+  total_steps: number | null;
+  current_step: string | null;
+  awaits_decision: boolean;
+  link: string;
+}
+
+/** At most this many runs reach the frame; the oldest are dropped first. */
+export const MAX_LIVE_PAGE_RUNS = 200;
+
+const FINISHED: ReadonlySet<string> = new Set<RunStatus>([
+  'Success', 'Partial', 'Failed', 'Cancelled', 'StoppedByGuard', 'Interrupted',
+]);
+
+export function isFinishedRunStatus(status: string): boolean {
+  return FINISHED.has(status);
+}
+
+/**
+ * An Artifact receives runs only if its markup asks for them with
+ * `<meta name="kronn-runs">`: a Page that does not display runs costs no
+ * request and learns nothing about the project's workflows.
+ */
+export function pageWantsRuns(html: string): boolean {
+  return /<meta\s[^>]*\bname\s*=\s*["']?kronn-runs["'\s>/]/i.test(html);
+}
+
+export function runLink(workflowId: string, runId: string): string {
+  return automationPath({ tab: 'workflows', resourceId: workflowId, runId });
+}
+
+export function liveRunFromSummary(summary: ActiveRunSummary): LivePageRun {
+  return {
+    run_id: summary.run_id,
+    workflow_id: summary.workflow_id,
+    workflow_name: summary.workflow_name,
+    status: summary.status,
+    started_at: summary.started_at,
+    step_index: null,
+    total_steps: null,
+    current_step: null,
+    awaits_decision: summary.status === 'WaitingApproval',
+    link: runLink(summary.workflow_id, summary.run_id),
+  };
+}
+
+/**
+ * Post every unfinished run in the Page's scope, plus the run that just
+ * changed (a finished run is no longer in `runs`, but still in `changed`).
+ */
+export function postLivePageRuns(
+  target: Window,
+  channelId: string,
+  runs: LivePageRun[],
+  changed: LivePageRun | null = null,
+): void {
+  target.postMessage({
+    type: 'kronn:page-runs',
+    version: 1,
+    channel_id: channelId,
+    runs: runs.slice(-MAX_LIVE_PAGE_RUNS),
+    changed,
+  }, '*');
+}
