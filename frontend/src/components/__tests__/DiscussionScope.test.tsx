@@ -20,7 +20,7 @@ vi.mock('../../lib/I18nContext', () => {
   return { useT: () => ({ t, tp: t, locale: 'fr' }) };
 });
 
-import { DiscussionAccessChip, DiscussionScopeSection } from '../DiscussionScope';
+import { DiscussionAccessChip, DiscussionAccessPendingBadge, DiscussionScopeSection } from '../DiscussionScope';
 
 const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
 const toast = vi.fn();
@@ -78,7 +78,27 @@ describe('DiscussionAccessChip', () => {
     expect(trustApi.get).toHaveBeenCalledWith('room', 'd1');
   });
 
-  it('keeps the count of the requests waiting, and opens the room settings', async () => {
+  it('counts the waiting requests on the « Accès » rail entry, and shows nothing without one', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({}), request({ id: 'r2', status: 'approved' })] }));
+    const { unmount } = render(<DiscussionAccessPendingBadge discussionId="d1" />);
+    expect((await screen.findByTestId('access-rail-pending')).textContent).toBe('1');
+    unmount();
+    api.scope.mockResolvedValue(scope());
+    const { container } = render(<DiscussionAccessPendingBadge discussionId="d1" />);
+    await waitFor(() => expect(api.scope).toHaveBeenCalledTimes(2));
+    expect(container.textContent).toBe('');
+  });
+
+  it('says whether the « Accès » panel it opens is open', async () => {
+    api.scope.mockResolvedValue(scope());
+    trustApi.get.mockResolvedValue(roomLevel('standard'));
+    const { rerender } = render(<DiscussionAccessChip discussionId="d1" />);
+    expect((await screen.findByTestId('access-chip')).getAttribute('aria-expanded')).toBe('false');
+    rerender(<DiscussionAccessChip discussionId="d1" open />);
+    expect(screen.getByTestId('access-chip').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps the count of the requests waiting, and opens the « Accès » panel', async () => {
     const onOpen = vi.fn();
     api.scope.mockResolvedValue(scope({
       requests: [request({}), request({ id: 'r2', status: 'approved' }), request({ id: 'r3' })],

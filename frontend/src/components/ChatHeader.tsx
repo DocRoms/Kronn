@@ -47,6 +47,9 @@ export interface ChatHeaderProps {
   onOpenDetails: () => void;
   /** Whether that panel is showing, for the button's `aria-expanded`. */
   settingsPanelOpen?: boolean;
+  /** The access chip opens the panel on its « Accès » view. */
+  onOpenAccess?: () => void;
+  accessPanelOpen?: boolean;
   onToggleSidebar: () => void;
   onDiscussionUpdated: () => void;
   /** Share the authoritative room mode with the composer, scoped by identity. */
@@ -68,6 +71,8 @@ export function ChatHeader({
   sending,
   onOpenDetails,
   settingsPanelOpen = false,
+  onOpenAccess,
+  accessPanelOpen = false,
   onToggleSidebar,
   onDiscussionUpdated,
   onNativeAgentModeChange,
@@ -418,7 +423,7 @@ export function ChatHeader({
           refreshKey={participantsRefresh}
         />
         {/* KT-2103 — never folded away: the access in force for this room and the requests waiting. */}
-        <DiscussionAccessChip discussionId={discussion.id} onOpen={onOpenDetails} />
+        <DiscussionAccessChip discussionId={discussion.id} open={accessPanelOpen} onOpen={onOpenAccess ?? onOpenDetails} />
       </HeaderScrollLine>}
       // Before the pair, same baseline: « Détails » stays the rightmost control.
       status={<LearningsBadge t={t} toast={toast} />}

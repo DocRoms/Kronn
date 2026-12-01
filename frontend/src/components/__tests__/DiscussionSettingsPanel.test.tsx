@@ -8,7 +8,7 @@
 // own toggle, mirroring NewDiscussionForm. Only ONE expanded at a time.
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -17,7 +17,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { DiscussionSettingsPanel } from '../DiscussionSettingsPanel';
-import { discussions as discussionsApi, projects as projectsApi, skills as skillsApi, trust as trustApi } from '../../lib/api';
+import { discussions as discussionsApi, projects as projectsApi, skills as skillsApi } from '../../lib/api';
 import type { Discussion, Skill, AgentProfile, Directive, Project } from '../../types/generated';
 
 const noop = () => {};
@@ -371,30 +371,11 @@ describe('DiscussionSettingsPanel — skill picker', () => {
   });
 });
 
-describe('DiscussionSettingsPanel — one « Accès » section (KT-2103)', () => {
-  it('holds the level control, then the projects, in place of the three blocks', async () => {
-    vi.mocked(trustApi.get).mockResolvedValue({
-      setting: { scope: 'room', scope_id: 'd-1', grants: true },
-      effective: { level: 'standard', source: 'instance', explicit: false },
-      agents: [],
-      instance_level_explicit: false,
-      migration_rows: [],
-    });
-    vi.mocked(discussionsApi.scope).mockResolvedValue({
-      discussion_id: 'd-1', primary_project_id: 'p-1', grants: [], revoked: [], requests: [], fingerprint: 'fp', requestable: [],
-    });
+describe('DiscussionSettingsPanel — the access moved to its own panel (KT-2185)', () => {
+  it('holds neither the level control nor the projects any more', async () => {
     renderPanel();
-    const section = screen.getByTestId('disc-access-section');
-    expect(section.querySelector('h3')?.textContent).toBe('access.title');
-    const control = await within(section).findByTestId('access-control-room');
-    const projects = within(section).getByTestId('disc-scope-section');
-    // The level first, the projects after it.
-    expect(control.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(trustApi.get).toHaveBeenCalledWith('room', 'd-1');
-    // The old headings and the add-all buttons are gone.
-    for (const gone of ['disc.scopeTitle', 'trust.title', 'disc.scopeAllProjects', 'disc.scopeAllRead', 'disc.scopeAllWrite']) {
-      expect(screen.queryByText(gone)).toBeNull();
-    }
-    vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
+    await waitFor(() => expect(screen.queryByTestId('disc-access-section')).toBeNull());
+    expect(screen.queryByTestId('access-control-room')).toBeNull();
+    expect(screen.queryByTestId('disc-scope-section')).toBeNull();
   });
 });

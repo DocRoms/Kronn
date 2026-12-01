@@ -255,8 +255,7 @@
       "colour": 1
     },
     "components/WorkflowScope.css": {
-      "radius": 3,
-      "breakpoint": 1
+      "radius": 2
     },
     "components/activity/ActivityBell.css": {
       "font-size": 2

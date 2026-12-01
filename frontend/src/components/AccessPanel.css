@@ -1,0 +1,44 @@
+/* KT-2185 — the « Accès » view of the shared side panel (room and workflow). */
+.access-panel {
+  box-sizing: border-box;
+  width: var(--kr-panel-w);
+  max-width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-4);
+  padding: var(--kr-space-3);
+}
+
+.access-panel-intro {
+  margin: 0;
+  font-size: var(--kr-fs-sm);
+  line-height: 1.5;
+  color: var(--kr-text-secondary);
+}
+
+.access-panel-section {
+  min-width: 0;
+  padding: var(--kr-sp-5);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-lg);
+  background: var(--kr-bg-subtle);
+}
+
+.access-panel-section > h3 {
+  margin: 0 0 var(--kr-sp-5);
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+  font-weight: 650;
+}
+
+.access-panel-journal {
+  align-self: flex-start;
+  font-size: var(--kr-fs-sm);
+}
+
+/* The room's projects open with their own title: no gap above it. */
+.access-panel-section > .disc-scope {
+  margin-top: 0;
+}

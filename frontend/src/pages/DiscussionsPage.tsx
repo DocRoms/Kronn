@@ -49,6 +49,8 @@ import { TestModeBanner } from '../components/TestModeBanner';
 import { TestModeModal } from '../components/TestModeModal';
 import type { TestModeBlocker } from '../types/extensions';
 import { SidePanelShell } from '../components/SidePanelShell';
+import { AccessPanel } from '../components/AccessPanel';
+import { DiscussionAccessPendingBadge } from '../components/DiscussionScope';
 import { ChatHeader } from '../components/ChatHeader';
 import { DiscussionSidebar } from '../components/DiscussionSidebar';
 import { CollectionSidebarRail } from '../components/CollectionShell';
@@ -80,7 +82,7 @@ import { useT } from '../lib/I18nContext';
 import { useSustainedFlag } from '../hooks/useSustainedFlag';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
-import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc } from '../lib/constants';
+import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc, isHiddenPath } from '../lib/constants';
 import type { ToastFn } from '../hooks/useToast';
 import {
   Loader2,
@@ -355,6 +357,8 @@ export function DiscussionsPage({
   const [showPlanPanel, setShowPlanPanel] = useState(false);
   const [planTaskTarget, setPlanTaskTarget] = useState<{ discussionId: string; taskId: string; sequence: number }>();
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  // KT-2185 — the room's access (level, agents, projects, requests) is its own view.
+  const [showAccessPanel, setShowAccessPanel] = useState(false);
   const [showAssetsPanel, setShowAssetsPanel] = useState(false);
   // KT-580 — the sixth panel, and the one KT-581 existed to make room for.
   const [showNotesPanel, setShowNotesPanel] = useState(false);
@@ -484,18 +488,28 @@ export function DiscussionsPage({
   // One panel at a time, decided here rather than in the switcher: the rule
   // already lived in this file (Escape closes them all), and splitting it in
   // two is how the two halves drift apart.
-  type PanelId = 'plan' | 'assets' | 'notes' | 'git' | 'terminal' | 'settings';
+  type PanelId = 'plan' | 'assets' | 'notes' | 'git' | 'terminal' | 'settings' | 'access';
   // KT-2103 — the room's access level per agent. A terminal is only offered
   // when some agent runs at Accès complet here, as the level resolves it.
   const roomAccess = useRoomAccess(activeDiscussionId);
   const terminalEnabled = someAgentFull(roomAccess);
   const activeSidePanel: PanelId | null = showSettingsPanel ? 'settings'
+    : showAccessPanel ? 'access'
     : showPlanPanel ? 'plan'
     : showAssetsPanel ? 'assets'
     : showNotesPanel ? 'notes'
     : showGitPanel ? 'git'
     : showTerminalPanel ? 'terminal'
     : null;
+  const openPanels: Record<PanelId, boolean> = {
+    plan: showPlanPanel,
+    assets: showAssetsPanel,
+    notes: showNotesPanel,
+    git: showGitPanel,
+    terminal: showTerminalPanel,
+    settings: showSettingsPanel,
+    access: showAccessPanel,
+  };
   const openOnlyPanel = useCallback((panel: PanelId | null, openState?: Record<PanelId, boolean>) => {
     // Clicking the panel already showing closes it, as the header buttons did.
     // Without this the column can only be dismissed with Escape, and a reader
@@ -506,13 +520,14 @@ export function DiscussionsPage({
     setShowTerminalPanel(target === 'terminal');
     setShowPlanPanel(target === 'plan');
     setShowSettingsPanel(target === 'settings');
+    setShowAccessPanel(target === 'access');
     setShowAssetsPanel(target === 'assets');
     setShowNotesPanel(target === 'notes');
   }, []);
 
   useEffect(() => {
-    if (!showGitPanel && !showTerminalPanel && !showPlanPanel && !showSettingsPanel && !showAssetsPanel
-      && !showNotesPanel) return;
+    if (!showGitPanel && !showTerminalPanel && !showPlanPanel && !showSettingsPanel && !showAccessPanel
+      && !showAssetsPanel && !showNotesPanel) return;
     const closePanel = (event: KeyboardEvent) => {
       // KT-2015 — a key a menu already handled (the composer's @ or emoji
       // menu closing) is not also a request to close the panel behind it.
@@ -521,11 +536,12 @@ export function DiscussionsPage({
       setShowTerminalPanel(false);
       setShowPlanPanel(false);
       setShowSettingsPanel(false);
+      setShowAccessPanel(false);
       setShowAssetsPanel(false);
     };
     window.addEventListener('keydown', closePanel);
     return () => window.removeEventListener('keydown', closePanel);
-  }, [showGitPanel, showTerminalPanel, showPlanPanel, showSettingsPanel, showAssetsPanel, showNotesPanel]);
+  }, [showGitPanel, showTerminalPanel, showPlanPanel, showSettingsPanel, showAccessPanel, showAssetsPanel, showNotesPanel]);
 
   // A workspace to open the Git panel on, once its discussion is the active one:
   // handed over by the plan panel, or by an arrival from Planning.
@@ -551,6 +567,7 @@ export function DiscussionsPage({
     setInitialGitWorkspaceId(workspaceId);
     setShowPlanPanel(false);
     setShowSettingsPanel(false);
+    setShowAccessPanel(false);
     setShowAssetsPanel(false);
     setShowTerminalPanel(false);
     setShowGitPanel(true);
@@ -742,6 +759,7 @@ export function DiscussionsPage({
     setShowTerminalPanel(false);
     setShowPlanPanel(false);
     setShowSettingsPanel(false);
+    setShowAccessPanel(false);
     setShowAssetsPanel(true);
     setAssetOpenRequest(current => ({ assetId, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
@@ -759,6 +777,7 @@ export function DiscussionsPage({
     setShowTerminalPanel(false);
     setShowPlanPanel(false);
     setShowSettingsPanel(false);
+    setShowAccessPanel(false);
     setShowAssetsPanel(true);
     setMediaRetryRequest(current => ({ prompt, modality, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
@@ -1219,6 +1238,7 @@ export function DiscussionsPage({
         setShowGitPanel(false);
         setShowTerminalPanel(false);
         setShowSettingsPanel(false);
+        setShowAccessPanel(false);
         setShowAssetsPanel(false);
         setShowPlanPanel(true);
       };
@@ -4200,6 +4220,7 @@ export function DiscussionsPage({
               setTestModePendingDiscId(null);
               setShowPlanPanel(false);
               setShowSettingsPanel(false);
+              setShowAccessPanel(false);
               setShowAssetsPanel(false);
               setShowTerminalPanel(false);
               setShowGitPanel(true);
@@ -4338,14 +4359,9 @@ export function DiscussionsPage({
               isMobile={isMobile}
               sending={sending}
               settingsPanelOpen={showSettingsPanel}
-              onOpenDetails={() => openOnlyPanel('settings', {
-                plan: showPlanPanel,
-                assets: showAssetsPanel,
-                notes: showNotesPanel,
-                git: showGitPanel,
-                terminal: showTerminalPanel,
-                settings: showSettingsPanel,
-              })}
+              onOpenDetails={() => openOnlyPanel('settings', openPanels)}
+              accessPanelOpen={showAccessPanel}
+              onOpenAccess={() => openOnlyPanel('access', openPanels)}
               onToggleSidebar={() => setSidebarOpen(true)}
               onDiscussionUpdated={handleDiscussionUpdated}
               onNativeAgentModeChange={handleNativeAgentModeChange}
@@ -5406,6 +5422,13 @@ export function DiscussionsPage({
                   icon: <Settings size={18} />,
                 },
                 {
+                  id: 'access',
+                  label: t('access.title'),
+                  description: t('access.panel.description'),
+                  icon: <ShieldCheck size={18} />,
+                  badge: <DiscussionAccessPendingBadge discussionId={activeDiscussion.id} />,
+                },
+                {
                   id: 'plan',
                   label: t('disc.panelRail.plan'),
                   description: t('planning.openPlan'),
@@ -5507,6 +5530,14 @@ export function DiscussionsPage({
                     toast(t('contacts.addError'), 'error');
                   }
                 }}
+                toast={toast}
+              />
+            )}
+
+            {showAccessPanel && (
+              <AccessPanel
+                subject={{ kind: 'room', discussionId: activeDiscussion.id, primaryProjectId: activeDiscussion.project_id ?? null }}
+                projects={projects.filter(project => !isHiddenPath(project.path))}
                 toast={toast}
               />
             )}

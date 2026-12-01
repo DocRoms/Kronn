@@ -46,8 +46,6 @@ import type {
 } from '../types/generated';
 import { ProfileTooltip } from './ProfileTooltip';
 import { DiscussionSkillPicker } from './DiscussionSkillPicker';
-import { DiscussionScopeSection } from './DiscussionScope';
-import { AccessLevelControl } from './AccessLevel';
 import { DiscussionDetailsSection } from './DiscussionDetailsSection';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import './DiscussionToolPanel.css';
@@ -358,19 +356,6 @@ export function DiscussionSettingsPanel({
             </div>
           </section>
         )}
-
-        {/* KT-2103 — one « Accès » section: the level, then the projects opened to the room. */}
-        <section className="disc-settings-section" data-testid="disc-access-section">
-          <h3>{t('access.title')}</h3>
-          <AccessLevelControl target={{ scope: 'room', id: discussion.id }} toast={toast} />
-          <DiscussionScopeSection
-            discussionId={discussion.id}
-            primaryProjectId={discussion.project_id ?? null}
-            projects={projects.filter(project => !isHiddenPath(project.path))}
-            toast={toast}
-            t={t}
-          />
-        </section>
 
         <section className="disc-settings-section">
           <h3>{t('disc.settingsContext')}</h3>

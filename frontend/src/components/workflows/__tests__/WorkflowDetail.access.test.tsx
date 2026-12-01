@@ -1,7 +1,7 @@
-// KT-2103 — the workflow's trust row is the « Accès » setting: one label, the
-// same control as a room's, reading the workflow's level.
+// KT-2103, KT-2185 — a workflow's « Accès » is a header chip that opens the
+// same side panel as a room's: the level control, then the projects opened.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, within, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 
 vi.mock('../../../lib/api', () => buildApiMock({
@@ -35,29 +35,52 @@ const workflow = {
 
 afterEach(() => cleanup());
 
+const renderDetail = (wf: Workflow = workflow) => render(
+  <WorkflowDetail
+    workflow={wf}
+    runs={[]}
+    liveRun={null}
+    onTrigger={vi.fn()}
+    onRefresh={vi.fn()}
+    onEdit={vi.fn()}
+    onDeleteRun={vi.fn()}
+    onDeleteAllRuns={vi.fn()}
+    triggering={false}
+  />,
+);
+
 describe('WorkflowDetail — Accès', () => {
-  it('labels the row « Accès » and renders the access control for this workflow', async () => {
-    render(
-      <WorkflowDetail
-        workflow={workflow}
-        runs={[]}
-        liveRun={null}
-        onTrigger={vi.fn()}
-        onRefresh={vi.fn()}
-        onEdit={vi.fn()}
-        onDeleteRun={vi.fn()}
-        onDeleteAllRuns={vi.fn()}
-        triggering={false}
-      />,
-    );
-    const row = screen.getByTestId('wf-trust');
-    expect(within(row).getByText('access.title')).toBeInTheDocument();
-    expect(within(row).queryByText('trust.title')).toBeNull();
-    const control = await within(row).findByTestId('access-control-workflow');
+  it('keeps the access out of the page until the header chip opens its panel', async () => {
+    renderDetail();
+    const chip = await screen.findByTestId('wf-access-chip');
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(screen.queryByTestId('access-control-workflow')).toBeNull();
+    expect(screen.queryByTestId('workflow-scope-editor')).toBeNull();
+
+    fireEvent.click(chip);
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    const panel = screen.getByTestId('wf-access-panel');
+    expect(panel.id).toBe('wf-access-panel');
+    expect(within(panel).getByTestId('access-panel').getAttribute('data-kind')).toBe('workflow');
+    const control = await within(panel).findByTestId('access-control-workflow');
     expect(within(control).getByTestId('access-origin').textContent).toBe('access.origin.inherited.instance');
+    expect(within(panel).getByTestId('workflow-scope-editor')).toBeInTheDocument();
     expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
-    // One control, no separate badge.
     expect(screen.queryByTestId('trust-badge-workflow')).toBeNull();
+  });
+
+  it('closes the panel with the chip again or with Escape', async () => {
+    renderDetail();
+    const chip = await screen.findByTestId('wf-access-chip');
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    fireEvent.click(chip);
+    expect(screen.getByTestId('wf-access-panel')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -77,19 +100,7 @@ const claudeStep = {
   mode: { type: 'Normal' }, output_format: { type: 'FreeText' }, mcp_config_ids: [], on_result: [],
 } as unknown as WorkflowStep;
 
-const renderWithStep = () => render(
-  <WorkflowDetail
-    workflow={{ ...workflow, steps: [claudeStep] } as Workflow}
-    runs={[]}
-    liveRun={null}
-    onTrigger={vi.fn()}
-    onRefresh={vi.fn()}
-    onEdit={vi.fn()}
-    onDeleteRun={vi.fn()}
-    onDeleteAllRuns={vi.fn()}
-    triggering={false}
-  />,
-);
+const renderWithStep = () => renderDetail({ ...workflow, steps: [claudeStep] } as Workflow);
 
 describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
   afterEach(() => vi.mocked(trustApi.get).mockReset());
@@ -105,7 +116,7 @@ describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
     vi.mocked(trustApi.get).mockResolvedValue(accessWith('full'));
     renderWithStep();
     await waitFor(() => expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1'));
-    await screen.findByTestId('access-control-workflow');
+    await screen.findByTestId('wf-access-chip');
     expect(screen.queryByText('config.restrictedStep')).toBeNull();
   });
 });

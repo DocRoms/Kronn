@@ -712,6 +712,18 @@
 }
 
 /* ── Detail panel ──────────────────────────────────────── */
+/* KT-2185 — the detail and the spacer of its « Accès » side panel. */
+.wf-detail-layout {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.wf-detail-layout > .wf-detail-panel {
+  flex: 1;
+  min-width: 0;
+}
+
 .wf-detail-panel {
   padding: var(--kr-sp-8) var(--kr-sp-9);
   border-radius: var(--kr-r-xl);
@@ -5252,6 +5264,11 @@
   .wf-detail-heading,
   .wf-detail-actions {
     width: 100%;
+  }
+
+  /* In a column its 260px basis became a height the wrapped lines spread over. */
+  .wf-detail-heading {
+    flex: none;
   }
 
   .wf-detail-actions {

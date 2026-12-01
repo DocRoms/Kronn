@@ -1,5 +1,6 @@
 // KT-1270 — a workflow's scope is shown on the launch card, suspended once the
-// workflow changed, and saving it is the human's validation.
+// workflow changed, and saving it is the human's validation. KT-2185: the
+// editor lives in the « Accès » panel, opened from the header chip.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,7 +10,16 @@ import type { Project, WorkflowScope } from '../../types/generated';
 const api = vi.hoisted(() => ({ scope: vi.fn(), setScope: vi.fn(), revokeScope: vi.fn() }));
 vi.mock('../../lib/api', () => ({ workflows: api }));
 
-import { WorkflowScopeEditor, WorkflowScopeSummary } from '../WorkflowScope';
+const level = vi.hoisted(() => ({ view: { effective: { level: 'trusted' } } }));
+vi.mock('../../hooks/useAccessLevel', () => ({
+  useAccessLevel: () => level,
+  accessLevelTone: () => 'neutral',
+}));
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({ t: (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key) }),
+}));
+
+import { WorkflowAccessChip, WorkflowScopeEditor, WorkflowScopeSummary } from '../WorkflowScope';
 
 const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
 const projects = [
@@ -49,132 +59,86 @@ describe('WorkflowScopeSummary', () => {
   });
 });
 
-describe('WorkflowScopeEditor — folded line (KT-1355)', () => {
-  // The levels read as words, as in the real catalogue, so the chips can be compared.
-  const words: Record<string, string> = { 'wf.scopeLevelRead': 'Read', 'wf.scopeLevelPlan': 'Plan' };
-  const tw = (key: string, ...args: (string | number)[]) => words[key] ?? t(key, ...args);
+describe('WorkflowScopeEditor — the « Accès » panel section (KT-2185)', () => {
   const renderEditor = () => render(
-    <WorkflowScopeEditor workflowId="wf" ownProjectId="p1" projects={projects} toast={vi.fn()} t={tw} />,
+    <WorkflowScopeEditor workflowId="wf" ownProjectId="p1" projects={projects} toast={vi.fn()} t={t} />,
   );
-  const chips = async () => (await screen.findByTestId('workflow-scope-chips')).querySelectorAll('li');
 
-  it('folds a validated scope to its title and one chip per grant, the editor behind Details', async () => {
-    api.scope.mockResolvedValue(scope({
-      entries: [
-        { project_id: 'p2', project_name: 'front_api', access: 'plan' },
-        { project_id: 'p3', project_name: 'front_node', access: 'read' },
-      ],
-    }));
-    renderEditor();
-    const items = await chips();
-    expect([...items].map(li => li.textContent)).toEqual(['front_api · plan', 'front_node · read']);
-    expect(screen.getByRole('heading', { name: 'wf.scopeTitle' })).toBeTruthy();
-    expect(screen.queryByRole('radiogroup')).toBeNull();
-    expect(screen.queryByText('wf.scopeHint')).toBeNull();
-    expect(screen.getByTestId('workflow-scope-editor').getAttribute('data-open')).toBe('false');
-    const toggle = screen.getByTestId('workflow-scope-toggle');
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle.getAttribute('aria-controls')).toBe(screen.getByText('wf.scopeHint').parentElement!.id);
-    expect(screen.getByRole('radiogroup', { name: 'disc.scopeAllProjects' })).toBeTruthy();
-    expect(screen.queryByTestId('workflow-scope-chips')).toBeNull();
-
-    fireEvent.click(toggle);
-    expect(await chips()).toHaveLength(2);
-    expect(screen.queryByRole('radiogroup')).toBeNull();
-  });
-
-  it('shows the global-access badge for every project', async () => {
-    api.scope.mockResolvedValue(scope({ entries: [], all: 'plan' }));
-    renderEditor();
-    const [badge] = await chips();
-    expect(badge.textContent).toBe('disc.scopeAllProjects · plan');
-    expect(badge.getAttribute('data-kind')).toBe('all');
-    expect(screen.queryByRole('radiogroup')).toBeNull();
-  });
-
-  it('says there is no project access, folded, when nothing is granted', async () => {
-    api.scope.mockResolvedValue(scope({ entries: [], valid: false, validated_by: null, validated_at: null }));
-    renderEditor();
-    const items = await chips();
-    expect([...items].map(li => li.textContent)).toEqual(['wf.scopeNoAccess']);
-    expect(screen.queryByRole('radiogroup')).toBeNull();
-  });
-
-  it('opens by itself when the scope was never validated', async () => {
-    api.scope.mockResolvedValue(scope({ valid: false, validated_by: null, validated_at: null }));
-    renderEditor();
-    expect(await screen.findByRole('radiogroup', { name: 'api' })).toBeTruthy();
-    expect(screen.getByTestId('workflow-scope-editor').getAttribute('data-status')).toBe('pending');
-    expect(screen.getByText('wf.scopeStatus.pending')).toBeTruthy();
-    expect(screen.getByTestId('workflow-scope-toggle').getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('opens by itself when an edit of the workflow suspended the scope, and can be folded', async () => {
-    api.scope.mockResolvedValue(scope({ valid: false }));
-    renderEditor();
-    expect(await screen.findByText('wf.scopeNeedsValidation')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('workflow-scope-toggle'));
-    const items = await chips();
-    expect(items[0].textContent).toBe('wf.scopeChipSuspended');
-    expect(items[1].textContent).toBe('api · plan');
-  });
-
-  it('folds back by itself once the human validated a scope that was waiting for it', async () => {
-    api.scope.mockResolvedValue(scope({ valid: false }));
-    api.setScope.mockResolvedValue(scope());
-    renderEditor();
-    fireEvent.click(await screen.findByText('wf.scopeRevalidate'));
-    expect((await chips())[0].textContent).toBe('api · plan');
-  });
-
-  it('keeps an unsupported workflow\'s revocable grants open, and an empty one folded', async () => {
-    api.scope.mockResolvedValue(scope({ supported: false, valid: false, entries: [] }));
-    renderEditor();
-    const items = await chips();
-    expect([...items].map(li => li.textContent)).toEqual(['wf.scopeStatus.unsupported']);
-    expect(screen.queryByText('wf.scopeUnsupported')).toBeNull();
-  });
-
-  it('folds grants past three into a +N chip, the full list staying in the editor', async () => {
-    const entries = Array.from({ length: 8 }, (_, i) => ({ project_id: `x${i}`, project_name: `proj${i}`, access: 'read' as const }));
-    api.scope.mockResolvedValue(scope({ entries }));
-    renderEditor();
-    const items = await chips();
-    expect(items).toHaveLength(4);
-    expect(items[3].textContent).toBe('+5');
-  });
-
-  it('keeps a long project name whole in the chip title, for the ellipsis to cut it', async () => {
-    const name = 'a-very-long-project-name-'.repeat(8);
-    api.scope.mockResolvedValue(scope({ entries: [{ project_id: 'x', project_name: name, access: 'plan' }] }));
-    renderEditor();
-    const label = (await chips())[0].querySelector('.wfs-chip-label');
-    expect(label?.getAttribute('title')).toBe(`${name} · plan`);
-  });
-
-  it('gives the focus back to Details when validating folds the editor away', async () => {
-    api.scope.mockResolvedValue(scope({ valid: false }));
-    api.setScope.mockResolvedValue(scope());
-    renderEditor();
-    const validate = await screen.findByText('wf.scopeRevalidate');
-    validate.focus();
-    expect(document.activeElement).toBe(validate);
-    fireEvent.click(validate);
-    const toggle = await screen.findByTestId('workflow-scope-toggle');
-    await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('false'));
-    expect(document.activeElement).toBe(toggle);
-  });
-
-  it('leaves the focus alone when folding with Details itself', async () => {
+  it('shows its title, its status and the editor at once, with nothing to unfold', async () => {
     api.scope.mockResolvedValue(scope());
     renderEditor();
-    const toggle = await screen.findByTestId('workflow-scope-toggle');
-    fireEvent.click(toggle);
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(await screen.findByRole('radiogroup', { name: 'api' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'access.projects.titleWorkflow' })).toBeTruthy();
+    expect(screen.getByText('wf.scopeHint')).toBeTruthy();
+    expect(screen.getByTestId('workflow-scope-editor').getAttribute('data-status')).toBe('valid');
+    expect(screen.queryByTestId('workflow-scope-toggle')).toBeNull();
+    expect(screen.queryByTestId('workflow-scope-chips')).toBeNull();
+  });
+
+  it('marks a scope never validated as pending', async () => {
+    api.scope.mockResolvedValue(scope({ valid: false, validated_by: null, validated_at: null }));
+    renderEditor();
+    expect(await screen.findByText('wf.scopeStatus.pending')).toBeTruthy();
+    expect(screen.getByTestId('workflow-scope-editor').getAttribute('data-status')).toBe('pending');
+  });
+
+  it('tells every reader of the scope that it changed once validated', async () => {
+    api.scope.mockResolvedValue(scope({ valid: false }));
+    api.setScope.mockResolvedValue(scope());
+    const heard = vi.fn();
+    window.addEventListener('kronn:workflow-scope-changed', heard);
+    renderEditor();
+    fireEvent.click(await screen.findByText('wf.scopeRevalidate'));
+    await waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+    expect((heard.mock.calls[0][0] as CustomEvent).detail).toBe('wf');
+    window.removeEventListener('kronn:workflow-scope-changed', heard);
+  });
+});
+
+describe('WorkflowAccessChip (KT-2185)', () => {
+  const renderChip = (open = false, onOpen = vi.fn()) => render(<WorkflowAccessChip workflowId="wf" open={open} onOpen={onOpen} />);
+
+  it('reads the level in force and opens the panel', async () => {
+    api.scope.mockResolvedValue(scope());
+    const onOpen = vi.fn();
+    renderChip(false, onOpen);
+    const chip = await screen.findByTestId('wf-access-chip');
+    expect(chip.textContent).toContain('trust.level.trusted');
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(chip.getAttribute('aria-controls')).toBe('wf-access-panel');
+    expect(screen.queryByTestId('wf-access-chip-attention')).toBeNull();
+    fireEvent.click(chip);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes out a reach to every project', async () => {
+    api.scope.mockResolvedValue(scope({ entries: [], all: 'plan' }));
+    renderChip(true);
+    const chip = await screen.findByTestId('wf-access-chip');
+    await waitFor(() => expect(chip.getAttribute('data-wide')).toBe('true'));
+    expect(chip.textContent).toContain('access.chip.labelWide');
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('flags a scope waiting for the human, and drops the flag once it is validated elsewhere', async () => {
+    api.scope.mockResolvedValue(scope({ valid: false }));
+    renderChip();
+    expect((await screen.findByTestId('wf-access-chip-attention')).textContent).toBe('wf.scopeStatus.suspended');
+    api.scope.mockResolvedValue(scope());
+    window.dispatchEvent(new CustomEvent('kronn:workflow-scope-changed', { detail: 'wf' }));
+    await waitFor(() => expect(screen.queryByTestId('wf-access-chip-attention')).toBeNull());
+  });
+
+  it('flags the grants an unsupported workflow still holds, not an empty one', async () => {
+    api.scope.mockResolvedValue(scope({ supported: false, valid: false }));
+    const { unmount } = renderChip();
+    expect((await screen.findByTestId('wf-access-chip-attention')).textContent).toBe('wf.scopeStatus.unsupported');
+    unmount();
+    api.scope.mockResolvedValue(scope({ supported: false, valid: false, entries: [] }));
+    renderChip();
+    await screen.findByTestId('wf-access-chip');
+    await waitFor(() => expect(api.scope).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('wf-access-chip-attention')).toBeNull();
   });
 });
 
@@ -191,30 +155,15 @@ describe('WorkflowScope.css — level styling follows the levels the picker emit
   });
 });
 
-describe('WorkflowScope.css — folded line on a narrow screen (KT-1355)', () => {
+describe('WorkflowScope.css — a row on a narrow panel (KT-2185)', () => {
   const css = readFileSync(resolve(__dirname, '../WorkflowScope.css'), 'utf8');
-  const rule = (selector: string) => {
-    const match = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]="]/g, '\\$&')}\\s*\\{([^}]*)\\}`));
-    return match?.[1] ?? '';
-  };
 
-  it('lets the chip list shrink and wrap, and reserves Details its own room', () => {
-    expect(rule('.wfs-chips')).toMatch(/flex:\s*1 1 12rem/);
-    expect(rule('.wfs-chips')).toMatch(/min-width:\s*0/);
-    expect(rule('.wfs-head-end')).toMatch(/flex:\s*none/);
-    expect(rule('.wfs[data-open="false"] .wfs-head')).toMatch(/flex-wrap:\s*wrap/);
-  });
-
-  it('cuts a long chip label with an ellipsis instead of widening the page', () => {
-    expect(rule('.wfs-chip')).toMatch(/max-width:\s*100%/);
-    expect(rule('.wfs-chip-label')).toMatch(/text-overflow:\s*ellipsis/);
-    expect(rule('.wfs-chip-label')).toMatch(/overflow:\s*hidden/);
+  it('wraps a project row instead of widening the panel', () => {
+    expect(css).toMatch(/\.wfs-project,\s*\.wfs-all\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 
   it('never sets small warning text in the bare warning colour', () => {
     expect(css).toMatch(/--wfs-warn-ink:\s*color-mix\(/);
-    expect(rule('.wfs-chip[data-access="plan"]')).toContain('var(--wfs-warn-ink)');
-    expect(rule('.wfs-chip[data-kind="status"]')).toContain('var(--wfs-warn-ink)');
   });
 });
 
@@ -246,7 +195,6 @@ describe('WorkflowScopeEditor', () => {
     api.scope.mockResolvedValue(scope({ entries: [], valid: false, validated_by: null, validated_at: null }));
     api.setScope.mockResolvedValue(scope({ entries: [], all: 'plan' }));
     render(<WorkflowScopeEditor workflowId="wf" ownProjectId="p1" projects={projects} toast={vi.fn()} t={t} />);
-    fireEvent.click(await screen.findByTestId('workflow-scope-toggle'));
     const allGroup = await screen.findByRole('radiogroup', { name: 'disc.scopeAllProjects' });
     fireEvent.click(allGroup.querySelector('[data-level="plan"]')!);
     const validate = screen.getByText('wf.scopeValidate').closest('button')!;
@@ -266,7 +214,6 @@ describe('WorkflowScopeEditor', () => {
     api.scope.mockResolvedValue(scope({ entries: [], valid: false, validated_by: null, validated_at: null }));
     api.setScope.mockResolvedValue(scope());
     render(<WorkflowScopeEditor workflowId="wf" ownProjectId="p1" projects={projects} toast={vi.fn()} t={t} />);
-    fireEvent.click(await screen.findByTestId('workflow-scope-toggle'));
     const apiGroup = await screen.findByRole('radiogroup', { name: 'api' });
     fireEvent.click(apiGroup.querySelector('[data-level="read"]')!);
     expect(screen.queryByRole('radiogroup', { name: 'front' })).toBeNull();

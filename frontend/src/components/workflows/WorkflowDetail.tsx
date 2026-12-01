@@ -8,8 +8,10 @@ import { newTabClickProps } from '../../lib/newTabNavigation';
 import { livePagePath, workflowPath } from '../../lib/routes';
 import { useT } from '../../lib/I18nContext';
 import { UnsafeStepsPanel } from './UnsafeStepsPanel';
-import { WorkflowScopeEditor } from '../WorkflowScope';
-import { AccessLevelControl } from '../AccessLevel';
+import { WorkflowAccessChip } from '../WorkflowScope';
+import { AccessPanel } from '../AccessPanel';
+import { SidePanelShell } from '../SidePanelShell';
+import type { ToastFn } from '../../hooks/toastTypes';
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
 import { workflows as workflowsApi, quickPrompts as quickPromptsApi, skills as skillsApi, executionVariables as executionVariablesApi } from '../../lib/api';
@@ -26,7 +28,7 @@ import {
   Settings, RefreshCw, AlertTriangle, FlaskConical,
   Layers, GitBranch, MessageSquare, Plug, Send,
   Download, Square, Hand, Terminal, Braces, Sparkles, Zap, Search, Compass,
-  Eye, Pencil, FileText, Database, Shuffle, Clock,
+  Eye, Pencil, FileText, Database, Shuffle, Clock, ShieldCheck,
 } from 'lucide-react';
 import { filterRuns, foldNoOpRuns, groupRunsByParent, isNoOpRun, RUN_PAGE_SIZE, type RunStatusFilter } from '../../lib/runFilters';
 import { formatDurationCompact } from '../../lib/kronnToolParser';
@@ -1687,6 +1689,17 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
   const { t } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
+  // KT-2185 — the access sits in a side panel opened from the header chip.
+  const [accessOpen, setAccessOpen] = useState(false);
+  useEffect(() => {
+    if (!accessOpen) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setAccessOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [accessOpen]);
+  const panelToast: ToastFn = (message, type) => toast?.(message, type === 'warning' ? 'info' : type);
   const workflowIdResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (workflowIdResetTimer.current) clearTimeout(workflowIdResetTimer.current);
@@ -1946,6 +1959,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
   })();
 
   return (
+    <div className="wf-detail-layout">
     <div className="wf-detail-panel">
       <div className="wf-detail-header collection-detail-header">
         <div className="wf-detail-heading">
@@ -1966,6 +1980,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
           </button>
         </div>
         <div className="wf-detail-actions">
+          <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={() => setAccessOpen(open => !open)} />
           <ShadowStatusButton steps={workflow.steps} projects={projects} onOpen={() => onEdit('shadow')} t={t} />
           <button className="wf-small-btn" onClick={() => onEdit()}>
             <Settings size={10} /> {t('wf.edit')}
@@ -2021,23 +2036,6 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       {onApplyUnsafeFix && (
         <UnsafeStepsPanel workflow={workflow} onApply={onApplyUnsafeFix} onApprove={onApproveUnsafeStep} />
       )}
-
-      {/* KT-1492, KT-2103 — the access of this workflow's runs and of the agents its steps launch. */}
-      <div className="wf-info-row wf-access-row" data-testid="wf-trust">
-        <span className="wf-info-label">{t('access.title')}</span>
-        <AccessLevelControl
-          target={{ scope: 'workflow', id: workflow.id }}
-          toast={toast ? (message, type) => toast(message, type === 'warning' ? 'info' : type) : undefined}
-        />
-      </div>
-
-      <WorkflowScopeEditor
-        workflowId={workflow.id}
-        ownProjectId={workflow.project_id ?? null}
-        projects={projects}
-        toast={(message, type) => toast?.(message, type === 'warning' ? 'info' : type)}
-        t={t}
-      />
 
       {/* Trigger info */}
       <div className="wf-info-row">
@@ -2832,6 +2830,27 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
           </>
         );
       })()}
+    </div>
+    {accessOpen && (
+      <SidePanelShell
+        id="wf-access-panel"
+        testId="wf-access-panel"
+        ariaLabel={t('wf.panel.group')}
+        railLabel={t('wf.panel.group')}
+        title={workflow.name}
+        items={[{ id: 'access', label: t('access.title'), description: t('access.panel.description'), icon: <ShieldCheck size={18} /> }]}
+        activeId="access"
+        onSelect={() => {}}
+        onClose={() => setAccessOpen(false)}
+        closeLabel={t('wf.panel.close')}
+      >
+        <AccessPanel
+          subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
+          projects={projects}
+          toast={panelToast}
+        />
+      </SidePanelShell>
+    )}
     </div>
   );
 }
