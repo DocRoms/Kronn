@@ -162,19 +162,22 @@ fn mcp_config(args: &[String]) -> serde_json::Value {
     serde_json::from_str(value_after(args, "--mcp-config").expect("--mcp-config")).unwrap()
 }
 
-/// The rules of the one `--allowedTools=a,b` argument (KT-2180: never a
-/// separate value the CLI could take for a prompt).
+/// The builder's own rule, carried by every Claude room launch with the vault
+/// settings: Kronn's server, whatever the step loads.
+const BUILDER_RULE: &str = "mcp__kronn-internal";
+
+/// The rules of every `--allowedTools=a,b` argument, which the CLI adds up
+/// (KT-2180: never a separate value the CLI could take for a prompt).
 fn allowed_tools(args: &[String]) -> Vec<String> {
     assert!(!args.iter().any(|arg| arg == "--allowedTools"), "{args:?}");
-    let lists: Vec<&str> = args
+    let mut rules: Vec<String> = args
         .iter()
         .filter_map(|arg| arg.strip_prefix("--allowedTools="))
+        .flat_map(|list| list.split(','))
+        .map(str::to_string)
         .collect();
-    assert!(lists.len() <= 1, "{args:?}");
-    lists
-        .first()
-        .map(|list| list.split(',').map(str::to_string).collect())
-        .unwrap_or_default()
+    rules.sort();
+    rules
 }
 
 fn codex_mcp(args: &[String]) -> toml::Value {
@@ -206,11 +209,13 @@ async fn declared_tools_replace_the_catalogue(fixture: &mut Fixture) {
         .is_some_and(|arg| arg.starts_with("--step-tools"))));
     assert!(undeclared.contains(&"--strict-mcp-config".to_string()));
     assert!(undeclared.contains(&"--dangerously-skip-permissions".to_string()));
-    let mut granted = allowed_tools(&undeclared);
-    granted.sort();
     assert_eq!(
-        granted,
-        vec!["mcp__kronn-internal__*", "mcp__project-safe__*"]
+        allowed_tools(&undeclared),
+        vec![
+            BUILDER_RULE,
+            "mcp__kronn-internal__*",
+            "mcp__project-safe__*"
+        ]
     );
     assert_eq!(last_env(fixture), "unset");
 
@@ -224,7 +229,8 @@ async fn declared_tools_replace_the_catalogue(fixture: &mut Fixture) {
     assert!(bare.contains(&"--disable-slash-commands".to_string()));
     assert_eq!(mcp_config(&bare), serde_json::json!({"mcpServers": {}}));
     assert!(bare.contains(&"--strict-mcp-config".to_string()));
-    assert!(allowed_tools(&bare).is_empty(), "{bare:?}");
+    // The builder's rule names a server this launch does not load.
+    assert_eq!(allowed_tools(&bare), vec![BUILDER_RULE], "{bare:?}");
 
     // Declared Kronn tools: those alone, loaded up front.
     let declared = LaunchOptions {
@@ -249,8 +255,9 @@ async fn declared_tools_replace_the_catalogue(fixture: &mut Fixture) {
     assert_eq!(
         allowed_tools(&narrowed),
         vec![
-            "mcp__kronn-internal__task_get",
-            "mcp__kronn-internal__plan_get"
+            BUILDER_RULE,
+            "mcp__kronn-internal__plan_get",
+            "mcp__kronn-internal__task_get"
         ]
     );
     assert_eq!(last_env(fixture), "false", "schemas loaded, not deferred");
