@@ -85,7 +85,7 @@ pub fn is_secret_file(path: &Path) -> bool {
             .collect::<Vec<_>>()
             .windows(2)
             .any(|pair| {
-                matches!(pair, [Component::Normal(a), Component::Normal(b)] if *a == ".kronn" && *b == "backups")
+                matches!(pair, [Component::Normal(a), Component::Normal(b)] if a.eq_ignore_ascii_case(".kronn") && b.eq_ignore_ascii_case("backups"))
             })
 }
 
@@ -316,6 +316,8 @@ mod tests {
             "/data/kronn.db-wal",
             "repo/.mcp.json",
             "repo/.kronn/backups/mcp-configs/x.backup",
+            // Any letter case, as a case-insensitive volume names the same folder.
+            "repo/.KRONN/Backups/mcp-configs/x.backup",
         ] {
             assert!(secret(name), "{name} must be refused");
         }

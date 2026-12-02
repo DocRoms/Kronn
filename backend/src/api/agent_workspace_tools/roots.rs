@@ -162,7 +162,7 @@ impl HttpRoots {
         if let Some((_, field)) = SEARCH_TOOLS.iter().find(|(name, _)| *name == call.name) {
             let start = call.arguments[*field]
                 .as_str()
-                .map(super::glob_literal_prefix)
+                .map(super::glob_scope_path)
                 .filter(|prefix| !prefix.is_empty());
             if let Some(start) = start {
                 self.resolve(&start, false)?;
@@ -484,6 +484,43 @@ mod tests {
                 for inside in ["src/**/*.rs", "**/*.rs"] {
                     assert_eq!(roots.scope_call(&call(name, field, inside)), Ok(None));
                 }
+            }
+        }
+    }
+
+    /// A glob with no wildcard is a path: it is checked whole.
+    #[test]
+    fn an_exact_path_glob_is_checked_whole() {
+        let f = fixture();
+        std::os::unix::fs::symlink(&f.stray, f.own.join("to-stray.d")).unwrap();
+        std::fs::write(f.own.join(".env"), "TOKEN=x\n").unwrap();
+        std::fs::create_dir(f.own.join("sub")).unwrap();
+        std::fs::write(f.own.join("sub/.env"), "TOKEN=x\n").unwrap();
+        let call = |name: &str, field: &str, glob: &str| {
+            let mut arguments = serde_json::json!({ "query": "token" });
+            arguments[field] = serde_json::Value::String(glob.into());
+            ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                arguments,
+            }
+        };
+        for roots in [standard(&f), full(&f)] {
+            for (name, field) in SEARCH_TOOLS {
+                for secret in [".env", "sub/.env"] {
+                    let scoped = roots.scope_call(&call(name, field, secret));
+                    assert!(
+                        matches!(scoped, Err(Refusal::SecretFile(_))),
+                        "{name} {secret}: {scoped:?}"
+                    );
+                }
+                let outside = roots.scope_call(&call(name, field, "to-stray.d"));
+                assert!(
+                    matches!(outside, Err(Refusal::OutsideRoots(_))),
+                    "{name}: {outside:?}"
+                );
+                let up = roots.scope_call(&call(name, field, ".."));
+                assert!(up.is_err(), "{name}: {up:?}");
             }
         }
     }
