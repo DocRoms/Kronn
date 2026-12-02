@@ -15269,6 +15269,7 @@ fn a_restricted_claude_room_launch_keeps_the_cli_rules() {
 // settings of a launch with no access decision, the Restricted level's, and on
 // every launch Kronn's own vault rules: (a) no decision with nothing to hide,
 // (b) full access with no decision, (c) an unconfined decision, (d) an audit.
+// Below full access neither route loads the repository's settings.
 // A scripted `claude` first on `PATH` records the argv each route spawns.
 #[cfg(unix)] // a POSIX shell script stands in for the CLI
 #[tokio::test]
@@ -15348,6 +15349,8 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
     unconfined.confinement = Confinement::None;
     let mut audit = restricted.clone();
     audit.confinement = Confinement::AuditForced;
+    let mut sandboxed = restricted.clone();
+    sandboxed.confinement = Confinement::ClaudeSandbox;
     // Kronn's vault rules name the data directory, which a parallel test may
     // point elsewhere for a while: sampled around each launch.
     let vault_rules = || -> Vec<serde_json::Value> {
@@ -15363,6 +15366,12 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
     let cases = [
         ("registered", None, false, vec![other.clone()]),
         ("restricted", Some(&restricted), false, vec![other.clone()]),
+        (
+            "sandboxed room",
+            Some(&sandboxed),
+            false,
+            vec![other.clone()],
+        ),
         ("(a) nothing registered", None, false, Vec::new()),
         ("(a) only its own project", None, false, vec![work.clone()]),
         (
@@ -15430,11 +15439,23 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
                 .as_array_mut()
                 .unwrap()
                 .retain(|rule| !before.contains(rule) && !after.contains(rule));
-            let sources = argv.iter().any(|arg| arg == "--setting-sources");
+            // The setting sources the CLI loads; absent, every one.
+            let sources = argv
+                .windows(2)
+                .find(|pair| pair[0] == "--setting-sources")
+                .map(|pair| pair[1].clone());
             seen.push((document, sources));
         }
         assert_eq!(seen[0], seen[1], "{case}");
         let (settings, sources) = &seen[0];
+        // The user's settings only below full access, none for Restricted or a
+        // sandboxed room; full access loads the repository's too.
+        let expected = match case {
+            "restricted" | "sandboxed room" => Some(""),
+            _ if full_access => None,
+            _ => Some("user"),
+        };
+        assert_eq!(sources.as_deref(), expected, "{case}");
         if case == "registered" {
             // The registered project it does not work in is denied.
             let rule = format!("Read(/{}/**)", other.display());
@@ -15447,14 +15468,24 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
                 "{settings}"
             );
         } else if case == "restricted" {
-            // Restricted: the project's settings are not loaded, reads stay inside.
-            assert!(sources);
+            // Restricted: reads stay inside.
             assert_eq!(
                 settings["permissions"]["blockReadsOutsideWorkingDirectories"],
                 true
             );
         }
     }
+}
+
+// Below full access Claude Code does not load the project's `.claude/skills` and
+// `.claude/agents` (measured on CLI 2.1.334 with `--setting-sources user`), so
+// the skills and profiles Kronn writes there reach it inline.
+#[test]
+fn below_full_access_claude_skills_and_profiles_reach_it_inline() {
+    use crate::agents::runner::discovers_project_agent_files as discovers;
+    assert!(!discovers(&AgentType::ClaudeCode, false));
+    assert!(discovers(&AgentType::ClaudeCode, true));
+    assert!(discovers(&AgentType::Codex, false));
 }
 
 // The adapter's argv for a Claude Code policy is the direct one but the prompt.
