@@ -228,10 +228,37 @@ fn read_checked(root: &Path, path: &Path, max: u64) -> std::io::Result<Option<Ve
     // A link inside the root is read where the check settled it.
     let real = match path.canonicalize() {
         Ok(real) => real,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // Missing only with no link on the way: a dangling one is refused.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return crate::core::fs_guard::guarded_read_head_one_name(&root, path, max)
+        }
         Err(error) => return Err(error),
     };
+    if !settled_inside(&root, &real) {
+        return Err(settled_elsewhere(path));
+    }
     crate::core::fs_guard::guarded_read_head_one_name(&root, &real, max)
+}
+
+/// Whether `real`, where a checked path resolves now, is still a place its check
+/// allows: inside `base`, no credential, not Kronn's data (unless `base` is).
+fn settled_inside(base: &Path, real: &Path) -> bool {
+    use crate::acp::secret_files::is_secret_path;
+    real.starts_with(base)
+        && (!is_secret_path(real) || is_secret_path(base))
+        && !crate::core::trust_sandbox::protected_dirs()
+            .iter()
+            .any(|dir| real.starts_with(dir) && !base.starts_with(dir))
+}
+
+fn settled_elsewhere(path: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!(
+            "{} changed after its check and now leads where a read is refused",
+            path.display()
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -1777,6 +1804,18 @@ pub fn write_file_payload_with_receipt(
     write_file_payload_inner(root, requested, content, expected_sha256)
 }
 
+/// The receipt of `requested`, an audit step's own document: Kronn rewrites it
+/// between attempts, so the step overwrites it without one. `None` when it
+/// cannot be read.
+pub fn own_document_receipt(root: &Path, requested: &str) -> Option<String> {
+    let path = resolve_in_workspace(root, requested).ok()?;
+    read_checked(root, &path, MAX_EDIT_FILE_BYTES + 1)
+        .ok()
+        .flatten()
+        .filter(|bytes| bytes.len() as u64 <= MAX_EDIT_FILE_BYTES)
+        .map(|bytes| content_sha256(&bytes))
+}
+
 /// Fixture/internal creation primitive. Runtime agents always enter through
 /// [`write_file_payload_with_receipt`], which applies the source guard first.
 fn write_file_payload_inner(
@@ -2235,17 +2274,23 @@ fn not_found_error() -> String {
 /// Walk `dir` breadth-first, bounded by depth, entry count and the skip list.
 /// Returns the relative paths found and whether the walk was cut short — the
 /// caller MUST surface that, otherwise the model concludes from a partial tree.
-fn walk_bounded(root: &Path, start: &Path, max_depth: usize) -> (Vec<Value>, bool) {
+fn walk_bounded(root: &Path, start: &Path, max_depth: usize) -> Result<(Vec<Value>, bool), String> {
+    after_path_check();
     // Walked through held folder fds from the canonical spellings: a folder
     // swapped for a link mid-walk is never followed, and every entry is
     // reported relative to the root whatever spelling the caller holds.
-    let (Ok(base), Ok(start)) = (root.canonicalize(), start.canonicalize()) else {
-        return (Vec::new(), false);
-    };
+    let cannot = |error: std::io::Error| format!("could not walk `{}`: {error}", start.display());
+    let base = write_root(root)?;
+    let real = start.canonicalize().map_err(cannot)?;
+    if !settled_inside(&base, &real) {
+        return Err(cannot(settled_elsewhere(start)));
+    }
+    let start = real;
     let mut out: Vec<Value> = Vec::new();
     let mut truncated = false;
+    // The count bounds what one folder listing holds in memory, too.
     let bounds = crate::core::fs_guard::WalkBounds {
-        max_entries: usize::MAX,
+        max_entries: MAX_WALK_ENTRIES,
         deadline: std::time::Instant::now() + WALK_TIME,
         max_depth: max_depth + 1,
     };
@@ -2288,10 +2333,11 @@ fn walk_bounded(root: &Path, start: &Path, max_depth: usize) -> (Vec<Value>, boo
             }
         },
     );
-    if walked.is_ok_and(|(end, _)| end.bound().is_some()) {
+    let (end, _) = walked.map_err(cannot)?;
+    if end.bound().is_some() {
         truncated = true;
     }
-    (out, truncated)
+    Ok((out, truncated))
 }
 
 /// Match a path against a simple glob: `*` matches within a segment, `**` spans
@@ -2337,17 +2383,19 @@ fn glob_matches(pattern: &str, path: &str) -> bool {
 /// difference between walking one subtree and walking the whole repository.
 fn glob_literal_prefix(pattern: &str) -> String {
     let mut prefix = Vec::new();
+    let mut wildcard = false;
     for segment in pattern.split('/') {
         if segment.contains('*') || segment.contains('?') {
+            wildcard = true;
             break;
         }
         prefix.push(segment);
     }
-    // The last literal segment may be the file itself (`src/main.rs`); only keep
-    // segments we are sure are directories by dropping a trailing one that carries
-    // an extension.
+    // A segment before a wildcard is a folder (`.ssh/**`, `conf.d/*.yml`). With
+    // none, the last may be the file itself (`src/main.rs`): one that carries an
+    // extension is dropped.
     if let Some(last) = prefix.last() {
-        if last.contains('.') {
+        if !wildcard && last.contains('.') {
             prefix.pop();
         }
     }
@@ -2403,7 +2451,7 @@ pub fn search_text_payload_guarded(
         },
         None => root.to_path_buf(),
     };
-    let (entries, walk_truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH);
+    let (entries, walk_truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH)?;
     // Each file is read under the canonical root, never through a link and only
     // when it is a regular file: a committed link or FIFO is skipped.
     let canonical_root = root
@@ -2536,7 +2584,7 @@ pub fn find_files_payload(root: &Path, pattern: &str) -> Result<Value, String> {
             Err(refusal) => return Err(refusal.message()),
         }
     };
-    let (entries, truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH);
+    let (entries, truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH)?;
     let mut matches: Vec<Value> = entries
         .into_iter()
         .filter(|e| {
@@ -2579,8 +2627,11 @@ pub fn list_files_payload(
     if !dir.starts_with(&base) {
         return Err(Refusal::OutsideWorkspace(requested.unwrap_or("").to_string()).message());
     }
+    if !settled_inside(&base, &dir) {
+        return Err(format!("could not list: {}", settled_elsewhere(&dir)));
+    }
     if recursive {
-        let (mut entries, truncated) = walk_bounded(root, &dir, MAX_WALK_DEPTH);
+        let (mut entries, truncated) = walk_bounded(root, &dir, MAX_WALK_DEPTH)?;
         entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         let count = entries.len();
         let (entries, omitted) = bounded_entries(entries);
@@ -2599,11 +2650,11 @@ pub fn list_files_payload(
     }
     let mut entries: Vec<Value> = Vec::new();
     let bounds = crate::core::fs_guard::WalkBounds {
-        max_entries: usize::MAX,
+        max_entries: MAX_WALK_ENTRIES,
         deadline: std::time::Instant::now() + WALK_TIME,
         max_depth: 1,
     };
-    crate::core::fs_guard::guarded_walk(&base, &dir, bounds, &mut |entry| {
+    let end = crate::core::fs_guard::guarded_walk(&base, &dir, bounds, &mut |entry| {
         if entry.depth == 0 {
             return crate::core::fs_guard::Visit::Enter;
         }
@@ -2618,11 +2669,20 @@ pub fn list_files_payload(
     })
     .map_err(|error| format!("could not list `{}`: {error}", dir.display()))?;
     entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(json!({
+    let count = entries.len();
+    let (entries, omitted) = bounded_entries(entries);
+    let mut payload = json!({
         "path": requested.unwrap_or(""),
         "recursive": false,
+        "truncated": end.bound().is_some(),
+        "count": count,
         "entries": entries,
-    }))
+    });
+    if omitted > 0 {
+        payload["omitted"] = json!(omitted);
+        payload["hint"] = json!(LISTING_OMITTED_HINT);
+    }
+    Ok(payload)
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -5069,9 +5129,148 @@ mod tests {
             );
             let shown = format!("{read:?}");
             assert!(
-                !shown.contains("hunter2") && !shown.contains("outside-only"),
+                read.is_err() && !shown.contains("hunter2") && !shown.contains("outside-only"),
                 "{tool} read outside the root: {shown}"
             );
+        }
+    }
+
+    /// A file or folder swapped after the check for a link to a credential of the
+    /// root itself (or to nothing) is refused, never read or listed.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_after_the_check_never_reaches_a_credential_of_the_root() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        std::fs::write(base.join(".env"), "TOKEN=hunter2\n").unwrap();
+        std::fs::create_dir(base.join(".ssh")).unwrap();
+        std::fs::write(base.join(".ssh/id_rsa"), "KEY\n").unwrap();
+        let (dir, moved) = (base.join("dir"), base.join("dir.moved"));
+        let fresh = || {
+            let _ = std::fs::remove_file(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&moved);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), "inside\n").unwrap();
+        };
+        let file_to = |target: PathBuf| {
+            let file = dir.join("a.txt");
+            path_check_hook::arm(move || {
+                std::fs::remove_file(&file).unwrap();
+                std::os::unix::fs::symlink(&target, &file).unwrap();
+            });
+        };
+        for target in [base.join(".env"), base.join("missing/nothing.txt")] {
+            fresh();
+            file_to(target.clone());
+            let read = read_file_payload(&base, "dir/a.txt", None, None);
+            assert!(
+                read.as_ref()
+                    .is_err_and(|refused| !refused.contains("hunter2")),
+                "{}: {read:?}",
+                target.display()
+            );
+        }
+        for recursive in [false, true] {
+            fresh();
+            let (from, to, target) = (dir.clone(), moved.clone(), base.join(".ssh"));
+            path_check_hook::arm(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &from).unwrap();
+            });
+            let listed = list_files_payload(&base, Some("dir"), recursive);
+            assert!(
+                listed
+                    .as_ref()
+                    .is_err_and(|refused| !refused.contains("id_rsa")),
+                "recursive {recursive}: {listed:?}"
+            );
+        }
+    }
+
+    /// A search whose start folder is swapped for a link after its check is
+    /// refused, never answered as an empty, complete walk.
+    #[cfg(unix)]
+    #[test]
+    fn a_search_start_swapped_after_its_check_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        std::fs::write(outside.path().join("a.txt"), "token=hunter2\n").unwrap();
+        type Search = Box<dyn Fn(&Path) -> Result<Value, String>>;
+        let searches: Vec<(&str, Search)> = vec![
+            (
+                "find_files",
+                Box::new(|root| find_files_payload(root, "dir/**")),
+            ),
+            (
+                "search_text",
+                Box::new(|root| search_text_payload(root, "token", Some("dir/**"), false)),
+            ),
+        ];
+        for (tool, search) in searches {
+            let (dir, moved) = (base.join("dir"), base.join("dir.moved"));
+            let _ = std::fs::remove_file(&dir);
+            let _ = std::fs::remove_dir_all(&moved);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), "token=inside\n").unwrap();
+            let (from, to, target) = (dir.clone(), moved.clone(), outside.path().to_path_buf());
+            path_check_hook::arm(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &from).unwrap();
+            });
+            let found = search(&base);
+            assert!(
+                std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()),
+                "{tool} never reached its walk: {found:?}"
+            );
+            assert!(
+                found
+                    .as_ref()
+                    .is_err_and(|refused| !refused.contains("hunter2")),
+                "{tool}: {found:?}"
+            );
+        }
+    }
+
+    /// A folder holding more entries than a listing walks is listed in part,
+    /// and the listing says so.
+    #[test]
+    fn a_folder_too_large_to_list_whole_is_listed_in_part_and_says_so() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("many");
+        std::fs::create_dir(&dir).unwrap();
+        for index in 0..=MAX_WALK_ENTRIES {
+            std::fs::File::create(dir.join(index.to_string())).unwrap();
+        }
+        let listed = list_files_payload(root.path(), Some("many"), false).unwrap();
+        assert_eq!(listed["truncated"], json!(true), "{}", listed["count"]);
+        assert!(listed["entries"].as_array().unwrap().len() <= MAX_WALK_ENTRIES);
+    }
+
+    /// An audit step's own receipt never blocks on a FIFO nor reads a file that
+    /// has another name.
+    #[cfg(unix)]
+    #[test]
+    fn an_audit_receipt_never_blocks_nor_reads_another_name() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(root.path().join("pipe.md"))
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(outside.path().join("notes"), "token\n").unwrap();
+        std::fs::hard_link(outside.path().join("notes"), root.path().join("linked.md")).unwrap();
+        std::fs::write(root.path().join("audit.md"), "doc\n").unwrap();
+        for (name, expected) in [
+            ("pipe.md", None),
+            ("linked.md", None),
+            ("audit.md", Some(content_sha256(b"doc\n"))),
+        ] {
+            let dir = root.path().to_path_buf();
+            let receipt = within_ten_seconds(move || own_document_receipt(&dir, name));
+            assert_eq!(receipt, expected, "{name}");
         }
     }
 }

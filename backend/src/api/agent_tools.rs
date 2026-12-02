@@ -3800,9 +3800,8 @@ impl KronnToolExecutor {
                 // withdrawn read_file it could not get a fresh one (run O7, step 8).
                 let own_receipt = (call.arguments["expected_sha256"].as_str().is_none()
                     && self.audit_step_target.as_deref() == Some(normalized_rel(path)))
-                .then(|| std::fs::read(root.join(normalized_rel(path))).ok())
-                .flatten()
-                .map(|bytes| ws::content_sha256(&bytes));
+                .then(|| ws::own_document_receipt(&root, normalized_rel(path)))
+                .flatten();
                 match ws::write_file_payload_with_receipt(
                     &root,
                     path,

@@ -488,6 +488,41 @@ mod tests {
         }
     }
 
+    /// A dotted folder before a wildcard is a folder: it is checked like a read.
+    #[test]
+    fn a_search_from_a_dotted_folder_is_checked_like_a_read() {
+        let f = fixture();
+        std::os::unix::fs::symlink(&f.stray, f.own.join("to-stray.d")).unwrap();
+        std::fs::create_dir(f.own.join(".ssh")).unwrap();
+        let call = |name: &str, field: &str, glob: &str| {
+            let mut arguments = serde_json::json!({ "query": "token" });
+            arguments[field] = serde_json::Value::String(glob.into());
+            ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                arguments,
+            }
+        };
+        for roots in [standard(&f), full(&f)] {
+            for (name, field) in SEARCH_TOOLS {
+                let outside = roots.scope_call(&call(name, field, "to-stray.d/**/*.yml"));
+                assert!(
+                    matches!(outside, Err(Refusal::OutsideRoots(_))),
+                    "{name}: {outside:?}"
+                );
+                let secret = roots.scope_call(&call(name, field, ".ssh/**"));
+                assert!(
+                    matches!(secret, Err(Refusal::SecretFile(_))),
+                    "{name}: {secret:?}"
+                );
+                assert_eq!(
+                    roots.scope_call(&call(name, field, "src/main.rs")),
+                    Ok(None)
+                );
+            }
+        }
+    }
+
     #[test]
     #[serial_test::serial] // KRONN_DATA_DIR is process-wide
     fn kronn_data_is_closed_at_every_level() {
