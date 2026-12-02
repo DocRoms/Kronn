@@ -11,6 +11,7 @@
 //! identifiers a rule marks `Keep` are never scanned.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex_lite::Regex;
@@ -211,14 +212,27 @@ fn secret_word(word: &str, last: bool) -> bool {
 /// another name ending in `pwd` (`MYSQL_PWD`, `DBPWD`). One rule for the
 /// export and the audit.
 pub(crate) fn working_directory(name: &str, value: &str) -> bool {
+    working_directory_name(name) && working_directory_value(value)
+}
+
+/// `PWD` or `OLDPWD`, any case, dashes before it aside. A long name is no
+/// such name and is never scanned (a JSON key read under many values).
+fn working_directory_name(name: &str) -> bool {
+    name.len() <= 16 && {
+        let bare = name.trim_start_matches('-');
+        bare.eq_ignore_ascii_case("pwd") || bare.eq_ignore_ascii_case("oldpwd")
+    }
+}
+
+/// A path as [`working_directory`] reads one.
+fn working_directory_value(value: &str) -> bool {
     let value = value.trim().trim_matches(['"', '\'']);
     let drive = value
         .as_bytes()
         .first()
         .is_some_and(u8::is_ascii_alphabetic)
         && (value[1..].starts_with(":\\") || value[1..].starts_with(":/"));
-    let name = name.trim_start_matches('-').to_ascii_lowercase();
-    matches!(name.as_str(), "pwd" | "oldpwd") && (value.starts_with(['/', '~', '.', '$']) || drive)
+    value.starts_with(['/', '~', '.', '$']) || drive
 }
 
 /// `secrets`, `credentials`, `aws_credentials`: a key under which every value
@@ -409,12 +423,23 @@ fn qualified_name(marked: &str, slash_last: bool) -> bool {
 /// group or two numbers under the key `user` (`{"User": "1000:1001"}`), and a
 /// qualified name under a `username` key (`system:serviceaccount:default:builder`).
 fn user_secret(site: UserSite<'_>, marked: &str) -> bool {
-    if marked.contains(char::is_whitespace) || marked.contains("://") {
+    if marked.contains("://") {
         return false;
     }
     let Some((user, secret)) = marked.split_once(':') else {
         return false;
     };
+    // Under a key a password may hold a blank (`admin:correct horse`); a
+    // blank in the user or right after the colon is prose (`Last login: Mon`).
+    let prose = match site {
+        UserSite::Key(_) => {
+            user.contains(char::is_whitespace) || secret.starts_with(char::is_whitespace)
+        }
+        UserSite::Option { .. } => marked.contains(char::is_whitespace),
+    };
+    if prose {
+        return false;
+    }
     let secret = secret.replace("{{}}", "");
     if secret.is_empty() || env_reference(&secret) {
         return false;
@@ -682,10 +707,17 @@ fn literal_value(marked: &str, strict: bool) -> bool {
     if literal.is_empty() || explicit_placeholder(value) || only_scheme(literal) {
         return false;
     }
-    strict
-        || literal
-            .bytes()
-            .any(|b| b.is_ascii_digit() || b"!@#$%^&*+/=~".contains(&b))
+    strict || literal.chars().any(|c| c.is_ascii_digit() || symbol(c))
+}
+
+/// A symbol a word of prose holds no more than a digit: an ASCII one of
+/// `!@#$%^&*+/=~`, or a character of any script that is no letter, digit,
+/// blank or typographic punctuation (`€`, `£`, `§`).
+fn symbol(c: char) -> bool {
+    if c.is_ascii() {
+        return "!@#$%^&*+/=~".contains(c);
+    }
+    !c.is_alphanumeric() && !c.is_whitespace() && !"—–…’‘“”«»‹›·•„".contains(c)
 }
 
 /// Whether the word after a secret option is the next option rather than its
@@ -1064,11 +1096,13 @@ fn header_line(line: &str, strict: bool) -> Option<Range<usize>> {
 /// objects only so, since an escaped quote does not open a string. Where each
 /// such value is in `marked`: the export masks the field, the audit the value.
 fn keyed_pair(marked: &str, strict: bool) -> Vec<Range<usize>> {
+    let mut found = single_quoted_pairs(marked);
     let (unescaped, map) = unescape_quotes_mapped(marked);
     if unescaped.len() == marked.len() {
-        return keyed_pairs(marked, strict, true);
+        found.extend(keyed_pairs(marked, strict, true));
+        return found;
     }
-    let mut found = keyed_pairs(marked, strict, false);
+    found.extend(keyed_pairs(marked, strict, false));
     // A value holds no backslash: its bytes are consecutive in `marked`.
     found.extend(
         keyed_pairs(&unescaped, strict, true)
@@ -1079,18 +1113,222 @@ fn keyed_pair(marked: &str, strict: bool) -> Vec<Range<usize>> {
     found
 }
 
+/// A dict as Python's `repr` or Node's `util.inspect` prints it (`{'Name':
+/// '/prod/db/password', 'Value': 'x'}`): its single-quoted pairs read as JSON
+/// pairs, quotes swapped in place so every range stays where it is. A printed
+/// dict is structure, not prose: any literal under a secret's name counts.
+fn single_quoted_pairs(marked: &str) -> Vec<Range<usize>> {
+    if !marked.contains('\'') {
+        return Vec::new();
+    }
+    let swapped: String = marked
+        .chars()
+        .map(|c| match c {
+            '\'' => '"',
+            '"' => '\'',
+            c => c,
+        })
+        .collect();
+    keyed_pairs(&swapped, true, true)
+}
+
+/// A YAML mapping that pairs a name with its value over several lines, as a
+/// Kubernetes `env:` list writes it (`- name: DB_PASSWORD⏎  value: hunter2`):
+/// a [`HOLDERS`] key beside a [`NAMERS`] key naming a secret or a user is read
+/// under that name, as in JSON. Siblings are the keys of one indentation
+/// inside one list item; `valueFrom` and nested mappings are other keys. A
+/// block scalar (`value: |`) runs over the lines indented past its key. One
+/// pass over the lines.
+fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
+    struct Block {
+        column: usize,
+        secret: Option<String>,
+        user: Option<String>,
+        holders: Vec<Range<usize>>,
+    }
+    let finish = |block: Block, marked: &str, found: &mut Vec<Range<usize>>| {
+        for holder in block.holders {
+            let value = &marked[holder.clone()];
+            let masked = match (&block.secret, &block.user) {
+                (Some(name), _) => {
+                    !shell_reference(value.trim())
+                        && literal_value(value, true)
+                        && !working_directory(name, value)
+                }
+                (None, Some(name)) => user_secret(UserSite::Key(name), value.trim()),
+                (None, None) => false,
+            };
+            if masked {
+                found.push(holder);
+            }
+        }
+    };
+    let (mut stack, mut found): (Vec<Block>, Vec<Range<usize>>) = (Vec::new(), Vec::new());
+    // The block scalar being read: the column of its key.
+    let mut scalar: Option<usize> = None;
+    let mut at = 0usize;
+    for line in marked.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let rest = body.trim_start_matches(' ');
+        let indent = body.len() - rest.len();
+        if rest.trim().is_empty() || rest.starts_with('#') {
+            continue;
+        }
+        if let Some(column) = scalar {
+            if indent > column {
+                if let Some(holder) = stack.last_mut().and_then(|top| top.holders.last_mut()) {
+                    holder.end = start + body.len();
+                }
+                continue;
+            }
+            scalar = None;
+        }
+        let (column, rest, item) = match rest.strip_prefix('-') {
+            Some(after) if after.is_empty() || after.starts_with(' ') => {
+                let key = after.trim_start_matches(' ');
+                (indent + 1 + after.len() - key.len(), key, true)
+            }
+            _ => (indent, rest, false),
+        };
+        let key = yaml_key(rest);
+        // A line at a column ends the deeper mappings, and an item or a line
+        // that is no key also ends the one at its own column.
+        while let Some(top) = stack.pop() {
+            if top.column > column || (top.column == column && (item || key.is_none())) {
+                finish(top, marked, &mut found);
+            } else {
+                stack.push(top);
+                break;
+            }
+        }
+        let Some((key, value_at)) = key else {
+            continue;
+        };
+        if stack.last().is_none_or(|top| top.column != column) {
+            stack.push(Block {
+                column,
+                secret: None,
+                user: None,
+                holders: Vec::new(),
+            });
+        }
+        let Some(block) = stack.last_mut() else {
+            continue;
+        };
+        let offset = start + body.len() - rest.len() + value_at;
+        let raw = &rest[value_at..];
+        let lead = raw.len() - raw.trim_start().len();
+        let value = yaml_scalar(raw.trim_start(), offset + lead);
+        let lowered = key.to_ascii_lowercase();
+        if NAMERS.contains(&lowered.as_str()) {
+            let name = &marked[value.clone()];
+            if block.secret.is_none() && named_secret(name) {
+                block.secret = Some(name.to_owned());
+            } else if block.user.is_none() && named_user(name) {
+                block.user = Some(name.to_owned());
+            }
+        } else if holds_its_parent(key) {
+            let text = &marked[value.clone()];
+            let folded = text.starts_with(['|', '>'])
+                && text[1..]
+                    .bytes()
+                    .all(|b| matches!(b, b'-' | b'+' | b'0'..=b'9'));
+            if folded {
+                scalar = Some(column);
+                block.holders.push(start + body.len()..start + body.len());
+            } else {
+                block.holders.push(value);
+            }
+        }
+    }
+    while let Some(top) = stack.pop() {
+        finish(top, marked, &mut found);
+    }
+    found
+}
+
+/// `key: value` or `"key": value` opening a YAML line: the key, and where its
+/// value starts in `line`.
+fn yaml_key(line: &str) -> Option<(&str, usize)> {
+    let (key, after) = match line.as_bytes().first() {
+        Some(&quote @ (b'"' | b'\'')) => {
+            let close = line[1..].find(quote as char)? + 1;
+            (&line[1..close], close + 1)
+        }
+        _ => {
+            let end = line
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+                .unwrap_or(line.len());
+            (&line[..end], end)
+        }
+    };
+    let rest = line[after..].strip_prefix(':')?;
+    (!key.is_empty() && (rest.is_empty() || rest.starts_with([' ', '\t'])))
+        .then_some((key, after + 1))
+}
+
+/// Where the scalar `raw` (starting at `offset`) holds its value: inside its
+/// quotes (to the end of the line when none closes them), or before a ` #`
+/// comment.
+fn yaml_scalar(raw: &str, offset: usize) -> Range<usize> {
+    match raw.as_bytes().first() {
+        Some(&quote @ (b'"' | b'\'')) => {
+            let inner = &raw[1..];
+            let end = inner.rfind(quote as char).unwrap_or(inner.len());
+            offset + 1..offset + 1 + end
+        }
+        _ => {
+            let end = raw.find(" #").unwrap_or(raw.len());
+            offset..offset + raw[..end].trim_end().len()
+        }
+    }
+}
+
+/// The values the readers of a whole text find over its lines, which a
+/// reading line by line misses: YAML name/value pairs and printed dicts
+/// split over lines. For the audit and stored agent output.
+pub(crate) fn text_secret_values(text: &str) -> Vec<Range<usize>> {
+    if !text.contains(':') {
+        return Vec::new();
+    }
+    let (marked, map) = mark_references_mapped(text);
+    let mut found = yaml_named_values(&marked);
+    found.extend(single_quoted_pairs(&marked));
+    found
+        .into_iter()
+        .filter(|range| !range.is_empty())
+        .map(|range| map[range.start]..map[range.end])
+        .collect()
+}
+
 /// `text` with each `\"` read as `"`, and where each byte of the result comes
 /// from in `text`.
 fn unescape_quotes_mapped(text: &str) -> (String, Vec<usize>) {
     let mut unescaped = String::with_capacity(text.len());
     let mut map = Vec::with_capacity(text.len());
+    if !text.contains("\\\"") {
+        return (text.to_owned(), (0..text.len()).collect());
+    }
+    // Escaped JSON: `\\` is a backslash as `\"` a quote, read left to right
+    // (`\"p@ss\\\"word\"` holds the JSON string `"p@ss\"word"`).
     let mut at = 0usize;
-    while let Some(found) = text[at..].find("\\\"").map(|found| at + found) {
+    while let Some(found) = text[at..].find('\\').map(|found| at + found) {
         unescaped.push_str(&text[at..found]);
         map.extend(at..found);
-        unescaped.push('"');
-        map.push(found + 1);
-        at = found + 2;
+        match text.as_bytes().get(found + 1) {
+            Some(&escaped @ (b'"' | b'\\')) => {
+                unescaped.push(escaped as char);
+                map.push(found + 1);
+                at = found + 2;
+            }
+            _ => {
+                unescaped.push('\\');
+                map.push(found);
+                at = found + 1;
+            }
+        }
     }
     unescaped.push_str(&text[at..]);
     map.extend(at..text.len());
@@ -1104,6 +1342,14 @@ fn keyed_pairs(text: &str, strict: bool, objects: bool) -> Vec<Range<usize>> {
         Regex::new(concat!(
             r#"[{,\[]\s*\\?"([A-Za-z_][A-Za-z0-9_.\-]*)\\?"\s*:\s*"#,
             r#"(?:\\?"([^"\\]*)\\?"|(-?[0-9][0-9.eE+\-]*)|\[([^\]]*)\])"#,
+        ))
+        .expect("a valid pattern")
+    });
+    // Read as JSON, a value runs over its escapes (`"p@ss\"word"`).
+    static JSON_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"[{,\[]\s*\\?"([A-Za-z_][A-Za-z0-9_.\-]*)\\?"\s*:\s*"#,
+            r#"(?:"((?:[^"\\]|\\.)*)"|(-?[0-9][0-9.eE+\-]*)|\[([^\]]*)\])"#,
         ))
         .expect("a valid pattern")
     });
@@ -1140,7 +1386,8 @@ fn keyed_pairs(text: &str, strict: bool, objects: bool) -> Vec<Range<usize>> {
             .or(pair.get(4))
             .map(|value| value.range())
     };
-    let pairs: Vec<regex_lite::Captures<'_>> = PAIR.captures_iter(text).collect();
+    let pair = if objects { &*JSON_PAIR } else { &*PAIR };
+    let pairs: Vec<regex_lite::Captures<'_>> = pair.captures_iter(text).collect();
     // A pair under a secret's own name, or `user:password` under a user's.
     let mut found: Vec<Range<usize>> = pairs
         .iter()
@@ -1320,6 +1567,7 @@ fn secret_flag(line: &str, program: Option<&str>, strict: bool) -> bool {
 fn secret_flag_after(line: &str, armed: Programs, strict: bool) -> bool {
     let marked = mark_references(line);
     !keyed_pair(&marked, strict).is_empty()
+        || !yaml_named_values(&marked).is_empty()
         || !header_values(&marked, strict).is_empty()
         || marked
             .split('\n')
@@ -1475,7 +1723,12 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
         let ends_command = raw.ends_with(';') && !quoted[start + raw.len() - 1];
         let next = words
             .get(index + 1)
-            .filter(|(_, next, _)| !ends_command && !next.is_empty() && !known_flag(next))
+            .filter(|(raw, next, _)| {
+                !ends_command
+                    && !next.is_empty()
+                    && !known_flag(next)
+                    && !matches!(*raw, "&&" | "||" | "|" | ";")
+            })
             .map(|&(_, next, at)| (next, at..at + next.len()));
         let (name, inline) = match word.split_once('=') {
             // `--token="{{x}}"`: the quotes are the shell's.
@@ -1505,9 +1758,10 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
                 })
             };
             if secret_name(name)
-                && value
-                    .as_ref()
-                    .is_some_and(|(value, _)| literal(value) && !working_directory(name, value))
+                && value.as_ref().is_some_and(|(value, _)| {
+                    (literal(value) || password_word(name, value))
+                        && !working_directory(name, value)
+                })
             {
                 value.map(|(_, range)| range)
             } else if let Some((_, _, range)) = short_value
@@ -1584,19 +1838,12 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
                         let start = at + open + 1 + name.len() + 1;
                         assigned(name, value).then_some(start..at + word.len())
                     }));
-                    let mut offset = at;
-                    found.extend(word.split('&').filter_map(|pair| {
-                        let start = offset;
-                        offset += pair.len() + 1;
-                        let (name, value) = pair.split_once('=')?;
-                        (start > at && assigned(name, value))
-                            .then(|| start + name.len() + 1..start + pair.len())
-                    }));
                     None
                 }
             }
         };
         found.extend(hit);
+        found.extend(form_pairs(word, at, strict));
         // r14: a container option's value is its value even shaped like an
         // option (`-e -h curlimages/curl`): pflag takes the next word.
         let value_word = option_value && in_container;
@@ -1629,6 +1876,98 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
     found
 }
 
+/// A form body or a query inside one word, as byte ranges from `at`: each
+/// `name=value` after a `?` or a `&` (`url?password=x`, `log=a&pwd=x`), and
+/// the first one an option is handed in the same word (`--data='pwd=x'`,
+/// `-d'a=1&pwd=x'`), when its name is a secret's.
+fn form_pairs(word: &str, at: usize, strict: bool) -> Vec<Range<usize>> {
+    let opening = word
+        .strip_prefix('-')
+        .and_then(|_| word.find(['=', '\'', '"']))
+        .map(|open| open + 1);
+    let mut found = Vec::new();
+    let mut offset = 0usize;
+    for piece in word.split(['&', '?']) {
+        let start = offset;
+        offset += piece.len() + 1;
+        let skip = match (start, opening) {
+            (0, Some(open)) if open <= piece.len() => open,
+            (0, _) => continue,
+            _ => 0,
+        };
+        let pair = piece[skip..].trim_start_matches(['\'', '"']);
+        let skip = piece.len() - pair.len();
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let bare = name.replace("{{}}", "");
+        if bare.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && bare.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && secret_name(&bare)
+            && literal_value(value, strict)
+            && !working_directory(&bare, value)
+        {
+            let value_start = at + start + skip + name.len() + 1;
+            found.push(value_start..at + start + piece.len());
+        }
+    }
+    found
+}
+
+/// Words a sentence puts after an option it names (`set --password to …`):
+/// after a password option, any other word is its value.
+const PROSE_AFTER_OPTION: &[&str] = &[
+    "to",
+    "and",
+    "or",
+    "the",
+    "a",
+    "an",
+    "is",
+    "are",
+    "as",
+    "in",
+    "on",
+    "for",
+    "with",
+    "of",
+    "option",
+    "flag",
+    "argument",
+    "parameter",
+    "if",
+    "when",
+    "then",
+    "instead",
+    "here",
+    "it",
+    "this",
+    "that",
+    "you",
+    "your",
+    "only",
+    "first",
+    "again",
+    "prompt",
+    "prompts",
+];
+
+/// A word handed to an option that names a password (`--password hunter`,
+/// `--db-passwd=letmein`): its value even in free text, unless a word a
+/// sentence puts there.
+fn password_word(name: &str, value: &str) -> bool {
+    name.starts_with("--")
+        && name_words(name).last().is_some_and(|last| {
+            matches!(
+                last.as_str(),
+                "password" | "passwd" | "passphrase" | "pass" | "pwd"
+            )
+        })
+        && literal_value(value, true)
+        && !PROSE_AFTER_OPTION
+            .contains(&value.to_lowercase().trim_end_matches(['.', ',', ':', ';']))
+}
+
 /// What follows the last `;`, `&` or `|` of `raw` outside quotes, if any;
 /// `quoted` is [`quoted_bytes`] of the line from `raw` on (r17: a quote opened
 /// in an earlier word).
@@ -1650,6 +1989,39 @@ fn program_word(word: &str) -> Option<&str> {
 /// (r20: `docker exec c curl -d '{⏎}'`, `sh -c "mysql -e 'a⏎b'"`); a prose
 /// apostrophe naming none ends at its line. `\r\n` is one break.
 pub(crate) fn quoted_bytes(text: &str) -> Vec<bool> {
+    quoted_bytes_reading(text, false)
+}
+
+/// Whether each line break of `text` joins its line to the next: a break
+/// [`quoted_bytes`] quotes, or one it would quote if an apostrophe between two
+/// letters (`Let's`, `don't`) were prose rather than a quote. Either reading
+/// joins, so a flipped quote parity never splits a command.
+pub(crate) fn joining_breaks(text: &str) -> Vec<bool> {
+    let mut joins = quoted_bytes_reading(text, false);
+    if text.contains('\'') {
+        let prose = quoted_bytes_reading(text, true);
+        for (join, prose) in joins.iter_mut().zip(prose) {
+            *join |= prose;
+        }
+    }
+    joins
+}
+
+/// Whether each quote of `text` closes one opened before it, however an
+/// apostrophe between two letters is read (`curl -d 'a=1&password=' x`: the
+/// quote after `=` closes the shell word).
+pub(crate) fn closing_quotes(text: &str) -> Vec<bool> {
+    let mut closing = quoted_bytes_reading(text, false);
+    let prose = quoted_bytes_reading(text, true);
+    for ((closes, prose), byte) in closing.iter_mut().zip(prose).zip(text.bytes()) {
+        *closes &= prose && matches!(byte, b'\'' | b'"');
+    }
+    closing
+}
+
+/// [`quoted_bytes`]; `prose`: an apostrophe between two letters opens no
+/// quote.
+fn quoted_bytes_reading(text: &str, prose: bool) -> Vec<bool> {
     let mut quoted = vec![false; text.len()];
     let (mut quote, mut escaped) = (None, false);
     // Where the lines being read together start, and whether they name a
@@ -1668,6 +2040,10 @@ pub(crate) fn quoted_bytes(text: &str) -> Vec<bool> {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => {}
             (_, '\\') => escaped = true,
+            (None, '\'')
+                if prose
+                    && text[..index].ends_with(|c: char| c.is_alphabetic())
+                    && text[index + 1..].starts_with(|c: char| c.is_alphabetic()) => {}
             (None, '"' | '\'') => quote = Some(c),
             _ => {}
         }
@@ -2873,7 +3249,7 @@ impl Scope<'_> {
     /// secrets container, or by its shape. `references`: JSON read inside a
     /// line, where `$TOKEN` is read at run time.
     fn leaf_secret(&self, reading: &Reading, scalar: &JsonScalar, references: bool) -> bool {
-        let name = reading.name.as_deref();
+        let key = reading.key.as_deref();
         match scalar {
             JsonScalar::Str(text) if text == REDACTED => false,
             JsonScalar::Str(text) => {
@@ -2884,13 +3260,12 @@ impl Scope<'_> {
                 let reference = references && !literal_value(&literal, true);
                 let keyed = !reference
                     && (reading.container
-                        || name.is_some_and(|key| {
-                            keyed_secret(key, &literal)
-                                || suspicious(&format!("\"{key}\": \"{literal}\""))
+                        || key.is_some_and(|key| {
+                            key.keyed(&literal) || key.named_by_patterns(&literal)
                         }));
                 keyed || suspicious(&literal) || secret_flag(text, None, false)
             }
-            JsonScalar::Number(_) => reading.container || name.is_some_and(secret_key),
+            JsonScalar::Number(_) => reading.container || key.is_some_and(|key| key.secret),
             JsonScalar::Other => false,
         }
     }
@@ -2902,24 +3277,103 @@ fn each_leaf(value: &mut Value, path: &str, visit: &mut dyn FnMut(String, &mut V
     match value {
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
-                each_leaf(item, &join(path, &index.to_string()), visit);
+                each_leaf(item, &leaf_path(path, &index.to_string()), visit);
             }
         }
         Value::Object(map) => {
             for (key, item) in map.iter_mut() {
-                each_leaf(item, &join(path, key), visit);
+                each_leaf(item, &leaf_path(path, key), visit);
             }
         }
         leaf => visit(path.to_owned(), leaf),
     }
 }
 
-/// How a JSON leaf is read: the name it is read under, and whether it sits in
+/// [`join`], cut to a length no real path reaches: a long key over many
+/// leaves would otherwise be copied into the path of each.
+fn leaf_path(path: &str, key: &str) -> String {
+    const LONGEST: usize = 256;
+    let mut joined = join(path, key);
+    if joined.len() > LONGEST {
+        let mut cut = LONGEST;
+        while !joined.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        joined.truncate(cut);
+        joined.push('…');
+    }
+    joined
+}
+
+/// How a JSON leaf is read: the key it is read under, and whether it sits in
 /// a secrets container ([`secret_container`]).
 #[derive(Clone, Default)]
 pub(crate) struct Reading {
-    pub(crate) name: Option<String>,
+    pub(crate) key: Option<Rc<ReadKey>>,
     pub(crate) container: bool,
+}
+
+/// A name JSON scalars are read under, shared by every scalar below it, with
+/// what the name says read once: a long key over many values costs its
+/// length once, not once per value.
+pub(crate) struct ReadKey {
+    name: Box<str>,
+    secret: bool,
+    container: bool,
+    user: bool,
+    working_directory: bool,
+    /// A name with the two properties [`user_secret`] reads from a key.
+    user_site: &'static str,
+    /// [`ReadKey::named_by_patterns`] of a long name, judged once.
+    named: std::cell::OnceCell<bool>,
+}
+
+impl ReadKey {
+    fn new(name: &str) -> Rc<Self> {
+        let words = name_words(name);
+        let user_site = if words == ["user"] {
+            "user"
+        } else if words.last().is_some_and(|last| last == "username") {
+            "username"
+        } else {
+            "login"
+        };
+        Rc::new(ReadKey {
+            name: name.into(),
+            secret: secret_key(name),
+            container: secret_container(name),
+            user: user_field(name),
+            working_directory: working_directory_name(name),
+            user_site,
+            named: std::cell::OnceCell::new(),
+        })
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// A literal read under this name is a secret by the name alone: a
+    /// secret's name or a credential header (unless only a scheme keyword), or
+    /// `user:password` under a user's name.
+    fn keyed(&self, literal: &str) -> bool {
+        (self.secret
+            && !only_scheme(literal)
+            && !(self.working_directory && working_directory_value(literal)))
+            || (self.user && user_secret(UserSite::Key(self.user_site), literal))
+    }
+
+    /// The text patterns read `"name": "literal"` as a secret. A name longer
+    /// than any real one is judged once, with a stand-in value.
+    fn named_by_patterns(&self, literal: &str) -> bool {
+        const LONGEST: usize = 256;
+        if self.name.len() <= LONGEST {
+            return suspicious(&format!("\"{}\": \"{literal}\"", self.name));
+        }
+        *self
+            .named
+            .get_or_init(|| suspicious(&format!("\"{}\": \"x\"", self.name)))
+    }
 }
 
 /// How each scalar of a JSON value is read, by index. Its name is its own key,
@@ -2961,7 +3415,7 @@ fn grant_key(name: &str) -> bool {
 
 fn read_node(
     node: &JsonNode,
-    key: Option<&str>,
+    key: Option<&Rc<ReadKey>>,
     container: bool,
     scalars: &[JsonScalar],
     out: &mut [Reading],
@@ -2976,7 +3430,7 @@ fn read_node(
     match node {
         JsonNode::Scalar(index) => {
             out[*index] = Reading {
-                name: key.map(str::to_owned),
+                key: key.cloned(),
                 container,
             };
         }
@@ -2989,7 +3443,7 @@ fn read_node(
                     let grant_list = grant_key(name) && named_secret(value);
                     if named_secret(name) && !grant_list {
                         read_node(first, key, container, scalars, out);
-                        read_node(second, Some(name), container, scalars, out);
+                        read_node(second, Some(&ReadKey::new(name)), container, scalars, out);
                         return;
                     }
                 }
@@ -2999,8 +3453,8 @@ fn read_node(
             }
         }
         JsonNode::Object(members, _) => {
-            let container = container || key.is_some_and(secret_container);
-            let secret = key.filter(|key| secret_key(key));
+            let container = container || key.is_some_and(|key| key.container);
+            let secret = key.filter(|key| key.secret);
             let names = || {
                 members
                     .iter()
@@ -3009,55 +3463,47 @@ fn read_node(
             };
             let named = names()
                 .find(|name| named_secret(name))
-                .or_else(|| names().find(|name| named_user(name)));
+                .or_else(|| names().find(|name| named_user(name)))
+                .map(ReadKey::new);
             for (child, item) in members {
-                let key = match (secret, named) {
-                    (Some(secret), _) if !ordinary_field(child) => secret,
-                    (_, Some(name)) if holds_its_parent(child) => name,
-                    _ => child.as_str(),
+                let key = match (secret, &named) {
+                    (Some(secret), _) if !ordinary_field(child) => secret.clone(),
+                    (_, Some(name)) if holds_its_parent(child) => name.clone(),
+                    _ => ReadKey::new(child),
                 };
                 // The array a grant word holds lists grants, `password` among them.
                 match item {
                     JsonNode::Array(grants, _) if grant_key(child) => {
                         for grant in grants {
-                            read_node(grant, Some(key), container, scalars, out);
+                            read_node(grant, Some(&key), container, scalars, out);
                         }
                     }
-                    _ => read_node(item, Some(key), container, scalars, out),
+                    _ => read_node(item, Some(&key), container, scalars, out),
                 }
             }
         }
     }
 }
 
-/// A literal read under `key` is a secret by that name alone: a secret's name
-/// or a credential header (unless only a scheme keyword), or `user:password`
-/// under a user's name.
-fn keyed_secret(key: &str, literal: &str) -> bool {
-    (secret_key(key) && !only_scheme(literal) && !working_directory(key, literal))
-        || (user_field(key) && user_secret(UserSite::Key(key), literal))
-}
-
 /// The scalars of a JSON value that are a secret by the name they
-/// are read under ([`readings`], [`keyed_secret`], a secrets container), by
+/// are read under ([`readings`], [`ReadKey::keyed`], a secrets container), by
 /// index, with that name: the audit redactor masks what the export masks.
-pub(crate) fn keyed_secrets(tree: &JsonTree) -> Vec<Option<String>> {
+pub(crate) fn keyed_secrets(tree: &JsonTree) -> Vec<Option<Rc<ReadKey>>> {
     readings(tree)
         .into_iter()
         .zip(&tree.scalars)
         .map(|(reading, scalar)| {
-            let name = reading.name.as_deref();
+            let key = reading.key.as_deref();
             let secret = match scalar {
                 JsonScalar::Str(text) => {
                     let literal = literal_part(text);
                     !literal.is_empty()
-                        && (reading.container
-                            || name.is_some_and(|name| keyed_secret(name, &literal)))
+                        && (reading.container || key.is_some_and(|key| key.keyed(&literal)))
                 }
-                JsonScalar::Number(_) => reading.container || name.is_some_and(secret_key),
+                JsonScalar::Number(_) => reading.container || key.is_some_and(|key| key.secret),
                 JsonScalar::Other => false,
             };
-            secret.then(|| reading.name.unwrap_or_default())
+            secret.then(|| reading.key.unwrap_or_else(|| ReadKey::new("")))
         })
         .collect()
 }

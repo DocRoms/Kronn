@@ -785,6 +785,7 @@ static ASSIGNMENT: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
         format!(r#"(?i)(\\"{name}\\"\s*:\s*)'((?:[^\\']|\\[^\\]|\\\\(?:\\[\s\S]|[^\\]))+)'"#);
     let json_key_sq_escaped = format!(r#"(?i)('{name}'\s*:\s*\\")((?:{escaped_unit})+)(\\")"#);
     let leave_call: Option<LeaveMatch> = Some(call_of_a_masked_value);
+    let closing: Option<LeaveMatch> = Some(closes_its_word);
     [
         (quoted_dq, "$1\"***REDACTED***\"", Gate::Assignment(Some(b'"')), None),
         (quoted_sq, "$1'***REDACTED***'", Gate::Assignment(Some(b'\'')), None),
@@ -793,8 +794,8 @@ static ASSIGNMENT: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
         (wrapped_dq, "$1\"***REDACTED***\"", Gate::WrappedAssignment, None),
         (wrapped_sq, "$1'***REDACTED***'", Gate::WrappedAssignment, None),
         (wrapped_escaped, "$1***REDACTED***$3", Gate::WrappedAssignment, None),
-        (truncated_dq, "$1\"***REDACTED***", Gate::Assignment(Some(b'"')), None),
-        (truncated_sq, "$1'***REDACTED***", Gate::Assignment(Some(b'\'')), None),
+        (truncated_dq, "$1\"***REDACTED***", Gate::Assignment(Some(b'"')), closing),
+        (truncated_sq, "$1'***REDACTED***", Gate::Assignment(Some(b'\'')), closing),
         (truncated_bt, "$1`***REDACTED***", Gate::Assignment(Some(b'`')), None),
         (truncated_escaped, "$1***REDACTED***$3", Gate::Assignment(Some(b'\\')), None),
         (truncated_wrapped_dq, "$1***REDACTED***", Gate::WrappedAssignment, None),
@@ -826,6 +827,17 @@ static ASSIGNMENT: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     })
     .collect()
 });
+
+/// Whether the quote a cut value opens (`password='…` to the end) closes a
+/// shell word instead (`curl -d 'a=1&password=' https://x`): the rest of the
+/// line is no value. The command-line reader still reads a value glued after
+/// it (`'password='hunter2`).
+fn closes_its_word(captures: &regex_lite::Captures<'_>, text: &str) -> bool {
+    captures
+        .get(2)
+        .and_then(|value| value.start().checked_sub(1))
+        .is_some_and(|quote| crate::core::export_secrets::closing_quotes(text)[quote])
+}
 
 /// KT-2039 / KT-2044 — whether a bare-value match (group 2) is only the calls
 /// that wrap a quoted value the wrapped patterns already masked: it is then left
@@ -2780,9 +2792,20 @@ fn value_expression_bodies(
     // Whether a literal running to the end of the text was already judged and
     // left: every later one is a suffix of it, inside the text read again.
     let mut tail_judged = false;
+    let closing: std::cell::OnceCell<Vec<bool>> = std::cell::OnceCell::new();
     while index < names.len() {
         let (start, separator_end, _) = names[index];
         if start < from {
+            index += 1;
+            continue;
+        }
+        // `curl -d 'a=1&password=' x`: the quote after `=` closes the shell
+        // word, it opens no value.
+        let rest = &text[separator_end..];
+        let quote = separator_end + rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        if matches!(text.as_bytes().get(quote), Some(b'\'' | b'"'))
+            && closing.get_or_init(|| crate::core::export_secrets::closing_quotes(text))[quote]
+        {
             index += 1;
             continue;
         }
@@ -2968,9 +2991,9 @@ fn patterns_then_lines(input: &str, patterns: TextRedactor<'_>, keep: bool) -> (
 /// Values and changes are both walked once, in order.
 fn mask_original_values(input: &str, out: &str, keep: bool) -> Option<(String, usize)> {
     use crate::core::export_secrets::{
-        joined_line_values, quoted_bytes, tagged_line_secret_ranges,
+        joined_line_values, joining_breaks, tagged_line_secret_ranges,
     };
-    let quoted = quoted_bytes(input);
+    let quoted = joining_breaks(input);
     let mut values = Vec::new();
     let (mut at, mut joined, mut lines, mut groups) = (0, 0, 0, Vec::new());
     for line in input.split_inclusive('\n') {
@@ -3001,6 +3024,12 @@ fn mask_original_values(input: &str, out: &str, keep: bool) -> Option<(String, u
                 .map(|value| (group.start + value.start..group.start + value.end, true)),
         );
     }
+    // What only the whole text shows: YAML name/value items, printed dicts.
+    values.extend(
+        crate::core::export_secrets::text_secret_values(input)
+            .into_iter()
+            .map(|value| (value, false)),
+    );
     values.sort_by_key(|(value, _)| value.start);
     values.retain(|(value, _)| {
         let value = &input[value.clone()];
@@ -3256,13 +3285,20 @@ fn redact_documents(
                     ),
                     _ => mask_every_string(source),
                 };
-                if changed > 0 || fills_its_line(text, span) {
+                let assigned = assigned_document(text, span.start);
+                if !assigned && (changed > 0 || fills_its_line(text, span)) {
                     flush(&mut run, &mut out, &mut count);
                     out.push_str(&clean);
                     count = count.saturating_add(changed);
                     if changed > 0 {
                         context = lines.after(text, span.end, context.take());
                     }
+                } else if changed > 0 {
+                    // The value of a name before it: the text pass reads every
+                    // literal of it under that name.
+                    run.push_str(&clean);
+                    count = count.saturating_add(changed);
+                    context = lines.after(text, span.end, context.take());
                 } else {
                     let (source, changed) =
                         mask_context(text, span.clone(), &mut context, keep_placeholders);
@@ -3294,36 +3330,67 @@ struct LineValues {
 }
 
 /// Where the line of a position starts, found moving forward only, so that
-/// every document of a long line costs no rescan.
+/// every document of a long line costs no rescan. Lines an open quote or a
+/// trailing `\` joins are one line here, as the audit reads them.
 #[derive(Default)]
 struct LineCursor {
     scanned: usize,
     start: usize,
+    /// [`joining_breaks`](crate::core::export_secrets::joining_breaks) of
+    /// the text, read on the first changed document.
+    joined: Option<Vec<bool>>,
 }
 
 impl LineCursor {
     /// The values of the line holding `at`, for what follows `at` on it; the
     /// line is read once whatever number of documents it holds.
     fn after(&mut self, text: &str, at: usize, known: Option<LineValues>) -> Option<LineValues> {
-        if let Some(newline) = text[self.scanned..at].rfind('\n') {
-            self.start = self.scanned + newline + 1;
+        let joined = self
+            .joined
+            .get_or_insert_with(|| crate::core::export_secrets::joining_breaks(text));
+        let breaks = |index: usize| text.as_bytes()[index] == b'\n' && !joined[index];
+        if let Some(newline) = (self.scanned..at).rev().find(|&index| breaks(index)) {
+            self.start = newline + 1;
         }
         self.scanned = at;
         if let Some(mut known) = known.filter(|known| known.start == self.start) {
             known.from = at;
             return Some(known);
         }
-        let end = text[at..]
-            .find('\n')
-            .map_or(text.len(), |newline| at + newline);
+        let end = (at..text.len())
+            .find(|&index| breaks(index))
+            .unwrap_or(text.len());
         if text[at..end].trim().is_empty() {
             return None;
         }
-        let body = text[self.start..end].trim_end_matches('\r');
-        let values = crate::core::export_secrets::line_secret_values(body)
-            .into_iter()
-            .map(|value| self.start + value.start..self.start + value.end)
-            .collect();
+        let body = &text[self.start..end];
+        let mut values: Vec<Range<usize>> = Vec::new();
+        let mut line_at = self.start;
+        for line in body.split_inclusive('\n') {
+            let line_body = line.trim_end_matches(['\n', '\r']);
+            values.extend(
+                crate::core::export_secrets::line_secret_values(line_body)
+                    .into_iter()
+                    .map(|value| line_at + value.start..line_at + value.end),
+            );
+            line_at += line.len();
+        }
+        if body.contains('\n') {
+            values.extend(
+                crate::core::export_secrets::joined_line_values(body)
+                    .into_iter()
+                    .map(|value| self.start + value.start..self.start + value.end),
+            );
+        }
+        values.sort_by_key(|value| value.start);
+        let mut apart: Vec<Range<usize>> = Vec::with_capacity(values.len());
+        for value in values {
+            match apart.last_mut() {
+                Some(last) if value.start < last.end => last.end = last.end.max(value.end),
+                _ => apart.push(value),
+            }
+        }
+        let values = apart;
         Some(LineValues {
             start: self.start,
             end,
@@ -3382,6 +3449,33 @@ enum Item {
     Document(usize),
 }
 
+/// Whether the JSON at `start` is the value of a secret-ish name written
+/// right before it, on its line or at the end of the line above, a quote
+/// aside (`password = {…}`, `API_KEY = […]`, `api_key =⏎  {…}`,
+/// `SECRET_KEY='[…]'`): the text pass then reads it with that name
+/// ([`mask_value_expressions`]). Only a bounded tail before it is read.
+fn assigned_document(text: &str, start: usize) -> bool {
+    const TAIL: usize = 256;
+    let tail_start = |end: usize| {
+        let mut from = end.saturating_sub(TAIL);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        text[from..end].rfind('\n').map_or(from, |at| from + at + 1)
+    };
+    let line = tail_start(start);
+    let mut head = &text[line..start];
+    if head.trim().is_empty() && line > 0 && text.as_bytes()[line - 1] == b'\n' {
+        let above = tail_start(line - 1);
+        head = &text[above..line - 1];
+    }
+    let head = head.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`'));
+    head.ends_with([':', '='])
+        && VALUE_EXPRESSION_NAME
+            .find_iter(head)
+            .any(|name| name.end() == head.len())
+}
+
 /// Whether the JSON at `span` is alone on its line(s), blanks aside.
 fn fills_its_line(text: &str, span: &Range<usize>) -> bool {
     let before = text[..span.start]
@@ -3415,24 +3509,36 @@ fn mask_lines(text: &str) -> String {
 /// already masked is left; `keep_placeholders` leaves a placeholder
 /// (`<password>`, `changeme`) as written.
 fn mask_line_secrets(text: &str, keep_placeholders: bool) -> (String, usize) {
-    let mut out = String::new();
-    let (mut copied, mut count, mut at) = (0usize, 0usize, 0usize);
+    let mut ranges = Vec::new();
+    let mut at = 0usize;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
-        for range in crate::core::export_secrets::line_secret_values(body) {
-            let value = &body[range.clone()];
-            if value.is_empty()
-                || value.contains("***REDACTED***")
-                || (keep_placeholders && agent_keeps(value))
-            {
-                continue;
-            }
-            out.push_str(&text[copied..at + range.start]);
-            out.push_str("***REDACTED***");
-            copied = at + range.end;
-            count += 1;
-        }
+        ranges.extend(
+            crate::core::export_secrets::line_secret_values(body)
+                .into_iter()
+                .map(|range| at + range.start..at + range.end),
+        );
         at += line.len();
+    }
+    ranges.extend(crate::core::export_secrets::text_secret_values(text));
+    ranges.retain(|range| {
+        let value = &text[range.clone()];
+        !(value.is_empty()
+            || value.contains("***REDACTED***")
+            || (keep_placeholders && agent_keeps(value)))
+    });
+    ranges.sort_by_key(|range| range.start);
+    let mut out = String::new();
+    let (mut copied, mut count) = (0usize, 0usize);
+    let mut ranges = ranges.into_iter().peekable();
+    while let Some(mut range) = ranges.next() {
+        while let Some(more) = ranges.next_if(|more| more.start <= range.end) {
+            range.end = range.end.max(more.end);
+        }
+        out.push_str(&text[copied..range.start]);
+        out.push_str("***REDACTED***");
+        copied = range.end;
+        count += 1;
     }
     if count == 0 {
         return (text.to_owned(), 0);
@@ -3549,10 +3655,17 @@ pub fn strip_url_secrets(text: &str) -> String {
 }
 
 /// For stored text whose credentials are unknown (history, logs, run output
-/// excerpts): URL queries and userinfo dropped, then the vendor and
-/// secret-assignment heuristics. It cannot catch a bare secret by value.
+/// excerpts): read as the audit reads it (JSON wherever it sits, the
+/// command-line reader), URL queries and userinfo dropped. It cannot catch a
+/// bare secret by value.
 pub fn redact_stored_text(text: &str) -> String {
-    redact_json_aware(text, redact_stored_part).0
+    redact_documents(text, &stored_text, false, &|_, _, _| true).0
+}
+
+/// The text pass of stored text: the URL strip and the audit's patterns, then
+/// the command-line reader the export and the audit share.
+fn stored_text(input: &str) -> (String, usize) {
+    patterns_then_lines(input, &redact_stored_part, false)
 }
 
 /// [`redact_stored_text`] on one text: the URL strip counts as a change, since
@@ -4020,7 +4133,7 @@ fn render_document(
                 // placeholder stays (Y-G).
                 let name = keyed[*index]
                     .as_deref()
-                    .map(|name| (name, true))
+                    .map(|key| (key.name(), true))
                     .or_else(|| {
                         own_key
                             .filter(|key| is_credential_key(key))
@@ -4043,7 +4156,7 @@ fn render_document(
                     }
                     // `{"password": 123456}`: masked by the export's names only.
                     JsonScalar::Number(number) => match keyed[*index].as_deref() {
-                        Some(name) if masks_value(name, number, true) => (MASK.to_owned(), 1),
+                        Some(key) if masks_value(key.name(), number, true) => (MASK.to_owned(), 1),
                         _ => (String::new(), 0),
                     },
                     JsonScalar::Other => (String::new(), 0),
