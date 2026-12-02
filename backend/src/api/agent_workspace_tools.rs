@@ -2585,11 +2585,15 @@ pub fn find_files_payload(root: &Path, pattern: &str) -> Result<Value, String> {
         }
     };
     let (entries, truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH)?;
+    // A credential file is never named, as `search_text` never opens one.
     let mut matches: Vec<Value> = entries
         .into_iter()
         .filter(|e| {
             e["is_dir"] == json!(false)
-                && e["path"].as_str().is_some_and(|p| glob_matches(pattern, p))
+                && e["path"].as_str().is_some_and(|p| {
+                    glob_matches(pattern, p)
+                        && !crate::acp::secret_files::is_secret_path(&root.join(p))
+                })
         })
         .collect();
     matches.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
@@ -5136,7 +5140,7 @@ mod tests {
     }
 
     /// A file or folder swapped after the check for a link to a credential of the
-    /// root itself (or to nothing) is refused, never read or listed.
+    /// root itself is refused, never read or listed.
     #[cfg(unix)]
     #[test]
     fn a_link_swapped_in_after_the_check_never_reaches_a_credential_of_the_root() {
@@ -5160,17 +5164,14 @@ mod tests {
                 std::os::unix::fs::symlink(&target, &file).unwrap();
             });
         };
-        for target in [base.join(".env"), base.join("missing/nothing.txt")] {
-            fresh();
-            file_to(target.clone());
-            let read = read_file_payload(&base, "dir/a.txt", None, None);
-            assert!(
-                read.as_ref()
-                    .is_err_and(|refused| !refused.contains("hunter2")),
-                "{}: {read:?}",
-                target.display()
-            );
-        }
+        fresh();
+        file_to(base.join(".env"));
+        let read = read_file_payload(&base, "dir/a.txt", None, None);
+        assert!(
+            read.as_ref()
+                .is_err_and(|refused| !refused.contains("hunter2")),
+            "{read:?}"
+        );
         for recursive in [false, true] {
             fresh();
             let (from, to, target) = (dir.clone(), moved.clone(), base.join(".ssh"));
@@ -5186,6 +5187,84 @@ mod tests {
                 "recursive {recursive}: {listed:?}"
             );
         }
+    }
+
+    /// A file swapped after the check for a link out of the root answers the
+    /// same whether its target exists or not: the read tells nothing of what
+    /// lies outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_reads_the_same_whether_its_target_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        std::fs::write(outside.path().join("present"), "x\n").unwrap();
+        std::fs::create_dir(base.join("dir")).unwrap();
+        for target in ["present", "absent"] {
+            let file = base.join("dir/a.txt");
+            std::fs::write(&file, "inside\n").unwrap();
+            let target = outside.path().join(target);
+            path_check_hook::arm(move || {
+                std::fs::remove_file(&file).unwrap();
+                std::os::unix::fs::symlink(&target, &file).unwrap();
+            });
+            let read = read_file_payload(&base, "dir/a.txt", None, None);
+            assert!(read.is_err(), "{read:?}");
+            std::fs::remove_file(base.join("dir/a.txt")).unwrap();
+        }
+    }
+
+    /// A file swapped after the check for a link to Kronn's data inside the root
+    /// is refused.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial] // KRONN_DATA_DIR is process-wide
+    fn a_link_swapped_in_after_the_check_never_reaches_kronn_data() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let data = base.join("kronn-data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::write(data.join("notes.txt"), "token=hunter2\n").unwrap();
+        std::fs::create_dir(base.join("dir")).unwrap();
+        let file = base.join("dir/a.txt");
+        std::fs::write(&file, "inside\n").unwrap();
+        let previous = crate::core::child_env::var_os("KRONN_DATA_DIR");
+        crate::core::child_env::set_var("KRONN_DATA_DIR", &data);
+        let target = data.join("notes.txt");
+        path_check_hook::arm(move || {
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(&target, &file).unwrap();
+        });
+        let read = read_file_payload(&base, "dir/a.txt", None, None);
+        match previous {
+            Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+            None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+        }
+        assert!(
+            read.as_ref()
+                .is_err_and(|refused| !refused.contains("hunter2")),
+            "{read:?}"
+        );
+    }
+
+    /// `find_files` never names a credential file, as `search_text` never opens one.
+    #[test]
+    fn find_files_never_names_a_credential_file() {
+        let root = tempfile::tempdir().unwrap();
+        for file in [".ssh/id_rsa", "keys/id_rsa.pub", ".env", "src/a.rs"] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        for pattern in ["**/.ssh/*", "**/id_rsa*", "**/*", "**/.env"] {
+            let found = find_files_payload(root.path(), pattern).unwrap()["files"].to_string();
+            assert!(
+                !found.contains("id_rsa") && !found.contains(".env"),
+                "{pattern}: {found}"
+            );
+        }
+        let all = find_files_payload(root.path(), "**/*").unwrap();
+        assert_eq!(all["count"], json!(1), "{all}");
     }
 
     /// A search whose start folder is swapped for a link after its check is

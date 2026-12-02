@@ -15478,14 +15478,105 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
 }
 
 // Below full access Claude Code does not load the project's `.claude/skills` and
-// `.claude/agents` (measured on CLI 2.1.334 with `--setting-sources user`), so
-// the skills and profiles Kronn writes there reach it inline.
-#[test]
-fn below_full_access_claude_skills_and_profiles_reach_it_inline() {
-    use crate::agents::runner::discovers_project_agent_files as discovers;
-    assert!(!discovers(&AgentType::ClaudeCode, false));
-    assert!(discovers(&AgentType::ClaudeCode, true));
-    assert!(discovers(&AgentType::Codex, false));
+// `.claude/agents` (measured on CLI 2.1.334 with `--setting-sources user`), so a
+// launch receives the content of its skills; at full access the CLI discovers
+// the files Kronn writes and the launch gets the short hint.
+#[cfg(unix)] // a POSIX shell script stands in for the CLI
+#[tokio::test]
+#[serial(acp_adapter_env_toggle)]
+async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
+    struct RestorePath(Option<std::ffi::OsString>);
+    impl Drop for RestorePath {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(path) => crate::core::child_env::set_var("PATH", path),
+                None => crate::core::child_env::remove_var("PATH"),
+            }
+        }
+    }
+    let _restore = RestoreAdapterToggles::capture();
+    let saved_path = RestorePath(crate::core::child_env::var_os("PATH"));
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let (bin, work) = (base.join("bin"), base.join("work"));
+    for dir in [&bin, &work] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(std::process::Command::new("git")
+        .arg("-C")
+        .arg(&work)
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    let argv_file = base.join("argv");
+    let script = bin.join("claude");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{}",
+            argv_file.display(),
+            crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    crate::core::child_env::set_var(
+        "PATH",
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+            &saved_path.0.clone().unwrap_or_default(),
+        )))
+        .unwrap(),
+    );
+    crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", "0");
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let skill = crate::core::skills::get_skill("accessibility").expect("a built-in skill");
+    let marker = skill
+        .content
+        .lines()
+        .map(str::trim)
+        .rfind(|line| line.len() > 20)
+        .expect("a skill line")
+        .to_owned();
+    let skills = vec!["accessibility".to_string()];
+    let work_text = work.to_str().unwrap().to_owned();
+    for full_access in [false, true] {
+        let _ = std::fs::remove_file(&argv_file);
+        let mut process = start_agent_with_config(AgentStartConfig {
+            full_access,
+            skill_ids: &skills,
+            ..AgentStartConfig::new(
+                &AgentType::ClaudeCode,
+                &work_text,
+                "hello",
+                &tokens,
+                RegisteredProjects::Known(Vec::new()),
+            )
+        })
+        .await
+        .unwrap();
+        while process.next_line().await.is_some() {}
+        let argv = std::fs::read_to_string(&argv_file).expect("the CLI was spawned");
+        assert_eq!(
+            argv.contains(&marker),
+            !full_access,
+            "full access {full_access}: the skill content `{marker}` in {argv}"
+        );
+        assert_eq!(
+            argv.contains("prioritize your"),
+            full_access,
+            "full access {full_access}: the native hint in {argv}"
+        );
+    }
 }
 
 // The adapter's argv for a Claude Code policy is the direct one but the prompt.
