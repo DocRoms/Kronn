@@ -5936,7 +5936,8 @@ pub async fn probe_native_acp_session(
             let spawned = crate::acp::AcpJsonRpcTransport::spawn_native(
                 kind,
                 &work_dir.to_string_lossy(),
-                true,
+                // A probe carries no access decision: the reach of a launch with none.
+                native_launch_reach(true, None, false),
                 native_env,
                 AcpSessionScope::new(project_root, "readiness-probe"),
                 mcp_servers.clone(),

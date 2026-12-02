@@ -207,6 +207,41 @@ async fn a_native_agent_that_is_not_enabled_is_not_ready_and_never_spawned() {
     assert_eq!(agent.initializes.load(Ordering::SeqCst), 0);
 }
 
+/// A probe carries no access decision: it never gets more reach than a launch
+/// with none, whatever the legacy switch says once the agent is enabled.
+#[tokio::test]
+async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
+    let project = Project::new();
+    project.declare_mcp(&["project-tools"]);
+    for agent in [
+        AgentType::OpenCode,
+        AgentType::Vibe,
+        AgentType::CopilotCli,
+        AgentType::GeminiCli,
+        AgentType::Kiro,
+    ] {
+        let _access = test_saved_access::set(&agent, true);
+        let _enabled = crate::core::config::test_native_enabled::set(&agent, true);
+        let capture = crate::acp::test_native_spawn::capture();
+        let probed = runner::probe_native_acp_session(
+            &agent,
+            &project.path(),
+            None,
+            &crate::core::config::default_config().tokens,
+            SHORT,
+        )
+        .await;
+        let spawns = crate::acp::test_native_spawn::spawns();
+        drop(capture);
+        assert!(probed.is_err(), "{agent:?}: the capture stops the spawn");
+        assert_eq!(spawns.len(), 1, "{agent:?}");
+        assert!(
+            !spawns[0].full_access,
+            "{agent:?}: a readiness probe was started with full reach"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_signed_out_cli_is_not_ready_and_a_signed_in_one_is_ready() {
     let bin = tempfile::tempdir().unwrap();
