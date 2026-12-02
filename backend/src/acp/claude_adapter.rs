@@ -354,6 +354,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                 "--include-partial-messages".into(),
             ]
         });
+        crate::agents::runner::hold_claude_setting_sources(&mut args, self.broker.full_access());
         args.push(if resuming {
             "--resume".into()
         } else {

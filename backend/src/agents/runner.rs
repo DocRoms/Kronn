@@ -4562,10 +4562,16 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // Probe the SAME dir we synced to (`agent_cwd`) — probing project_path
     // while the agent runs in a worktree would mis-detect and send a hint for
     // a file the agent can't actually see.
+    let discovers_files = discovers_project_agent_files(
+        config.agent_type,
+        reach_is_full_access(launch_full_access, read_only_repos.is_some()),
+    );
     let native_skills = native_sync_ok
+        && discovers_files
         && crate::core::native_files::supports_native_skills(config.agent_type)
         && crate::core::native_files::has_native_skills(agent_cwd, config.agent_type);
     let native_profiles = native_sync_ok
+        && discovers_files
         && config.profile_ids.len() == 1 // Multi-profile always needs prompt injection
         && crate::core::native_files::supports_native_profiles(config.agent_type)
         && crate::core::native_files::has_native_profiles(agent_cwd, config.agent_type);
@@ -5220,6 +5226,12 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
 
     if let Some(policy) = &launch_policy {
         policy.apply(config.agent_type, &work_dir, &mut args);
+    }
+    if *config.agent_type == AgentType::ClaudeCode {
+        hold_claude_setting_sources(
+            &mut args,
+            reach_is_full_access(launch_full_access, read_only_repos.is_some()),
+        );
     }
 
     // Claude Code in --print mode does NOT auto-load .mcp.json from CWD.
@@ -14596,6 +14608,35 @@ pub const KRONN_BRIDGE_SERVER: &str = "kronn-internal";
 /// access (nothing is asked), Kronn's own bridge alone below it.
 pub fn claude_preapproves_mcp_server(full_access: bool, server: &str) -> bool {
     full_access || server == KRONN_BRIDGE_SERVER
+}
+
+/// The setting sources a Claude Code launch loads at its level, on both routes:
+/// every one at full access (`None`, no flag); the user's only below it, so a
+/// repository's `.claude/settings.json` and `.claude/settings.local.json` never
+/// allow what Kronn refuses.
+pub fn claude_setting_sources(full_access: bool) -> Option<&'static str> {
+    (!full_access).then_some("user")
+}
+
+/// Puts [`claude_setting_sources`] on a Claude Code command line, unless its
+/// policy already loads none (`""`: a task worker, a sandboxed room, Restricted).
+pub fn hold_claude_setting_sources(args: &mut Vec<String>, full_access: bool) {
+    if args
+        .windows(2)
+        .any(|pair| pair[0] == "--setting-sources" && pair[1].is_empty())
+    {
+        return;
+    }
+    if let Some(sources) = claude_setting_sources(full_access) {
+        args.splice(0..0, ["--setting-sources".to_string(), sources.to_string()]);
+    }
+}
+
+/// Whether `agent` discovers the skill and profile files Kronn writes into its
+/// working directory: Claude Code finds them only when it loads the project's
+/// settings source, so below full access they reach it inline.
+pub fn discovers_project_agent_files(agent: &AgentType, full_access: bool) -> bool {
+    *agent != AgentType::ClaudeCode || claude_setting_sources(full_access).is_none()
 }
 
 /// Build a provider command with the stricter policy required by a spawned
