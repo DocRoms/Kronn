@@ -2256,8 +2256,25 @@ fn password_word(name: &str, value: &str) -> bool {
 /// reads it as no value, and the other readers of a field of free text must
 /// not either. A word on a line that reads as a command is kept.
 fn without_prose_password_words(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains("--") {
+    let prose = prose_password_words(text);
+    if prose.is_empty() {
         return std::borrow::Cow::Borrowed(text);
+    }
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0usize);
+    for range in prose {
+        out.push_str(&text[at..range.start]);
+        out.push_str("to");
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// The words after a password option in a sentence, in order, apart
+/// ([`without_prose_password_words`]).
+fn prose_password_words(text: &str) -> Vec<Range<usize>> {
+    if !text.contains("--") {
+        return Vec::new();
     }
     let (marked, map) = mark_references_mapped(text);
     let commands: std::collections::HashSet<(usize, usize)> =
@@ -2279,21 +2296,38 @@ fn without_prose_password_words(text: &str) -> std::borrow::Cow<'_, str> {
                     .starts_with(['=', ':']))
         })
         .collect();
-    if prose.is_empty() {
-        return std::borrow::Cow::Borrowed(text);
-    }
     prose.sort_by_key(|range| range.start);
-    let (mut out, mut at) = (String::with_capacity(text.len()), 0usize);
-    for range in prose {
-        if range.start < at {
-            continue;
+    let mut at = 0;
+    prose.retain(|range| {
+        let apart = range.start >= at;
+        if apart {
+            at = range.end;
         }
-        out.push_str(&text[at..range.start]);
-        out.push_str("to");
-        at = range.end;
+        apart
+    });
+    prose
+}
+
+/// Whether the audit reading of `text` masks more than its prose password
+/// words: what the rewrite hides must not hide a secret's own shape around
+/// them (`Use --password⏎-----BEGIN RSA PRIVATE KEY…`). Unaligned, it
+/// does (fail closed).
+fn masks_beyond_prose_words(text: &str) -> bool {
+    let prose = prose_password_words(text);
+    if prose.is_empty() {
+        return false;
     }
-    out.push_str(&text[at..]);
-    std::borrow::Cow::Owned(out)
+    let (out, count) = crate::core::redact::redact_for_audit_artifact(text);
+    if count == 0 {
+        return false;
+    }
+    crate::core::redact::masked_spans(text, &out).is_none_or(|spans| {
+        spans.iter().any(|span| {
+            !prose
+                .iter()
+                .any(|word| word.start <= span.start && span.end <= word.end)
+        })
+    })
 }
 
 /// Whether each byte of `text` sits where a command is written, not prose: on
@@ -3582,6 +3616,7 @@ impl Scope<'_> {
     /// its literal part holds something shaped like a secret.
     fn text(&mut self, field: &str, value: &mut String) {
         if suspicious(&literal_part(&without_prose_password_words(value)))
+            || masks_beyond_prose_words(value)
             || secret_flag(value, None, false)
             || self.keyed_json_secret(value)
         {
