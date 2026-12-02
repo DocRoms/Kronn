@@ -836,7 +836,11 @@ fn closes_its_word(captures: &regex_lite::Captures<'_>, text: &str) -> bool {
     captures
         .get(2)
         .and_then(|value| value.start().checked_sub(1))
-        .is_some_and(|quote| crate::core::export_secrets::closing_quotes(text)[quote])
+        .is_some_and(|quote| {
+            // Read on its line: one cut value per line, each line read once.
+            let start = text[..quote].rfind('\n').map_or(0, |newline| newline + 1);
+            crate::core::export_secrets::closing_quotes(&text[start..=quote])[quote - start]
+        })
 }
 
 /// KT-2039 / KT-2044 — whether a bare-value match (group 2) is only the calls

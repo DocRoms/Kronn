@@ -7192,10 +7192,16 @@ fn a_closing_quote_or_an_operator_is_no_value() {
             Some("mysql -h db -p && mysql -p***REDACTED***"),
         ),
     ]);
-    // A value cut at the end of the text is still masked.
-    for cut in ["echo 'a' && TOKEN='abc123", "It's: password='hunter2 more"] {
-        assert!(!audited(cut).contains("abc123"), "{cut}");
-        assert!(!audited(cut).contains("hunter2"), "{cut}");
+    // A value cut at the end of the text is still masked, letters alone too
+    // (no word reader takes them).
+    for (cut, secret) in [
+        ("echo 'a' && TOKEN='abc123", "abc123"),
+        ("It's: password='hunter2 more", "hunter2"),
+        ("echo 'a' && TOKEN='abcdefghij", "abcdefghij"),
+        ("It's: password='correcthorse more", "correcthorse"),
+    ] {
+        assert!(!audited(cut).contains(secret), "{cut}");
+        assert_eq!(masked_line(cut), REDACTED, "{cut}");
     }
 }
 
@@ -7277,5 +7283,205 @@ fn the_round_23_readers_stay_linear() {
     ] {
         assert_linear(&format!("{label}: audit"), make, size, &audit);
         assert_linear(&format!("{label}: line"), make, size, &line);
+    }
+}
+
+// ── Round 24 ───────────────────────────────────────────
+
+/// A quote closes only a quote of its own kind: an apostrophe inside a
+/// double-quoted `-c` string opens the value cut at the end of the text.
+#[test]
+fn a_quote_inside_the_other_kind_opens_a_cut_value() {
+    r14_cases(&[
+        (
+            "sh -c \"export DB_PASSWORD='correcthorsebattery",
+            Some("sh -c \"export DB_PASSWORD='***REDACTED***"),
+        ),
+        (
+            "python -c \"connect(password = 'Hunter2!",
+            Some("python -c \"connect(password = '***REDACTED***"),
+        ),
+        (
+            "sh -c \"mysql -e 'select 1' && TOKEN='abcdefghij",
+            Some("sh -c \"mysql -e 'select 1' && TOKEN='***REDACTED***"),
+        ),
+    ]);
+}
+
+/// In a field of free text, a bare word after a password option is its value
+/// only on a line that reads as a command; the audit and agent output still
+/// mask it in a sentence.
+#[test]
+fn a_password_word_in_a_sentence_keeps_a_free_text_field() {
+    for (prose, audit) in [
+        (
+            "Run mysqldump with --password never inline",
+            "Run mysqldump with --password ***REDACTED*** inline",
+        ),
+        (
+            "Utilise --password puis saisis-le",
+            "Utilise --password ***REDACTED*** saisis-le",
+        ),
+    ] {
+        assert_eq!(masked_prompt(prose), prose);
+        assert_eq!(audited(prose), audit);
+        assert_eq!(stored(prose), audit);
+        assert_eq!(masked_line(prose), REDACTED);
+    }
+    for command in [
+        "run --password hunter",
+        "mysqldump --password never inline",
+        "$ mysqldump --password hunter",
+        "Run `mysqldump --password hunter` now",
+        "Steps:\n```\nmysqldump --password hunter\n```",
+        "Steps:\n```\nInvoke-Sqlcmd --password hunter\n```",
+        "- mysqldump --password hunter",
+        "DB=x mysqldump --password hunter",
+        "Use --password hunter2 here",
+        "Run mysqldump with --password never inline and TOKEN=abc123def",
+    ] {
+        assert_eq!(masked_prompt(command), REDACTED, "{command}");
+    }
+}
+
+/// A placeholder reads the same under a secret's key whichever quotes print
+/// the dict.
+#[test]
+fn printed_and_json_dicts_agree_on_placeholders() {
+    for value in [
+        "required",
+        "optional",
+        "<your password>",
+        "***",
+        "changeme",
+        "{{password}}",
+        "${DB_PASSWORD}",
+        "hunter2",
+    ] {
+        let json = format!("{{\"password\": \"{value}\"}}");
+        let printed = format!("{{'password': '{value}'}}");
+        let swap = |text: String| text.replace('"', "'");
+        assert_eq!(
+            masked_prompt(&printed),
+            swap(masked_prompt(&json)),
+            "{value}"
+        );
+        assert_eq!(masked_line(&printed), swap(masked_line(&json)), "{value}");
+        assert_eq!(audited(&printed), swap(audited(&json)), "{value}");
+    }
+}
+
+/// `util.inspect` quotes no key, and a Python repr double-quotes a value
+/// holding an apostrophe: both are read as JSON pairs.
+#[test]
+fn a_node_print_and_a_mixed_quote_repr_are_read_as_pairs() {
+    r14_cases(&[
+        (
+            "{ Name: 'DB_PASSWORD', Value: 'hunter2' }",
+            Some("{ Name: 'DB_PASSWORD', Value: '***REDACTED***' }"),
+        ),
+        (
+            "{'Name': 'DB_PASSWORD', 'Value': \"it's\"}",
+            Some("{'Name': 'DB_PASSWORD', 'Value': \"***REDACTED***\"}"),
+        ),
+        (
+            "Here's the dict: { Name: 'DB_PASSWORD', Value: 'hunter2' }",
+            Some("Here's the dict: { Name: 'DB_PASSWORD', Value: '***REDACTED***' }"),
+        ),
+        (
+            "{ Parameter: { Name: '/prod/db/password', Value: 'hunter' } }",
+            Some("{ Parameter: { Name: '/prod/db/password', Value: '***REDACTED***' } }"),
+        ),
+        (
+            "{'a': 'x\\'y', 'password': 'p\\'q'}",
+            Some("{'a': 'x\\'y', 'password': '***REDACTED***'}"),
+        ),
+        ("{ Name: 'LOG_LEVEL', Value: 'debug' }", None),
+        ("{'Name': 'LOG_LEVEL', 'Value': \"it's\"}", None),
+        ("{ token_type: 'bearer', expires_in: 3600 }", None),
+    ]);
+}
+
+/// A YAML value on the line after its key, and a flow mapping, are read under
+/// the item's name.
+#[test]
+fn a_yaml_value_on_the_next_line_or_in_a_flow_mapping_is_read() {
+    r14_cases(&[
+        (
+            "env:\n  - name: DB_PASSWORD\n    value:\n      hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    value:\n      ***REDACTED***"),
+        ),
+        (
+            "env:\n  - {name: DB_PASSWORD, value: hunter2}",
+            Some("env:\n  - {name: DB_PASSWORD, value: ***REDACTED***}"),
+        ),
+        (
+            "env: [{name: DB_PASSWORD, value: hunter2}, {name: LOG_LEVEL, value: debug}]",
+            Some("env: [{name: DB_PASSWORD, value: ***REDACTED***}, {name: LOG_LEVEL, value: debug}]"),
+        ),
+        (
+            "env:\n  - name: DB_PASSWORD\n    value:\n      secretKeyRef: x",
+            None,
+        ),
+        ("env:\n  - {name: LOG_LEVEL, value: debug}", None),
+        ("env:\n  - name: DB_PASSWORD\n    value:\n  - name: X", None),
+    ]);
+}
+
+/// The round 24 readers stay linear on hostile inputs.
+#[test]
+fn the_round_24_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let prompt = |text: &str| {
+        masked_prompt(text);
+    };
+    for (label, make, size) in [
+        (
+            "bare keys",
+            &(|n: usize| format!("{{ {}", "a: 'b', ".repeat(n))) as &dyn Fn(usize) -> String,
+            1_000,
+        ),
+        (
+            "bare values",
+            &|n| format!("- {{{}}}", "name: DB_PASSWORD, value: a, ".repeat(n)),
+            500,
+        ),
+        ("open braces", &|n| "{ a: ".repeat(n), 1_000),
+        (
+            "mixed quotes",
+            &|n| format!("{{{}}}", "'a': \"it's\", ".repeat(n)),
+            1_000,
+        ),
+        (
+            "long bare key",
+            &|n| format!("{{ {}", "a".repeat(10 * n)),
+            1_000,
+        ),
+        (
+            "prose password words",
+            &|n| "Use --password never here.\n".repeat(n),
+            500,
+        ),
+        (
+            "backticks",
+            &|n| format!("{}--password never", "`".repeat(n)),
+            2_000,
+        ),
+        ("fences", &|n| "```\nx --password a\n".repeat(n), 500),
+        (
+            "other-kind quotes",
+            &|n| format!("sh -c \"{}TOKEN='abc", "x='y' ".repeat(n)),
+            1_000,
+        ),
+        (
+            "next-line values",
+            &|n| format!("- name: DB_PASSWORD\n  value:\n{}", "    a\n".repeat(n)),
+            2_000,
+        ),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+        assert_linear(&format!("{label}: prompt"), make, size, &prompt);
     }
 }
