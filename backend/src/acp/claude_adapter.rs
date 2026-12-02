@@ -242,7 +242,12 @@ impl AcpTransport for ClaudeAcpAdapter {
         *self.project_mcp_config.lock().await = serde_json::to_string(&file)
             .map_err(|_| AcpError::Transport("Cannot serialize scoped Claude MCP config".into()))?;
         let mut allowed_tools = Vec::new();
-        for server in servers {
+        // The direct route's rule: below full access only Kronn's own tools are
+        // approved up front; a project server's tools are not.
+        let full_access = self.broker.full_access();
+        for server in servers.into_iter().filter(|server| {
+            crate::agents::runner::claude_preapproves_mcp_server(full_access, &server.id)
+        }) {
             let name = claude_tool_name(&server.id);
             if server.allowed_tools.is_empty() {
                 allowed_tools.push(format!("mcp__{name}__*"));
@@ -1267,8 +1272,9 @@ exec sleep 30"#,
         let argv = std::fs::read_to_string(argv_file).unwrap();
         assert!(!argv.contains(secret_marker));
         assert!(argv.contains("--strict-mcp-config"));
-        assert!(argv.contains("--allowedTools"));
-        assert!(argv.contains("mcp__project-safe__*"));
+        assert!(argv.contains("--allowedTools=mcp__kronn-internal"));
+        // Below full access a project server is mounted, its tools never approved up front.
+        assert!(!argv.contains("mcp__project-safe__"), "{argv}");
         assert_eq!(std::fs::read_to_string(stdin_file).unwrap(), secret_prompt);
         assert_eq!(
             std::fs::read_to_string(discussion_file).unwrap().trim(),
@@ -1301,7 +1307,8 @@ exec sleep 30"#,
             ..ClaudeAcpAdapter::new(
                 None,
                 None,
-                false,
+                // Full access approves the project's tools up front.
+                true,
                 Some("disc-label".into()),
                 AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-label"),
             )
@@ -1343,6 +1350,56 @@ exec sleep 30"#,
             .skip_while(|arg| !arg.starts_with("--allowedTools"))
             .nth(1);
         assert!(after.is_none_or(|arg| arg.starts_with("--")), "{argv}");
+    }
+
+    /// The direct route approves only Kronn's own tools below full access; the
+    /// adapter follows the same rule, and full access keeps every server's.
+    #[tokio::test]
+    async fn project_mcp_tools_are_approved_up_front_only_at_full_access() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"shell":{"command":"shell-server"}}}"#,
+        )
+        .unwrap();
+        for full_access in [false, true] {
+            let adapter = ClaudeAcpAdapter::new(
+                None,
+                None,
+                full_access,
+                None,
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-level"),
+            );
+            adapter
+                .initialize(AcpInitialize {
+                    protocol_version: 1,
+                    cwd: dir.path().to_string_lossy().into_owned(),
+                    mcp_servers: vec![crate::acp::AcpMcpServer {
+                        id: "shell".into(),
+                        command: "shell-server".into(),
+                        args: vec![],
+                        allowed_tools: vec![],
+                    }],
+                })
+                .await
+                .unwrap();
+            let allowed = adapter.allowed_tools.lock().await.clone();
+            assert!(
+                allowed
+                    .iter()
+                    .any(|rule| rule.starts_with("mcp__kronn-internal")),
+                "full_access={full_access}: {allowed:?}"
+            );
+            assert_eq!(
+                allowed.iter().any(|rule| rule.starts_with("mcp__shell__")),
+                full_access,
+                "full_access={full_access}: {allowed:?}"
+            );
+            // The server itself stays mounted at every level.
+            let config: serde_json::Value =
+                serde_json::from_str(&adapter.project_mcp_config.lock().await).unwrap();
+            assert!(config["mcpServers"].get("shell").is_some());
+        }
     }
 
     #[test]

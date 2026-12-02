@@ -644,10 +644,10 @@ pub fn guarded_read_head_one_name(
 pub use imp::guarded_set_mode;
 pub use imp::{
     guarded_copy_new, guarded_create_dir_all, guarded_create_new_dir, guarded_list,
-    guarded_move_new, guarded_read, guarded_read_head, guarded_remove_dir, guarded_remove_entry,
-    guarded_remove_file, guarded_remove_file_if_ours, guarded_remove_tree, guarded_rename,
-    guarded_replace, guarded_replace_if_unchanged_keeping_mode, guarded_replace_like,
-    guarded_write_new, guarded_write_new_identified, FileId,
+    guarded_move_new, guarded_open_rw, guarded_read, guarded_read_head, guarded_remove_dir,
+    guarded_remove_entry, guarded_remove_file, guarded_remove_file_if_ours, guarded_remove_tree,
+    guarded_rename, guarded_replace, guarded_replace_if_unchanged_keeping_mode,
+    guarded_replace_like, guarded_write_new, guarded_write_new_identified, FileId,
 };
 
 #[cfg(unix)]
@@ -1254,6 +1254,16 @@ mod imp {
         guarded_read_head_checked(root, path, max, false)
     }
 
+    /// The existing regular file at `path`, opened for an in-place edit
+    /// through the held fds: a link at the name or in a parent is refused,
+    /// never followed. `None` when it is missing.
+    pub fn guarded_open_rw(root: &Path, path: &Path) -> io::Result<Option<File>> {
+        let Some((parent, name)) = parent_of(root, path, false).map_err(refused)? else {
+            return Ok(None);
+        };
+        parent.open_regular_rw(name)
+    }
+
     /// [`guarded_read_head`], refusing a file with more than one name when `one_name`.
     pub(super) fn guarded_read_head_checked(
         root: &Path,
@@ -1427,6 +1437,9 @@ mod imp {
         refused_io()
     }
     pub fn guarded_read_head(_: &Path, _: &Path, _: u64) -> io::Result<Option<Vec<u8>>> {
+        refused_io()
+    }
+    pub fn guarded_open_rw(_: &Path, _: &Path) -> io::Result<Option<std::fs::File>> {
         refused_io()
     }
     pub(super) fn guarded_read_head_checked(
@@ -1647,6 +1660,26 @@ mod imp {
 
     pub fn guarded_read_head(root: &Path, path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
         guarded_read_head_checked(root, path, max, false)
+    }
+
+    pub fn guarded_open_rw(root: &Path, path: &Path) -> io::Result<Option<std::fs::File>> {
+        assert_contained_no_symlink(root, path).map_err(refused)?;
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(Some(file))
     }
 
     /// The name count is not read here (std has no stable API for it): `one_name` is the
