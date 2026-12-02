@@ -8232,6 +8232,9 @@ const REVIEWED: &[(&str, &[&str])] = &[
     (concat!("token: secret123 then secret123 g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"), &[]),
     ("password=secret1234 https://user:hunter3pw@db.example.com/", &[]),
     (concat!("--password secret1234 xo", "xb-1234567890-abcdefghijklmnop"), &[]),
+    // A value cut by an ellipsis stays in agent output; a whole one does not.
+    ("disc_join({token: \"kr-join-...\"}) first", &[]),
+    ("token: \"kr-join-a1b2c3d4e5f6\"", &["kr-join-a1b2c3d4e5f6"]),
 ];
 
 /// The secrets of `text` one of the five surfaces shows.
@@ -8269,8 +8272,13 @@ fn no_reviewed_input_shows_a_secret_on_any_surface() {
 #[test]
 fn no_reviewed_fixture_input_shows_a_secret_on_any_surface() {
     // Each token prefix is stored split by `{{~}}`: no token shape sits in
-    // the repository.
-    let fixture: &str = &include_str!("export_secrets_reviewed.txt").replace("{{~}}", "");
+    // the repository. A space, tab or carriage return that ends a line is
+    // stored as `{{sp}}`, `{{tab}}` or `{{cr}}`, so the file keeps none.
+    let fixture: &str = &include_str!("export_secrets_reviewed.txt")
+        .replace("{{~}}", "")
+        .replace("{{sp}}", " ")
+        .replace("{{tab}}", "\t")
+        .replace("{{cr}}", "\r");
     let mut read = 0;
     let mut kept = Vec::new();
     for record in fixture.split("\n=====\n") {

@@ -4211,10 +4211,14 @@ fn agent_masks_value(name: &str, value: &str, export: bool) -> bool {
 }
 
 /// What stored agent output keeps under a secret's name: an explicit
-/// placeholder (the export's own rule), or a room invitation posted on
-/// purpose ([`is_invite_token`]).
+/// placeholder (the export's own rule), a room invitation posted on purpose
+/// ([`is_invite_token`]), or a value cut by an ellipsis (`kr-join-...`), which
+/// the baseline keeps too.
 fn agent_keeps(value: &str) -> bool {
-    crate::core::export_secrets::explicit_placeholder(value) || is_invite_token(value)
+    crate::core::export_secrets::explicit_placeholder(value)
+        || is_invite_token(value)
+        || value.ends_with("...")
+        || value.ends_with('…')
 }
 
 /// KT-1656 — the credentials of a **known shape** only, for rewriting history
