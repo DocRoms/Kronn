@@ -48,20 +48,27 @@ impl ApiCaller {
     }
 }
 
+/// Built-in names reserved as a whole, as `<namespace>.*` and as a prefix.
+/// `frontend/src/lib/reservedTemplateNames.ts` keeps the same lists (the two
+/// Docker builds cannot read each other's folder), compared by a test.
+pub const RESERVED_EXACT: &[&str] = &["run", "time", "refs"];
+pub const RESERVED_NAMESPACES: &[&str] = &["run", "time", "project", "refs"];
+pub const RESERVED_PREFIXES: &[&str] = &["now"];
+
 /// Whether `name` belongs to Kronn's built-ins (`run.*`, `time.*`, `now*`,
 /// the repository profile's `project.*` and the workflow's `refs.*`).
 /// No declared variable, trigger field or launch value may use it, since a
 /// built-in is trusted for what produced it, not for its name.
 pub fn is_reserved_name(name: &str) -> bool {
     let base = name.split('|').next().unwrap_or_default().trim();
-    base == "run"
-        || base.starts_with("run.")
-        || base == "time"
-        || base.starts_with("time.")
-        || base.starts_with("now")
-        || base.starts_with("project.")
-        || base == "refs"
-        || base.starts_with("refs.")
+    RESERVED_EXACT.contains(&base)
+        || RESERVED_NAMESPACES.iter().any(|namespace| {
+            base.strip_prefix(namespace)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+        || RESERVED_PREFIXES
+            .iter()
+            .any(|prefix| base.starts_with(prefix))
 }
 
 /// The first reserved name among `names`, as a user-facing refusal.
@@ -992,6 +999,57 @@ pub struct BatchRunQuickApiResponse {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// The quoted items of `export const <name> = [...];` in the frontend copy.
+    fn frontend_list(source: &str, name: &str) -> Vec<String> {
+        let start = format!("export const {name} = [");
+        let rest = source
+            .split_once(start.as_str())
+            .unwrap_or_else(|| panic!("frontend copy lost `{start}`"))
+            .1;
+        let items = rest.split_once("];").expect("list closes with `];`").0;
+        items
+            .split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// #804: the launch modal asked for `{{refs.page}}` because the frontend
+    /// skipped fewer names than this rule refuses.
+    #[test]
+    fn frontend_reserved_names_match_the_backend_rule() {
+        let source = include_str!("../../../frontend/src/lib/reservedTemplateNames.ts");
+        for (name, backend) in [
+            ("RESERVED_EXACT", RESERVED_EXACT),
+            ("RESERVED_NAMESPACES", RESERVED_NAMESPACES),
+            ("RESERVED_PREFIXES", RESERVED_PREFIXES),
+        ] {
+            assert_eq!(frontend_list(source, name), backend, "{name} differs");
+        }
+    }
+
+    #[test]
+    fn reserved_names_keep_their_shape() {
+        for reserved in [
+            "run",
+            "run.id",
+            "time",
+            "time.date",
+            "now",
+            "now_iso",
+            "project.name",
+            "refs",
+            "refs.page",
+            "refs.page | trim",
+        ] {
+            assert!(is_reserved_name(reserved), "{reserved} must be reserved");
+        }
+        for free in ["project", "refsheet", "timeline", "runner", "ticket"] {
+            assert!(!is_reserved_name(free), "{free} must stay a user name");
+        }
+    }
 
     fn variable(source: PromptVariableSource, source_ref: Option<&str>) -> PromptVariable {
         PromptVariable {
