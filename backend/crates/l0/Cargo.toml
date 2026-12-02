@@ -17,6 +17,7 @@ full-tests = []
 test-support = ["dep:tempfile", "dep:serial_test", "dep:http-body-util"]
 
 [dependencies]
+kronn-redact = { path = "../redact", default-features = false }
 serial_test = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }

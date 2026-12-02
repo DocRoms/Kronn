@@ -1652,6 +1652,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-redact",
  "libc",
  "open",
  "pdf-extract",
@@ -1948,6 +1949,22 @@ dependencies = [
  "ts-rs",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "kronn-redact"
+version = "0.15.3"
+dependencies = [
+ "chrono",
+ "kronn-l0",
+ "proptest",
+ "regex-lite",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]

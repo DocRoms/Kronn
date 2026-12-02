@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use crate::core::baseline::redact::{
     private_key_scalars, read_json, JsonNode, JsonScalar, JsonText, JsonTree,
 };
-use crate::models::{QuickApi, QuickExec, QuickPrompt, Workflow};
+use crate::core::export_secrets::{kind, Resource};
 
 /// Written in place of a masked value; readable enough to say what to do.
 pub const REDACTED: &str = "[redacted by Kronn export: set it again or use a connection]";
@@ -3186,11 +3186,11 @@ fn redact_as<T: Serialize + DeserializeOwned>(
     Ok(())
 }
 
-pub fn redact_workflow(
-    workflow: &mut Workflow,
+pub fn redact_workflow<W: Resource<kind::Workflow>>(
+    workflow: &mut W,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
-    let (id, name) = (workflow.id.clone(), workflow.name.clone());
+    let (id, name) = (workflow.id().to_owned(), workflow.name().to_owned());
     redact_as(
         workflow,
         "workflow",
@@ -3201,11 +3201,11 @@ pub fn redact_workflow(
     )
 }
 
-pub fn redact_quick_prompt(
-    prompt: &mut QuickPrompt,
+pub fn redact_quick_prompt<P: Resource<kind::QuickPrompt>>(
+    prompt: &mut P,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
-    let (id, name) = (prompt.id.clone(), prompt.name.clone());
+    let (id, name) = (prompt.id().to_owned(), prompt.name().to_owned());
     redact_as(
         prompt,
         "quick_prompt",
@@ -3216,19 +3216,19 @@ pub fn redact_quick_prompt(
     )
 }
 
-pub fn redact_quick_api(
-    api: &mut QuickApi,
+pub fn redact_quick_api<A: Resource<kind::QuickApi>>(
+    api: &mut A,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
-    let (id, name) = (api.id.clone(), api.name.clone());
+    let (id, name) = (api.id().to_owned(), api.name().to_owned());
     redact_as(api, "quick_api", (&id, &name), QUICK_API, false, found)
 }
 
-pub fn redact_quick_exec(
-    exec: &mut QuickExec,
+pub fn redact_quick_exec<E: Resource<kind::QuickExec>>(
+    exec: &mut E,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
-    let (id, name) = (exec.id.clone(), exec.name.clone());
+    let (id, name) = (exec.id().to_owned(), exec.name().to_owned());
     redact_as(
         exec,
         "quick_exec",
@@ -3241,24 +3241,30 @@ pub fn redact_quick_exec(
 
 /// A definition about to be written to a repository: as for an export, but
 /// a secret inside free text is left to the render, which names it.
-pub enum RepositoryResource<'a> {
-    Workflow(&'a mut Workflow),
-    QuickPrompt(&'a mut QuickPrompt),
-    QuickApi(&'a mut QuickApi),
-    QuickExec(&'a mut QuickExec),
+pub enum RepositoryResource<'a, W, P, A, E> {
+    Workflow(&'a mut W),
+    QuickPrompt(&'a mut P),
+    QuickApi(&'a mut A),
+    QuickExec(&'a mut E),
 }
 
-pub fn redact_for_repository(
-    resource: RepositoryResource<'_>,
+pub fn redact_for_repository<W, P, A, E>(
+    resource: RepositoryResource<'_, W, P, A, E>,
     found: &mut Vec<RedactedField>,
-) -> Result<(), RedactionError> {
+) -> Result<(), RedactionError>
+where
+    W: Resource<kind::Workflow>,
+    P: Resource<kind::QuickPrompt>,
+    A: Resource<kind::QuickApi>,
+    E: Resource<kind::QuickExec>,
+{
     match resource {
         RepositoryResource::Workflow(item) => {
-            let (id, name) = (item.id.clone(), item.name.clone());
+            let (id, name) = (item.id().to_owned(), item.name().to_owned());
             redact_as(item, "workflow", (&id, &name), &[WORKFLOW], true, found)
         }
         RepositoryResource::QuickPrompt(item) => {
-            let (id, name) = (item.id.clone(), item.name.clone());
+            let (id, name) = (item.id().to_owned(), item.name().to_owned());
             redact_as(
                 item,
                 "quick_prompt",
@@ -3269,11 +3275,11 @@ pub fn redact_for_repository(
             )
         }
         RepositoryResource::QuickApi(item) => {
-            let (id, name) = (item.id.clone(), item.name.clone());
+            let (id, name) = (item.id().to_owned(), item.name().to_owned());
             redact_as(item, "quick_api", (&id, &name), QUICK_API, true, found)
         }
         RepositoryResource::QuickExec(item) => {
-            let (id, name) = (item.id.clone(), item.name.clone());
+            let (id, name) = (item.id().to_owned(), item.name().to_owned());
             redact_as(item, "quick_exec", (&id, &name), &[QUICK_EXEC], true, found)
         }
     }

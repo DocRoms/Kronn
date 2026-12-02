@@ -350,7 +350,7 @@ observer instead of publishing a misleading timing.
 
 ## Crate size
 
-The backend is eight crates (`docs/architecture/backend-crates.md`) because the
+The backend is nine crates (`docs/architecture/backend-crates.md`) because the
 memory one compilation needs follows the size of its crate. Two gates keep it
 so:
 

@@ -565,10 +565,10 @@ jobs:
       - name: Server build — no test feature on the layer crates
         if: github.event_name != 'push'
         run: |
-          LEAKED=$(cargo tree -p kronn -e normal,build -f '{p} {f}' --locked | grep -E 'kronn-(l[0-9]+|lanes|audit|plugins) .*(test-support|full-tests)' || true)
+          LEAKED=$(cargo tree -p kronn -e normal,build -f '{p} {f}' --locked | grep -E 'kronn-(l[0-9]+|lanes|audit|plugins|redact) .*(test-support|full-tests)' || true)
           test -z "$LEAKED" || { echo "$LEAKED"; exit 1; }
           # A build that names no package takes every crate: still no test-support.
-          LEAKED=$(cargo tree -e normal,build -f '{p} {f}' --locked | grep -E 'kronn(-l[0-9]+|-lanes|-audit|-plugins)? .*test-support' || true)
+          LEAKED=$(cargo tree -e normal,build -f '{p} {f}' --locked | grep -E 'kronn(-l[0-9]+|-lanes|-audit|-plugins|-redact)? .*test-support' || true)
           test -z "$LEAKED" || { echo "$LEAKED"; exit 1; }
       - name: Tech-debt registry — index rows match open detail files
         if: github.event_name != 'push'
