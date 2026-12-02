@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LivePageDetail } from '../types/generated';
+import type { LivePageDetail, StepArtifactLink } from '../types/generated';
 import { pages as pagesApi } from '../lib/api';
 import {
   buildSandboxDocument,
@@ -21,6 +21,7 @@ import {
 } from '../hooks/useLivePageActions';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
+import { artifactRowLabel } from '../lib/stepArtifacts';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
 import './StandaloneLivePageMosaic.css';
@@ -31,7 +32,7 @@ function channelId(pageId: string): string {
   return globalThis.crypto?.randomUUID?.() ?? `mosaic-page-${pageId}-${Date.now()}-${Math.random()}`;
 }
 
-function MosaicLivePageFrame({ pageId }: { pageId: string }) {
+function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArtifactLink }) {
   const { t } = useT();
   const [detail, setDetail] = useState<LivePageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +124,9 @@ function MosaicLivePageFrame({ pageId }: { pageId: string }) {
   // La Page suit le thème de Kronn, pas celui du système.
   useLivePageTheme(iframeRef, bridgeChannel);
 
+  // KT-2198 — a run's execution reads as in the Artifacts list; any other Page shows its title.
+  const caption = link ? artifactRowLabel(link, t('wf.shadow.compare.main')) : detail?.title;
+
   if (error) {
     return <section className="standalone-live-page-mosaic-state" role="alert">{t('pages.standaloneLoadError', error)}</section>;
   }
@@ -132,7 +136,7 @@ function MosaicLivePageFrame({ pageId }: { pageId: string }) {
 
   return (<>
     {/* KT-1990 — a tile names what it shows: the renders of a step's executions look alike. */}
-    <h2 className="standalone-live-page-mosaic-caption" title={detail.title} data-testid="standalone-live-page-mosaic-caption">{detail.title}</h2>
+    <h2 className="standalone-live-page-mosaic-caption" title={detail.title} data-testid="standalone-live-page-mosaic-caption">{caption}</h2>
     <div className={frameHeight ? "standalone-live-page-mosaic-frame-shell is-content-sized" : "standalone-live-page-mosaic-frame-shell"}>
       {actionUnavailable && (
         <p className="standalone-live-page-mosaic-action-error" role="alert">
@@ -171,6 +175,17 @@ export function StandaloneLivePageMosaic({
   layout: LivePageMosaicLayout;
 }) {
   const { t } = useT();
+  // Which execution each Page renders, when it was made from a run's step.
+  const [links, setLinks] = useState<ReadonlyMap<string, StepArtifactLink>>(() => new Map());
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => pagesApi.runFolders()).then(folders => {
+      if (!active) return;
+      setLinks(new Map((folders ?? []).flatMap(folder => folder.artifacts.map(link => [link.page_id, link] as const))));
+    }, () => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -187,7 +202,7 @@ export function StandaloneLivePageMosaic({
     >
       {pageIds.map(pageId => (
         <section className="standalone-live-page-mosaic-tile" key={pageId}>
-          <MosaicLivePageFrame pageId={pageId} />
+          <MosaicLivePageFrame pageId={pageId} link={links.get(pageId)} />
         </section>
       ))}
     </main>
