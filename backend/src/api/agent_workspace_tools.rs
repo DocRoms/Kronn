@@ -60,6 +60,9 @@ const MAX_WALK_DEPTH: usize = 8;
 /// ceiling can be generous; it exists to bound pathological trees, not real ones.
 const MAX_WALK_ENTRIES: usize = 20_000;
 
+/// What one walk may spend: generous, so only a pathological tree meets it.
+const WALK_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Ceilings for a content search. The point of the tool is to replace paging a
 /// large file with one targeted question, so the answer must stay small enough
 /// to read in one turn: a hundred hits across a repository is already enough to
@@ -192,7 +195,7 @@ fn open_for_edit(
     requested: &str,
     missing: impl FnOnce() -> String,
 ) -> Result<std::fs::File, String> {
-    after_write_check();
+    after_path_check();
     match crate::core::fs_guard::guarded_open_rw(&write_root(root)?, path) {
         Ok(Some(file)) => Ok(file),
         Err(error) if crate::core::fs_guard::is_link_refusal(&error) => Err(format!(
@@ -205,21 +208,41 @@ fn open_for_edit(
     }
 }
 
-/// Runs between a write's path check and its open: a test swaps a folder there.
-fn after_write_check() {
+/// Runs between a path check and the read or write it allowed: a test swaps a
+/// folder there.
+fn after_path_check() {
     #[cfg(test)]
-    write_check_hook::fire();
+    path_check_hook::fire();
+}
+
+/// What `read_file` reads at most: a larger file is searched, not read whole.
+const MAX_READ_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The bytes of the file at `path` (checked under `root`), read through the
+/// held folders: a link swapped in after the check, anything but a regular
+/// file (a FIFO, a device) and a file with more than one name are refused.
+/// `None` when it is missing; at most `max` bytes.
+fn read_checked(root: &Path, path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    after_path_check();
+    let root = root.canonicalize()?;
+    // A link inside the root is read where the check settled it.
+    let real = match path.canonicalize() {
+        Ok(real) => real,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    crate::core::fs_guard::guarded_read_head_one_name(&root, &real, max)
 }
 
 #[cfg(test)]
-pub(crate) mod write_check_hook {
+pub(crate) mod path_check_hook {
     use std::cell::RefCell;
 
     thread_local! {
         static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     }
 
-    /// `hook` runs once, at the next write of this thread, after its path check.
+    /// `hook` runs once, at the next read or write of this thread, after its path check.
     pub fn arm(hook: impl FnOnce() + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
@@ -1525,14 +1548,19 @@ pub fn read_file_payload(
     limit: Option<usize>,
 ) -> Result<Value, String> {
     let path = resolve_in_workspace(root, requested).map_err(|refusal| refusal.message())?;
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
+    let bytes = match read_checked(root, &path, MAX_READ_FILE_BYTES + 1) {
+        Ok(Some(bytes)) if bytes.len() as u64 > MAX_READ_FILE_BYTES => {
+            return Err(format!(
+                "`{requested}` is larger than {MAX_READ_FILE_BYTES} bytes; find the part you need with `search_text`."
+            ))
+        }
+        Ok(Some(bytes)) => bytes,
         // Repository discovery legitimately probes several conventional paths.
         // An absent candidate is evidence the model can use, not a broken tool;
         // keeping it successful also prevents those probes from opening the
         // runner's per-tool failure circuit. Every other I/O failure remains an
         // error so permissions and unexpected filesystem state stay visible.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Ok(None) => {
             return Ok(json!({
                 "path": requested,
                 "found": false,
@@ -1736,7 +1764,13 @@ pub fn write_file_payload_with_receipt(
         resolve_writable_in_workspace(root, requested).map_err(|refusal| refusal.message())?;
     validate_proposed_source(&path, requested, content)?;
     if agent_workspace_structure::is_guarded(&path) {
-        if let Ok(original) = std::fs::read_to_string(&path) {
+        if let Some(original) = read_checked(root, &path, MAX_EDIT_FILE_BYTES + 1)
+            .ok()
+            .flatten()
+            // Past the ceiling the write itself is refused.
+            .filter(|bytes| bytes.len() as u64 <= MAX_EDIT_FILE_BYTES)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        {
             agent_workspace_structure::validate_delimiters(&path, requested, &original, content)?;
         }
     }
@@ -1808,7 +1842,7 @@ fn write_file_payload_inner(
                 "`{requested}` exceeds the {MAX_EDIT_FILE_BYTES}-byte whole-file write ceiling."
             ));
         }
-        after_write_check();
+        after_path_check();
         // Created no-clobber through the held folders, never through a link.
         let created =
             crate::core::fs_guard::guarded_write_new(&write_root(root)?, &path, content.as_bytes())
@@ -2202,56 +2236,60 @@ fn not_found_error() -> String {
 /// Returns the relative paths found and whether the walk was cut short — the
 /// caller MUST surface that, otherwise the model concludes from a partial tree.
 fn walk_bounded(root: &Path, start: &Path, max_depth: usize) -> (Vec<Value>, bool) {
-    // `start` comes back canonicalised from `resolve_in_workspace` while `root`
-    // is whatever the caller holds. On macOS those differ whenever the path
-    // crosses a symlink (`/var` → `/private/var`), and then `strip_prefix(root)`
-    // fails and every entry reports an ABSOLUTE path — which no relative glob
-    // can match, so a targeted search answers "nothing found". Strip against
-    // both spellings so the result is root-relative either way.
-    let canonical_root = std::fs::canonicalize(root).ok();
-    let relative_to_root = |path: &Path| -> String {
-        path.strip_prefix(root)
-            .ok()
-            .or_else(|| {
-                canonical_root
-                    .as_deref()
-                    .and_then(|base| path.strip_prefix(base).ok())
-            })
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string()
+    // Walked through held folder fds from the canonical spellings: a folder
+    // swapped for a link mid-walk is never followed, and every entry is
+    // reported relative to the root whatever spelling the caller holds.
+    let (Ok(base), Ok(start)) = (root.canonicalize(), start.canonicalize()) else {
+        return (Vec::new(), false);
     };
     let mut out: Vec<Value> = Vec::new();
-    let mut queue: Vec<(PathBuf, usize)> = vec![(start.to_path_buf(), 0)];
     let mut truncated = false;
-    while let Some((dir, depth)) = queue.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+    let bounds = crate::core::fs_guard::WalkBounds {
+        max_entries: usize::MAX,
+        deadline: std::time::Instant::now() + WALK_TIME,
+        max_depth: max_depth + 1,
+    };
+    let walked = crate::core::fs_guard::guarded_walk_skipping_unreadable(
+        &base,
+        &start,
+        bounds,
+        &mut |entry| {
+            if entry.depth == 0 {
+                return crate::core::fs_guard::Visit::Enter;
+            }
             if out.len() >= MAX_WALK_ENTRIES {
                 truncated = true;
-                return (out, truncated);
+                return crate::core::fs_guard::Visit::Stop;
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir && SKIPPED_DIRS.contains(&name.as_str()) {
-                continue;
+            let name = entry
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if entry.is_dir && SKIPPED_DIRS.contains(&name.as_str()) {
+                return crate::core::fs_guard::Visit::Skip;
             }
-            let path = entry.path();
-            let rel = relative_to_root(&path);
+            let rel = entry
+                .path
+                .strip_prefix(&base)
+                .unwrap_or(entry.path)
+                .to_string_lossy()
+                .to_string();
             // `size` is what makes "which file is big" answerable in ONE call
             // instead of one read per file.
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push(json!({ "path": rel, "is_dir": is_dir, "size": size }));
-            if is_dir {
-                if depth + 1 < max_depth {
-                    queue.push((path, depth + 1));
-                } else {
+            out.push(json!({ "path": rel, "is_dir": entry.is_dir, "size": entry.len }));
+            if entry.is_dir && entry.depth < max_depth {
+                crate::core::fs_guard::Visit::Enter
+            } else {
+                if entry.is_dir {
                     truncated = true;
                 }
+                crate::core::fs_guard::Visit::Skip
             }
-        }
+        },
+    );
+    if walked.is_ok_and(|(end, _)| end.bound().is_some()) {
+        truncated = true;
     }
     (out, truncated)
 }
@@ -2531,6 +2569,16 @@ pub fn list_files_payload(
         Some(rel) => resolve_in_workspace(root, rel).map_err(|refusal| refusal.message())?,
         None => root.to_path_buf(),
     };
+    after_path_check();
+    // Listed where the check settled it, through held folder fds: a folder
+    // swapped for a link since is refused, never listed.
+    let base = write_root(root)?;
+    let dir = dir
+        .canonicalize()
+        .map_err(|error| format!("could not list `{}`: {error}", dir.display()))?;
+    if !dir.starts_with(&base) {
+        return Err(Refusal::OutsideWorkspace(requested.unwrap_or("").to_string()).message());
+    }
     if recursive {
         let (mut entries, truncated) = walk_bounded(root, &dir, MAX_WALK_DEPTH);
         entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
@@ -2550,18 +2598,25 @@ pub fn list_files_payload(
         return Ok(payload);
     }
     let mut entries: Vec<Value> = Vec::new();
-    let read = std::fs::read_dir(&dir)
-        .map_err(|error| format!("could not list `{}`: {error}", dir.display()))?;
-    for entry in read.flatten() {
-        let file_type = entry.file_type().ok();
+    let bounds = crate::core::fs_guard::WalkBounds {
+        max_entries: usize::MAX,
+        deadline: std::time::Instant::now() + WALK_TIME,
+        max_depth: 1,
+    };
+    crate::core::fs_guard::guarded_walk(&base, &dir, bounds, &mut |entry| {
+        if entry.depth == 0 {
+            return crate::core::fs_guard::Visit::Enter;
+        }
         entries.push(json!({
-            "name": entry.file_name().to_string_lossy(),
-            "is_dir": file_type.map(|t| t.is_dir()).unwrap_or(false),
+            "name": entry.path.file_name().unwrap_or_default().to_string_lossy(),
+            "is_dir": entry.is_dir,
             // Size here too: "which file is biggest" is a common ask and it should
             // not require one read per file.
-            "size": entry.metadata().map(|m| m.len()).unwrap_or(0),
+            "size": entry.len,
         }));
-    }
+        crate::core::fs_guard::Visit::Skip
+    })
+    .map_err(|error| format!("could not list `{}`: {error}", dir.display()))?;
     entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({
         "path": requested.unwrap_or(""),
@@ -4853,7 +4908,7 @@ mod tests {
             std::fs::write(dir.join("a.txt"), original).unwrap();
             let receipt = revision(root.path(), "dir/a.txt");
             let (from, to, target) = (dir.clone(), moved.clone(), outside.path().to_path_buf());
-            write_check_hook::arm(move || {
+            path_check_hook::arm(move || {
                 std::fs::rename(&from, &to).unwrap();
                 std::os::unix::fs::symlink(&target, &from).unwrap();
             });
@@ -4876,6 +4931,18 @@ mod tests {
                 "{tool} created a file outside the root"
             );
         }
+    }
+
+    /// Runs `call` on another thread and fails the test when it blocks.
+    #[cfg(unix)]
+    fn within_ten_seconds<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(call());
+        });
+        finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the call blocked")
     }
 
     /// A second name for a file kept outside the root: an edit would rewrite
@@ -4913,6 +4980,99 @@ mod tests {
             assert!(refused.contains("names"), "{tool}: {refused}");
         }
         assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+    }
+
+    /// `read_file` refuses a FIFO without blocking, and so does the structure
+    /// check of a whole-file write.
+    #[cfg(unix)]
+    #[test]
+    fn read_file_and_the_write_check_never_block_on_a_fifo() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["pipe.txt", "pipe.scss"] {
+            assert!(std::process::Command::new("mkfifo")
+                .arg(root.path().join(name))
+                .status()
+                .unwrap()
+                .success());
+        }
+        let dir = root.path().to_path_buf();
+        let read = within_ten_seconds(move || read_file_payload(&dir, "pipe.txt", None, None));
+        assert!(read.is_err(), "{read:?}");
+        let dir = root.path().to_path_buf();
+        let receipt = "0".repeat(64);
+        let written = within_ten_seconds(move || {
+            write_file_payload_with_receipt(&dir, "pipe.scss", ".a {}\n", Some(&receipt))
+        });
+        assert!(written.is_err(), "{written:?}");
+    }
+
+    /// A second name for a file outside the root is never read.
+    #[cfg(unix)]
+    #[test]
+    fn read_file_never_reads_a_file_that_has_another_name() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("credentials"), "token=hunter2\n").unwrap();
+        std::fs::hard_link(
+            outside.path().join("credentials"),
+            root.path().join("notes.txt"),
+        )
+        .unwrap();
+        let read = read_file_payload(root.path(), "notes.txt", None, None);
+        assert!(
+            read.as_ref()
+                .is_err_and(|refused| !refused.contains("hunter2")),
+            "{read:?}"
+        );
+    }
+
+    /// A folder swapped for a link to a place outside the root between the
+    /// check and the read: nothing outside is read or listed.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_check_is_never_read_or_listed() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("a.txt"), "token=hunter2\n").unwrap();
+        std::fs::write(outside.path().join("outside-only.txt"), "x").unwrap();
+        let dir = root.path().join("dir");
+        let moved = root.path().join("dir.moved");
+        type ReadTool = Box<dyn Fn(&Path) -> Result<Value, String>>;
+        let reads: Vec<(&str, ReadTool)> = vec![
+            (
+                "read_file",
+                Box::new(|root| read_file_payload(root, "dir/a.txt", None, None)),
+            ),
+            (
+                "list_files",
+                Box::new(|root| list_files_payload(root, Some("dir"), false)),
+            ),
+            (
+                "list_files (recursive)",
+                Box::new(|root| list_files_payload(root, Some("dir"), true)),
+            ),
+        ];
+        for (tool, read) in reads {
+            let _ = std::fs::remove_file(&dir);
+            let _ = std::fs::remove_dir_all(&moved);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), "inside\n").unwrap();
+            let (from, to, target) = (dir.clone(), moved.clone(), outside.path().to_path_buf());
+            path_check_hook::arm(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &from).unwrap();
+            });
+            let read = read(root.path());
+            assert!(
+                std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()),
+                "{tool} never reached its read: {read:?}"
+            );
+            let shown = format!("{read:?}");
+            assert!(
+                !shown.contains("hunter2") && !shown.contains("outside-only"),
+                "{tool} read outside the root: {shown}"
+            );
+        }
     }
 }
 
