@@ -8223,6 +8223,15 @@ const REVIEWED: &[(&str, &[&str])] = &[
         concat!("https://x.test/?token=zz-sec-9{\"password\":\"1\"}--password hunter2 g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"),
         &["zz-sec-9", "ghp_abcdef"],
     ),
+    // Unaligned with the baseline; a short, repeated or partly masked secret.
+    (concat!("password=p@ss g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"), &[]),
+    ("password=p@ss https://user:hunter3pw@db.example.com/", &[]),
+    ("password=ab!cd@ef https://user:hunter3pw@db.example.com/", &[]),
+    ("password=a$b$c$d https://user:hunter3pw@db.example.com/", &[]),
+    ("password=secret123 https://user:hunter3pw@db.example.com/ and secret123", &[]),
+    (concat!("token: secret123 then secret123 g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"), &[]),
+    ("password=secret1234 https://user:hunter3pw@db.example.com/", &[]),
+    (concat!("--password secret1234 xo", "xb-1234567890-abcdefghijklmnop"), &[]),
 ];
 
 /// The secrets of `text` one of the five surfaces shows.
@@ -8612,6 +8621,12 @@ mod baseline_union {
         "'a=1&password='",
         "hunter2Secret",
         "S3cr3tVal-99",
+        "p@ss",
+        "ab!cd@ef",
+        "a$b$c$d",
+        "secret123",
+        "secret1234",
+        " and ",
         concat!("g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"),
         concat!("xo", "xb-1234567890-abcdefghijklmnop"),
         "https://user:hunter3pw@db.example.com/",
@@ -8657,6 +8672,33 @@ mod baseline_union {
             .filter(|word| head.contains(*word))
             .cloned()
             .collect()
+    }
+
+    /// What the baseline masks in `input` and `head` shows: each run of four
+    /// bytes (or the whole span, when shorter) of a span it masked that shows
+    /// more often in `head` than in `based`, so a short secret, one repeated
+    /// elsewhere or one partly masked counts. Unaligned, by words.
+    fn kept_spans(input: &str, based: &str, head: &str) -> Vec<String> {
+        let Some(spans) = crate::core::redact::masked_spans(input, based) else {
+            return kept(input, based, head);
+        };
+        let plain = |text: &str| text.replace(crate::core::redact::VALUE_MASK, "\0");
+        let (based, head) = (plain(based), plain(head));
+        let kept: BTreeSet<&str> = spans
+            .into_iter()
+            .map(|span| &input[span])
+            .filter(|text| !text.is_empty() && !text.contains('\0'))
+            .flat_map(|text| {
+                let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+                let width = starts.len().min(4);
+                (0..=starts.len() - width).map(move |first| {
+                    let end = starts.get(first + width).copied().unwrap_or(text.len());
+                    &text[starts[first]..end]
+                })
+            })
+            .filter(|text| head.matches(text).count() > based.matches(text).count())
+            .collect();
+        kept.into_iter().map(str::to_owned).collect()
     }
 
     fn step_field(text: &str, prompt: bool, base: bool) -> String {
@@ -8707,7 +8749,7 @@ mod baseline_union {
                 crate::core::redact::redact_agent_output(input),
             ),
         ] {
-            for word in kept(input, &based, &head) {
+            for word in kept_spans(input, &based, &head) {
                 broken.push(format!("{surface} keeps {word:?} of {input:?}: {head:?}"));
             }
         }
@@ -8722,7 +8764,7 @@ mod baseline_union {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(400))]
+        #![proptest_config(ProptestConfig::with_cases(1000))]
 
         #[test]
         fn no_surface_masks_less_than_the_baseline(
@@ -8762,6 +8804,75 @@ mod baseline_union {
                 assert!(!outside_words(&words, &words));
             },
         );
+    }
+
+    /// The export's union walks each field once, however deep or wide the
+    /// item, and lists each field found once in time proportional to them.
+    #[test]
+    fn the_export_union_takes_linear_time() {
+        let nested = |depth: usize, leaf: &str| {
+            let mut value = json!(leaf);
+            for _ in 0..depth {
+                value = Value::Array(vec![value]);
+            }
+            value
+        };
+        let mut deep = nested(3, "b");
+        unite_fields(&nested(3, "a"), &mut deep, &nested(3, "c"));
+        assert_eq!(deep, nested(3, REDACTED));
+        // A walk as deep as the item is nested: room for it on the stack.
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                assert_linear("deep nesting", &|n| "x".repeat(n), 1_000, &|text| {
+                    let (original, based) = (nested(text.len(), "a"), nested(text.len(), "c"));
+                    let mut value = nested(text.len(), "b");
+                    unite_fields(&original, &mut value, &based);
+                    // Freed one level at a time: a deep value dropped at once
+                    // recurses as deep as it is nested.
+                    for mut value in [original, value, based] {
+                        while let Value::Array(mut items) = value {
+                            value = items.pop().unwrap_or_default();
+                        }
+                    }
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let wide = |n: usize, leaf: &str| -> Value {
+            Value::Object((0..n).map(|i| (format!("k{i}"), json!(leaf))).collect())
+        };
+        assert_linear("many fields", &|n| "x".repeat(n), 5_000, &|text| {
+            let mut value = wide(text.len(), "b");
+            unite_fields(&wide(text.len(), "a"), &mut value, &wide(text.len(), "c"));
+        });
+        let fields = |n: usize, at: &str| -> Vec<RedactedField> {
+            (0..n)
+                .map(|i| RedactedField {
+                    kind: "workflow_step".into(),
+                    resource_id: "wf".into(),
+                    name: "n".into(),
+                    field: format!("{at}.{i}"),
+                })
+                .collect()
+        };
+        assert_linear("many fields found", &|n| "x".repeat(n), 2_000, &|text| {
+            let mut found = fields(text.len(), "a");
+            let base_found = fields(text.len(), "b")
+                .into_iter()
+                .map(
+                    |field| crate::core::baseline::export_secrets::RedactedField {
+                        kind: field.kind,
+                        resource_id: field.resource_id,
+                        name: field.name,
+                        field: field.field,
+                    },
+                )
+                .collect();
+            join_found(&mut found, 0, base_found);
+            assert_eq!(found.len(), 2 * text.len());
+        });
     }
 
     /// A key longer than the baseline's leaf paths, over a secret, is masked.
