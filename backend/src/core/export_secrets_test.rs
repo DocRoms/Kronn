@@ -8096,27 +8096,123 @@ const REVIEWED: &[(&str, &[&str])] = &[
         "- name: GREETING\n  value: \"Hello\n    world: it's me\n- name: DB_PASSWORD\n  value: hunter2\n",
         &["hunter2"],
     ),
+    // A secret only some surfaces mask is listed on none.
+    (
+        "let x: &'a str = \"\"; password=' CorrectHorseBattery",
+        &["CorrectHorseBattery"],
+    ),
+    (
+        "// users' config: password = 'hunter2' + 'tail'",
+        &["hunter2"],
+    ),
+    (
+        "it's fine; password=' hunter2Secret more words",
+        &[],
+    ),
+    (
+        "echo 'a' password=' s3cretvalue",
+        &["s3cretvalue"],
+    ),
+    (
+        "\"users' list\", token=' abc123def456",
+        &["abc123def456"],
+    ),
+    (
+        "the users' password = 'CorrectHorseBattery'",
+        &["CorrectHorseBattery"],
+    ),
+    (
+        "curl -d 'a=1&password=' CorrectHorseBattery https://x.test",
+        &[],
+    ),
+    (
+        concat!("Use --password\n-----BEGIN RSA PRIVATE ", "KEY-----\nMIIEowIBAAKCAQEA1234567890abcdefghij\n-----END RSA PRIVATE ", "KEY-----\n"),
+        &["1234567890abc", "MIIEow"],
+    ),
+    (
+        concat!("Use --password -----BEGIN OPENSSH PRIVATE ", "KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU1234567890\n-----END OPENSSH PRIVATE ", "KEY-----"),
+        &["b3BlbnNz"],
+    ),
+    (
+        "Run it with --password \"hunter2Secret\" please",
+        &["hunter2"],
+    ),
+    (
+        "Set --password 'CorrectHorseBattery' in prose",
+        &[],
+    ),
+    (
+        "Use --password then\npassword=hunter2",
+        &["hunter2"],
+    ),
+    (
+        "Pass --password and\napi_key: abc123def456",
+        &["abc123def456"],
+    ),
+    (
+        "Run mysqldump with --password never inline\npassword=hunter2\n",
+        &["hunter2"],
+    ),
+    (
+        concat!("Pass --password g", "hp_abcdefghijklmnopqrstuvwxyz0123456789 in the text"),
+        &["ghp_abcdef", "abcdefghijklmnop"],
+    ),
+    (
+        concat!("Use --password key \"-----BEGIN PRIVATE ", "KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE ", "KEY-----\""),
+        &["MIIEv"],
+    ),
+    (
+        "Use --password as told\nDB_PASSWORD=hunter2",
+        &["hunter2"],
+    ),
 ];
 
-#[test]
-fn no_reviewed_input_shows_a_secret_on_any_surface() {
+/// The secrets of `text` one of the five surfaces shows.
+fn kept_on_a_surface(text: &str, secrets: &[&str]) -> Vec<String> {
+    let surfaces = [
+        ("audit", audited(text)),
+        ("stored", crate::core::redact::redact_stored_text(text)),
+        ("agent", stored(text)),
+        ("prompt", masked_prompt(text)),
+        ("exec", masked_line(text)),
+    ];
     let mut kept = Vec::new();
-    for (text, secrets) in REVIEWED {
-        let surfaces = [
-            ("audit", audited(text)),
-            ("stored", crate::core::redact::redact_stored_text(text)),
-            ("agent", stored(text)),
-            ("prompt", masked_prompt(text)),
-            ("exec", masked_line(text)),
-        ];
-        for (surface, out) in surfaces {
-            for secret in *secrets {
-                if out.contains(secret) {
-                    kept.push(format!("{surface} keeps {secret:?} of {text:?}: {out:?}"));
-                }
+    for (surface, out) in surfaces {
+        for secret in secrets {
+            if out.contains(secret) {
+                kept.push(format!("{surface} keeps {secret:?} of {text:?}: {out:?}"));
             }
         }
     }
+    kept
+}
+
+#[test]
+fn no_reviewed_input_shows_a_secret_on_any_surface() {
+    let kept: Vec<String> = REVIEWED
+        .iter()
+        .flat_map(|(text, secrets)| kept_on_a_surface(text, secrets))
+        .collect();
+    assert!(kept.is_empty(), "{}", kept.join("\n"));
+}
+
+/// The longer reviewed inputs (characters of every width around a URL's
+/// password, documents glued between options and tokens): each record is
+/// the secrets its text holds on a line, then the text.
+#[test]
+fn no_reviewed_fixture_input_shows_a_secret_on_any_surface() {
+    // Each token prefix is stored split by `{{~}}`: no token shape sits in
+    // the repository.
+    let fixture: &str = &include_str!("export_secrets_reviewed.txt").replace("{{~}}", "");
+    let mut read = 0;
+    let mut kept = Vec::new();
+    for record in fixture.split("\n=====\n") {
+        let (secrets, text) = record.split_once('\n').unwrap();
+        let secrets: Vec<&str> = secrets.split_whitespace().collect();
+        kept.extend(kept_on_a_surface(text, &secrets));
+        read += 1;
+    }
+    assert_eq!(read, 1_954);
     assert!(kept.is_empty(), "{}", kept.join("\n"));
 }
 
@@ -8307,4 +8403,127 @@ fn the_round_27_readers_stay_linear() {
         assert_linear(&format!("{label}: audit"), make, size, &audit);
         assert_linear(&format!("{label}: stored"), make, size, &stored_text);
     }
+}
+
+// ── Round 28 ───────────────────────────────────────────
+
+/// A quote closes a shell word only when that word opens it, and only when
+/// no bare word follows: a lifetime or a possessive before it opens nothing.
+#[test]
+fn a_quote_closes_only_the_word_it_opens() {
+    for text in [
+        "let x: &'a str = \"\"; password=' CorrectHorseBattery",
+        "the users' file; password=' CorrectHorseBattery",
+    ] {
+        assert!(!audited(text).contains("CorrectHorseBattery"), "{text}");
+        assert!(!stored(text).contains("CorrectHorseBattery"), "{text}");
+        assert_eq!(masked_prompt(text), REDACTED, "{text}");
+    }
+    // An option after it is a value too when no word opened the quote.
+    for text in [
+        "the users' file; password=' -s3cretvalue",
+        "let x: &'a str = \"\"; password=' -s3cretvalue",
+    ] {
+        assert!(!audited(text).contains("s3cretvalue"), "{text}");
+        assert!(!stored(text).contains("s3cretvalue"), "{text}");
+    }
+    let text = "curl -d 'a=1&password=' CorrectHorseBattery https://x.test";
+    assert_eq!(audited(text), "curl -d 'a=1&password='***REDACTED***");
+    for text in [
+        "curl -d 'a=1&password=' https://x.test && echo ok",
+        "curl -d 'a=1&password=' -X POST https://x.test",
+    ] {
+        assert_eq!(audited(text), text);
+    }
+}
+
+/// A text with characters of several bytes is aligned on its masks without
+/// cutting one: no panic, every secret masked.
+#[test]
+fn masks_are_aligned_between_characters() {
+    for wide in ["🎉", "𝄞", "日本", "é"] {
+        let text = format!(
+            "password=hunter2 token=abc123def456 x{wide}y https://user:hunter2@db.example.com/{wide}"
+        );
+        let out = crate::core::redact::redact_stored_text(&text);
+        assert!(
+            !out.contains("hunter2") && !out.contains("abc123def456"),
+            "{out}"
+        );
+    }
+}
+
+/// The line values a changed document's line gives hide no option from the
+/// reading of the text after it.
+#[test]
+fn a_line_value_hides_no_option_after_a_document() {
+    let text = "https://x.test/?token=zz-sec-9{\"password\":\"1\"}--password hunter2";
+    for out in [audited(text), stored(text)] {
+        assert!(
+            !out.contains("hunter2") && !out.contains("zz-sec-9"),
+            "{out}"
+        );
+    }
+}
+
+/// A prose word after a password option is set apart only for the option
+/// rule: a secret's own shape around it still masks the field.
+#[test]
+fn a_prose_password_word_hides_no_key() {
+    for text in [
+        concat!(
+            "Use --password\n-----BEGIN RSA PRIVATE ",
+            "KEY-----\nMIIEowIBAAKCAQEA1234567890abcdefghij\n-----END RSA PRIVATE ",
+            "KEY-----\n"
+        ),
+        concat!(
+            "Use --password -----BEGIN OPENSSH PRIVATE ",
+            "KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU1234567890\n-----END OPENSSH PRIVATE ",
+            "KEY-----"
+        ),
+    ] {
+        assert_eq!(masked_prompt(text), REDACTED, "{text}");
+    }
+    let text = "Run mysqldump with --password never inline";
+    assert_eq!(masked_prompt(text), text);
+}
+
+#[test]
+fn the_round_28_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let stored_text = |text: &str| {
+        crate::core::redact::redact_stored_text(text);
+    };
+    for (label, make, size) in [
+        (
+            "closing quotes",
+            &(|n: usize| "x 'a&password=' -v ".repeat(n)) as &dyn Fn(usize) -> String,
+            1_000,
+        ),
+        (
+            "unopened quotes",
+            &|n| format!("{}y", "&'a password=' ".repeat(n)),
+            1_000,
+        ),
+        (
+            "documents after line values",
+            &|n| "?token=a{\"password\":\"1\"}--password b ".repeat(n),
+            300,
+        ),
+        ("wide characters", &|n| "x🎉 password=a ".repeat(n), 1_000),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+        assert_linear(&format!("{label}: stored"), make, size, &stored_text);
+    }
+    let prompt = |text: &str| {
+        masked_prompt(text);
+    };
+    assert_linear(
+        "prose words: prompt",
+        &|n| "Use --password never then ".repeat(n),
+        300,
+        &prompt,
+    );
 }

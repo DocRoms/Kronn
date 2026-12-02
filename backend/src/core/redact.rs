@@ -844,15 +844,39 @@ fn closes_its_word(captures: &regex_lite::Captures<'_>, text: &str) -> bool {
         })
 }
 
-/// Whether the quote at `quote` is followed by a blank or the end of the text:
-/// only then can it close a shell word. A value glued to it is the word's
-/// (`'a=1&password='hunter`), whatever an unmatched quote before it reads
-/// (`&'a str`, `users'`).
+/// Whether the quote at `quote` is followed by a blank or the end of the text,
+/// and the same quote opens its word before it (`'a=1&password='`): only then
+/// can it close a shell word. A value glued to it is the word's
+/// (`'a=1&password='hunter`), and a quote of another word does not open it
+/// (`&'a str = ""; password=' x`, `users' … password=' x`).
 fn ends_a_word(text: &str, quote: usize) -> bool {
+    // Each such quote ends its word: the words read back are disjoint.
     text[quote + 1..]
         .chars()
         .next()
         .is_none_or(char::is_whitespace)
+        && text[..quote]
+            .rsplit(char::is_whitespace)
+            .next()
+            .is_some_and(|word| word.as_bytes().contains(&text.as_bytes()[quote]))
+        && no_value_after(&text[quote + 1..])
+}
+
+/// Whether the next word on the line holds no value a closed word could have
+/// meant: none, an option, an operator or a URL (`'a=1&password=' https://x`).
+/// A bare word stays a value (`'a=1&password=' CorrectHorseBattery`).
+fn no_value_after(rest: &str) -> bool {
+    // Read up to the word's end only: one word per quote.
+    let rest = rest.trim_start_matches([' ', '\t', '\r']);
+    let word = rest
+        .split(char::is_whitespace)
+        .next()
+        .filter(|word| !word.is_empty());
+    word.is_none_or(|word| {
+        word.starts_with('-')
+            || word.contains("://")
+            || matches!(word, "&&" | "||" | "|" | ";" | "&")
+    })
 }
 
 /// KT-2039 / KT-2044 — whether a bare-value match (group 2) is only the calls
@@ -3143,7 +3167,7 @@ fn pattern_changes(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
     if last == 0 || !input.starts_with(parts[0]) {
         return None;
     }
-    let step = |at: usize| input[at..].chars().next().map(|c| at + c.len_utf8());
+    let step = |at: usize| input.get(at..)?.chars().next().map(|c| at + c.len_utf8());
     // Each segment at its earliest place, then at its latest one.
     let mut earliest = vec![0; parts.len()];
     for index in 1..=last {
@@ -3152,15 +3176,15 @@ fn pattern_changes(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
             input
                 .len()
                 .checked_sub(parts[last].len())
-                .filter(|end| *end >= from)?
+                .filter(|end| *end >= from && input.get(*end..) == Some(parts[last]))?
         } else {
-            from + input[from..].find(parts[index])?
+            from + input.get(from..)?.find(parts[index])?
         };
     }
     let mut latest = earliest.clone();
     for index in (1..last).rev() {
-        let before = input[..latest[index + 1]].char_indices().last()?.0;
-        latest[index] = input[..before].rfind(parts[index])?;
+        let before = input.get(..latest[index + 1])?.char_indices().last()?.0;
+        latest[index] = input.get(..before)?.rfind(parts[index])?;
         if latest[index] + parts[index].len() > before {
             return None;
         }
@@ -3187,7 +3211,7 @@ fn pattern_changes(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
 /// alignment is ambiguous: from the earliest end of each kept segment to the
 /// latest start of the next, which holds every reading of it. `None` when no
 /// alignment exists.
-fn masked_spans(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
+pub(crate) fn masked_spans(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
     if out == input {
         return Some(Vec::new());
     }
@@ -3199,7 +3223,7 @@ fn masked_spans(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
     if last == 0 || !input.starts_with(parts[0]) {
         return None;
     }
-    let step = |at: usize| input[at..].chars().next().map(|c| at + c.len_utf8());
+    let step = |at: usize| input.get(at..)?.chars().next().map(|c| at + c.len_utf8());
     let mut earliest = vec![0; parts.len()];
     for index in 1..=last {
         let from = step(earliest[index - 1] + parts[index - 1].len())?;
@@ -3207,15 +3231,15 @@ fn masked_spans(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
             input
                 .len()
                 .checked_sub(parts[last].len())
-                .filter(|end| *end >= from)?
+                .filter(|end| *end >= from && input.get(*end..) == Some(parts[last]))?
         } else {
-            from + input[from..].find(parts[index])?
+            from + input.get(from..)?.find(parts[index])?
         };
     }
     let mut latest = earliest.clone();
     for index in (1..last).rev() {
-        let before = input[..latest[index + 1]].char_indices().last()?.0;
-        latest[index] = input[..before].rfind(parts[index])?;
+        let before = input.get(..latest[index + 1])?.char_indices().last()?.0;
+        latest[index] = input.get(..before)?.rfind(parts[index])?;
     }
     if input.get(earliest[last]..)? != parts[last] {
         return None;
@@ -3310,23 +3334,30 @@ fn redact_documents(
     let read = |whole: bool| -> (String, usize) {
         let mut out = String::with_capacity(text.len());
         let mut count = 0usize;
-        let mut run = String::new();
+        // The run with the line values a changed document's line gives
+        // masked, and as written: masked first, they could hide an option
+        // from the run's own reading (`?token=a{…}--password x`).
+        let mut run = Run::default();
+        let mut raw = Run::default();
         let mut lines = LineCursor::default();
         let mut context: Option<LineValues> = None;
         let mut placed: Vec<Option<String>> = vec![None; documents.len()];
-        // Where a stand-in in the run is glued to a word (`'s{…}--password x`).
-        let mut pads: Vec<usize> = Vec::new();
-        let flush = |run: &mut String,
+        let flush = |run: &mut Run,
+                     raw: &mut Run,
                      out: &mut String,
                      count: &mut usize,
-                     placed: &mut Vec<Option<String>>,
-                     pads: &mut Vec<usize>| {
-            if !run.is_empty() {
-                let (clean, changed) = either_reading(run, redact(run), pads, redact);
+                     placed: &mut Vec<Option<String>>| {
+            if !raw.text.is_empty() {
+                let masked = run.read(redact);
+                let (clean, changed) = if run.text == raw.text {
+                    masked
+                } else {
+                    either_text(&raw.text, masked, raw.read(redact))
+                };
                 out.push_str(&stand_ins.place(&clean, placed));
                 *count = count.saturating_add(changed);
-                run.clear();
-                pads.clear();
+                *run = Run::default();
+                *raw = Run::default();
             }
         };
         for (item, cover) in items.iter().zip(&covered) {
@@ -3342,14 +3373,16 @@ fn redact_documents(
                     if masked != gap[..cut] {
                         count = count.saturating_add(1);
                     }
-                    run.push_str(&masked);
+                    run.text.push_str(&masked);
+                    raw.text.push_str(&masked);
                     let (rest, changed) = mask_context(
                         text,
                         range.start + cut..range.end,
                         &mut context,
                         keep_placeholders,
                     );
-                    run.push_str(&rest);
+                    run.text.push_str(&rest);
+                    raw.text.push_str(&gap[cut..]);
                     count = count.saturating_add(changed);
                 }
                 Item::Document(index) => {
@@ -3371,17 +3404,13 @@ fn redact_documents(
                     let assigned = assigned_document(text, span.start);
                     if !assigned && (changed > 0 || fills_its_line(text, span)) {
                         if whole {
-                            let (before, after) = glued(text, span);
-                            if before {
-                                pads.push(run.len());
-                            }
-                            run.push_str(&stand_ins.of(*index));
-                            if after {
-                                pads.push(run.len());
+                            let glued = glued(text, span);
+                            for run in [&mut run, &mut raw] {
+                                run.stand_in(&stand_ins.of(*index), glued);
                             }
                             placed[*index] = Some(clean);
                         } else {
-                            flush(&mut run, &mut out, &mut count, &mut placed, &mut pads);
+                            flush(&mut run, &mut raw, &mut out, &mut count, &mut placed);
                             out.push_str(&clean);
                         }
                         count = count.saturating_add(changed);
@@ -3391,19 +3420,21 @@ fn redact_documents(
                     } else if changed > 0 {
                         // The value of a name before it: the text pass reads every
                         // literal of it under that name.
-                        run.push_str(&clean);
+                        run.text.push_str(&clean);
+                        raw.text.push_str(&clean);
                         count = count.saturating_add(changed);
                         context = lines.after(text, span.end, context.take());
                     } else {
-                        let (source, changed) =
+                        let (masked, changed) =
                             mask_context(text, span.clone(), &mut context, keep_placeholders);
-                        run.push_str(&source);
+                        run.text.push_str(&masked);
+                        raw.text.push_str(source);
                         count = count.saturating_add(changed);
                     }
                 }
             }
         }
-        flush(&mut run, &mut out, &mut count, &mut placed, &mut pads);
+        flush(&mut run, &mut raw, &mut out, &mut count, &mut placed);
         if out == text {
             (out, 0)
         } else {
@@ -3542,6 +3573,30 @@ fn mask_context(
     }
     out.push_str(&text[copied..segment.end]);
     (out, count)
+}
+
+/// Text gathered for one reading by [`redact_documents`], with where a
+/// stand-in in it is glued to a word (`'s{…}--password x`).
+#[derive(Default)]
+struct Run {
+    text: String,
+    pads: Vec<usize>,
+}
+
+impl Run {
+    fn stand_in(&mut self, stand_in: &str, (before, after): (bool, bool)) {
+        if before {
+            self.pads.push(self.text.len());
+        }
+        self.text.push_str(stand_in);
+        if after {
+            self.pads.push(self.text.len());
+        }
+    }
+
+    fn read(&self, redact: TextRedactor<'_>) -> (String, usize) {
+        either_reading(&self.text, redact(&self.text), &self.pads, redact)
+    }
 }
 
 /// A part of a text read by [`redact_documents`].
