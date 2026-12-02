@@ -7146,7 +7146,8 @@ fn a_command_over_lines_keeps_its_password_program() {
     ]);
 }
 
-/// A password program's glued option value is a password whatever it holds,
+/// A password program's glued option value holding a symbol of any script
+/// is a password (`mysql -p€`; letters alone stay prose, like `-phunter`),
 /// and a word after an option naming a password is its value in free text,
 /// unless a sentence puts it there.
 #[test]
@@ -7184,14 +7185,28 @@ fn a_closing_quote_or_an_operator_is_no_value() {
     r14_cases(&[
         ("curl -d 'a=1&password=' https://x.test && echo ok", None),
         (
-            "curl -d 'a=1&password='hunter2 https://x.test",
-            Some("curl -d 'a=1&password=***REDACTED*** https://x.test"),
-        ),
-        (
             "mysql -h db -p && mysql -phunter2",
             Some("mysql -h db -p && mysql -p***REDACTED***"),
         ),
     ]);
+    // A value glued to the quote is the word's, letters alone too: the cut
+    // value runs to the end of the line.
+    for glued in [
+        "curl -d 'a=1&password='hunter2 https://x.test",
+        "curl -d 'a=1&password='CorrectHorseBattery https://x.test",
+        "curl -d \"a=1&password=\"CorrectHorseBattery https://x.test",
+    ] {
+        let quote = &glued[22..23];
+        let cut = format!("curl -d {quote}a=1&password={quote}***REDACTED***");
+        assert_eq!(audited(glued), cut);
+        assert_eq!(crate::core::redact::redact_stored_text(glued), cut);
+        assert_eq!(masked_line(glued), REDACTED);
+        assert_eq!(masked_prompt(glued), REDACTED);
+    }
+    assert_eq!(
+        stored("curl -d 'a=1&password='hunter2 https://x.test"),
+        "curl -d 'a=1&password=***REDACTED*** https://x.test"
+    );
     // A value cut at the end of the text is still masked, letters alone too
     // (no word reader takes them).
     for (cut, secret) in [
@@ -7479,6 +7494,340 @@ fn the_round_24_readers_stay_linear() {
             "next-line values",
             &|n| format!("- name: DB_PASSWORD\n  value:\n{}", "    a\n".repeat(n)),
             2_000,
+        ),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+        assert_linear(&format!("{label}: prompt"), make, size, &prompt);
+    }
+}
+
+// ── Round 25 ───────────────────────────────────────────
+
+/// A word with a secret's own shape after a password option stays masked in
+/// a sentence of free text; only a word of prose is read as no value there.
+#[test]
+fn a_vendor_token_after_a_password_option_stays_masked_in_prose() {
+    for text in [
+        concat!("Run tool --password s", "k-proj-abcdefghijklmnopqrstuvwx"),
+        "Run tool --password xoxb-abcdefghijkl-mnopqrstuvwx",
+    ] {
+        assert_eq!(masked_prompt(text), REDACTED, "{text}");
+    }
+    assert_eq!(
+        masked_prompt("Run mysqldump with --password never inline"),
+        "Run mysqldump with --password never inline"
+    );
+}
+
+/// A quote with a word glued to it opens that word's value, whatever an
+/// unmatched quote before it reads (`&'a`, `users'`, a cut log line).
+#[test]
+fn a_quote_with_a_glued_value_opens_it() {
+    for (text, audit, agent) in [
+        (
+            "let x: &'a str = \"\"; password='CorrectHorseBattery",
+            "let x: &'a str = \"\"; password='***REDACTED***",
+            "let x: &'a str = \"\"; password='***REDACTED***",
+        ),
+        (
+            "// users' config: password = 'a' + 'CorrectHorseBattery'",
+            "// users' config: password = '***REDACTED***' + '***REDACTED***'",
+            "// users' config: password = 'a' + '***REDACTED***'",
+        ),
+        (
+            "...truncated\", password = \"a\" + \"CorrectHorseBattery\"",
+            "...truncated\", password = \"***REDACTED***\" + \"***REDACTED***\"",
+            "...truncated\", password = \"a\" + \"***REDACTED***\"",
+        ),
+        (
+            "curl -H 'X: hi\npassword='a' + 'CorrectHorseBattery'",
+            "curl -H 'X: hi\npassword='***REDACTED***' + '***REDACTED***'",
+            "curl -H 'X: hi\npassword='a' + '***REDACTED***'",
+        ),
+    ] {
+        assert_eq!(audited(text), audit, "{text}");
+        assert_eq!(
+            crate::core::redact::redact_stored_text(text),
+            audit,
+            "{text}"
+        );
+        assert_eq!(stored(text), agent, "{text}");
+        assert_eq!(masked_line(text), REDACTED, "{text}");
+        assert_eq!(masked_prompt(text), REDACTED, "{text}");
+    }
+}
+
+/// A bare flow value is a string unless it is a number whole: a digit, `-`,
+/// `!` or `@` may start a password.
+#[test]
+fn a_bare_flow_value_is_a_string_unless_a_whole_number() {
+    let masked = |value: &str| {
+        (
+            format!("env:\n  - {{name: DB_PASSWORD, value: {value}}}"),
+            Some("env:\n  - {name: DB_PASSWORD, value: ***REDACTED***}".to_owned()),
+        )
+    };
+    let cases: Vec<(String, Option<String>)> = [
+        "8f3a2b1c9d0e4f5a6b7c",
+        "9hunter2",
+        "-secret99",
+        "@MyPass123",
+        "!Hunter2",
+    ]
+    .into_iter()
+    .map(masked)
+    .chain([("env:\n  - {name: LOG_LEVEL, value: -1}".to_owned(), None)])
+    .collect();
+    let cases: Vec<(&str, Option<&str>)> = cases
+        .iter()
+        .map(|(text, out)| (text.as_str(), out.as_deref()))
+        .collect();
+    r14_cases(&cases);
+}
+
+/// A YAML block scalar's `#…` line is its text, a quoted name ends at its
+/// own closing quote (`'DB_PASSWORD' # don't`), and a quoted value runs over
+/// lines to its closing quote.
+#[test]
+fn a_yaml_scalar_is_read_to_its_own_end() {
+    r14_cases(&[
+        (
+            "env:\n  - name: DB_PASSWORD\n    value: |\n      #Hunter2Secret",
+            Some("env:\n  - name: DB_PASSWORD\n    value: |\n      ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: 'DB_PASSWORD' # don't rotate\n    value: hunter2",
+            Some("env:\n  - name: 'DB_PASSWORD' # don't rotate\n    value: ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: \"DB_PASSWORD\" # \"prod\"\n    value: hunter2",
+            Some("env:\n  - name: \"DB_PASSWORD\" # \"prod\"\n    value: ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: DB_PASSWORD\n    value: \"line1\n      CorrectHorseBattery\"",
+            Some("env:\n  - name: DB_PASSWORD\n    value: \"***REDACTED***\""),
+        ),
+        (
+            "env:\n  - name: DB_PASSWORD\n    value:\n      # rotated\n      hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    value:\n      # rotated\n      ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: 'LOG_LEVEL' # don't change\n    value: debug",
+            None,
+        ),
+    ]);
+}
+
+/// The reader's fallback (patterns that cannot be aligned) still reads the
+/// lines a trailing `\` joins.
+#[test]
+fn the_unaligned_fallback_reads_joined_lines() {
+    assert_eq!(
+        crate::core::redact::redact_stored_text(
+            "mysql -h db \\\n  -e 'https://x.test/?a=1' \\\n  -phunter2"
+        ),
+        "mysql -h db \\\n  -e 'https://x.test/' \\\n  -p***REDACTED***"
+    );
+    let token = concat!(
+        "mysql -h db \\\n  -e 'g",
+        "hp_abcdefghijklmnopqrstuvwxyz0123456789' \\\n  -phunter2"
+    );
+    for out in [
+        audited(token),
+        stored(token),
+        crate::core::redact::redact_stored_text(token),
+    ] {
+        assert_eq!(
+            out,
+            "mysql -h db \\\n  -e 'gh*_***REDACTED***' \\\n  -p***REDACTED***"
+        );
+    }
+}
+
+/// A JSON document inside a YAML item or a printed dict leaves the item
+/// whole to the text pass: the value beside the name is read under it.
+#[test]
+fn a_document_inside_an_item_keeps_the_item_whole() {
+    r14_cases(&[
+        (
+            "env:\n  - name: DB_PASSWORD\n    meta: {\"token\": \"abc123def456\"}\n    value: hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    meta: {\"token\": \"***REDACTED***\"}\n    value: ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: DB_PASSWORD\n    meta:\n      {\"a\": 1}\n    value: hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    meta:\n      {\"a\": 1}\n    value: ***REDACTED***"),
+        ),
+        (
+            "{'Name': 'DB_PASSWORD',\n 'Meta': {\"token\": \"abc123def456\"},\n 'Value': 'hunter2'}",
+            Some("{'Name': 'DB_PASSWORD',\n 'Meta': {\"token\": \"***REDACTED***\"},\n 'Value': '***REDACTED***'}"),
+        ),
+        (
+            "env:\n  - name: LOG_LEVEL\n    meta:\n      {\"a\": 1}\n    value: debug",
+            None,
+        ),
+    ]);
+}
+
+/// A JSON value is read under the name before it across blank and comment
+/// lines and through a call wrapping it.
+#[test]
+fn a_json_value_is_read_under_its_name_through_a_call_or_blank_lines() {
+    for (text, secrets) in [
+        (
+            "password = Some({\"db\": \"Summer2024!\", \"api_key\": \"x9y8z7w6v5\"})",
+            ["Summer2024", "x9y8z7w6v5"],
+        ),
+        (
+            "api_key =\n\n  {\"primary\": \"S3cr3tVal-99\"}",
+            ["S3cr3tVal", "S3cr3tVal"],
+        ),
+        (
+            "api_key =\n# rotated\n  {\"primary\": \"S3cr3tVal-99\"}",
+            ["S3cr3tVal", "S3cr3tVal"],
+        ),
+    ] {
+        for out in [
+            audited(text),
+            stored(text),
+            crate::core::redact::redact_stored_text(text),
+        ] {
+            for secret in secrets {
+                assert!(!out.contains(secret), "{text} -> {out}");
+            }
+        }
+    }
+    for kept in [
+        "result = Some({\"db\": \"main\"})",
+        "config =\n\n  {\"primary\": \"main\"}",
+    ] {
+        assert_eq!(audited(kept), kept);
+        assert_eq!(stored(kept), kept);
+    }
+}
+
+/// A value an escape starts is masked whole: no stray backslash is left.
+#[test]
+fn a_value_an_escape_starts_is_masked_whole() {
+    r14_cases(&[
+        (
+            "curl -d \"{\\\"Name\\\":\\\"DB_PASSWORD\\\",\\\"Value\\\":\\\"\\\\\\\\hunter2\\\"}\"",
+            Some("curl -d \"{\\\"Name\\\":\\\"DB_PASSWORD\\\",\\\"Value\\\":\\\"***REDACTED***\\\"}\""),
+        ),
+        (
+            "{ Name: 'DB_PASSWORD', Value: '\\'secret' }",
+            Some("{ Name: 'DB_PASSWORD', Value: '***REDACTED***' }"),
+        ),
+    ]);
+}
+
+/// No reader panics on hostile mixes of quotes, escapes, braces and
+/// characters of any width.
+#[test]
+fn the_readers_never_panic_on_hostile_text() {
+    let pieces = [
+        "'",
+        "\"",
+        "{",
+        "}",
+        ":",
+        ",",
+        " ",
+        "\\",
+        "€",
+        "é",
+        "\n",
+        "-",
+        "password",
+        "Name",
+        "Value",
+        "DB_PASSWORD",
+        "a",
+        "1",
+        "[",
+        "]",
+        "=",
+        "&",
+        "?",
+        "#",
+        "|",
+        "`",
+        "--password ",
+        "mysql -p",
+        "- ",
+        "value: ",
+        "name: ",
+        "{{x}}",
+        "${A}",
+        "'s",
+        "\\\"",
+        "\\'",
+        "日本",
+    ];
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..3_000 {
+        let len = (next() % 14) as usize + 1;
+        let text: String = (0..len)
+            .map(|_| pieces[(next() % pieces.len() as u64) as usize])
+            .collect();
+        audited(&text);
+        stored(&text);
+        crate::core::redact::redact_stored_text(&text);
+        masked_prompt(&text);
+        masked_line(&text);
+    }
+}
+
+/// The round 25 readers stay linear on hostile inputs.
+#[test]
+fn the_round_25_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let prompt = |text: &str| {
+        masked_prompt(text);
+    };
+    for (label, make, size) in [
+        (
+            "documents in an item",
+            &(|n: usize| {
+                format!(
+                    "- name: DB_PASSWORD\n{}  value: a",
+                    "  meta: {\"a\": 1}\n".repeat(n)
+                )
+            }) as &dyn Fn(usize) -> String,
+            300,
+        ),
+        (
+            "blank lines before documents",
+            &|n| format!("api_key =\n{}", "\n{\"a\": 1}\n".repeat(n)),
+            300,
+        ),
+        (
+            "quoted value over lines",
+            &|n| format!("- name: DB_PASSWORD\n  value: \"a\n{}", "    b\n".repeat(n)),
+            2_000,
+        ),
+        ("glued quotes", &|n| "x='y'z ".repeat(n), 1_000),
+        (
+            "joined lines",
+            &|n| {
+                format!(
+                    concat!("{}g", "hp_abcdefghijklmnopqrstuvwxyz0123456789 -pa1"),
+                    "mysql \\\n".repeat(n)
+                )
+            },
+            500,
+        ),
+        (
+            "prose vendor words",
+            &|n| concat!("Use --password s", "k-proj-abcdefghijklmnop here.\n").repeat(n),
+            200,
         ),
     ] {
         assert_linear(&format!("{label}: audit"), make, size, &audit);
