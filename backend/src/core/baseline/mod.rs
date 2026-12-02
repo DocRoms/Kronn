@@ -1,0 +1,6 @@
+//! origin/main's redactors, joined to every surface; changed only to read a JSON name once for
+//! all its values and cut leaf paths at 256 bytes (linear time), and comments carry no tickets.
+#![allow(dead_code, unused_imports)]
+
+pub mod export_secrets;
+pub mod redact;

@@ -2999,7 +2999,101 @@ enum Opener {
 /// Anchored on the secret NAME, so ordinary hex checksums/digests are left
 /// intact — verified by the `audit_artifact_*` tests.
 pub fn redact_for_audit_artifact(input: &str) -> (String, usize) {
+    with_baseline(
+        input,
+        redact_for_audit_artifact_extended(input),
+        crate::core::baseline::redact::redact_for_audit_artifact(input),
+        (
+            &redact_for_audit_artifact_extended,
+            &crate::core::baseline::redact::redact_for_audit_artifact,
+        ),
+    )
+}
+
+/// [`redact_for_audit_artifact`] without the baseline readers.
+pub(crate) fn redact_for_audit_artifact_extended(input: &str) -> (String, usize) {
     redact_documents(input, &audit_text, false, &|_, _, _| true)
+}
+
+/// `extended` (these readers' output for `input`) joined with `based` (the
+/// baseline's, [`crate::core::baseline`]): every byte either masks is
+/// masked. Unaligned, the two are composed: the baseline reads these
+/// readers' output when that keeps no word the baseline took out of `input`;
+/// else these readers read the baseline's output, which keeps every mask of
+/// it, with each word they took out of `input` masked there too.
+fn with_baseline(
+    input: &str,
+    extended: (String, usize),
+    based: (String, usize),
+    (read, read_based): (TextRedactor<'_>, TextRedactor<'_>),
+) -> (String, usize) {
+    if based.0 == input || based.0 == extended.0 {
+        return extended;
+    }
+    match (
+        masked_spans(input, &extended.0),
+        masked_spans(input, &based.0),
+    ) {
+        (Some(one), Some(other)) => masked_union(input, one.into_iter().chain(other).collect()),
+        _ => {
+            let removed = removed_words(input, &based.0);
+            let (over, count) = read_based(&extended.0);
+            if words(&over).is_disjoint(&removed) {
+                return (over, extended.1.saturating_add(count).max(1));
+            }
+            let (out, count) = read(&based.0);
+            let (out, words) = mask_words(&out, &removed_words(input, &extended.0));
+            (
+                out,
+                based.1.saturating_add(count).saturating_add(words).max(1),
+            )
+        }
+    }
+}
+
+/// A word, for [`with_baseline`]: a run of letters, digits and `-_.+/~`.
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || "-_.+/~".contains(c)
+}
+
+/// The words of `text` four characters long at least.
+fn words(text: &str) -> std::collections::HashSet<&str> {
+    text.split(|c: char| !word_char(c))
+        .filter(|part| part.chars().count() >= 4)
+        .collect()
+}
+
+/// The words `input` holds and `out` (a reading of it) no longer does: what
+/// that reading masked, found without an alignment.
+fn removed_words<'a>(input: &'a str, out: &str) -> std::collections::HashSet<&'a str> {
+    let kept = words(out);
+    words(input)
+        .into_iter()
+        .filter(|part| !kept.contains(part))
+        .collect()
+}
+
+/// `text` with each of `removed` masked where it is a whole word.
+fn mask_words(text: &str, removed: &std::collections::HashSet<&str>) -> (String, usize) {
+    if removed.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    let (mut out, mut count, mut at) = (String::with_capacity(text.len()), 0usize, 0usize);
+    let mut start = None;
+    for (index, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if index < text.len() && word_char(c) {
+            start.get_or_insert(index);
+        } else if let Some(from) = start.take() {
+            if removed.contains(&text[from..index]) {
+                out.push_str(&text[at..from]);
+                out.push_str(VALUE_MASK);
+                at = index;
+                count += 1;
+            }
+        }
+    }
+    out.push_str(&text[at..]);
+    (out, count)
 }
 
 /// The text pass of the audit: the patterns, then the command-line reader the
@@ -4030,7 +4124,14 @@ pub fn strip_url_secrets(text: &str) -> String {
 /// command-line reader), URL queries and userinfo dropped. It cannot catch a
 /// bare secret by value.
 pub fn redact_stored_text(text: &str) -> String {
-    redact_documents(text, &stored_text, false, &|_, _, _| true).0
+    let extended = |text: &str| {
+        (
+            redact_documents(text, &stored_text, false, &|_, _, _| true).0,
+            0,
+        )
+    };
+    let based = |text: &str| (crate::core::baseline::redact::redact_stored_text(text), 0);
+    with_baseline(text, extended(text), based(text), (&extended, &based)).0
 }
 
 /// The text pass of stored text: the URL strip and the audit's patterns, then
@@ -4067,7 +4168,14 @@ fn redact_stored_part(text: &str) -> (String, usize) {
 /// value named by the export's rules is masked unless a placeholder, a scheme
 /// keyword aside (`"Authorization": "Bearer abc123def"`).
 pub fn redact_agent_output(input: &str) -> String {
-    redact_documents(input, &agent_text, true, &agent_masks_value).0
+    let extended = |text: &str| {
+        (
+            redact_documents(text, &agent_text, true, &agent_masks_value).0,
+            0,
+        )
+    };
+    let based = |text: &str| (crate::core::baseline::redact::redact_agent_output(text), 0);
+    with_baseline(input, extended(input), based(input), (&extended, &based)).0
 }
 
 /// The text pass of stored agent output: its guarded patterns, then the
@@ -9869,7 +9977,7 @@ mod tests {
                 };
                 // With the export's line reader on the original lines.
                 prop_assert_eq!(
-                    redact_for_audit_artifact(&input),
+                    redact_for_audit_artifact_extended(&input),
                     patterns_then_lines(&input, &ungated, false)
                 );
                 prop_assert_eq!(

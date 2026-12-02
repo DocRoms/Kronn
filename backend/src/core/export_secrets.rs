@@ -19,6 +19,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+use crate::core::baseline::export_secrets as baseline;
 use crate::core::redact::{
     private_key_scalars, read_json, JsonNode, JsonScalar, JsonText, JsonTree,
 };
@@ -605,7 +606,7 @@ pub(crate) fn only_scheme(literal: &str) -> bool {
 /// Shaped like a secret: a vendor token, a URL's `user:password@`, an assignment.
 fn suspicious(context: &str) -> bool {
     crate::core::redact::looks_like_secret(context)
-        || crate::core::redact::redact_for_audit_artifact(context).1 > 0
+        || crate::core::redact::redact_for_audit_artifact_extended(context).1 > 0
 }
 
 /// r22: a program word's name, past its last `/` or `\`, without a `.exe`,
@@ -694,7 +695,7 @@ pub(crate) fn explicit_placeholder(value: &str) -> bool {
 /// it too.
 fn secret_reference(value: &str) -> bool {
     value.strip_prefix("secret://").is_some_and(|name| {
-        env_name(name) && crate::core::redact::redact_for_audit_artifact(name).1 == 0
+        env_name(name) && crate::core::redact::redact_for_audit_artifact_extended(name).1 == 0
     })
 }
 
@@ -2317,16 +2318,22 @@ fn masks_beyond_prose_words(text: &str) -> bool {
     if prose.is_empty() {
         return false;
     }
-    let (out, count) = crate::core::redact::redact_for_audit_artifact(text);
+    let (out, count) = crate::core::redact::redact_for_audit_artifact_extended(text);
     if count == 0 {
         return false;
     }
-    crate::core::redact::masked_spans(text, &out).is_none_or(|spans| {
-        spans.iter().any(|span| {
-            !prose
-                .iter()
-                .any(|word| word.start <= span.start && span.end <= word.end)
-        })
+    crate::core::redact::masked_spans(text, &out).is_none_or(|spans| outside_words(&spans, &prose))
+}
+
+/// Whether a span lies outside every word; both lists are in order, so one
+/// pass over them.
+fn outside_words(spans: &[Range<usize>], words: &[Range<usize>]) -> bool {
+    let mut words = words.iter().peekable();
+    spans.iter().any(|span| {
+        while words.next_if(|word| word.end < span.end).is_some() {}
+        words
+            .peek()
+            .is_none_or(|word| !(word.start <= span.start && span.end <= word.end))
     })
 }
 
@@ -3594,7 +3601,7 @@ impl Scope<'_> {
     /// leaves, such as the value of a `--token` option, is masked here.
     fn free_text(&mut self, field: &str, value: &mut String) {
         if self.repository {
-            let (replaced, count) = crate::core::redact::redact_for_audit_artifact(value);
+            let (replaced, count) = crate::core::redact::redact_for_audit_artifact_extended(value);
             if count > 0 {
                 // What the render names reads as a reference to the option
                 // checks; any other secret is one the render missed, such as
@@ -4005,13 +4012,12 @@ pub fn redact_workflow(
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
     let (id, name) = (workflow.id.clone(), workflow.name.clone());
-    redact_as(
+    with_baseline(
         workflow,
-        "workflow",
-        (&id, &name),
-        &[WORKFLOW],
-        false,
+        ("workflow", &name),
         found,
+        |item, found| redact_as(item, "workflow", (&id, &name), &[WORKFLOW], false, found),
+        baseline::redact_workflow,
     )
 }
 
@@ -4020,13 +4026,15 @@ pub fn redact_quick_prompt(
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
     let (id, name) = (prompt.id.clone(), prompt.name.clone());
-    redact_as(
+    with_baseline(
         prompt,
-        "quick_prompt",
-        (&id, &name),
-        &[QUICK_PROMPT],
-        false,
+        ("quick_prompt", &name),
         found,
+        |item, found| {
+            let tables = &[QUICK_PROMPT];
+            redact_as(item, "quick_prompt", (&id, &name), tables, false, found)
+        },
+        baseline::redact_quick_prompt,
     )
 }
 
@@ -4035,7 +4043,13 @@ pub fn redact_quick_api(
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
     let (id, name) = (api.id.clone(), api.name.clone());
-    redact_as(api, "quick_api", (&id, &name), QUICK_API, false, found)
+    with_baseline(
+        api,
+        ("quick_api", &name),
+        found,
+        |item, found| redact_as(item, "quick_api", (&id, &name), QUICK_API, false, found),
+        baseline::redact_quick_api,
+    )
 }
 
 pub fn redact_quick_exec(
@@ -4043,18 +4057,18 @@ pub fn redact_quick_exec(
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
     let (id, name) = (exec.id.clone(), exec.name.clone());
-    redact_as(
+    with_baseline(
         exec,
-        "quick_exec",
-        (&id, &name),
-        &[QUICK_EXEC],
-        false,
+        ("quick_exec", &name),
         found,
+        |item, found| {
+            let tables = &[QUICK_EXEC];
+            redact_as(item, "quick_exec", (&id, &name), tables, false, found)
+        },
+        baseline::redact_quick_exec,
     )
 }
 
-/// A definition about to be written to a repository: as for an export, but
-/// a secret inside free text is left to the render, which names it.
 pub enum RepositoryResource<'a> {
     Workflow(&'a mut Workflow),
     QuickPrompt(&'a mut QuickPrompt),
@@ -4066,30 +4080,131 @@ pub fn redact_for_repository(
     resource: RepositoryResource<'_>,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
+    use baseline::RepositoryResource as Base;
     match resource {
         RepositoryResource::Workflow(item) => {
             let (id, name) = (item.id.clone(), item.name.clone());
-            redact_as(item, "workflow", (&id, &name), &[WORKFLOW], true, found)
+            with_baseline(
+                item,
+                ("workflow", &name),
+                found,
+                |item, found| redact_as(item, "workflow", (&id, &name), &[WORKFLOW], true, found),
+                |item, found| baseline::redact_for_repository(Base::Workflow(item), found),
+            )
         }
         RepositoryResource::QuickPrompt(item) => {
             let (id, name) = (item.id.clone(), item.name.clone());
-            redact_as(
+            with_baseline(
                 item,
-                "quick_prompt",
-                (&id, &name),
-                &[QUICK_PROMPT],
-                true,
+                ("quick_prompt", &name),
                 found,
+                |item, found| {
+                    let tables = &[QUICK_PROMPT];
+                    redact_as(item, "quick_prompt", (&id, &name), tables, true, found)
+                },
+                |item, found| baseline::redact_for_repository(Base::QuickPrompt(item), found),
             )
         }
         RepositoryResource::QuickApi(item) => {
             let (id, name) = (item.id.clone(), item.name.clone());
-            redact_as(item, "quick_api", (&id, &name), QUICK_API, true, found)
+            with_baseline(
+                item,
+                ("quick_api", &name),
+                found,
+                |item, found| redact_as(item, "quick_api", (&id, &name), QUICK_API, true, found),
+                |item, found| baseline::redact_for_repository(Base::QuickApi(item), found),
+            )
         }
         RepositoryResource::QuickExec(item) => {
             let (id, name) = (item.id.clone(), item.name.clone());
-            redact_as(item, "quick_exec", (&id, &name), &[QUICK_EXEC], true, found)
+            with_baseline(
+                item,
+                ("quick_exec", &name),
+                found,
+                |item, found| {
+                    let tables = &[QUICK_EXEC];
+                    redact_as(item, "quick_exec", (&id, &name), tables, true, found)
+                },
+                |item, found| baseline::redact_for_repository(Base::QuickExec(item), found),
+            )
         }
+    }
+}
+
+/// `extended` (these readers) on `item`, joined with the baseline readers
+/// ([`crate::core::baseline`]) on a copy of it: a field either replaces is
+/// replaced, so no reading here masks less than they did.
+fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
+    item: &mut T,
+    (kind, name): (&'static str, &str),
+    found: &mut Vec<RedactedField>,
+    extended: impl FnOnce(&mut T, &mut Vec<RedactedField>) -> Result<(), RedactionError>,
+    base: impl FnOnce(&mut T, &mut Vec<baseline::RedactedField>) -> Result<(), baseline::RedactionError>,
+) -> Result<(), RedactionError> {
+    let failed = |error| RedactionError {
+        kind,
+        name: name.to_owned(),
+        error,
+    };
+    let mut copy = item.clone();
+    let mut base_found = Vec::new();
+    base(&mut copy, &mut base_found)
+        .map_err(|error| failed(serde::de::Error::custom(error.to_string())))?;
+    let original = (!base_found.is_empty())
+        .then(|| serde_json::to_value(&*item))
+        .transpose()
+        .map_err(failed)?;
+    let before = found.len();
+    extended(item, found)?;
+    let Some(original) = original else {
+        return Ok(());
+    };
+    let based = serde_json::to_value(&copy).map_err(failed)?;
+    let mut value = serde_json::to_value(&*item).map_err(failed)?;
+    unite_fields(&original, &mut value, &based);
+    *item = serde_json::from_value(value).map_err(|error| {
+        found.truncate(before);
+        failed(error)
+    })?;
+    for field in base_found {
+        let field = RedactedField {
+            kind: field.kind,
+            resource_id: field.resource_id,
+            name: field.name,
+            field: field.field,
+        };
+        if !found[before..].contains(&field) {
+            found.push(field);
+        }
+    }
+    Ok(())
+}
+
+/// `value` (what these readers wrote of `original`) with what `based` (the
+/// baseline's) changed and it left: a field both changed differently is
+/// replaced whole.
+fn unite_fields(original: &Value, value: &mut Value, based: &Value) {
+    if based == original || *value == *based {
+        return;
+    }
+    let unchanged = *value == *original;
+    match (original, &mut *value, based) {
+        (Value::Object(original), Value::Object(fields), Value::Object(based)) => {
+            for (key, field) in fields.iter_mut() {
+                if let (Some(original), Some(based)) = (original.get(key), based.get(key)) {
+                    unite_fields(original, field, based);
+                }
+            }
+        }
+        (Value::Array(original), Value::Array(items), Value::Array(based))
+            if original.len() == items.len() && original.len() == based.len() =>
+        {
+            for ((original, item), based) in original.iter().zip(items.iter_mut()).zip(based) {
+                unite_fields(original, item, based);
+            }
+        }
+        _ if unchanged => *value = based.clone(),
+        _ => *value = Value::String(REDACTED.to_owned()),
     }
 }
 

@@ -7,6 +7,7 @@ pub mod audit_documents;
 pub mod audit_mcp_filter;
 pub mod audit_run_state;
 pub mod background_priority;
+pub mod baseline;
 pub mod brief_conventions;
 pub mod checkout_release;
 pub mod checksums;
