@@ -1261,7 +1261,25 @@ mod imp {
         let Some((parent, name)) = parent_of(root, path, false).map_err(refused)? else {
             return Ok(None);
         };
-        parent.open_regular_rw(name)
+        // An edit through a second name would rewrite a file kept elsewhere.
+        match parent.open_regular_rw(name)? {
+            Some(file) => only_name(&file, path).map(|()| Some(file)),
+            None => Ok(None),
+        }
+    }
+
+    /// Refuses a file with more than one name: a hard link may name a file
+    /// kept outside the root.
+    fn only_name(file: &File, path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let links = file.metadata()?.nlink();
+        if links > 1 {
+            return Err(refused(format!(
+                "{} has {links} names (a hard link): refused, it may be a file elsewhere",
+                path.display()
+            )));
+        }
+        Ok(())
     }
 
     /// [`guarded_read_head`], refusing a file with more than one name when `one_name`.
@@ -1271,19 +1289,14 @@ mod imp {
         max: u64,
         one_name: bool,
     ) -> io::Result<Option<Vec<u8>>> {
-        use std::os::unix::fs::MetadataExt;
         let Some((parent, name)) = parent_of(root, path, false).map_err(refused)? else {
             return Ok(None);
         };
         let Some(file) = parent.open_regular(name)? else {
             return Ok(None);
         };
-        let links = file.metadata()?.nlink();
-        if one_name && links > 1 {
-            return Err(refused(format!(
-                "{} has {links} names (a hard link): refused, it may be a file elsewhere",
-                path.display()
-            )));
+        if one_name {
+            only_name(&file, path)?;
         }
         let mut bytes = Vec::new();
         file.take(max).read_to_end(&mut bytes)?;
