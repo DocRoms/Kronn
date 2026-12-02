@@ -594,9 +594,11 @@ struct FileSnapshot {
     lines: Option<HashSet<[u8; 32]>>,
 }
 
+/// Fingerprint of a line without its line ending: a CRLF checkout and the LF
+/// blobs of the upstream mirror hold the same lines.
 fn line_fingerprint(line: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
-    Sha256::digest(line.as_bytes()).into()
+    Sha256::digest(line.strip_suffix('\r').unwrap_or(line).as_bytes()).into()
 }
 
 fn line_fingerprints(text: &str) -> HashSet<[u8; 32]> {
@@ -671,9 +673,14 @@ fn added_denylist_match(text: &str, before: &HashSet<[u8; 32]>) -> Option<(&'sta
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     denylist_matches(text).find_map(|(name, start, end)| {
-        let index = starts.partition_point(|at| *at <= end.saturating_sub(1).max(start)) - 1;
-        let line = text[starts[index]..].split('\n').next()?;
-        (!before.contains(&line_fingerprint(line))).then_some((name, index + 1))
+        // Every line the match covers counts: its value may sit between a
+        // known keyword line and a known closing-quote line.
+        let line_of = |at: usize| starts.partition_point(|s| *s <= at) - 1;
+        let (first, last) = (line_of(start), line_of(end.saturating_sub(1).max(start)));
+        (first..=last).find_map(|index| {
+            let line = text[starts[index]..].split('\n').next()?;
+            (!before.contains(&line_fingerprint(line))).then_some((name, index + 1))
+        })
     })
 }
 
@@ -1968,6 +1975,57 @@ mod tests {
             let audit = audit_without_sensitive(root, &before).await;
             assert!(audit.rejections.is_empty(), "{:?}", audit.rejections);
         }
+    }
+
+    // A match that spans lines is rejected when ANY line it covers is added,
+    // not only the one it ends on: the value may sit between a known keyword
+    // line and a known closing-quote line.
+    #[tokio::test]
+    async fn audit_rejects_a_multiline_secret_between_known_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_plain_docs(root);
+        std::fs::write(&path, "# Guide\npassword: \"\nKnown closing line\n\"\n").unwrap();
+        let before = snapshot_docs(root).await.unwrap();
+        std::fs::write(
+            &path,
+            "# Guide\npassword: \"\nhunter2-prod\nKnown closing line\n\"\n",
+        )
+        .unwrap();
+        assert_denylist_leak_at(&audit_without_sensitive(root, &before).await, 3);
+    }
+
+    // Line endings do not make a line new: a checkout in CRLF holds lines the
+    // mirror's blobs (LF) hold too, and the other way round.
+    #[tokio::test]
+    async fn audit_ignores_line_ending_differences_with_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        let known = "Origin: https://internal.example/v1/some-long-sensitive-value";
+        std::fs::write(&path, format!("# Guide\n{known}\n")).unwrap();
+        fixture_git(root, &["add", "docs"]);
+        fixture_git(root, &["commit", "-q", "-m", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        fixture_git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The rebased checkout holds the upstream lines with CRLF endings.
+        std::fs::write(&path, format!("# Guide\r\n{known}\r\n")).unwrap();
+        let audit = audit_docs_writes(root, &leak_sensitive(), &before)
+            .await
+            .unwrap();
+        assert_nothing_flagged(&audit);
+
+        // A CRLF line already in the checkout is known when the step saves it in LF.
+        std::fs::write(&path, format!("# Guide\r\n{known}\r\n")).unwrap();
+        let before = snapshot_docs(root).await.unwrap();
+        std::fs::write(&path, format!("# Guide\n{known}\n")).unwrap();
+        let audit = audit_docs_writes(root, &leak_sensitive(), &before)
+            .await
+            .unwrap();
+        assert_nothing_flagged(&audit);
     }
 
     // A line is known when the document held it before the step OR holds it
