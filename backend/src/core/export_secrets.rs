@@ -1114,22 +1114,204 @@ fn keyed_pair(marked: &str, strict: bool) -> Vec<Range<usize>> {
 }
 
 /// A dict as Python's `repr` or Node's `util.inspect` prints it (`{'Name':
-/// '/prod/db/password', 'Value': 'x'}`): its single-quoted pairs read as JSON
-/// pairs, quotes swapped in place so every range stays where it is. A printed
-/// dict is structure, not prose: any literal under a secret's name counts.
+/// '/prod/db/password', 'Value': 'x'}`, `{ Name: 'DB_PASSWORD', Value: 'x' }`)
+/// or a YAML flow mapping (`- {name: DB_PASSWORD, value: x}`): its pairs read
+/// as JSON pairs. A printed dict is structure, not prose: any literal under a
+/// secret's name counts. Two readings, both kept: quotes swapped in place, and
+/// [`printed_as_json`].
 fn single_quoted_pairs(marked: &str) -> Vec<Range<usize>> {
-    if !marked.contains('\'') {
-        return Vec::new();
+    let mut found = Vec::new();
+    if marked.contains('\'') {
+        let swapped: String = marked
+            .chars()
+            .map(|c| match c {
+                '\'' => '"',
+                '"' => '\'',
+                c => c,
+            })
+            .collect();
+        found = keyed_pairs(&swapped, true, true);
     }
-    let swapped: String = marked
-        .chars()
-        .map(|c| match c {
-            '\'' => '"',
-            '"' => '\'',
-            c => c,
-        })
-        .collect();
-    keyed_pairs(&swapped, true, true)
+    if let Some((json, map)) = printed_as_json(marked) {
+        found.extend(
+            keyed_pairs(&json, true, true)
+                .into_iter()
+                .filter(|range| !range.is_empty())
+                .map(|range| map[range.start]..map[range.end - 1] + 1),
+        );
+    }
+    found
+}
+
+/// A printed dict written as JSON, and where each byte comes from in `text`
+/// (`None` when nothing changes or no brace opens): a single-quoted string
+/// double-quoted (`'it"s'` as `"it\"s"`), a bare key quoted (`{ Name: …`),
+/// and in a mapping opening its line, after `- `, a key or `[`, a bare value
+/// too (`{name: x, value: y}`). `None`, `null`, booleans and numbers stay as
+/// written. A string ends with its line, and an apostrophe between two
+/// letters opens none (`Here's {…}`). One pass.
+fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
+    if !text.contains('{') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut map: Vec<usize> = Vec::with_capacity(text.len());
+    let mut changed = false;
+    // The quote of the string being read, and whether each open brace reads
+    // bare values.
+    let mut string: Option<u8> = None;
+    let mut flows: Vec<bool> = Vec::new();
+    let last_mark = |out: &str| out.trim_end().bytes().last();
+    let push = |out: &mut String, map: &mut Vec<usize>, piece: &str, from: usize| {
+        out.push_str(piece);
+        map.extend(std::iter::repeat_n(from, piece.len()));
+    };
+    // A piece of `text` as it is, each byte mapped to itself.
+    let copy = |out: &mut String, map: &mut Vec<usize>, range: Range<usize>| {
+        out.push_str(&text[range.clone()]);
+        map.extend(range);
+    };
+    let mut index = 0usize;
+    while index < text.len() {
+        let c = text[index..].chars().next().unwrap_or(' ');
+        let width = c.len_utf8();
+        if c == '\n' {
+            string = None;
+        }
+        match (string, c) {
+            (Some(_), '\\') if index + 1 < text.len() => {
+                let next = bytes[index + 1];
+                if string == Some(b'\'') && next == b'\'' {
+                    push(&mut out, &mut map, "'", index + 1);
+                    changed = true;
+                } else if next.is_ascii() {
+                    out.push('\\');
+                    map.push(index);
+                    out.push(next as char);
+                    map.push(index + 1);
+                } else {
+                    out.push('\\');
+                    map.push(index);
+                    index += 1;
+                    continue;
+                }
+                index += 2;
+                continue;
+            }
+            (Some(b'\''), '\'') => {
+                push(&mut out, &mut map, "\"", index);
+                string = None;
+                changed = true;
+            }
+            (Some(b'\''), '"') => {
+                push(&mut out, &mut map, "\\\"", index);
+                changed = true;
+            }
+            (Some(b'"'), '"') => {
+                push(&mut out, &mut map, "\"", index);
+                string = None;
+            }
+            (Some(_), _) => copy(&mut out, &mut map, index..index + width),
+            (None, '\'')
+                if text[..index].ends_with(|c: char| c.is_alphabetic())
+                    && text[index + 1..].starts_with(|c: char| c.is_alphabetic()) =>
+            {
+                push(&mut out, &mut map, "'", index);
+            }
+            (None, '\'') => {
+                push(&mut out, &mut map, "\"", index);
+                string = Some(b'\'');
+                changed = true;
+            }
+            (None, '"') => {
+                push(&mut out, &mut map, "\"", index);
+                string = Some(b'"');
+            }
+            (None, '{') => {
+                // What its line holds before it, read back over blanks only.
+                let lead = out.trim_end_matches([' ', '\t']);
+                let last = lead.chars().last();
+                let item = last == Some('-') && {
+                    let before = lead[..lead.len() - 1].trim_end_matches([' ', '\t']);
+                    before.is_empty() || before.ends_with('\n')
+                };
+                let flow = flows.last().copied().unwrap_or(false)
+                    || item
+                    || matches!(last, None | Some('\n' | ':' | '[' | ','));
+                flows.push(flow);
+                push(&mut out, &mut map, "{", index);
+            }
+            (None, '}') => {
+                flows.pop();
+                push(&mut out, &mut map, "}", index);
+            }
+            (None, c)
+                if (c.is_ascii_alphabetic() || c == '_' || c == '$')
+                    && matches!(last_mark(&out), Some(b'{' | b',')) =>
+            {
+                let end = text[index..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+                    .map_or(text.len(), |end| index + end);
+                let after = text[end..].trim_start_matches([' ', '\t']);
+                let key = after.starts_with(':') && !after.starts_with("::");
+                if key {
+                    push(&mut out, &mut map, "\"", index);
+                    changed = true;
+                }
+                copy(&mut out, &mut map, index..end);
+                if key {
+                    push(&mut out, &mut map, "\"", end - 1);
+                }
+                index = end;
+                continue;
+            }
+            (None, ':') if flows.last() == Some(&true) && last_mark(&out) == Some(b'"') => {
+                push(&mut out, &mut map, ":", index);
+                let rest = &text[index + 1..];
+                let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                let value_at = index + 1 + blank;
+                let starts_bare = text[value_at..].starts_with(|c: char| {
+                    !c.is_ascii_digit() && !"'\"{}[],-\n\r.$@&*!|>%`".contains(c)
+                });
+                // A path, a reference, an alias or a tag is no literal (`{"token":
+                // .access_token}`). Read up to what ends a flow scalar, once:
+                // the value is consumed whole when bare.
+                let value_end = if starts_bare {
+                    text[value_at..]
+                        .find([',', '}', '{', '[', ']', '\n'])
+                        .map_or(text.len(), |end| value_at + end)
+                } else {
+                    value_at
+                };
+                let value = text[value_at..value_end].trim_end();
+                let bare = !value.is_empty()
+                    && !matches!(
+                        value,
+                        "None" | "null" | "undefined" | "true" | "false" | "True" | "False" | "~"
+                    );
+                if bare {
+                    copy(&mut out, &mut map, index + 1..value_at);
+                    push(&mut out, &mut map, "\"", value_at);
+                    for (at, c) in value.char_indices() {
+                        if matches!(c, '"' | '\\') {
+                            push(&mut out, &mut map, "\\", value_at + at);
+                        }
+                        let at = value_at + at;
+                        copy(&mut out, &mut map, at..at + c.len_utf8());
+                    }
+                    push(&mut out, &mut map, "\"", value_at + value.len() - 1);
+                    changed = true;
+                    index = value_at + value.len();
+                    continue;
+                }
+            }
+            _ => copy(&mut out, &mut map, index..index + width),
+        }
+        index += width;
+    }
+    map.push(text.len());
+    changed.then_some((out, map))
 }
 
 /// A YAML mapping that pairs a name with its value over several lines, as a
@@ -1149,6 +1331,9 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
     let finish = |block: Block, marked: &str, found: &mut Vec<Range<usize>>| {
         for holder in block.holders {
             let value = &marked[holder.clone()];
+            if value.trim().is_empty() {
+                continue;
+            }
             let masked = match (&block.secret, &block.user) {
                 (Some(name), _) => {
                     !shell_reference(value.trim())
@@ -1164,8 +1349,10 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
         }
     };
     let (mut stack, mut found): (Vec<Block>, Vec<Range<usize>>) = (Vec::new(), Vec::new());
-    // The block scalar being read: the column of its key.
-    let mut scalar: Option<usize> = None;
+    // The scalar being read over the lines after its key: the column of its
+    // key, and whether it is plain (`value:⏎  hunter2`), which a key or an item
+    // ends, or a block scalar (`value: |`).
+    let mut scalar: Option<(usize, bool)> = None;
     let mut at = 0usize;
     for line in marked.split_inclusive('\n') {
         let start = at;
@@ -1176,9 +1363,14 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
         if rest.trim().is_empty() || rest.starts_with('#') {
             continue;
         }
-        if let Some(column) = scalar {
-            if indent > column {
+        if let Some((column, plain)) = scalar {
+            let nested =
+                plain && (rest.starts_with("- ") || rest == "-" || yaml_key(rest).is_some());
+            if indent > column && !nested {
                 if let Some(holder) = stack.last_mut().and_then(|top| top.holders.last_mut()) {
+                    if holder.start == holder.end {
+                        holder.start = start + indent;
+                    }
                     holder.end = start + body.len();
                 }
                 continue;
@@ -1235,8 +1427,8 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
                 && text[1..]
                     .bytes()
                     .all(|b| matches!(b, b'-' | b'+' | b'0'..=b'9'));
-            if folded {
-                scalar = Some(column);
+            if folded || text.is_empty() {
+                scalar = Some((column, !folded));
                 block.holders.push(start + body.len()..start + body.len());
             } else {
                 block.holders.push(value);
@@ -1572,7 +1764,7 @@ fn secret_flag_after(line: &str, armed: Programs, strict: bool) -> bool {
         || marked
             .split('\n')
             .any(|line| header_line(line, strict).is_some())
-        || !word_values(&marked, armed, strict).is_empty()
+        || !word_values(&marked, armed, strict, !strict).is_empty()
 }
 
 /// The byte ranges of `line` its reader takes for a secret value
@@ -1611,7 +1803,7 @@ pub(crate) fn tagged_line_secret_ranges(line: &str) -> Vec<(Range<usize>, bool)>
         .into_iter()
         .map(|range| (range, false))
         .collect();
-    let words = word_values(&marked, Programs::new(None), false);
+    let words = word_values(&marked, Programs::new(None), false, false);
     ranges.extend(words.into_iter().map(|range| (range, true)));
     let headers = header_values(&marked, false).into_iter();
     ranges.extend(
@@ -1674,8 +1866,9 @@ const VALUE_OPTIONS: &[&str] = &[
 /// The values a command line, read word by word, hands to an option or a
 /// variable that names a secret, as byte ranges of `marked`: `--token abc`,
 /// `--password=abc`, `DB_PASSWORD=abc`, `curl -u user:pass`, `sshpass -p abc`,
-/// `mysql -pabc`.
-fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>> {
+/// `mysql -pabc`. `free_text`: a field of free text, where a bare word after
+/// a password option is its value only on a line that reads as a command.
+fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> Vec<Range<usize>> {
     // Each word, without what the shell writes around it, and where it starts.
     let words: Vec<(&str, &str, usize)> = marked
         .split_whitespace()
@@ -1700,6 +1893,8 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
     let mut frozen = false;
     // r17: an operator inside quotes is text (`-H "X: a | b"`).
     let quoted = quoted_bytes(marked);
+    let commands: std::cell::OnceCell<Vec<bool>> = std::cell::OnceCell::new();
+    let command_at = |at: usize| !free_text || commands.get_or_init(|| command_bytes(marked))[at];
     for (index, &(raw, word, at)) in words.iter().enumerate() {
         let start = raw.as_ptr() as usize - marked.as_ptr() as usize;
         // `a && b`, `a; b`, `a | b`: a new command, with options of its own.
@@ -1759,7 +1954,7 @@ fn word_values(marked: &str, armed: Programs, strict: bool) -> Vec<Range<usize>>
             };
             if secret_name(name)
                 && value.as_ref().is_some_and(|(value, _)| {
-                    (literal(value) || password_word(name, value))
+                    (literal(value) || (password_word(name, value) && command_at(at)))
                         && !working_directory(name, value)
                 })
             {
@@ -1968,6 +2163,101 @@ fn password_word(name: &str, value: &str) -> bool {
             .contains(&value.to_lowercase().trim_end_matches(['.', ',', ':', ';']))
 }
 
+/// `text` with each bare word a password option takes in a sentence written
+/// `to` (`Run mysqldump with --password never inline`): the free-text reader
+/// reads it as no value, and the other readers of a field of free text must
+/// not either. A word on a line that reads as a command is kept.
+fn without_prose_password_words(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("--") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let (marked, map) = mark_references_mapped(text);
+    let commands: std::collections::HashSet<(usize, usize)> =
+        word_values(&marked, Programs::new(None), false, true)
+            .into_iter()
+            .map(|range| (range.start, range.end))
+            .collect();
+    let mut prose: Vec<Range<usize>> = word_values(&marked, Programs::new(None), false, false)
+        .into_iter()
+        .filter(|range| !commands.contains(&(range.start, range.end)))
+        .map(|range| map[range.start]..map[range.end])
+        .collect();
+    if prose.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    prose.sort_by_key(|range| range.start);
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0usize);
+    for range in prose {
+        if range.start < at {
+            continue;
+        }
+        out.push_str(&text[at..range.start]);
+        out.push_str("to");
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// Whether each byte of `text` sits where a command is written, not prose: on
+/// a line starting with a program (`mysqldump …`, `$ mysqldump …`, after
+/// `NAME=value` words or a list marker), inside backticks, or in a fenced code
+/// block. A sentence starts with a capital (`Run mysqldump with --password
+/// never inline`). One pass.
+fn command_bytes(text: &str) -> Vec<bool> {
+    let mut command = vec![false; text.len()];
+    let (mut fenced, mut at) = (false, 0usize);
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            command[start..at].fill(true);
+            continue;
+        }
+        if fenced || starts_with_a_program(trimmed) {
+            command[start..at].fill(true);
+            continue;
+        }
+        let mut ticked = false;
+        for (index, byte) in line.bytes().enumerate() {
+            if byte == b'`' {
+                ticked = !ticked;
+            }
+            command[start + index] = ticked;
+        }
+    }
+    command
+}
+
+/// Whether a line (its indent trimmed) starts with a program: a lowercase
+/// name or a path, after a `$ ` or `> ` prompt, a list marker and `NAME=value`
+/// words.
+fn starts_with_a_program(line: &str) -> bool {
+    let line = line
+        .strip_prefix("$ ")
+        .or_else(|| line.strip_prefix("> "))
+        .unwrap_or(line);
+    let line = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+        .unwrap_or(line);
+    let mut words = line.split_whitespace().skip_while(|word| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    });
+    words.next().is_some_and(|program| {
+        program.starts_with(|c: char| c.is_ascii_lowercase() || matches!(c, '.' | '/' | '~'))
+            && program.bytes().all(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'.' | b'/' | b'~' | b'_' | b'-' | b'+')
+            })
+    })
+}
+
 /// What follows the last `;`, `&` or `|` of `raw` outside quotes, if any;
 /// `quoted` is [`quoted_bytes`] of the line from `raw` on (r17: a quote opened
 /// in an earlier word).
@@ -2007,14 +2297,17 @@ pub(crate) fn joining_breaks(text: &str) -> Vec<bool> {
     joins
 }
 
-/// Whether each quote of `text` closes one opened before it, however an
-/// apostrophe between two letters is read (`curl -d 'a=1&password=' x`: the
-/// quote after `=` closes the shell word).
+/// Whether each quote of `text` closes the quote of its own kind opened
+/// before it, however an apostrophe between two letters is read (`curl -d
+/// 'a=1&password=' x`: the quote after `=` closes the shell word); a quote of
+/// the other kind inside one closes nothing (`sh -c "export X='abc`).
 pub(crate) fn closing_quotes(text: &str) -> Vec<bool> {
-    let mut closing = quoted_bytes_reading(text, false);
-    let prose = quoted_bytes_reading(text, true);
-    for ((closes, prose), byte) in closing.iter_mut().zip(prose).zip(text.bytes()) {
-        *closes &= prose && matches!(byte, b'\'' | b'"');
+    let mut closing = vec![false; text.len()];
+    quote_reading(text, false, Some(&mut closing));
+    let mut prose = vec![false; text.len()];
+    quote_reading(text, true, Some(&mut prose));
+    for (closes, prose) in closing.iter_mut().zip(prose) {
+        *closes &= prose;
     }
     closing
 }
@@ -2022,6 +2315,11 @@ pub(crate) fn closing_quotes(text: &str) -> Vec<bool> {
 /// [`quoted_bytes`]; `prose`: an apostrophe between two letters opens no
 /// quote.
 fn quoted_bytes_reading(text: &str, prose: bool) -> Vec<bool> {
+    quote_reading(text, prose, None)
+}
+
+/// [`quoted_bytes_reading`], marking in `closes` each quote that closes one.
+fn quote_reading(text: &str, prose: bool, mut closes: Option<&mut Vec<bool>>) -> Vec<bool> {
     let mut quoted = vec![false; text.len()];
     let (mut quote, mut escaped) = (None, false);
     // Where the lines being read together start, and whether they name a
@@ -2037,7 +2335,12 @@ fn quoted_bytes_reading(text: &str, prose: bool) -> Vec<bool> {
         quoted[index..index + c.len_utf8()].fill(escaped || quote.is_some());
         match (quote, c) {
             _ if escaped => escaped = c == '\r' && text[index + 1..].starts_with('\n'),
-            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), '\'') | (Some('"'), '"') => {
+                quote = None;
+                if let Some(closes) = closes.as_deref_mut() {
+                    closes[index] = true;
+                }
+            }
             (Some('\''), _) => {}
             (_, '\\') => escaped = true,
             (None, '\'')
@@ -3181,7 +3484,7 @@ impl Scope<'_> {
     /// Free text (a prompt, a description, a body template): masked whole when
     /// its literal part holds something shaped like a secret.
     fn text(&mut self, field: &str, value: &mut String) {
-        if suspicious(&literal_part(value))
+        if suspicious(&literal_part(&without_prose_password_words(value)))
             || secret_flag(value, None, false)
             || self.keyed_json_secret(value)
         {
