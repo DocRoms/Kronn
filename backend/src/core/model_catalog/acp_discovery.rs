@@ -50,7 +50,8 @@ pub async fn discover_in(agent_type: &AgentType, dir: &Path) -> DiscoveryOutcome
     let transport = match AcpJsonRpcTransport::spawn_native(
         acp_agent_id,
         &cwd,
-        true,
+        // Discovery carries no access decision: the reach of a launch with none.
+        crate::agents::runner::native_launch_reach(true, None, false),
         Default::default(),
         scope,
         Vec::new(),
@@ -276,6 +277,36 @@ mod tests {
     async fn discover_returns_unsupported_for_non_acp_agent() {
         let outcome = discover(&AgentType::Ollama).await;
         assert!(matches!(outcome, DiscoveryOutcome::Unsupported));
+    }
+
+    /// Discovery runs in registered project directories: it never gets more
+    /// reach than a launch with no access decision, once the agent is enabled.
+    #[tokio::test]
+    async fn model_discovery_starts_a_native_runtime_without_full_reach() {
+        let project = tempfile::tempdir().unwrap();
+        for agent in [
+            AgentType::OpenCode,
+            AgentType::Vibe,
+            AgentType::CopilotCli,
+            AgentType::GeminiCli,
+            AgentType::Kiro,
+        ] {
+            let _access = crate::core::config::test_saved_access::set(&agent, true);
+            let _enabled = crate::core::config::test_native_enabled::set(&agent, true);
+            let capture = crate::acp::test_native_spawn::capture();
+            let outcome = discover_in(&agent, project.path()).await;
+            let spawns = crate::acp::test_native_spawn::spawns();
+            drop(capture);
+            assert!(
+                matches!(outcome, DiscoveryOutcome::ProviderError(_)),
+                "{agent:?}: the capture stops the spawn"
+            );
+            assert_eq!(spawns.len(), 1, "{agent:?}");
+            assert!(
+                !spawns[0].full_access,
+                "{agent:?}: model discovery was started with full reach"
+            );
+        }
     }
 
     #[tokio::test]

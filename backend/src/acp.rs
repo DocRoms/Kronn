@@ -856,6 +856,60 @@ fn native_launch_with_reach(full_access: bool, launch: NativeLaunchEnv) -> Nativ
     }
 }
 
+/// Records the settled reach of native spawns on this thread and stops them
+/// before any process starts, so a test sees what a caller would launch with.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_native_spawn {
+    use std::cell::RefCell;
+
+    /// One spawn a test stopped: the agent, its directory and its reach.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Spawn {
+        pub agent: super::AcpAgent,
+        pub cwd: String,
+        pub full_access: bool,
+    }
+
+    thread_local! {
+        static SPAWNS: RefCell<Option<Vec<Spawn>>> = const { RefCell::new(None) };
+    }
+
+    /// Stops recording when dropped.
+    pub struct Capture;
+
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            SPAWNS.with(|spawns| *spawns.borrow_mut() = None);
+        }
+    }
+
+    pub fn capture() -> Capture {
+        SPAWNS.with(|spawns| *spawns.borrow_mut() = Some(Vec::new()));
+        Capture
+    }
+
+    pub fn spawns() -> Vec<Spawn> {
+        SPAWNS.with(|spawns| spawns.borrow().clone().unwrap_or_default())
+    }
+
+    pub(super) fn record(
+        agent: super::AcpAgent,
+        cwd: &str,
+        launch: &super::NativeLaunchEnv,
+    ) -> Option<super::AcpError> {
+        SPAWNS.with(|spawns| {
+            spawns.borrow_mut().as_mut().map(|spawns| {
+                spawns.push(Spawn {
+                    agent,
+                    cwd: cwd.to_owned(),
+                    full_access: launch.full_access,
+                });
+                super::AcpError::Transport("native spawn stopped by a test capture".into())
+            })
+        })
+    }
+}
+
 /// The broker of a native launch, from its settled reach.
 fn native_session_broker(
     launch: &NativeLaunchEnv,
@@ -1023,6 +1077,10 @@ impl AcpJsonRpcTransport {
             return Err(AcpError::Transport(refusal));
         }
         let launch = native_launch_with_reach(full_access, launch);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(refusal) = test_native_spawn::record(agent, cwd, &launch) {
+            return Err(refusal);
+        }
         let mut command =
             native_command(agent, program, &args, cwd, &launch).map_err(AcpError::Transport)?;
         let bridge_env =
