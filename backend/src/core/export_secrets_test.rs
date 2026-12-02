@@ -7834,3 +7834,94 @@ fn the_round_25_readers_stay_linear() {
         assert_linear(&format!("{label}: prompt"), make, size, &prompt);
     }
 }
+
+// ── Round 26 ───────────────────────────────────────────
+
+/// A quote no line of its item closes ends with the item: the items after it
+/// are read as such.
+#[test]
+fn an_unclosed_quote_ends_with_its_item() {
+    r14_cases(&[
+        (
+            "env:\n- name: WORKDIR\n  value: \"C:\\build\\\"\n- name: DB_PASSWORD\n  value: hunter2",
+            Some("env:\n- name: WORKDIR\n  value: \"C:\\build\\\"\n- name: DB_PASSWORD\n  value: ***REDACTED***"),
+        ),
+        (
+            "- name: GREETING\n  value: \"Hello\n- name: DB_PASSWORD\n  value: hunter2",
+            Some("- name: GREETING\n  value: \"Hello\n- name: DB_PASSWORD\n  value: ***REDACTED***"),
+        ),
+        (
+            "- name: MOTD\n  value: \"Welcome\n- name: DB_PASSWORD\n  value: \"hunter2\"",
+            Some("- name: MOTD\n  value: \"Welcome\n- name: DB_PASSWORD\n  value: \"***REDACTED***\""),
+        ),
+        (
+            "- name: LOG_LEVEL\n  value: \"C:\\tmp\\\"\n- name: API_KEY\n  value: 'abc'\n- name: DB_PASSWORD\n  value: hunter2\"",
+            Some("- name: LOG_LEVEL\n  value: \"C:\\tmp\\\"\n- name: API_KEY\n  value: '***REDACTED***'\n- name: DB_PASSWORD\n  value: ***REDACTED***"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: \"hunter2\nnote\" here",
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\nnote\" here"),
+        ),
+        (
+            "- name: WORKDIR\n  value: \"C:\\build\\\"\n- name: LOG_LEVEL\n  value: debug",
+            None,
+        ),
+    ]);
+}
+
+/// A comment line before a value's text ends nothing, at any indent; a block
+/// scalar's deeper `#` line is its text.
+#[test]
+fn a_comment_before_a_value_ends_nothing() {
+    r14_cases(&[
+        (
+            "env:\n  - name: DB_PASSWORD\n    value:\n  # comment at item level\n      hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    value:\n  # comment at item level\n      ***REDACTED***"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value:\n# rotated weekly\n    hunter2",
+            Some("- name: DB_PASSWORD\n  value:\n# rotated weekly\n    ***REDACTED***"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: |\n# note\n    hunter2",
+            Some("- name: DB_PASSWORD\n  value: |\n# note\n    ***REDACTED***"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: |\n    # kept\n    hunter2",
+            Some("- name: DB_PASSWORD\n  value: |\n    ***REDACTED***"),
+        ),
+    ]);
+}
+
+/// A text that already holds a character of the documents' stand-in range
+/// is masked in place, the character kept where it was.
+#[test]
+fn private_use_characters_keep_their_place() {
+    let text = "note \u{E000}\u{E010}\u{E001} here\n- name: DB_PASSWORD\n  value: hunter2\n{\"password\": \"s3cr3t-value-1\", \"user\": \"bob\"}";
+    let want = "note \u{E000}\u{E010}\u{E001} here\n- name: DB_PASSWORD\n  value: ***REDACTED***\n{\"password\": \"***REDACTED***\", \"user\": \"bob\"}";
+    assert_eq!(audited(text), want);
+    assert_eq!(stored(text), want);
+    assert_eq!(crate::core::redact::redact_stored_text(text), want);
+}
+
+#[test]
+fn the_round_26_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    for (label, make, size) in [
+        (
+            "unclosed quoted items",
+            &(|n: usize| "- name: A\n  value: \"C:\\x\\\"\n    more\n".repeat(n))
+                as &dyn Fn(usize) -> String,
+            1_000,
+        ),
+        (
+            "comments before a value",
+            &|n| format!("- name: DB_PASSWORD\n  value:\n{}    a", "# c\n".repeat(n)),
+            2_000,
+        ),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+    }
+}

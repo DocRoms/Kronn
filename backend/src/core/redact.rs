@@ -3258,7 +3258,9 @@ fn redact_documents(
     // A YAML item or a printed dict around a document is read whole by the
     // text pass: the document is left in the run as a stand-in, put back
     // after (`- name: DB_PASSWORD⏎  meta: {…}⏎  value: …`).
-    let whole = !crate::core::export_secrets::text_secret_values(text).is_empty();
+    // A text holding a character of the stand-ins' range keeps the split.
+    let whole = !text.contains(|c: char| ('\u{E000}'..='\u{E01F}').contains(&c))
+        && !crate::core::export_secrets::text_secret_values(text).is_empty();
     let mut placed: Vec<Option<String>> = vec![None; documents.len()];
     let flush = |run: &mut String,
                  out: &mut String,
