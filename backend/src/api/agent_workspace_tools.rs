@@ -243,12 +243,23 @@ fn read_checked(root: &Path, path: &Path, max: u64) -> std::io::Result<Option<Ve
 /// Whether `real`, where a checked path resolves now, is still a place its check
 /// allows: inside `base`, no credential, not Kronn's data (unless `base` is).
 fn settled_inside(base: &Path, real: &Path) -> bool {
-    use crate::acp::secret_files::is_secret_path;
-    real.starts_with(base)
-        && (!is_secret_path(real) || is_secret_path(base))
-        && !crate::core::trust_sandbox::protected_dirs()
-            .iter()
-            .any(|dir| real.starts_with(dir) && !base.starts_with(dir))
+    real.starts_with(base) && named_in_listing(base, real)
+}
+
+/// Whether `path` (resolved, below `base`) may be named to the model: no name
+/// on its way below `base` is a credential's, and it is not Kronn's data. The
+/// root's own ancestors never count either way (a project under `~/credentials`).
+fn named_in_listing(base: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(base) else {
+        return false;
+    };
+    let mut walked = PathBuf::new();
+    !relative.components().any(|component| {
+        walked.push(component);
+        crate::acp::secret_files::is_secret_file(&walked)
+    }) && !crate::core::trust_sandbox::protected_dirs()
+        .iter()
+        .any(|dir| path.starts_with(dir) && !base.starts_with(dir))
 }
 
 fn settled_elsewhere(path: &Path) -> std::io::Error {
@@ -2402,6 +2413,16 @@ fn glob_literal_prefix(pattern: &str) -> String {
     prefix.join("/")
 }
 
+/// The literal path a glob names before its first wildcard, kept whole: what a
+/// search is checked against (`.env` and `conf.d` are paths, not prefixes).
+pub(crate) fn glob_scope_path(pattern: &str) -> String {
+    pattern
+        .split('/')
+        .take_while(|segment| !segment.contains('*') && !segment.contains('?'))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Search file CONTENT across the workspace.
 ///
 /// Its absence was measured, not guessed: asked to change one function in a
@@ -2586,13 +2607,13 @@ pub fn find_files_payload(root: &Path, pattern: &str) -> Result<Value, String> {
     };
     let (entries, truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH)?;
     // A credential file is never named, as `search_text` never opens one.
+    let base = write_root(root)?;
     let mut matches: Vec<Value> = entries
         .into_iter()
         .filter(|e| {
             e["is_dir"] == json!(false)
                 && e["path"].as_str().is_some_and(|p| {
-                    glob_matches(pattern, p)
-                        && !crate::acp::secret_files::is_secret_path(&root.join(p))
+                    glob_matches(pattern, p) && named_in_listing(&base, &base.join(p))
                 })
         })
         .collect();
@@ -2640,7 +2661,7 @@ pub fn list_files_payload(
         entries.retain(|entry| {
             entry["path"]
                 .as_str()
-                .is_some_and(|path| !crate::acp::secret_files::is_secret_path(&root.join(path)))
+                .is_some_and(|path| named_in_listing(&base, &base.join(path)))
         });
         entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         let count = entries.len();
@@ -2667,6 +2688,10 @@ pub fn list_files_payload(
     let end = crate::core::fs_guard::guarded_walk(&base, &dir, bounds, &mut |entry| {
         if entry.depth == 0 {
             return crate::core::fs_guard::Visit::Enter;
+        }
+        // A credential file is never named, as in `find_files`.
+        if !named_in_listing(&base, entry.path) {
+            return crate::core::fs_guard::Visit::Skip;
         }
         entries.push(json!({
             "name": entry.path.file_name().unwrap_or_default().to_string_lossy(),
@@ -5250,6 +5275,62 @@ mod tests {
             read.as_ref()
                 .is_err_and(|refused| !refused.contains("hunter2")),
             "{read:?}"
+        );
+    }
+
+    /// A root that sits under a folder named like a credential (`credentials`)
+    /// still keeps the credentials inside it: only the names below the root count.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_under_a_credential_named_folder_still_hides_its_credentials() {
+        let parent = tempfile::tempdir().unwrap();
+        let base = parent
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("credentials/myapp");
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join(".env"), "TOKEN=hunter2\n").unwrap();
+        std::fs::write(base.join("src/a.rs"), "fn a() {}\n").unwrap();
+        assert!(!settled_inside(&base, &base.join(".env")));
+        assert!(settled_inside(&base, &base.join("src/a.rs")));
+        let read = read_file_payload(&base, ".env", None, None);
+        assert!(
+            read.as_ref().is_err_and(|e| !e.contains("hunter2")),
+            "{read:?}"
+        );
+        let listed = list_files_payload(&base, None, false).unwrap()["entries"].to_string();
+        assert!(
+            !listed.contains(".env") && listed.contains("src"),
+            "{listed}"
+        );
+        let found = search_text_payload_guarded(&base, "hunter2", None, false, true).unwrap();
+        assert_eq!(found["count"], json!(0), "{found}");
+    }
+
+    /// A plain listing never names a credential file either.
+    #[test]
+    fn a_plain_listing_never_names_a_credential_file() {
+        let root = tempfile::tempdir().unwrap();
+        for file in [
+            ".ssh/id_rsa",
+            "keys/id_rsa.pub",
+            "keys/readme.md",
+            ".env",
+            "src/a.rs",
+        ] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let top = list_files_payload(root.path(), None, false).unwrap()["entries"].to_string();
+        assert!(!top.contains(".env") && !top.contains(".ssh"), "{top}");
+        assert!(top.contains("\"src\"") && top.contains("\"keys\""), "{top}");
+        let keys =
+            list_files_payload(root.path(), Some("keys"), false).unwrap()["entries"].to_string();
+        assert!(
+            !keys.contains("id_rsa") && keys.contains("readme.md"),
+            "{keys}"
         );
     }
 
