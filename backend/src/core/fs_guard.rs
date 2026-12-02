@@ -103,7 +103,9 @@
 //! mode, which is why this is accepted instead of failing closed (worktree
 //! creation, template installs, native files and seeding must keep working
 //! on the desktop build). The follow-up is KT-1609 (a Windows rooted
-//! primitive). See docs/operations/fs-guard-rooted-writes.md.
+//! primitive). See docs/operations/fs-guard-rooted-writes.md. A file's name
+//! count is not read there either: a file hard-linked from outside the root
+//! (no elevated right needed) is read and edited in place like any other.
 //!
 //! Any other non-unix, non-Windows target FAILS CLOSED: every `guarded_*`
 //! write is refused and nothing is created.
@@ -1675,6 +1677,9 @@ mod imp {
         guarded_read_head_checked(root, path, max, false)
     }
 
+    /// The name count is not read here either (std has no stable API for it): a
+    /// file hard-linked from outside the root can be rewritten in place, the
+    /// residual risk of the module header.
     pub fn guarded_open_rw(root: &Path, path: &Path) -> io::Result<Option<std::fs::File>> {
         assert_contained_no_symlink(root, path).map_err(refused)?;
         let file = match std::fs::OpenOptions::new()
