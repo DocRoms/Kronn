@@ -1801,15 +1801,33 @@
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
-          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="A workflow in detail: the branch map on the left, and on the right its ten steps with their kind — exec, API call, agent, human gate, notification" />
+          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="A workflow in detail: the branch map on the left, and on the right its eleven steps: an AI decision before the agent step, and three shadows on that step" />
         </a>
-        <figcaption><strong>Chain steps together</strong>: an automation mixes shell commands, API calls, steps handed to an AI, checkpoints where a human approves, and notifications. Deterministic steps burn no tokens. You pay for a model only on the steps that genuinely need one, and nothing at all if that model runs locally.</figcaption>
+        <figcaption><strong>Chain steps together</strong>: an automation mixes shell commands, API calls, steps handed to an AI, checkpoints where a human approves, and notifications. A fast local AI decision can skip a step before any agent is called, and three shadows replay the agent step with another skill, a local model and another agent to compare. Deterministic steps burn no tokens. You pay for a model only on the steps that genuinely need one, and nothing at all if that model runs locally.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/KronnCaptureAutoPilot.png" target="_blank" rel="noopener">
           <img src="screenshots/KronnCaptureAutoPilot.png" width="1600" height="1000" loading="lazy" alt="The picker open on a workflow's “review” step: ten agents, each with its three tiers, over the branch map" />
         </a>
         <figcaption><strong>One model per step</strong>: each step has its own agent and its own tier, from those you have configured. You pay for the expensive model where it changes the outcome, and let the local one handle the rest.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-shadows-quatre-agents.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-shadows-quatre-agents.png" width="1600" height="1000" loading="lazy" alt="Side-by-side comparison of four runs of the same step: agent, model, tokens, cost and duration of each, one of them failed" />
+        </a>
+        <figcaption><strong>Four agents, the same game</strong>: a step can carry shadows, copies of the step that run alongside it with another agent or another model. Kronn lines the runs up side by side with their tokens, cost and duration. Here Claude Code, a local model, Codex and OpenCode write the same brick-breaker; OpenCode failed (its provider's quota) and the table says so instead of hiding it. Each agent must be installed and signed in, and the cost only shows when the agent reports it.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-artifacts-dossier-run.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-artifacts-dossier-run.png" width="1600" height="1000" loading="lazy" alt="Artifacts page: a run's folder with three Artifacts, one per agent, and Codex's game open" />
+        </a>
+        <figcaption><strong>Every run becomes an Artifact</strong>: &quot;Make an Artifact&quot; turns the output of one run into an HTML page Kronn keeps (an Artifact is a live page, opened in Kronn or in a tab). The games of the three agents that answered are filed in one folder of the run, on the Artifacts page.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-mosaique-quatre-jeux.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-mosaique-quatre-jeux.png" width="1600" height="1000" loading="lazy" alt="Mosaic of three brick-breaker games side by side, each labelled with its agent and mid-game" />
+        </a>
+        <figcaption><strong>The games side by side</strong>: &quot;Open in mosaic&quot; shows a run's Artifacts on one page, each labelled with its agent and playable.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/kronn-step-agent-swap.mp4" target="_blank" rel="noopener">

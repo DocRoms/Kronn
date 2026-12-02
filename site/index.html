@@ -1847,15 +1847,33 @@
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
-          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Détail d'un workflow : la carte de branchement à gauche, et à droite les dix étapes avec leur type — exec, appel API, agent, porte humaine, notification" />
+          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Détail d'un workflow : la carte de branchement à gauche, et à droite ses onze étapes : une décision IA avant l'étape agent, et trois shadows sur cette étape" />
         </a>
-        <figcaption><strong>Enchaîner des étapes</strong>&#8239;: une automatisation mêle commandes, appels d'API, étapes confiées à une IA, points d'arrêt où un humain valide, et notifications. Les étapes déterministes ne consomment aucun token. Vous ne payez un modèle que sur celles qui en demandent vraiment un, et rien du tout si ce modèle tourne en local.</figcaption>
+        <figcaption><strong>Enchaîner des étapes</strong>&#8239;: une automatisation mêle commandes, appels d'API, étapes confiées à une IA, points d'arrêt où un humain valide, et notifications. Une décision IA, rapide et locale, peut écarter une étape avant qu'un agent ne soit appelé, et trois shadows rejouent l'étape agent avec une autre compétence, un modèle local et un autre agent pour comparer. Les étapes déterministes ne consomment aucun token. Vous ne payez un modèle que sur celles qui en demandent vraiment un, et rien du tout si ce modèle tourne en local.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/KronnCaptureAutoPilot.png" target="_blank" rel="noopener">
           <img src="screenshots/KronnCaptureAutoPilot.png" width="1600" height="1000" loading="lazy" alt="Sélecteur ouvert sur l'étape « review » d'un workflow : dix agents, chacun avec ses trois paliers, par-dessus la carte de branchement" />
         </a>
         <figcaption><strong>Un modèle par étape</strong>&#8239;: chaque étape a son propre agent et son propre palier, parmi ceux que vous avez configurés. Vous payez le modèle cher là où il change quelque chose, et vous laissez le modèle local faire le reste.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-shadows-quatre-agents.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-shadows-quatre-agents.png" width="1600" height="1000" loading="lazy" alt="Comparaison côte à côte de quatre exécutions de la même étape : agent, modèle, tokens, coût et durée de chacune, dont une en échec" />
+        </a>
+        <figcaption><strong>Quatre agents, le même jeu</strong>&#8239;: une étape peut porter des shadows, des copies de l'étape qui tournent à côté avec un autre agent ou un autre modèle. Kronn range les exécutions côte à côte, avec leurs tokens, leur coût et leur durée. Ici Claude Code, un modèle local, Codex et OpenCode écrivent le même casse-briques&#8239;; OpenCode a échoué (quota de son fournisseur) et le tableau le dit au lieu de le cacher. Il faut que chaque agent soit installé et connecté, et le coût n'est affiché que si l'agent le rapporte.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-artifacts-dossier-run.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-artifacts-dossier-run.png" width="1600" height="1000" loading="lazy" alt="Page Artifacts : le dossier d'un run avec trois Artifacts, un par agent, et le jeu de Codex ouvert" />
+        </a>
+        <figcaption><strong>Chaque exécution devient un Artifact</strong>&#8239;: « Faire un Artifact » transforme la sortie d'une exécution en page HTML que Kronn conserve (un Artifact est une page vivante, ouverte dans Kronn ou dans un onglet). Les jeux des trois agents qui ont répondu sont rangés dans un dossier du run, dans la page Artifacts.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-mosaique-quatre-jeux.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-mosaique-quatre-jeux.png" width="1600" height="1000" loading="lazy" alt="Mosaïque de trois jeux de casse-briques côte à côte, chacun étiqueté par son agent et en cours de partie" />
+        </a>
+        <figcaption><strong>Les jeux côte à côte</strong>&#8239;: « Ouvrir en mosaïque » affiche les Artifacts d'un run dans une seule page, chacun étiqueté par son agent et jouable.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/kronn-step-agent-swap.mp4" target="_blank" rel="noopener">
