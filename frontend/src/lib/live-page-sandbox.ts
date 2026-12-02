@@ -347,6 +347,41 @@ const ACTION_STATE_STYLE = `<style>
 @keyframes kronn-action-spin{to{transform:rotate(360deg)}}
 </style>`;
 
+/** KT-2198 — the opaque frame throws on `localStorage` and `sessionStorage`, which
+ * stops a Page that keeps a high score. Each one the browser refuses becomes an
+ * in-memory Storage that lives as long as the document; nothing persists. */
+export const LIVE_PAGE_STORAGE_SHIM = `<script>(()=>{
+  const memoryStorage=()=>{
+    const items=new Map();
+    const methods={
+      getItem(key){key=String(key);return items.has(key)?items.get(key):null},
+      setItem(key,value){items.set(String(key),String(value))},
+      removeItem(key){items.delete(String(key))},
+      clear(){items.clear()},
+      key(index){const keys=Array.from(items.keys());index=Number(index)>>>0;return index<keys.length?keys[index]:null},
+      get length(){return items.size},
+      [Symbol.toStringTag]:'Storage',
+    };
+    const target=Object.create(methods);
+    const named=key=>typeof key==='string'&&!(key in target)&&items.has(key);
+    return new Proxy(target,{
+      get(t,key,receiver){return typeof key==='symbol'||key in t?Reflect.get(t,key,receiver):named(key)?items.get(key):undefined},
+      set(t,key,value,receiver){if(typeof key==='symbol')return Reflect.set(t,key,value,receiver);items.set(key,String(value));return true},
+      has(t,key){return key in t||named(key)},
+      deleteProperty(t,key){if(named(key))items.delete(key);else Reflect.deleteProperty(t,key);return true},
+      ownKeys(){return Array.from(items.keys())},
+      getOwnPropertyDescriptor(t,key){return named(key)?{value:items.get(key),writable:true,enumerable:true,configurable:true}:Reflect.getOwnPropertyDescriptor(t,key)},
+    });
+  };
+  for(const name of ['localStorage','sessionStorage']){
+    let refused=false;
+    try{void window[name]}catch(error){refused=true}
+    if(!refused)continue;
+    const storage=memoryStorage();
+    try{Object.defineProperty(window,name,{configurable:true,enumerable:true,get:()=>storage})}catch(error){}
+  }
+})();</script>`;
+
 /**
  * Inject the security policy before Page-authored markup and a tiny, local
  * data bridge. The iframe itself must still use `sandbox="allow-scripts"`
@@ -367,7 +402,9 @@ export function buildSandboxDocument(
     : '';
   const tokens = Object.entries(safeTokens(initialTokens));
   const palette = tokens.length ? `<style>:root{${tokens.map(([k, v]) => `--kr-${k}:${v}`).join(';')}}</style>` : '';
-  const head = `<meta http-equiv="Content-Security-Policy" content="${LIVE_PAGE_CSP}">${theme}${palette}${ACTION_STATE_STYLE}`;
+  // The storage shim comes right after the policy and before any Page markup,
+  // so it is in place before the Page's first script reads storage.
+  const head = `<meta http-equiv="Content-Security-Policy" content="${LIVE_PAGE_CSP}">${LIVE_PAGE_STORAGE_SHIM}${theme}${palette}${ACTION_STATE_STYLE}`;
   const bridge = `<script>(()=>{
     const channel=${safeChannel};
     const userActivation=navigator.userActivation;

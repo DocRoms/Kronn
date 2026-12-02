@@ -36,7 +36,7 @@ const relays = vi.hoisted(() => [] as {
 }[]);
 
 vi.mock('../../lib/api', () => ({
-  pages: { get: vi.fn(), actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn() },
+  pages: { get: vi.fn(), runFolders: vi.fn(() => Promise.resolve([])), actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn() },
   // The card reads a workflow's Agent steps (KT-1025); none here.
   workflows: { get: vi.fn(() => Promise.resolve({ steps: [] })) },
   agents: { detect: vi.fn(() => Promise.resolve([])) },
@@ -120,6 +120,25 @@ describe('StandaloneLivePageMosaic', () => {
     view.unmount();
     expect(document.title).toBe(previousTitle);
     expect(relays.every(relay => relay.dispose.mock.calls.length === 1)).toBe(true);
+  });
+
+  it('names each execution as the Artifacts list does, and leaves another Page its title', async () => {
+    const link = (page_id: string, shadow_id: string, label: string, model?: string) => ({
+      page_id, run_id: 'run-1', result_index: 0, step_name: 'jeu', shadow_id, label, model, created_at: '2026-12-01T10:00:00Z',
+    });
+    vi.mocked(pagesApi.runFolders).mockResolvedValue([{
+      run_id: 'run-1', workflow_id: 'wf-1', workflow_name: 'Jeux', run_number: 3, run_started_at: '2026-12-01T10:00:00Z',
+      artifacts: [link('page-1', '', 'main', 'sonnet'), link('page-2', 'sh-1', 'Qwen 3.8 27B (local)', 'qwen3.8:27b-mlx')],
+    }] as unknown as Awaited<ReturnType<typeof pagesApi.runFolders>>);
+    render(<StandaloneLivePageMosaic pageIds={['page-1', 'page-2', 'page-3']} layout="three-left" />);
+    await waitFor(() => expect(screen.getAllByTestId('standalone-live-page-mosaic-caption').map(caption => caption.textContent))
+      .toEqual(['wf.shadow.compare.main · sonnet', 'Qwen 3.8 27B (local) · qwen3.8:27b-mlx', 'Report 3']));
+    // The full title stays on hover, and the frame keeps its opaque sandbox.
+    expect(screen.getAllByTestId('standalone-live-page-mosaic-caption').map(caption => caption.getAttribute('title')))
+      .toEqual(['Report 1', 'Report 2', 'Report 3']);
+    for (const frame of screen.getAllByTestId('standalone-live-page-mosaic-frame')) {
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    }
   });
 
   it('keeps each tile\'s actions isolated: a valid click in one tile never leaks into a sibling', async () => {

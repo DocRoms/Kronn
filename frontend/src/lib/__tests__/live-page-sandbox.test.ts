@@ -3,6 +3,7 @@ import {
   buildSandboxDocument,
   createLivePageOpenLinkRelay,
   LIVE_PAGE_CSP,
+  LIVE_PAGE_STORAGE_SHIM,
   liveActionBindingKey,
   postLivePageActionStates,
   requestRenderedPageHtml,
@@ -26,6 +27,11 @@ const detail = {
   }],
   slug_aliases: [],
 } satisfies LivePageDetail;
+
+/** The injected bridge, not the storage shim or theme script that precede it. */
+const bridgeScript = (doc: string) => Array.from(doc.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(match => match[1])
+  .find(script => script.includes('const channel='));
 
 const originalUserActivation = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
 
@@ -98,7 +104,7 @@ describe('Live Page sandbox', () => {
     expect(output).toContain("anchor.target.toLowerCase()!=='_blank'");
     expect(output).toContain('userActivation&&!userActivation.isActive');
     expect(output).toContain("Object.defineProperty(window,'open'");
-    const script = output.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = bridgeScript(output);
     expect(script).toBeDefined();
     expect(() => new Function(script!)).not.toThrow();
   });
@@ -324,7 +330,7 @@ describe('Live Page sandbox', () => {
   });
 
   it('sends the clicked element\'s binding labels with its bindings', async () => {
-    const script = buildSandboxDocument('<main></main>', 'chan-labels').match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-labels'));
     const channel = new MessageChannel();
     // The bridge captures `MessagePort.prototype.postMessage` at load: give it
     // the class of the port it will receive, not happy-dom's.
@@ -732,7 +738,7 @@ describe('Live Page sandbox', () => {
     // Runs the real bridge against this document. It pins `KronnPageData` and
     // `window.open` for good, as it must in a Page; `window` is its only use of
     // that name, so a throwaway one keeps the pins off the test environment.
-    const script = buildSandboxDocument('<main></main>', 'chan-states').match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-states'));
     new Function('window', script!)({});
     document.body.innerHTML = `
       <button data-kronn-action="frame" data-kronn-bindings='{"ticket":"EW-1"}'>EW-1</button>
@@ -819,4 +825,97 @@ it('does not relay an action when user activation cannot be checked', async () =
     if (descriptor) Object.defineProperty(navigator, 'userActivation', descriptor);
     else Reflect.deleteProperty(navigator, 'userActivation');
   }
+});
+
+// KT-2198 — the frame is an opaque origin: the browser throws on its storage.
+describe('Live Page storage in the sandbox', () => {
+  // A vm context (happy-dom's `Window.eval`) swallows a throwing global getter,
+  // so the documents run against a window object read through `with`, which
+  // throws from the getter as a browser does.
+  type PageWindow = Record<string, unknown>;
+
+  /** A window whose storage the browser refuses, as in an `allow-scripts` frame without `allow-same-origin`. */
+  function refusingWindow(document: Document): PageWindow {
+    const win: PageWindow = { document };
+    for (const name of ['localStorage', 'sessionStorage', 'indexedDB']) {
+      Object.defineProperty(win, name, {
+        configurable: true,
+        enumerable: true,
+        get() { throw new DOMException('The document is sandboxed and lacks the allow-same-origin flag.', 'SecurityError'); },
+      });
+    }
+    return win;
+  }
+
+  /** Builds the document and runs its inline scripts in order, as the browser does while parsing. */
+  async function load(page: string, makeWindow: (document: Document) => PageWindow = refusingWindow) {
+    const { Window } = await import('happy-dom');
+    const frame = new Window();
+    frame.document.write(buildSandboxDocument(page, 'channel-1'));
+    const document = frame.document as unknown as Document;
+    const win = makeWindow(document);
+    const run = (code: string) => new Function('window', `with(window){return eval(${JSON.stringify(code)})}`)(win);
+    for (const script of Array.from(document.querySelectorAll('script:not([type])'))) run(script.textContent ?? '');
+    return { win, run, document, close: () => frame.happyDOM.close() };
+  }
+
+  it('keeps the sandbox policy exactly as it was', () => {
+    expect(LIVE_PAGE_CSP).toBe("default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+      + "connect-src 'none'; font-src data:; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  });
+
+  it('installs the shim after the policy and before the Page\'s first script', () => {
+    const output = buildSandboxDocument('<html><head><script>window.authored=true</script></head></html>', 'channel-1');
+    const shim = output.indexOf(LIVE_PAGE_STORAGE_SHIM);
+    expect(shim).toBeGreaterThan(output.indexOf('Content-Security-Policy'));
+    expect(shim).toBeLessThan(output.indexOf('window.authored'));
+    expect(LIVE_PAGE_STORAGE_SHIM).not.toMatch(/postMessage|indexedDB/);
+  });
+
+  it('gives a Page working in-memory storage when the browser refuses its own', async () => {
+    const page = await load('<html><head></head><body></body></html>');
+    for (const name of ['localStorage', 'sessionStorage'] as const) {
+      const storage = page.run(name) as Storage;
+      expect(storage.length).toBe(0);
+      storage.setItem('best', 3 as unknown as string);
+      storage.setItem(7 as unknown as string, 'x');
+      expect(storage.getItem('best')).toBe('3');
+      expect(storage.getItem('7')).toBe('x');
+      expect(storage.getItem('missing')).toBeNull();
+      expect(storage.length).toBe(2);
+      expect(storage.key(0)).toBe('best');
+      expect(storage.key(5)).toBeNull();
+      expect(String(storage)).toBe('[object Storage]');
+      // Named access reads and writes the same items, as on a real Storage.
+      (storage as unknown as Record<string, unknown>).level = 4;
+      expect(storage.getItem('level')).toBe('4');
+      expect(Object.keys(storage)).toEqual(['best', '7', 'level']);
+      expect(JSON.stringify(storage)).toBe('{"best":"3","7":"x","level":"4"}');
+      storage.removeItem('best');
+      expect(storage.getItem('best')).toBeNull();
+      storage.clear();
+      expect(storage.length).toBe(0);
+    }
+    // The two are separate stores.
+    page.run("localStorage.setItem('only','local')");
+    expect(page.run("sessionStorage.getItem('only')")).toBeNull();
+    // A Page that probes IndexedDB still meets the browser's refusal, and the shim stood.
+    expect(() => page.run('indexedDB')).toThrow(/sandboxed/);
+    await page.close();
+  });
+
+  it('runs a Page that keeps its best score in localStorage', async () => {
+    const page = await load('<!doctype html><html><head><title>Game</title></head><body><script>'
+      + "localStorage.setItem('best','3'); document.body.dataset.ok = localStorage.getItem('best')"
+      + '</script></body></html>');
+    expect(page.document.body.dataset.ok).toBe('3');
+    await page.close();
+  });
+
+  it('leaves a storage the browser grants alone', async () => {
+    const native = { getItem: () => 'native' };
+    const page = await load('<p>x</p>', document => ({ document, localStorage: native }));
+    expect(page.run('localStorage')).toBe(native);
+    await page.close();
+  });
 });
