@@ -8,6 +8,7 @@
 // stay pinned by unit tests — they're easy to silently regress when
 // adding a new runtime namespace.
 import type { JsonValue, WorkflowStep } from '../../types/generated';
+import { isReservedTemplateName } from '../../lib/reservedTemplateNames';
 
 // Multi-segment template namespaces resolved by the workflow runner at
 // run-time. A bare identifier (no dot) is NEVER considered runtime — the
@@ -32,7 +33,10 @@ const RUNTIME_NAMESPACES = [
 
 export function isRuntimeToken(name: string): boolean {
   // Multi-segment only: `steps.audit.output` ✓ runtime, `steps` ✗ user-var.
-  return RUNTIME_NAMESPACES.some(ns => name.startsWith(`${ns}.`));
+  // Kronn's reserved built-ins (`refs.page`, `now`) are never asked for:
+  // the backend refuses them as launch values (#804).
+  return RUNTIME_NAMESPACES.some(ns => name.startsWith(`${ns}.`))
+    || isReservedTemplateName(name);
 }
 
 /** Collect every `{{var}}` token in the step's request shape that is NOT a

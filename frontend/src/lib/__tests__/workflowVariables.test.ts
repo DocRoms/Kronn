@@ -187,4 +187,25 @@ describe('mergeDeclaredAndDetected', () => {
     ]);
     expect(mergeDeclaredAndDetected(wf)).toEqual([]);
   });
+
+  // #804: an imported workflow publishing to {{refs.page}} opened the launch
+  // modal on a required `refs.page` field, then the backend refused the launch.
+  it('never asks for a name Kronn fills in itself (refs, now, time, project, run)', () => {
+    const wf = wfWith([
+      stepWith({
+        step_type: { type: 'Exec' },
+        exec_args: ['--page', '{{refs.page}}', '--review', '{{refs.review}}'],
+      }),
+      stepWith({ prompt_template: 'On {{now}} ({{time.date}}) for {{project.name}} in {{run}} {{refs}}' }),
+    ]);
+    expect(mergeDeclaredAndDetected(wf)).toEqual([]);
+  });
+
+  it('still asks for a user name that only starts like a reserved one', () => {
+    const wf = wfWith([
+      stepWith({ prompt_template: '{{refsheet}} {{project}} {{timeline}} {{ticket}}' }),
+    ]);
+    expect(mergeDeclaredAndDetected(wf).map(variable => variable.name))
+      .toEqual(['project', 'refsheet', 'ticket', 'timeline']);
+  });
 });

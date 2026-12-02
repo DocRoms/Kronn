@@ -122,6 +122,12 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: launching by hand a workflow whose steps use `{{refs.page}}` no
+  longer asks for `refs.page`, then fails on « Le nom de variable `refs.page`
+  est réservé à Kronn » (KT-2204, #804). The launch form skips every name Kronn
+  fills in itself (`refs.*`, `run.*`, `time.*`, `now*`, `project.*`), as the
+  backend does. A backend test compares the frontend copy of these lists with
+  its own.
 - Discussions: deleting a discussion never destroys work (KT-2084). The delete
   is refused while the discussion is the room or the sub-discussion of an
   unfinished task execution, and every refusal is decided before anything is
