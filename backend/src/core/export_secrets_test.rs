@@ -6877,3 +6877,405 @@ fn a_secret_reference_is_kept_and_a_lookalike_is_masked() {
         }
     }
 }
+
+// ── Round 23 ───────────────────────────────────────────
+
+/// A JSON container written as the value of a secret-ish name is read with
+/// that name by the text pass: every literal of it is masked, whether the JSON
+/// pass changed it or it fills its line under the name.
+#[test]
+fn a_json_value_keeps_the_name_it_is_assigned_to() {
+    use crate::core::redact::redact_stored_text;
+    for (text, audit, agent) in [
+        (
+            r#"password = {"db": "Summer2024!", "api_key": "x9y8z7w6v5"}"#,
+            r#"password = ***REDACTED***"***REDACTED***": "***REDACTED***", "***REDACTED***": "***REDACTED***"}"#,
+            r#"password = {"db": "***REDACTED***", "api_key": "***REDACTED***"}"#,
+        ),
+        (
+            concat!(
+                r#"API_KEY = ["s"#,
+                r#"k-proj-AAAAAAAAAAAAAAAAAAAAAAAA", "a1b2c3d4e5f6g7h8"]"#
+            ),
+            r#"API_KEY = ***REDACTED***"***REDACTED***", "***REDACTED***"]"#,
+            r#"API_KEY = ["sk-***REDACTED***", "***REDACTED***"]"#,
+        ),
+        (
+            "api_key =\n  {\"primary\": \"S3cr3tVal-99\"}",
+            "api_key =\n  ***REDACTED***\"***REDACTED***\": \"***REDACTED***\"}",
+            "api_key =\n  {\"primary\": \"***REDACTED***\"}",
+        ),
+    ] {
+        assert_eq!(audited(text), audit, "{text}");
+        assert_eq!(stored(text), agent, "{text}");
+        let kept = redact_stored_text(text);
+        for secret in ["Summer2024", "a1b2c3d4", "S3cr3tVal"] {
+            assert!(!kept.contains(secret), "{text} -> {kept}");
+        }
+    }
+    // A name that is no secret's leaves the document to the JSON pass.
+    for kept in [
+        r#"config = {"db": "main", "pool": 4}"#,
+        "result =\n  {\"primary\": \"main\"}",
+        r#"Output: {"model":"x","max_tokens":4096}"#,
+    ] {
+        assert_eq!(audited(kept), kept);
+        assert_eq!(stored(kept), kept);
+    }
+}
+
+/// Stored text (run outputs, Quick Exec output, API call logs) goes through
+/// the audit's reader: JSON inside a line, the command-line reader.
+#[test]
+fn stored_text_reads_json_in_a_line_and_command_lines() {
+    use crate::core::redact::redact_stored_text;
+    for (text, out) in [
+        (
+            r#"INFO {"Name":"DB_PASSWORD","Value":"hunter2"}"#,
+            r#"INFO {"Name":"DB_PASSWORD","Value":"***REDACTED***"}"#,
+        ),
+        (
+            "mysql -u root -phunter2 shop",
+            "mysql -u root -p***REDACTED*** shop",
+        ),
+        (
+            r#"{"Name":"DB_PASSWORD","Value":"hunter2"}"#,
+            r#"{"Name":"DB_PASSWORD","Value":"***REDACTED***"}"#,
+        ),
+        (
+            "curl 'https://x.test/login?password=hunter2'",
+            "curl 'https://x.test/login'",
+        ),
+    ] {
+        assert_eq!(redact_stored_text(text), out, "{text}");
+    }
+    for kept in KEPT_AGENT_LINES {
+        assert_eq!(redact_stored_text(kept), *kept);
+    }
+}
+
+/// A long key over many values is read once: the readers stay linear in
+/// time and in memory (a key is shared, never copied per value).
+#[test]
+fn a_long_key_over_many_values_stays_linear() {
+    let agent = |text: &str| {
+        crate::core::redact::redact_agent_output(text);
+    };
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let export = |text: &str| {
+        masked_body(serde_json::from_str(text).unwrap());
+    };
+    let numbers = |n: usize| format!("{{\"{}\": [{}0]}}", "k".repeat(10 * n), "0,".repeat(n));
+    let secret = |n: usize| {
+        format!(
+            "{{\"{}password\": [{}0]}}",
+            "k".repeat(10 * n),
+            "0,".repeat(n)
+        )
+    };
+    let strings = |n: usize| {
+        format!(
+            "{{\"{}\": [{}\"a1\"]}}",
+            "k".repeat(10 * n),
+            "\"a1\",".repeat(n)
+        )
+    };
+    let objects = |n: usize| format!("{{\"{}\": [{}{{}}]}}", "k".repeat(10 * n), "{},".repeat(n));
+    let dashes = |n: usize| {
+        format!(
+            "{{\"{}\": [{}\"a\"]}}",
+            "-".repeat(10 * n),
+            "\"a\",".repeat(n)
+        )
+    };
+    for (label, make) in [
+        ("numbers", &numbers as &dyn Fn(usize) -> String),
+        ("secret", &secret),
+        ("strings", &strings),
+        ("objects", &objects),
+        ("dashes", &dashes),
+    ] {
+        assert_linear(&format!("{label}: agent"), make, 1_000, &agent);
+        assert_linear(&format!("{label}: audit"), make, 1_000, &audit);
+        assert_linear(&format!("{label}: export"), make, 1_000, &export);
+    }
+    // The values under a secret's long name are still masked.
+    let out = crate::core::redact::redact_agent_output(&secret(100));
+    assert_eq!(out.matches("***REDACTED***").count(), 101, "{out}");
+}
+
+/// A YAML item pairs a name with its value over lines: the value is read
+/// under the name, quoted or not, in either order. `valueFrom`, another
+/// item's value, a reference or a template is no literal.
+#[test]
+fn a_yaml_name_value_item_is_read_under_its_name() {
+    r14_cases(&[
+        (
+            "env:\n  - name: DB_PASSWORD\n    value: hunter2",
+            Some("env:\n  - name: DB_PASSWORD\n    value: ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: \"DB_PASSWORD\"\n    value: 'hunter2'",
+            Some("env:\n  - name: \"DB_PASSWORD\"\n    value: '***REDACTED***'"),
+        ),
+        (
+            "env:\n  - value: hunter2\n    name: DB_PASSWORD",
+            Some("env:\n  - value: ***REDACTED***\n    name: DB_PASSWORD"),
+        ),
+        (
+            "env:\n- name: API_TOKEN\n  value: \"abc123def\" # rotated\n- name: LOG_LEVEL\n  value: debug",
+            Some("env:\n- name: API_TOKEN\n  value: \"***REDACTED***\" # rotated\n- name: LOG_LEVEL\n  value: debug"),
+        ),
+        (
+            "- name: auth_user\n  value: admin:hunter2",
+            Some("- name: auth_user\n  value: ***REDACTED***"),
+        ),
+        (
+            "env:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password",
+            None,
+        ),
+        ("env:\n  - name: DB_PASSWORD\n  - value: hunter2", None),
+        ("env:\n  - name: DB_PASSWORD\n    value: \"{{connection.password}}\"", None),
+        ("env:\n  - name: LOG_LEVEL\n    value: debug", None),
+    ]);
+}
+
+/// A dict as Python or Node prints it is read as JSON pairs, over lines too:
+/// a name/value pair and a secret's key mask their literal, whatever it is.
+#[test]
+fn a_printed_dict_is_read_as_json_pairs() {
+    r14_cases(&[
+        (
+            "{'Parameter': {'Name': '/prod/db/password', 'Value': 'hunter2'}}",
+            Some("{'Parameter': {'Name': '/prod/db/password', 'Value': '***REDACTED***'}}"),
+        ),
+        (
+            "{'Parameter': {'Name': '/prod/db/password',\n               'Value': 'hunter2'}}",
+            Some("{'Parameter': {'Name': '/prod/db/password',\n               'Value': '***REDACTED***'}}"),
+        ),
+        ("{'password': 'x'}", Some("{'password': '***REDACTED***'}")),
+        (
+            "print({'password': 'hunter'})",
+            Some("print({'password': '***REDACTED***'})"),
+        ),
+        ("{'Name': 'LOG_LEVEL', 'Value': 'debug'}", None),
+        ("{'token_type': 'bearer', 'expires_in': 3600}", None),
+    ]);
+}
+
+/// A form body or a query inside one word is read pair by pair on every
+/// surface: the first query parameter, an option's `=` or glued quote.
+#[test]
+fn a_form_body_or_a_query_is_read_pair_by_pair() {
+    r14_cases(&[
+        (
+            "curl 'https://x.test/login?password=hunter2'",
+            Some("curl 'https://x.test/login?password=***REDACTED***'"),
+        ),
+        (
+            "curl --data='log=admin&password=hunter2' https://x.test",
+            Some("curl --data='log=admin&password=***REDACTED***' https://x.test"),
+        ),
+        (
+            "curl -d'log=admin&pwd=hunter2' https://x.test",
+            Some("curl -d'log=admin&pwd=***REDACTED***' https://x.test"),
+        ),
+        (
+            "curl --data=password=hunter2 https://x.test",
+            Some("curl --data=password=***REDACTED*** https://x.test"),
+        ),
+        (
+            "curl -d'password=hunter2' https://x.test",
+            Some("curl -d'password=***REDACTED***' https://x.test"),
+        ),
+        ("curl 'https://x.test/search?q=token&page=2'", None),
+        (
+            "curl -d 'grant_type=password&scope=read' https://x.test",
+            None,
+        ),
+    ]);
+}
+
+/// Escaped JSON in a shell word reads `\\` as a backslash: an escaped quote
+/// inside a name/value value does not end it.
+#[test]
+fn an_escaped_quote_inside_an_escaped_json_value_is_part_of_it() {
+    r14_cases(&[(
+        "curl -d \"{\\\"Name\\\":\\\"DB_PASSWORD\\\",\\\"Value\\\":\\\"p@ss\\\\\\\"word\\\"}\"",
+        Some("curl -d \"{\\\"Name\\\":\\\"DB_PASSWORD\\\",\\\"Value\\\":\\\"***REDACTED***\\\"}\""),
+    )]);
+    r14_cases(&[(
+        "curl -d \"{\\\"Name\\\":\\\"LOG_LEVEL\\\",\\\"Value\\\":\\\"de\\\\\\\"bug\\\"}\"",
+        None,
+    )]);
+}
+
+/// Under a user's key a password may hold a blank; a blank in the user or
+/// right after the colon is prose.
+#[test]
+fn a_user_key_password_may_hold_a_blank() {
+    r11_json(
+        r#"{"auth_user":"admin:correct horse"}"#,
+        &format!(r#"{{"auth_user":{}}}"#, r11_quoted()),
+        r#"{"auth_user":"***REDACTED***"}"#,
+    );
+    for kept in [
+        r#"{"login":"Last login: Mon Dec 1"}"#,
+        r#"{"user":"admin: root access"}"#,
+    ] {
+        r10_json_kept(kept);
+    }
+}
+
+/// A command whose quoted argument spans lines is read whole after a JSON
+/// document inside it; a prose apostrophe before it does not split it.
+#[test]
+fn a_command_over_lines_keeps_its_password_program() {
+    r14_cases(&[
+        (
+            "sshpass -f '{\n\"token\":\"abc\"\n}' -p hunter2 ssh h",
+            Some("sshpass -f '{\n\"token\":\"***REDACTED***\"\n}' -p ***REDACTED*** ssh h"),
+        ),
+        (
+            "Let's run: mysql -e 'select 1\nfrom t' -phunter2",
+            Some("Let's run: mysql -e 'select 1\nfrom t' -p***REDACTED***"),
+        ),
+        ("Let's run: mysql -e 'select 1\nfrom t' -h db", None),
+    ]);
+}
+
+/// A password program's glued option value is a password whatever it holds,
+/// and a word after an option naming a password is its value in free text,
+/// unless a sentence puts it there.
+#[test]
+fn a_password_option_value_is_read_in_free_text() {
+    r14_cases(&[
+        ("mysql -p€", Some("mysql -p***REDACTED***")),
+        (
+            "run --password hunter",
+            Some("run --password ***REDACTED***"),
+        ),
+        (
+            "run --password=hunter",
+            Some("run --password=***REDACTED***"),
+        ),
+        (
+            "tool --db-passwd letmein",
+            Some("tool --db-passwd ***REDACTED***"),
+        ),
+    ]);
+    for prose in [
+        "Use --password to set it.",
+        "Pass --token to the CLI, never the value itself.",
+        "Give --password only when asked.",
+    ] {
+        assert_eq!(masked_prompt(prose), prose);
+        assert_eq!(audited(prose), prose);
+        assert_eq!(stored(prose), prose);
+    }
+}
+
+/// A quote closing a shell word is no value cut at the end of the text; an
+/// operator is never an option's value.
+#[test]
+fn a_closing_quote_or_an_operator_is_no_value() {
+    r14_cases(&[
+        ("curl -d 'a=1&password=' https://x.test && echo ok", None),
+        (
+            "curl -d 'a=1&password='hunter2 https://x.test",
+            Some("curl -d 'a=1&password=***REDACTED*** https://x.test"),
+        ),
+        (
+            "mysql -h db -p && mysql -phunter2",
+            Some("mysql -h db -p && mysql -p***REDACTED***"),
+        ),
+    ]);
+    // A value cut at the end of the text is still masked.
+    for cut in ["echo 'a' && TOKEN='abc123", "It's: password='hunter2 more"] {
+        assert!(!audited(cut).contains("abc123"), "{cut}");
+        assert!(!audited(cut).contains("hunter2"), "{cut}");
+    }
+}
+
+/// The new readers stay linear on hostile inputs.
+#[test]
+fn the_round_23_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let line = |text: &str| {
+        secret_flag(text, None, false);
+    };
+    for (label, make, size) in [
+        (
+            "yaml items",
+            &(|n: usize| "- name: X\n".repeat(n)) as &dyn Fn(usize) -> String,
+            2_000,
+        ),
+        (
+            "yaml secret items",
+            &|n| "- name: DB_PASSWORD\n  value: a1\n".repeat(n),
+            1_000,
+        ),
+        (
+            "yaml nesting",
+            &|n| {
+                (0..n)
+                    .map(|i| format!("{}name: DB_PASSWORD\n", " ".repeat(i % 200)))
+                    .collect()
+            },
+            1_000,
+        ),
+        (
+            "yaml block scalar",
+            &|n| format!("- name: DB_PASSWORD\n  value: |\n{}", "    a1\n".repeat(n)),
+            2_000,
+        ),
+        (
+            "printed dicts",
+            &|n| "{'Name': 'DB_PASSWORD', 'Value': 'a1', ".repeat(n),
+            500,
+        ),
+        (
+            "nested quotes",
+            &|n| format!("{}{}", "'\"".repeat(n), "x"),
+            2_000,
+        ),
+        (
+            "query pairs",
+            &|n| format!("curl 'https://x.test/?{}'", "password=a1&".repeat(n)),
+            1_000,
+        ),
+        (
+            "escaped json",
+            &|n| {
+                format!(
+                    "curl -d \"{}\"",
+                    "{\\\"Name\\\":\\\"DB_PASSWORD\\\",\\\"Value\\\":\\\"a\\\\\\\"b\\\"} "
+                        .repeat(n)
+                )
+            },
+            500,
+        ),
+        (
+            "cut quotes",
+            &|n| format!("{}password='a1", "x='y' ".repeat(n)),
+            1_000,
+        ),
+        (
+            "apostrophes",
+            &|n| format!("{}mysql -e 'a\nb' -pa1", "Let's go. ".repeat(n)),
+            1_000,
+        ),
+        (
+            "joined lines after documents",
+            &|n| format!("sshpass -f '{}' -p a1", "{\"token\":\"abc\"}\n".repeat(n)),
+            500,
+        ),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+        assert_linear(&format!("{label}: line"), make, size, &line);
+    }
+}
