@@ -13,7 +13,7 @@
 #   - `acme-blog`, `demo-monorepo`, `sample-rust-cli` projects with
 #     public-safe source, manifests and agent documentation
 #   - 4 Quick Prompts with marketing-friendly names + descriptions
-#   - 1 showcase workflow with deterministic + agent steps
+#   - 1 showcase workflow with deterministic, AI-decision + agent steps (with shadows)
 #   - Setup wizard already completed
 # in a tmpdir + a non-default port, so it CO-EXISTS with the
 # maintainer's prod Kronn on the standard port.
@@ -24,6 +24,12 @@
 #      uses :3145. Or stop your real Kronn; both will work.
 #   2. Run this script. It prints a frontend command to launch.
 #   3. Take screenshots. Trash the tmpdir when done (script tells you how).
+#   4. Optional, REAL run (about 40-60k tokens, uses the logged-in Claude Code,
+#      Codex and OpenCode CLIs and a local Ollama model): trigger the seeded
+#      "mini-jeu HTML" workflow with
+#        (keep the SSE stream open) POST $API/workflows/<id>/trigger  {"variables":{"jeu":"Un casse-briques avec des bonus qui tombent des briques cassées"}}
+#      then, on the run, use "Faire un Artifact" on each of the 4 executions
+#      and "Ouvrir en mosaïque" on the run's artifact folder.
 #
 # # Requirements
 #
@@ -257,6 +263,15 @@ post_qp "Refactor for testability" '{
 # ever RUN here, so ApiCall slugs/paths only need to be well-formed for
 # the create-time validators — no real credential or MCP config needed.
 echo
+echo "▸ Seeding 2 review skills (the showcase review step loads one, a shadow swaps it)…"
+for SK in \
+  '{"name":"review-standard","description":"Balanced pull request review: correctness first, then risks, nits last.","icon":"🔍","category":"Domain","content":"Review like a pragmatic maintainer. Flag correctness bugs and risky changes first, then nits. Be concise."}' \
+  '{"name":"review-strict","description":"Strict pull request review: every public change needs a test and a migration note.","icon":"🛡️","category":"Domain","content":"Review like a release gatekeeper. Block any public change without a test, a migration note and a rollback path."}'; do
+  curl -fsS -X POST -H "Content-Type: application/json" -d "$SK" "$API/skills" >/dev/null \
+    && echo "  ✓ skill seeded" || echo "  ✗ skill seed FAILED"
+done
+
+echo
 echo "▸ Seeding 1 showcase workflow…"
 WF_BODY='{
   "name":"Auto-review a pull request",
@@ -265,48 +280,106 @@ WF_BODY='{
   "exec_allowlist":["bash"],
   "steps":[
     {"name":"preflight","step_type":{"type":"Exec"},
-     "description":"0/9 — Network guard: retry until GitHub is reachable. Deterministic, zero tokens.",
+     "description":"0/10 — Network guard: retry until GitHub is reachable. Deterministic, zero tokens.",
      "exec_command":"bash","exec_args":["-c","curl -sf -m 10 -o /dev/null https://api.github.com/zen && echo READY"],
      "exec_timeout_secs":60},
     {"name":"fetch_pr","step_type":{"type":"ApiCall"},
-     "description":"1/9 — GitHub API: load the pull request metadata (title, base, author).",
+     "description":"1/10 — GitHub API: load the pull request metadata (title, base, author).",
      "api_plugin_slug":"mcp-github","api_endpoint_path":"/repos/{{owner}}/{{repo}}/pulls/{{pr}}","api_method":"GET"},
     {"name":"fetch_diff","step_type":{"type":"ApiCall"},
-     "description":"2/9 — GitHub API: fetch the changed files + patch to review.",
+     "description":"2/10 — GitHub API: fetch the changed files + patch to review.",
      "api_plugin_slug":"mcp-github","api_endpoint_path":"/repos/{{owner}}/{{repo}}/pulls/{{pr}}/files","api_method":"GET",
      "api_query":{"per_page":"100"}},
     {"name":"size_guard","step_type":{"type":"Exec"},
-     "description":"3/9 — Deterministic gate: skip oversized PRs (> 800 lines) so no agent tokens are spent on noise.",
+     "description":"3/10 — Deterministic gate: skip oversized PRs (> 800 lines) so no agent tokens are spent on noise.",
      "exec_command":"bash","exec_args":["-c","lines=$(wc -l 2>/dev/null || echo 0); if [ \"$lines\" -gt 800 ]; then echo TOO_BIG; else echo OK; fi"],
      "exec_timeout_secs":60,
      "on_result":[{"contains":"TOO_BIG","action":{"type":"Goto","step_name":"notify_skipped"}}]},
+    {"name":"triage","step_type":{"type":"Decide"},"agent":"ClaudeCode",
+     "description":"4/10 — AI decision: a small local model decides whether the PR needs an agent review at all. Docs-only PRs skip it.",
+     "decide":{"state":"Size guard result: {{steps.size_guard.data.stdout}}\nChanged files: {{steps.fetch_diff.data.stdout}}",
+       "questions":[{"id":"needs_review","kind":"noul",
+         "instructions":"Does this pull request need an agent review? Answer yes if it changes code (not only docs or lock files).",
+         "options":{"true":"The PR changes code and deserves a review","false":"Docs, lock files or formatting only"}}],
+       "min_confidence":0.7,"model":"clef-flash:9b"},
+     "on_result":[{"contains":"needs_review_no","action":{"type":"Goto","step_name":"apply_labels"}}]},
     {"name":"review","step_type":{"type":"Agent"},
-     "description":"4/9 — The only agent step: reads the diff and writes a structured review. Pick the model tier in one click below.",
+     "description":"5/10 — The only agent step: reads the diff and writes a structured review. Three shadows re-run it beside the main run (other skill, local model, other agent) to compare.",
      "agent":"ClaudeCode","agent_settings":{"tier":"reasoning"},
+     "skill_ids":["custom-review-standard"],
      "prompt_template":"Review the pull request diff. List blockers, risks and nits as a numbered list with severity. End with APPROVE or NEEDS_HUMAN.",
+     "shadows":[
+       {"id":"strict-skill","label":"Strict skill","enabled":true,
+        "agent":{"agent":"ClaudeCode"},
+        "skills":{"custom-review-standard":"custom-review-strict"}},
+       {"id":"local-qwen","label":"Local · Qwen 3.8","enabled":true,
+        "agent":{"agent":"Ollama","model":"qwen3.8:27b-mlx"}},
+       {"id":"codex","label":"Codex · GPT-6.1","enabled":true,
+        "agent":{"agent":"Codex","model":"gpt-6.1-sol"}}],
      "on_result":[{"contains":"NEEDS_HUMAN","action":{"type":"Goto","step_name":"human_gate"}}]},
     {"name":"human_gate","step_type":{"type":"Gate"},
-     "description":"5/9 — Human-in-the-loop: an operator approves before anything is posted. Zero tokens.",
+     "description":"6/10 — Human-in-the-loop: an operator approves before anything is posted. Zero tokens.",
      "gate_message":"Approve posting this review on the pull request?"},
     {"name":"post_review","step_type":{"type":"ApiCall"},
-     "description":"6/9 — GitHub API: publish the review as inline comments on the PR.",
+     "description":"7/10 — GitHub API: publish the review as inline comments on the PR.",
      "api_plugin_slug":"mcp-github","api_endpoint_path":"/repos/{{owner}}/{{repo}}/pulls/{{pr}}/reviews","api_method":"POST",
      "on_result":[{"contains":"RATE_LIMITED","action":{"type":"Goto","step_name":"fetch_pr","max_iterations":3}}]},
     {"name":"apply_labels","step_type":{"type":"ApiCall"},
-     "description":"7/9 — GitHub API: label the PR (reviewed / needs-changes) deterministically.",
+     "description":"8/10 — GitHub API: label the PR (reviewed / needs-changes) deterministically.",
      "api_plugin_slug":"mcp-github","api_endpoint_path":"/repos/{{owner}}/{{repo}}/issues/{{pr}}/labels","api_method":"POST"},
     {"name":"notify_done","step_type":{"type":"Notify"},
-     "description":"8/9 — Webhook: ping the team channel that the review shipped. Zero tokens.",
+     "description":"9/10 — Webhook: ping the team channel that the review shipped. Zero tokens.",
      "notify_config":{"url":"https://hooks.example.com/kronn/review-done","method":"POST","body_template":"{\"pr\":\"{{pr}}\",\"status\":\"reviewed\"}"}},
     {"name":"notify_skipped","step_type":{"type":"Notify"},
-     "description":"9/9 — Webhook: report the PR was skipped (too large) so nothing is silently dropped.",
+     "description":"10/10 — Webhook: report the PR was skipped (too large) so nothing is silently dropped.",
      "notify_config":{"url":"https://hooks.example.com/kronn/review-skipped","method":"POST","body_template":"{\"pr\":\"{{pr}}\",\"status\":\"skipped\"}"}}
   ]
 }'
 WF_RESP=$(curl -fsS -X POST -H "Content-Type: application/json" -d "$WF_BODY" "$API/workflows" 2>&1 || true)
 case "$WF_RESP" in
-  *'"success":true'*) echo "  ✓ Auto-review a pull request (10 steps, 1 agent)";;
+  *'"success":true'*) echo "  ✓ Auto-review a pull request (11 steps, 1 agent, 1 AI decision, 3 shadows)";;
   *)                  echo "  ✗ workflow seed FAILED: $WF_RESP";;
+esac
+
+# ── Seed the "four agents write the same game" workflow ────────────────
+# One Agent step plus three shadows: the principal (Claude Code) and the
+# shadows (a local Ollama model, Codex, OpenCode) each write the same mini
+# game. Seeding only creates it: the RUN is a manual step, see the header.
+echo
+echo "▸ Seeding the model-comparison workflow (4 agents, 1 game)…"
+GAME_SKILL='{"name":"mini-game-html","description":"Write one complete playable HTML game in a single html block: no file written, no tool used.","icon":"🎮","category":"Domain","content":"Answer with ONE complete HTML document in a single ```html block. Do not write any file and do not use any tool. All texts shown to the player are in French. The game must be playable with the keyboard and by touch."}'
+curl -fsS -X POST -H "Content-Type: application/json" -d "$GAME_SKILL" "$API/skills" >/dev/null \
+  && echo "  ✓ skill mini-game-html" || echo "  ✗ skill mini-game-html FAILED"
+# The agents run in a project checkout outside the data dir: a full-access agent
+# refuses a cwd that contains it, and Codex wants a git repository.
+ACME_ID=$(curl -fsS "$API/projects" | tr '{' '\n' | grep '"name":"acme-blog"' | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+GAME_WF='{
+  "project_id":"'"$ACME_ID"'",
+  "name":"Test d'"'"'agent — mini-jeu HTML (comparaison de modèles par shadows)",
+  "trigger":{"type":"Manual"},
+  "concurrency_limit":1,
+  "variables":[{"name":"jeu","label":"Jeu","placeholder":"Un casse-briques avec des bonus","required":true}],
+  "steps":[
+    {"name":"jeu","step_type":{"type":"Agent"},
+     "description":"Le même jeu écrit par quatre agents : le principal et trois shadows, comparés côte à côte.",
+     "agent":"ClaudeCode",
+     "agent_settings":{"tier":"default","tools":{"cli":[],"kronn_internal":[]}},
+     "stall_timeout_secs":900,
+     "skill_ids":["custom-mini-game-html"],
+     "prompt_template":"Crée ce jeu vidéo : {{jeu}}\n\nLes textes affichés au joueur sont en français.\n\nSuis le skill « mini-game-html » : un seul document HTML complet, dans un seul bloc ```html, sans écrire de fichier et sans utiliser d'"'"'outil.",
+     "shadows":[
+       {"id":"qwen-local","label":"Qwen 3.8 27B (local)","enabled":true,
+        "agent":{"agent":"Ollama","model":"qwen3.8:27b-mlx"},"budget":{"max_duration_secs":1500}},
+       {"id":"codex","label":"GPT-6.1 (Codex)","enabled":true,
+        "agent":{"agent":"Codex","model":"gpt-6.1-sol"},"budget":{"max_duration_secs":900}},
+       {"id":"kimi","label":"Kimi K3.1 Pro (OpenCode)","enabled":true,
+        "agent":{"agent":"OpenCode","model":"opencode-go/kimi-k3.1-pro"},"budget":{"max_duration_secs":900}}]}
+  ]
+}'
+GAME_RESP=$(curl -fsS -X POST -H "Content-Type: application/json" -d "$GAME_WF" "$API/workflows" 2>&1 || true)
+case "$GAME_RESP" in
+  *'"success":true'*) echo "  ✓ mini-game comparison (1 step, 3 shadows = 4 agents)";;
+  *)                  echo "  ✗ mini-game workflow seed FAILED: $GAME_RESP";;
 esac
 
 # ── Print next steps ───────────────────────────────────────────────────

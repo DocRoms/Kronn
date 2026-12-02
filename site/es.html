@@ -1799,15 +1799,33 @@
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
-          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Detalle de un workflow: el mapa de ramas a la izquierda y a la derecha sus diez pasos con su tipo: exec, llamada API, agente, puerta humana, notificación" />
+          <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Detalle de un workflow: el mapa de ramas a la izquierda y a la derecha sus once pasos: una decisión de IA antes del paso agente, y tres shadows en ese paso" />
         </a>
-        <figcaption><strong>Encadenar pasos</strong>: una automatización mezcla comandos, llamadas de API, pasos encargados a una IA, puntos donde un humano aprueba, y notificaciones. Los pasos deterministas no consumen tokens. Solo pagas un modelo en los pasos que de verdad lo necesitan, y nada en absoluto si ese modelo corre en local.</figcaption>
+        <figcaption><strong>Encadenar pasos</strong>: una automatización mezcla comandos, llamadas de API, pasos encargados a una IA, puntos donde un humano aprueba, y notificaciones. Una decisión de IA rápida y local puede saltarse un paso antes de llamar a ningún agente, y tres shadows repiten el paso agente con otra skill, un modelo local y otro agente para comparar. Los pasos deterministas no consumen tokens. Solo pagas un modelo en los pasos que de verdad lo necesitan, y nada en absoluto si ese modelo corre en local.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/KronnCaptureAutoPilot.png" target="_blank" rel="noopener">
           <img src="screenshots/KronnCaptureAutoPilot.png" width="1600" height="1000" loading="lazy" alt="El selector abierto en el paso «review» de un workflow: diez agentes, cada uno con sus tres niveles, sobre el mapa de ramas" />
         </a>
         <figcaption><strong>Un modelo por paso</strong>: cada paso tiene su propio agente y su propio nivel, entre los que hayas configurado. Pagas el modelo caro donde cambia el resultado y dejas que el local haga el resto.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-shadows-quatre-agents.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-shadows-quatre-agents.png" width="1600" height="1000" loading="lazy" alt="Comparación lado a lado de cuatro ejecuciones del mismo paso: agente, modelo, tokens, coste y duración de cada una, una de ellas fallida" />
+        </a>
+        <figcaption><strong>Cuatro agentes, el mismo juego</strong>: un paso puede llevar shadows, copias del paso que corren a su lado con otro agente u otro modelo. Kronn alinea las ejecuciones con sus tokens, su coste y su duración. Aquí Claude Code, un modelo local, Codex y OpenCode escriben el mismo rompeladrillos; OpenCode falló (cuota de su proveedor) y la tabla lo dice en vez de ocultarlo. Cada agente debe estar instalado y conectado, y el coste solo aparece si el agente lo informa.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-artifacts-dossier-run.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-artifacts-dossier-run.png" width="1600" height="1000" loading="lazy" alt="Página Artifacts: la carpeta de un run con tres Artifacts, uno por agente, y el juego de Codex abierto" />
+        </a>
+        <figcaption><strong>Cada ejecución se vuelve un Artifact</strong>: «Crear un Artifact» convierte la salida de una ejecución en una página HTML que Kronn conserva (un Artifact es una página viva, abierta en Kronn o en una pestaña). Los juegos de los tres agentes que respondieron quedan en una carpeta del run, en la página Artifacts.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-mosaique-quatre-jeux.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-mosaique-quatre-jeux.png" width="1600" height="1000" loading="lazy" alt="Mosaico de tres juegos de rompeladrillos lado a lado, cada uno etiquetado con su agente y en plena partida" />
+        </a>
+        <figcaption><strong>Los juegos lado a lado</strong>: «Abrir en mosaico» muestra los Artifacts de un run en una sola página, cada uno etiquetado con su agente y jugable.</figcaption>
       </figure>
       <figure class="gallery-card">
         <a href="screenshots/kronn-step-agent-swap.mp4" target="_blank" rel="noopener">
