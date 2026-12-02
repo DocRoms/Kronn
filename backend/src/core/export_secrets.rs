@@ -91,6 +91,10 @@ const SECRET_KEY_PREFIXES: &[&str] = &[
     "client",
 ];
 
+/// Key systems whose `private` closing a name names a key (`SSH_PRIVATE`,
+/// `GPG_PRIVATE`), unlike `is_private`.
+const PRIVATE_KEY_SYSTEMS: &[&str] = &["ssh", "gpg", "pgp", "tls", "ssl", "rsa", "jwt"];
+
 /// Last words that make a name ordinary whatever comes before: an
 /// `auth_provider`, a `token_type` or a `token_ttl` holds no secret.
 const ORDINARY_NOUNS: &[&str] = &[
@@ -191,6 +195,8 @@ pub fn secret_name(name: &str) -> bool {
             matches!(pair[1].as_str(), "key" | "keys")
                 && SECRET_KEY_PREFIXES.contains(&pair[0].as_str())
         })
+        || matches!(&words[..], [.., system, last]
+            if last == "private" && PRIVATE_KEY_SYSTEMS.contains(&system.as_str()))
 }
 
 /// A word naming a secret: one of [`SECRET_WORDS`], one ending in a
@@ -1381,36 +1387,36 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
             continue;
         }
         if let Some((column, kind)) = scalar {
-            let item_ends = indent <= column
-                || rest.starts_with("- ")
-                || rest == "-"
-                || yaml_key(rest).is_some();
+            let new_item = rest.starts_with("- ") || rest == "-" || yaml_key(rest).is_some();
             if let Scalar::Quoted(quote) = kind {
-                // A quote no line of its item closes (`"C:\build\"`) leaves the
-                // value its first line; the next item is read as such.
-                if !item_ends {
-                    if let Some(close) = closing_quote(rest, quote) {
-                        let holder = stack.last_mut().and_then(|top| top.holders.last_mut());
-                        if let Some(holder) = holder {
-                            holder.end = start + indent + close;
-                        }
+                // Inside its quotes a value runs to the closing one, over keys
+                // and items deeper than its own; an item or a key at or left
+                // of its key ends it unclosed (`"C:\build\"`).
+                if indent > column || !new_item {
+                    let close = closing_quote(rest, quote);
+                    if let Some(holder) = stack.last_mut().and_then(|top| top.holders.last_mut()) {
+                        holder.end = start + close.map_or(body.len(), |close| indent + close);
+                    }
+                    if close.is_some() {
                         scalar = None;
                     }
                     continue;
                 }
                 scalar = None;
             }
+            // A tab-indented line is deeper than any key, as a reader sees it.
+            let deeper = indent > column || rest.starts_with('\t');
+            let text_at = body.len() - rest.trim_start().len();
             // A comment line is no text, at any indent, and ends nothing; a
             // block scalar's deeper `#…` line is its text.
-            if rest.starts_with('#') && (indent <= column || matches!(kind, Scalar::Plain)) {
+            if rest.trim_start().starts_with('#') && (!deeper || matches!(kind, Scalar::Plain)) {
                 continue;
             }
-            let text = matches!(kind, Scalar::Block)
-                || !(rest.starts_with("- ") || rest == "-" || yaml_key(rest).is_some());
-            if indent > column && text {
+            let text = matches!(kind, Scalar::Block) || !new_item;
+            if deeper && text {
                 if let Some(holder) = stack.last_mut().and_then(|top| top.holders.last_mut()) {
                     if holder.start == holder.end {
-                        holder.start = start + indent;
+                        holder.start = start + text_at;
                     }
                     holder.end = start + body.len();
                 }
@@ -1988,15 +1994,25 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
         }
         let in_container = programs.container().is_some();
         let ends_command = raw.ends_with(';') && !quoted[start + raw.len() - 1];
-        let next = words
-            .get(index + 1)
-            .filter(|(raw, next, _)| {
-                !ends_command
-                    && !next.is_empty()
-                    && !known_flag(next)
-                    && !matches!(*raw, "&&" | "||" | "|" | ";")
-            })
-            .map(|&(_, next, at)| (next, at..at + next.len()));
+        let pick = |index: usize| {
+            words
+                .get(index)
+                .filter(|(raw, next, _)| {
+                    !ends_command
+                        && !next.is_empty()
+                        && !known_flag(next)
+                        && !matches!(*raw, "&&" | "||" | "|" | ";")
+                })
+                .map(|&(_, next, at)| (next, at..at + next.len()))
+        };
+        // `--password = hunter2`: a lone `=` or `:` sets the value apart; with
+        // no literal after it, it is read as the value.
+        let next = match words.get(index + 1) {
+            Some((_, "=" | ":", _)) => pick(index + 2)
+                .filter(|(value, _)| literal_value(value, strict))
+                .or_else(|| pick(index + 1)),
+            _ => pick(index + 1),
+        };
         let (name, inline) = match word.split_once('=') {
             // `--token="{{x}}"`: the quotes are the shell's.
             Some((name, value)) => {
@@ -2253,8 +2269,15 @@ fn without_prose_password_words(text: &str) -> std::borrow::Cow<'_, str> {
         .into_iter()
         .filter(|range| !commands.contains(&(range.start, range.end)))
         .map(|range| map[range.start]..map[range.end])
-        // A word with a secret's own shape stays (`sk-proj-…`, `xoxb-…`).
+        // A word with a secret's own shape stays (`sk-proj-…`, `xoxb-…`), and
+        // so does a key (`--password password = hunter2`, `password: x`).
         .filter(|range| !suspicious(&text[range.clone()]))
+        .filter(|range| {
+            !(text[range.clone()].ends_with(['=', ':'])
+                || text[range.end..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with(['=', ':']))
+        })
         .collect();
     if prose.is_empty() {
         return std::borrow::Cow::Borrowed(text);

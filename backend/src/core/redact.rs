@@ -3183,6 +3183,50 @@ fn pattern_changes(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
     (rebuilt == out).then_some(changes)
 }
 
+/// What `out` (masks written over `input`) masked of `input`, wide when the
+/// alignment is ambiguous: from the earliest end of each kept segment to the
+/// latest start of the next, which holds every reading of it. `None` when no
+/// alignment exists.
+fn masked_spans(input: &str, out: &str) -> Option<Vec<Range<usize>>> {
+    if out == input {
+        return Some(Vec::new());
+    }
+    if let Some(changes) = pattern_changes(input, out) {
+        return Some(changes);
+    }
+    let parts: Vec<&str> = out.split(VALUE_MASK).collect();
+    let last = parts.len() - 1;
+    if last == 0 || !input.starts_with(parts[0]) {
+        return None;
+    }
+    let step = |at: usize| input[at..].chars().next().map(|c| at + c.len_utf8());
+    let mut earliest = vec![0; parts.len()];
+    for index in 1..=last {
+        let from = step(earliest[index - 1] + parts[index - 1].len())?;
+        earliest[index] = if index == last {
+            input
+                .len()
+                .checked_sub(parts[last].len())
+                .filter(|end| *end >= from)?
+        } else {
+            from + input[from..].find(parts[index])?
+        };
+    }
+    let mut latest = earliest.clone();
+    for index in (1..last).rev() {
+        let before = input[..latest[index + 1]].char_indices().last()?.0;
+        latest[index] = input[..before].rfind(parts[index])?;
+    }
+    if input.get(earliest[last]..)? != parts[last] {
+        return None;
+    }
+    Some(
+        (0..last)
+            .map(|index| earliest[index] + parts[index].len()..latest[index + 1])
+            .collect(),
+    )
+}
+
 /// How a text is redacted outside its JSON documents.
 type TextRedactor<'a> = &'a dyn Fn(&str) -> (String, usize);
 
@@ -3250,102 +3294,127 @@ fn redact_documents(
         .collect();
     let covered = stream_keys(&events);
 
-    let mut out = String::with_capacity(text.len());
-    let mut count = 0usize;
-    let mut run = String::new();
-    let mut lines = LineCursor::default();
-    let mut context: Option<LineValues> = None;
     // A YAML item or a printed dict around a document is read whole by the
     // text pass: the document is left in the run as a stand-in, put back
-    // after (`- name: DB_PASSWORD⏎  meta: {…}⏎  value: …`).
-    // A text holding a character of the stand-ins' range keeps the split.
-    let whole = !text.contains(|c: char| ('\u{E000}'..='\u{E01F}').contains(&c))
-        && !crate::core::export_secrets::text_secret_values(text).is_empty();
-    let mut placed: Vec<Option<String>> = vec![None; documents.len()];
-    let flush = |run: &mut String,
-                 out: &mut String,
-                 count: &mut usize,
-                 placed: &mut Vec<Option<String>>| {
-        if !run.is_empty() {
-            let (clean, changed) = redact(run);
-            out.push_str(&place_documents(&clean, placed));
-            *count = count.saturating_add(changed);
-            run.clear();
+    // after (`- name: DB_PASSWORD⏎  meta: {…}⏎  value: …`); so is a document
+    // glued to a word, a quote or a value opened before it reading on after
+    // it (`'s{…}=⏎hunter2`). That reading is joined with the one in runs
+    // apart: a value either masks is masked.
+    let stand_ins = StandIns::free_in(text);
+    let whole = stand_ins.is_some()
+        && (documents
+            .iter()
+            .any(|(span, _)| glued(text, span) != (false, false))
+            || !crate::core::export_secrets::text_secret_values(text).is_empty());
+    let stand_ins = stand_ins.unwrap_or(StandIns { base: 0xF0000 });
+    let read = |whole: bool| -> (String, usize) {
+        let mut out = String::with_capacity(text.len());
+        let mut count = 0usize;
+        let mut run = String::new();
+        let mut lines = LineCursor::default();
+        let mut context: Option<LineValues> = None;
+        let mut placed: Vec<Option<String>> = vec![None; documents.len()];
+        // Where a stand-in in the run is glued to a word (`'s{…}--password x`).
+        let mut pads: Vec<usize> = Vec::new();
+        let flush = |run: &mut String,
+                     out: &mut String,
+                     count: &mut usize,
+                     placed: &mut Vec<Option<String>>,
+                     pads: &mut Vec<usize>| {
+            if !run.is_empty() {
+                let (clean, changed) = either_reading(run, redact(run), pads, redact);
+                out.push_str(&stand_ins.place(&clean, placed));
+                *count = count.saturating_add(changed);
+                run.clear();
+                pads.clear();
+            }
+        };
+        for (item, cover) in items.iter().zip(&covered) {
+            match item {
+                Item::Text(range) => {
+                    let gap = &text[range.clone()];
+                    let cut = match cover {
+                        Cover::None => 0,
+                        Cover::All => gap.len(),
+                        Cover::Upto(cut) => *cut,
+                    };
+                    let masked = mask_lines(&gap[..cut]);
+                    if masked != gap[..cut] {
+                        count = count.saturating_add(1);
+                    }
+                    run.push_str(&masked);
+                    let (rest, changed) = mask_context(
+                        text,
+                        range.start + cut..range.end,
+                        &mut context,
+                        keep_placeholders,
+                    );
+                    run.push_str(&rest);
+                    count = count.saturating_add(changed);
+                }
+                Item::Document(index) => {
+                    let (span, json) = &documents[*index];
+                    let source = &text[span.clone()];
+                    let all = !matches!(cover, Cover::None);
+                    let (clean, changed) = match json {
+                        JsonText::Document(tree, tokens) => render_document(
+                            source,
+                            tree,
+                            tokens,
+                            &keys[*index].masked,
+                            all,
+                            &part,
+                            masks_value,
+                        ),
+                        _ => mask_every_string(source),
+                    };
+                    let assigned = assigned_document(text, span.start);
+                    if !assigned && (changed > 0 || fills_its_line(text, span)) {
+                        if whole {
+                            let (before, after) = glued(text, span);
+                            if before {
+                                pads.push(run.len());
+                            }
+                            run.push_str(&stand_ins.of(*index));
+                            if after {
+                                pads.push(run.len());
+                            }
+                            placed[*index] = Some(clean);
+                        } else {
+                            flush(&mut run, &mut out, &mut count, &mut placed, &mut pads);
+                            out.push_str(&clean);
+                        }
+                        count = count.saturating_add(changed);
+                        if changed > 0 {
+                            context = lines.after(text, span.end, context.take());
+                        }
+                    } else if changed > 0 {
+                        // The value of a name before it: the text pass reads every
+                        // literal of it under that name.
+                        run.push_str(&clean);
+                        count = count.saturating_add(changed);
+                        context = lines.after(text, span.end, context.take());
+                    } else {
+                        let (source, changed) =
+                            mask_context(text, span.clone(), &mut context, keep_placeholders);
+                        run.push_str(&source);
+                        count = count.saturating_add(changed);
+                    }
+                }
+            }
+        }
+        flush(&mut run, &mut out, &mut count, &mut placed, &mut pads);
+        if out == text {
+            (out, 0)
+        } else {
+            (out, count.max(1))
         }
     };
-    for (item, cover) in items.iter().zip(&covered) {
-        match item {
-            Item::Text(range) => {
-                let gap = &text[range.clone()];
-                let cut = match cover {
-                    Cover::None => 0,
-                    Cover::All => gap.len(),
-                    Cover::Upto(cut) => *cut,
-                };
-                let masked = mask_lines(&gap[..cut]);
-                if masked != gap[..cut] {
-                    count = count.saturating_add(1);
-                }
-                run.push_str(&masked);
-                let (rest, changed) = mask_context(
-                    text,
-                    range.start + cut..range.end,
-                    &mut context,
-                    keep_placeholders,
-                );
-                run.push_str(&rest);
-                count = count.saturating_add(changed);
-            }
-            Item::Document(index) => {
-                let (span, json) = &documents[*index];
-                let source = &text[span.clone()];
-                let all = !matches!(cover, Cover::None);
-                let (clean, changed) = match json {
-                    JsonText::Document(tree, tokens) => render_document(
-                        source,
-                        tree,
-                        tokens,
-                        &keys[*index].masked,
-                        all,
-                        &part,
-                        masks_value,
-                    ),
-                    _ => mask_every_string(source),
-                };
-                let assigned = assigned_document(text, span.start);
-                if !assigned && (changed > 0 || fills_its_line(text, span)) {
-                    if whole {
-                        run.push_str(&document_stand_in(*index));
-                        placed[*index] = Some(clean);
-                    } else {
-                        flush(&mut run, &mut out, &mut count, &mut placed);
-                        out.push_str(&clean);
-                    }
-                    count = count.saturating_add(changed);
-                    if changed > 0 {
-                        context = lines.after(text, span.end, context.take());
-                    }
-                } else if changed > 0 {
-                    // The value of a name before it: the text pass reads every
-                    // literal of it under that name.
-                    run.push_str(&clean);
-                    count = count.saturating_add(changed);
-                    context = lines.after(text, span.end, context.take());
-                } else {
-                    let (source, changed) =
-                        mask_context(text, span.clone(), &mut context, keep_placeholders);
-                    run.push_str(&source);
-                    count = count.saturating_add(changed);
-                }
-            }
-        }
+    let apart = read(false);
+    if !whole {
+        return apart;
     }
-    flush(&mut run, &mut out, &mut count, &mut placed);
-    if out == text {
-        (out, 0)
-    } else {
-        (out, count.max(1))
-    }
+    either_text(text, apart, read(true))
 }
 
 /// The values the line rules find on one line of a text, read whole
@@ -3481,58 +3550,178 @@ enum Item {
     Document(usize),
 }
 
-/// What stands for document `index` in the text pass: private-use characters
-/// no reader takes apart (a value under a secret's name masks it whole).
-fn document_stand_in(index: usize) -> String {
-    let mut stand_in = String::from('\u{E000}');
-    stand_in.extend(
-        format!("{index:x}")
-            .chars()
-            .filter_map(|digit| digit.to_digit(16))
-            .filter_map(|digit| char::from_u32(0xE010 + digit)),
-    );
-    stand_in.push('\u{E001}');
-    stand_in
+/// Whether the document at `span` is glued to a word before it and after it
+/// (`'s{…}--password x`), unlike `meta: {…}⏎` or `'Meta': {…},`.
+fn glued(text: &str, span: &Range<usize>) -> (bool, bool) {
+    let before = text[..span.start].chars().next_back();
+    let after = text[span.end..].chars().next();
+    (
+        before.is_some_and(|c| !(c.is_whitespace() || ":=,([{".contains(c))),
+        after.is_some_and(|c| !(c.is_whitespace() || ",)]}".contains(c))),
+    )
 }
 
-/// `text` with each whole stand-in put back as its document, once; a stand-in
-/// the text pass masked stays masked.
-fn place_documents(text: &str, placed: &mut [Option<String>]) -> String {
-    if !text.contains('\u{E000}') {
-        return text.to_owned();
+/// `input` with every change either reading of it made masked
+/// ([`masked_spans`]); unaligned, the reading keeping fewer letters (the
+/// second on a tie).
+fn either_text(input: &str, first: (String, usize), second: (String, usize)) -> (String, usize) {
+    match (
+        masked_spans(input, &first.0),
+        masked_spans(input, &second.0),
+    ) {
+        (Some(one), Some(other)) => masked_union(input, one.into_iter().chain(other).collect()),
+        _ if kept_letters(&first.0) < kept_letters(&second.0) => first,
+        _ => second,
     }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('\u{E000}') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + '\u{E000}'.len_utf8()..];
-        let digits: String = after
-            .chars()
-            .take_while(|c| ('\u{E010}'..='\u{E01F}').contains(c))
-            .collect();
-        let tail = &after[digits.len()..];
-        let index = digits.chars().try_fold(0usize, |index, c| {
-            index.checked_mul(16)?.checked_add(c as usize - 0xE010)
-        });
-        let document = match (index, tail.strip_prefix('\u{E001}')) {
-            (Some(index), Some(_)) if !digits.is_empty() => {
-                placed.get_mut(index).and_then(Option::take)
-            }
-            _ => None,
-        };
-        match document {
-            Some(document) => {
-                out.push_str(&document);
-                rest = &tail['\u{E001}'.len_utf8()..];
-            }
-            None => {
-                out.push('\u{E000}');
-                rest = after;
+}
+
+/// The letters and digits of `text` outside its masks.
+fn kept_letters(text: &str) -> usize {
+    text.split(VALUE_MASK)
+        .flat_map(str::chars)
+        .filter(|c| c.is_alphanumeric())
+        .count()
+}
+
+/// `input` with each of `cuts` masked, overlapping ones as one.
+fn masked_union(input: &str, mut cuts: Vec<Range<usize>>) -> (String, usize) {
+    cuts.retain(|cut| !cut.is_empty());
+    cuts.sort_by_key(|cut| cut.start);
+    let (mut out, mut copied, mut count) = (String::with_capacity(input.len()), 0usize, 0usize);
+    let mut cuts = cuts.into_iter().peekable();
+    while let Some(mut cut) = cuts.next() {
+        while let Some(more) = cuts.next_if(|more| more.start <= cut.end) {
+            cut.end = cut.end.max(more.end);
+        }
+        out.push_str(&input[copied..cut.start]);
+        out.push_str(VALUE_MASK);
+        copied = cut.end;
+        count += 1;
+    }
+    out.push_str(&input[copied..]);
+    (out, count)
+}
+
+/// The text pass of `run` (`plain`), joined with its reading with a space
+/// at each of `pads`, where a stand-in is glued to a word: a value either
+/// reading masks is masked (`password = {…}x` reads on, `{…}--password x`
+/// starts an option). Unaligned, `plain` stays.
+fn either_reading(
+    run: &str,
+    plain: (String, usize),
+    pads: &[usize],
+    redact: TextRedactor<'_>,
+) -> (String, usize) {
+    if pads.is_empty() {
+        return plain;
+    }
+    let mut padded = String::with_capacity(run.len() + pads.len());
+    let mut copied = 0;
+    for &pad in pads {
+        padded.push_str(&run[copied..pad]);
+        padded.push(' ');
+        copied = pad;
+    }
+    padded.push_str(&run[copied..]);
+    let spaced = redact(&padded);
+    let (Some(first), Some(second)) = (
+        masked_spans(run, &plain.0),
+        masked_spans(&padded, &spaced.0),
+    ) else {
+        return plain;
+    };
+    // Where each pad sits in `padded`, and an offset there back on `run`.
+    let spots: Vec<usize> = pads.iter().enumerate().map(|(k, pad)| pad + k).collect();
+    let back = |at: usize| at - spots.partition_point(|spot| *spot < at);
+    let cuts = first
+        .into_iter()
+        .chain(second.into_iter().map(|cut| back(cut.start)..back(cut.end)))
+        .collect();
+    masked_union(run, cuts)
+}
+
+/// The private-use characters that stand for documents in the text pass: a
+/// block of 32 from plane 15 the text itself never holds, so no character of
+/// the text is taken for one.
+#[derive(Clone, Copy)]
+struct StandIns {
+    base: u32,
+}
+
+impl StandIns {
+    /// The first block of plane 15 with no character of `text`, if any.
+    fn free_in(text: &str) -> Option<Self> {
+        const BLOCKS: usize = 2_047;
+        let mut used = [0u64; BLOCKS.div_ceil(64)];
+        for c in text.chars() {
+            let block = (c as u32).wrapping_sub(0xF0000) as usize / 32;
+            if block < BLOCKS {
+                used[block / 64] |= 1 << (block % 64);
             }
         }
+        (0..BLOCKS)
+            .find(|block| used[block / 64] & (1 << (block % 64)) == 0)
+            .map(|block| Self {
+                base: 0xF0000 + 32 * block as u32,
+            })
     }
-    out.push_str(rest);
-    out
+
+    fn char(self, offset: u32) -> char {
+        char::from_u32(self.base + offset).unwrap_or('\u{FFFD}')
+    }
+
+    /// What stands for document `index`: no reader takes it apart (a value
+    /// under a secret's name masks it whole).
+    fn of(self, index: usize) -> String {
+        let mut stand_in = String::from(self.char(0));
+        stand_in.extend(
+            format!("{index:x}")
+                .chars()
+                .filter_map(|digit| digit.to_digit(16))
+                .map(|digit| self.char(16 + digit)),
+        );
+        stand_in.push(self.char(1));
+        stand_in
+    }
+
+    /// `text` with each whole stand-in put back as its document, once; a
+    /// stand-in the text pass masked stays masked.
+    fn place(self, text: &str, placed: &mut [Option<String>]) -> String {
+        let (open, close) = (self.char(0), self.char(1));
+        if !text.contains(open) {
+            return text.to_owned();
+        }
+        let digit = |c: char| (c as u32).checked_sub(self.base + 16).filter(|d| *d < 16);
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(open) {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + open.len_utf8()..];
+            let digits: Vec<u32> = after.chars().map_while(digit).collect();
+            let tail = &after[digits.len() * open.len_utf8()..];
+            let index = digits.iter().try_fold(0usize, |index, d| {
+                index.checked_mul(16)?.checked_add(*d as usize)
+            });
+            let document = match (index, tail.strip_prefix(close)) {
+                (Some(index), Some(_)) if !digits.is_empty() => {
+                    placed.get_mut(index).and_then(Option::take)
+                }
+                _ => None,
+            };
+            match document {
+                Some(document) => {
+                    out.push_str(&document);
+                    rest = &tail[close.len_utf8()..];
+                }
+                None => {
+                    out.push(open);
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
 }
 
 /// Whether the JSON at `start` is the value of a secret-ish name written
