@@ -364,7 +364,9 @@ A shadow run always clears it.
 [src: file: backend/src/models/workflows.rs:1980-1998#chrome]
 
 The Claude adapter then adds `--chrome`, which keeps the `claude-in-chrome`
-server even under `--strict-mcp-config`, and allows `mcp__claude-in-chrome__*`.
+server even under `--strict-mcp-config`, and allows `mcp__claude-in-chrome__*`. Every other Claude launch gets
+`--no-chrome`, so a "Claude in Chrome by default" saved in the CLI's own
+settings never mounts the browser on a step that was not granted it.
 [src: file: backend/src/acp/claude_adapter.rs:375-380#chrome]
 
 The extension is attached to one browser, so one such step runs at a time

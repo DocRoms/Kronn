@@ -377,6 +377,11 @@ impl AcpTransport for ClaudeAcpAdapter {
             // `--strict-mcp-config`; its tools must be allowed by name too.
             args.push("--chrome".into());
             allowed_tools.push(CHROME_ALLOWED_TOOLS.into());
+        } else {
+            // A "Claude in Chrome enabled by default" saved in the CLI's own
+            // settings would otherwise mount the browser on a step nobody
+            // granted it to.
+            args.push("--no-chrome".into());
         }
         if self.launch.worker_context.is_none() && !allowed_tools.is_empty() {
             // One `=` argument: the CLI refuses a separate value it could take for a prompt.
@@ -1396,6 +1401,8 @@ exec sleep 30"#,
             let argv = std::fs::read_to_string(argv_file).unwrap();
             let args: Vec<&str> = argv.lines().collect();
             assert_eq!(args.contains(&"--chrome"), chrome, "{argv}");
+            // Not granted: the CLI's saved default must not turn Chrome on.
+            assert_eq!(args.contains(&"--no-chrome"), !chrome, "{argv}");
             let allowed = args
                 .iter()
                 .find_map(|arg| arg.strip_prefix("--allowedTools="))

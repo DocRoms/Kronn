@@ -5267,6 +5267,9 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             // file; strict only removes what Kronn did not put there.
             insert_claude_mcp_config(&mut args, mcp_json.to_string_lossy().to_string(), true);
         }
+        // The direct route never grants Chrome (a chrome step is refused
+        // above): a saved CLI default must not enable it either.
+        insert_claude_no_chrome(&mut args);
     }
 
     // API key is optional — agents use their own local auth by default
@@ -14554,6 +14557,17 @@ pub fn is_placed_mcp_json(path: &Path) -> bool {
         }
         _ => false,
     }
+}
+
+/// Adds `--no-chrome` before the prompt (and before `--append-system-prompt`,
+/// which would consume it as a value).
+pub fn insert_claude_no_chrome(args: &mut Vec<String>) {
+    let prompt_index = args.len().saturating_sub(1);
+    let insert_at = args
+        .iter()
+        .position(|arg| arg == "--append-system-prompt")
+        .unwrap_or(prompt_index);
+    args.insert(insert_at, "--no-chrome".into());
 }
 
 pub fn insert_claude_mcp_config(args: &mut Vec<String>, config: String, strict: bool) {
