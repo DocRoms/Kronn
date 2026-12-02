@@ -2632,6 +2632,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-redact",
  "libc",
  "open",
  "pdf-extract",
@@ -2902,6 +2903,19 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "kronn-redact"
+version = "0.15.3"
+dependencies = [
+ "regex-lite",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "toml 1.1.4+spec-1.1.0",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ pub mod audit_documents;
 pub mod audit_mcp_filter;
 pub mod audit_run_state;
 pub mod background_priority;
-pub mod baseline;
+pub use kronn_redact::core::baseline;
 pub mod brief_conventions;
 pub mod checkout_release;
 pub mod checksums;
@@ -39,7 +39,37 @@ pub mod embed_origins;
 pub mod endpoint_reachability;
 pub mod env;
 pub mod execution_variables;
-pub mod export_secrets;
+/// [`kronn_redact::core::export_secrets`], read on the models of this crate.
+pub mod export_secrets {
+    use crate::models::{QuickApi, QuickExec, QuickPrompt, Workflow};
+    pub use kronn_redact::core::export_secrets::*;
+
+    /// A definition about to be written to a repository, of these models.
+    pub type RepositoryResource<'a> = kronn_redact::core::export_secrets::RepositoryResource<
+        'a,
+        Workflow,
+        QuickPrompt,
+        QuickApi,
+        QuickExec,
+    >;
+
+    macro_rules! resource {
+        ($ty:ty, $kind:ty) => {
+            impl Resource<$kind> for $ty {
+                fn id(&self) -> &str {
+                    &self.id
+                }
+                fn name(&self) -> &str {
+                    &self.name
+                }
+            }
+        };
+    }
+    resource!(Workflow, kind::Workflow);
+    resource!(QuickPrompt, kind::QuickPrompt);
+    resource!(QuickApi, kind::QuickApi);
+    resource!(QuickExec, kind::QuickExec);
+}
 pub mod frontend_spa;
 pub mod fs_guard;
 pub mod generated_paths;
@@ -64,7 +94,7 @@ pub mod pricing;
 pub mod project_toolchains;
 pub mod quota_text;
 pub mod recovery;
-pub mod redact;
+pub use kronn_redact::core::redact;
 pub mod registry;
 pub mod resume_bundle;
 pub mod room_lang;

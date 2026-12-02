@@ -41,6 +41,7 @@ pub mod workflows {
 
 pub use crate::db::Database;
 pub use crate::models::AppConfig;
+pub use kronn_redact::debug_without_secrets;
 
 /// The `backend/` folder: this crate's manifest sits two folders below it.
 pub const BACKEND_DIR: &str = {

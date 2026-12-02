@@ -1,0 +1,31 @@
+[package]
+name = "kronn-redact"
+description = "Kronn backend, base crate: the redaction of secrets, below every layer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_redact"
+path = "../../src/redact.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+
+[dependencies]
+regex-lite = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+# The tests read real models (a workflow, a quick prompt): only the tests see
+# the layer above, through this dev-dependency.
+kronn-l0 = { path = "../l0", default-features = false }
+chrono = { workspace = true }
+proptest = { workspace = true }

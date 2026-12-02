@@ -2724,6 +2724,7 @@ fn mask_value_expressions(text: &str, masks: &dyn Fn(&str, &str) -> bool) -> (St
 }
 
 /// [`mask_value_expressions`] without its gate.
+#[cfg(test)]
 fn mask_value_expressions_ungated(
     text: &str,
     masks: &dyn Fn(&str, &str) -> bool,

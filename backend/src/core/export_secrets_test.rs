@@ -7,6 +7,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use ts_rs::TS;
 
+/// A definition about to be written to a repository, of the models.
+type RepositoryResource<'a> =
+    super::RepositoryResource<'a, Workflow, QuickPrompt, QuickApi, QuickExec>;
+
 /// Steps read as the steps of a workflow are: through [`redact_workflow`], the
 /// baseline readers included.
 fn redact_steps<'a>(

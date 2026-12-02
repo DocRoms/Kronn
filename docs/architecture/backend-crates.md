@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of eight crates: four layers, three feature
-crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of nine crates: a base crate, four layers,
+three feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -11,14 +11,15 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 
 | Crate | Root file | Depends on |
 |---|---|---|
-| `kronn-l0` | `backend/src/layer0.rs` | external crates only |
+| `kronn-redact` (base: the redaction of secrets) | `backend/src/redact.rs` | external crates only |
+| `kronn-l0` | `backend/src/layer0.rs` | `kronn-redact` |
 | `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0` |
 | `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit` |
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit` |
 | `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-plugins` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all seven |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all eight |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -27,6 +28,16 @@ crate's modules live in `backend/src/<top>/`, and a file belongs to the crate
 whose root declares its module.
 
 ## Layers and feature crates
+
+`kronn-redact` sits below every layer and uses nothing else of Kronn: the
+redaction of secrets (`core::redact`, `core::export_secrets`,
+`core::baseline`) and the `debug_without_secrets!` macro. It took kronn-l0 back
+under the size limit. kronn-l0 re-exports its modules in `core`, so their paths
+do not change. The export reads models it cannot name through a trait,
+`export_secrets::Resource`, that kronn-l0 implements for `Workflow` and the
+quick items; kronn-l0's `core::export_secrets` adds the `RepositoryResource` of
+those models. Its tests build real models through a dev-dependency on kronn-l0,
+the one dependency cycle of the workspace, which Cargo allows for tests.
 
 Layers hold the shared base that most of the backend uses: storage, models,
 the agent runners, the process and sandbox plumbing. A feature crate holds one
