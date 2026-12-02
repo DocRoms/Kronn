@@ -21,6 +21,7 @@
 }
 
 .wf-auto-disabled-panel {
+  container: wf-pending / inline-size;
   border-top: 1px solid var(--kr-border-light);
   padding: var(--kr-sp-2) var(--kr-sp-3) var(--kr-sp-3);
 }
@@ -159,15 +160,30 @@
 
 .wf-pending-footer {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--kr-sp-2);
 }
 
 .wf-pending-hint {
-  flex: 1;
+  flex: 1 1 16rem;
+  min-width: 0;
   font-size: var(--kr-fs-xs);
   color: var(--kr-text-secondary);
+}
+
+/* The panel sits beside the sidebar, so it is its width that decides: the
+   code goes under its step, at full width, once the four columns no longer fit. */
+@container wf-pending (width < 640px) {
+  .wf-pending-line {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .wf-pending-code {
+    grid-column: 1 / -1;
+    order: 1;
+  }
 }
 
 .wf-pending-approve:disabled {
