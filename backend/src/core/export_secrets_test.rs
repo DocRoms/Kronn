@@ -7,25 +7,42 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use ts_rs::TS;
 
-/// Steps read as the steps of a workflow are.
+/// Steps read as the steps of a workflow are: through [`redact_workflow`], the
+/// baseline readers included.
 fn redact_steps<'a>(
     workflow_id: &str,
     workflow_name: &str,
     steps: impl Iterator<Item = &'a mut WorkflowStep>,
     found: &mut Vec<RedactedField>,
 ) {
-    for step in steps {
-        let name = format!("{workflow_name} › {}", step.name);
-        redact_as(
-            step,
-            "workflow_step",
-            (workflow_id, &name),
-            STEP_TABLES,
-            false,
-            found,
-        )
-        .unwrap();
+    let mut steps: Vec<&mut WorkflowStep> = steps.collect();
+    let mut workflow = workflow_of(workflow_id, workflow_name, steps.iter().map(|step| &**step));
+    redact_workflow(&mut workflow, found).unwrap();
+    for (step, redacted) in steps.iter_mut().zip(workflow.steps) {
+        **step = redacted;
     }
+}
+
+/// A workflow holding `steps` and nothing else to redact.
+pub(crate) fn workflow_of<'a>(
+    id: &str,
+    name: &str,
+    steps: impl Iterator<Item = &'a WorkflowStep>,
+) -> Workflow {
+    let steps: Vec<Value> = steps
+        .map(|step| serde_json::to_value(step).unwrap())
+        .collect();
+    serde_json::from_value(json!({
+        "id": id, "name": name, "project_id": null,
+        "trigger": { "type": "Manual" },
+        "steps": steps,
+        "actions": [],
+        "safety": { "sandbox": false, "require_approval": false },
+        "concurrency_limit": null,
+        "enabled": true,
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
 }
 
 fn api(
@@ -7182,13 +7199,11 @@ fn a_password_option_value_is_read_in_free_text() {
 /// operator is never an option's value.
 #[test]
 fn a_closing_quote_or_an_operator_is_no_value() {
-    r14_cases(&[
-        ("curl -d 'a=1&password=' https://x.test && echo ok", None),
-        (
-            "mysql -h db -p && mysql -phunter2",
-            Some("mysql -h db -p && mysql -p***REDACTED***"),
-        ),
-    ]);
+    // The baseline takes the operator for the value: masked too.
+    r14_cases(&[(
+        "mysql -h db -p && mysql -phunter2",
+        Some("mysql -h db -p ***REDACTED*** mysql -p***REDACTED***"),
+    )]);
     // A value glued to the quote is the word's, letters alone too: the cut
     // value runs to the end of the line.
     for glued in [
@@ -8165,6 +8180,45 @@ const REVIEWED: &[(&str, &[&str])] = &[
         "Use --password as told\nDB_PASSWORD=hunter2",
         &["hunter2"],
     ),
+    (
+        concat!("--password x)password = hunter2Secret g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        &["hunter2Secret", "ghp_abcdef"],
+    ),
+    (
+        concat!("--password x)password = hunter2Secret xo", "xb-1234567890-abcdefghijklmnop"),
+        &["hunter2Secret", "abcdefghijklmnop"],
+    ),
+    // Agent output keeps it, as the baseline does: the other surfaces mask it.
+    ("'a=1&--password=' | hunter2Secret", &[]),
+    (
+        "'a=1&api_key=' -hunter2Secret",
+        &["hunter2Secret"],
+    ),
+    (
+        "curl -d 'a=1&token=' -hunter2Secret",
+        &["hunter2Secret"],
+    ),
+    (
+        "x 'a&password=' -Secret123",
+        &["Secret123"],
+    ),
+    ("curl -d 'a=1&password=' https://x.test hunter2Secret", &[]),
+    (
+        "let x: &'a str = \"\"; user='admin';password='hunter2Secret'",
+        &["hunter2Secret"],
+    ),
+    (
+        "// users' config\nuser='admin';password='hunter2Secret'",
+        &["hunter2Secret"],
+    ),
+    (
+        "let x = (&'a,password='hunter2Secret');",
+        &["hunter2Secret"],
+    ),
+    (
+        concat!("https://x.test/?token=zz-sec-9{\"password\":\"1\"}--password hunter2 g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        &["zz-sec-9", "ghp_abcdef"],
+    ),
 ];
 
 /// The secrets of `text` one of the five surfaces shows.
@@ -8212,7 +8266,7 @@ fn no_reviewed_fixture_input_shows_a_secret_on_any_surface() {
         kept.extend(kept_on_a_surface(text, &secrets));
         read += 1;
     }
-    assert_eq!(read, 1_954);
+    assert_eq!(read, 3_914);
     assert!(kept.is_empty(), "{}", kept.join("\n"));
 }
 
@@ -8289,10 +8343,14 @@ fn stand_ins_avoid_the_texts_own_characters() {
 #[test]
 fn a_spaced_separator_sets_an_option_value_apart() {
     for (text, want) in [
-        ("x -password = hunter2", "x -password = ***REDACTED***"),
+        // The baseline reads `=` as the value and masks the word after it too.
+        (
+            "x -password = hunter2",
+            "x -password ***REDACTED*** ***REDACTED***",
+        ),
         (
             "cmd --password = hunter2 && x",
-            "cmd --password = ***REDACTED*** && x",
+            "cmd --password ***REDACTED*** ***REDACTED*** && x",
         ),
         ("hunter2 -passwd =", "hunter2 -passwd ***REDACTED***"),
     ] {
@@ -8429,12 +8487,9 @@ fn a_quote_closes_only_the_word_it_opens() {
     }
     let text = "curl -d 'a=1&password=' CorrectHorseBattery https://x.test";
     assert_eq!(audited(text), "curl -d 'a=1&password='***REDACTED***");
-    for text in [
-        "curl -d 'a=1&password=' https://x.test && echo ok",
-        "curl -d 'a=1&password=' -X POST https://x.test",
-    ] {
-        assert_eq!(audited(text), text);
-    }
+    // The baseline masks what follows such a quote: the union keeps that.
+    let text = "curl -d 'a=1&password=' https://x.test && echo ok";
+    assert_eq!(audited(text), "curl -d 'a=1&password='***REDACTED***");
 }
 
 /// A text with characters of several bytes is aligned on its masks without
@@ -8526,4 +8581,197 @@ fn the_round_28_readers_stay_linear() {
         300,
         &prompt,
     );
+}
+
+// ── Round 29 ───────────────────────────────────────────
+
+/// Every surface masks at least what the baseline readers mask
+/// ([`crate::core::baseline`]): no word they take out of a text shows on it,
+/// and an export field they replace is replaced.
+mod baseline_union {
+    use super::*;
+    use proptest::prelude::*;
+
+    const FRAGMENTS: &[&str] = &[
+        "password=",
+        "password = ",
+        "token: ",
+        "api_key=",
+        "\"api_key\": \"",
+        "\"password\":\"1\"",
+        "--password ",
+        "--password=",
+        "-p",
+        " -u admin:",
+        "mysql ",
+        "curl -d ",
+        "'a=1&password='",
+        "hunter2Secret",
+        "S3cr3tVal-99",
+        concat!("g", "hp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        concat!("xo", "xb-1234567890-abcdefghijklmnop"),
+        "https://user:hunter3pw@db.example.com/",
+        "- name: DB_PASSWORD\n  value: ",
+        "{'Name': 'DB_PASSWORD', 'Value': '",
+        "{",
+        "}",
+        "[",
+        "]",
+        "'",
+        "\"",
+        " ",
+        "\n",
+        "\t",
+        "=",
+        ":",
+        ",",
+        ";",
+        "&&",
+        "|",
+        ")",
+        "(",
+        "&'a ",
+        "users' ",
+        "é",
+        "🎉",
+        "日本",
+        "x",
+        "Use ",
+        "\u{E000}",
+    ];
+
+    fn kept(input: &str, based: &str, head: &str) -> Vec<String> {
+        let words = |text: &str| -> HashSet<String> {
+            text.split(|c: char| !(c.is_alphanumeric() || "-_.+/~".contains(c)))
+                .filter(|part| part.chars().count() >= 4)
+                .map(str::to_owned)
+                .collect()
+        };
+        let (input, based, head) = (words(input), words(based), words(head));
+        input
+            .difference(&based)
+            .filter(|word| head.contains(*word))
+            .cloned()
+            .collect()
+    }
+
+    fn step_field(text: &str, prompt: bool, base: bool) -> String {
+        let mut step = WorkflowStep {
+            name: "hook".into(),
+            ..WorkflowStep::default()
+        };
+        if prompt {
+            step.prompt_template = text.into();
+        } else {
+            step.exec_setup_command = Some(text.into());
+        }
+        let mut workflow = workflow_of("wf", "n", std::iter::once(&step));
+        if base {
+            let mut found = vec![];
+            let _ =
+                crate::core::baseline::export_secrets::redact_workflow(&mut workflow, &mut found);
+        } else {
+            let mut found = vec![];
+            let _ = redact_workflow(&mut workflow, &mut found);
+        }
+        let step = workflow.steps.remove(0);
+        if prompt {
+            step.prompt_template
+        } else {
+            step.exec_setup_command.unwrap_or_default()
+        }
+    }
+
+    /// Whether `input` breaks the guarantee on a surface, and how.
+    pub(super) fn broken(input: &str) -> Vec<String> {
+        use crate::core::baseline::redact as base;
+        let mut broken = Vec::new();
+        for (surface, based, head) in [
+            (
+                "audit",
+                base::redact_for_audit_artifact(input).0,
+                crate::core::redact::redact_for_audit_artifact(input).0,
+            ),
+            (
+                "stored",
+                base::redact_stored_text(input),
+                crate::core::redact::redact_stored_text(input),
+            ),
+            (
+                "agent",
+                base::redact_agent_output(input),
+                crate::core::redact::redact_agent_output(input),
+            ),
+        ] {
+            for word in kept(input, &based, &head) {
+                broken.push(format!("{surface} keeps {word:?} of {input:?}: {head:?}"));
+            }
+        }
+        for (surface, prompt) in [("prompt", true), ("exec", false)] {
+            if step_field(input, prompt, true) == REDACTED
+                && step_field(input, prompt, false) != REDACTED
+            {
+                broken.push(format!("{surface} keeps {input:?}"));
+            }
+        }
+        broken
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        #[test]
+        fn no_surface_masks_less_than_the_baseline(
+            parts in proptest::collection::vec(proptest::sample::select(FRAGMENTS), 0..14)
+        ) {
+            let input = parts.concat();
+            let broken = broken(&input);
+            prop_assert!(broken.is_empty(), "{}", broken.join("\n"));
+        }
+    }
+
+    /// The reviewed inputs where these readers alone kept a secret the
+    /// baseline masks.
+    #[test]
+    fn the_reviewed_inputs_mask_what_the_baseline_masks() {
+        let broken: Vec<String> = REVIEWED.iter().flat_map(|(text, _)| broken(text)).collect();
+        assert!(broken.is_empty(), "{}", broken.join("\n"));
+    }
+
+    /// Prose password words and the audit's masks are matched in one pass, at
+    /// a size where a pass per word would show.
+    #[test]
+    fn prose_words_are_matched_in_one_pass() {
+        let line = "Use --password never here.\n";
+        assert!(!masks_beyond_prose_words(line));
+        assert!(masks_beyond_prose_words(
+            "Use --password never here. token=S3cr3tVal-99\n"
+        ));
+        let ranges =
+            |n: usize| -> Vec<Range<usize>> { (0..n).map(|i| 10 * i..10 * i + 5).collect() };
+        assert_linear(
+            "prose words against masks",
+            &|n| "x".repeat(n),
+            20_000,
+            &|text| {
+                let words = ranges(text.len());
+                assert!(!outside_words(&words, &words));
+            },
+        );
+    }
+
+    /// A key longer than the baseline's leaf paths, over a secret, is masked.
+    #[test]
+    fn a_long_key_over_a_secret_is_masked() {
+        let key = format!("{}password", "k".repeat(292));
+        assert_eq!(key.len(), 300);
+        let text = format!("{{\"{key}\": \"hunter2Secret\"}}");
+        for out in [
+            audited(&text),
+            crate::core::redact::redact_stored_text(&text),
+            stored(&text),
+        ] {
+            assert!(!out.contains("hunter2Secret"), "{out}");
+        }
+    }
 }
