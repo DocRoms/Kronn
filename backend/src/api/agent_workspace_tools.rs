@@ -2335,6 +2335,12 @@ pub fn search_text_payload_guarded(
         None => root.to_path_buf(),
     };
     let (entries, walk_truncated) = walk_bounded(root, &start, MAX_WALK_DEPTH);
+    // Each file is read under the canonical root, never through a link and only
+    // when it is a regular file: a committed link or FIFO is skipped.
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| Refusal::NoWorkspace.message())?;
+    let protected = crate::core::trust_sandbox::protected_dirs();
 
     let mut matches: Vec<Value> = Vec::new();
     let mut file_revisions: BTreeMap<String, String> = BTreeMap::new();
@@ -2364,11 +2370,22 @@ pub fn search_text_payload_guarded(
         if skip_secrets && crate::acp::secret_files::is_secret_path(&root.join(relative)) {
             continue;
         }
-        let Ok(body) = std::fs::read(root.join(relative)) else {
-            // Unreadable is not a failure of the search: it is one file the
-            // answer does not cover, and the walk already told us it exists.
+        let file = canonical_root.join(relative);
+        if protected.iter().any(|dir| file.starts_with(dir)) {
+            continue;
+        }
+        // Unreadable (a link, not a regular file, more than one name) is not a
+        // failure of the search: it is one file the answer does not cover.
+        let Ok(Some(body)) = crate::core::fs_guard::guarded_read_head_one_name(
+            &canonical_root,
+            &file,
+            MAX_SEARCH_FILE_BYTES + 1,
+        ) else {
             continue;
         };
+        if body.len() as u64 > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
         if body.contains(&0) {
             continue; // Binary. A byte match in it is not a line the model can read.
         }
@@ -4695,6 +4712,64 @@ mod tests {
         );
         assert!(write_file_payload(root.path(), &relative, "pwned").is_err());
         assert!(!victim.exists(), "the refusal must happen before any write");
+    }
+
+    /// A link committed in a repository: `read_file` refuses it, so a search
+    /// must not read through it either.
+    #[cfg(unix)]
+    #[test]
+    fn search_text_never_reads_through_a_link_out_of_the_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("hosts.yml"), "oauth_token: hunter2\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("hosts.yml"),
+            root.path().join("notes.txt"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("config")).unwrap();
+        std::fs::write(root.path().join("real.txt"), "no secret here\n").unwrap();
+
+        for glob in [None, Some("**/*"), Some("config/**")] {
+            let found = search_text_payload_guarded(root.path(), "hunter2", glob, false, true);
+            let found = match found {
+                Ok(found) => found,
+                // A glob that starts in the link is refused outright.
+                Err(refused) => {
+                    assert!(glob == Some("config/**"), "{glob:?}: {refused}");
+                    continue;
+                }
+            };
+            assert_eq!(found["count"], json!(0), "{glob:?}: {found}");
+        }
+        let own = search_text_payload_guarded(root.path(), "secret", None, false, true).unwrap();
+        assert_eq!(own["count"], json!(1), "{own}");
+    }
+
+    /// A FIFO in the tree is skipped: opening it for a plain read would block
+    /// the search forever.
+    #[cfg(unix)]
+    #[test]
+    fn search_text_skips_a_fifo_without_blocking() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("a.txt"), "marker\n").unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(root.path().join("pipe.txt"))
+            .status()
+            .unwrap()
+            .success());
+        let dir = root.path().to_path_buf();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(search_text_payload_guarded(
+                &dir, "marker", None, false, true,
+            ));
+        });
+        let found = finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("search_text blocked on a FIFO")
+            .unwrap();
+        assert_eq!(found["count"], json!(1), "{found}");
     }
 }
 
