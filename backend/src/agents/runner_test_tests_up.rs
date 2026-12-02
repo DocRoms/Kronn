@@ -15548,6 +15548,7 @@ async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
         .expect("a skill line")
         .to_owned();
     let skills = vec!["accessibility".to_string()];
+    std::fs::write(work.join("CLAUDE.md"), "Read the heron notes first.\n").unwrap();
     let work_text = work.to_str().unwrap().to_owned();
     for full_access in [false, true] {
         let _ = std::fs::remove_file(&argv_file);
@@ -15576,7 +15577,75 @@ async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
             full_access,
             "full access {full_access}: the native hint in {argv}"
         );
+        // The CLI loads CLAUDE.md itself only at full access.
+        assert_eq!(
+            argv.contains("Read the heron notes first."),
+            !full_access,
+            "full access {full_access}: CLAUDE.md in {argv}"
+        );
     }
+}
+
+// The repository's CLAUDE.md is inlined only when it is a plain file of the
+// root: a link (out of the root, or to a credential), a FIFO and a file with
+// another name are left out, and a long one is cut.
+#[cfg(unix)]
+#[test]
+fn claude_repository_instructions_inline_only_a_plain_file_of_the_root() {
+    use crate::agents::runner::claude_repository_instructions as read;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("notes"), "OUTSIDE-SECRET\n").unwrap();
+    let fresh = || {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".env"), "TOKEN=hunter2\n").unwrap();
+        root
+    };
+    let linked_out = fresh();
+    std::os::unix::fs::symlink(
+        outside.path().join("notes"),
+        linked_out.path().join("CLAUDE.md"),
+    )
+    .unwrap();
+    let linked_env = fresh();
+    std::os::unix::fs::symlink(
+        linked_env.path().join(".env"),
+        linked_env.path().join("CLAUDE.md"),
+    )
+    .unwrap();
+    let hard = fresh();
+    std::fs::hard_link(outside.path().join("notes"), hard.path().join("CLAUDE.md")).unwrap();
+    for (case, root) in [
+        ("link out", &linked_out),
+        ("link to .env", &linked_env),
+        ("hard link", &hard),
+    ] {
+        let text = read(root.path());
+        assert!(
+            !text.contains("OUTSIDE-SECRET") && !text.contains("hunter2"),
+            "{case}: {text}"
+        );
+    }
+    let fifo = fresh();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(fifo.path().join("CLAUDE.md"))
+        .status()
+        .unwrap()
+        .success());
+    let dir = fifo.path().to_path_buf();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(read(&dir));
+    });
+    let text = finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a FIFO blocked the read");
+    assert!(text.is_empty(), "{text}");
+    let long = fresh();
+    std::fs::create_dir(long.path().join(".claude")).unwrap();
+    std::fs::write(long.path().join(".claude/CLAUDE.md"), "x".repeat(30 * 1024)).unwrap();
+    let text = read(long.path());
+    assert!(text.contains("truncated by Kronn"), "{}", text.len());
+    assert!(text.len() < 25 * 1024, "{}", text.len());
 }
 
 // The adapter's argv for a Claude Code policy is the direct one but the prompt.
