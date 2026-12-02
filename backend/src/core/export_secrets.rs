@@ -27,7 +27,7 @@ use crate::core::redact::{
 /// Written in place of a masked value; readable enough to say what to do.
 pub const REDACTED: &str = "[redacted by Kronn export: set it again or use a connection]";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RedactedField {
     /// `workflow`, `workflow_step`, `quick_prompt`, `quick_api` or `quick_exec`.
@@ -4194,6 +4194,18 @@ fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
         found.truncate(before);
         failed(error)
     })?;
+    join_found(found, before, base_found);
+    Ok(())
+}
+
+/// `found` with each field of `base_found` it does not list after `before`.
+fn join_found(
+    found: &mut Vec<RedactedField>,
+    before: usize,
+    base_found: Vec<baseline::RedactedField>,
+) {
+    let mut listed: std::collections::HashSet<RedactedField> =
+        found[before..].iter().cloned().collect();
     for field in base_found {
         let field = RedactedField {
             kind: field.kind,
@@ -4201,21 +4213,17 @@ fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
             name: field.name,
             field: field.field,
         };
-        if !found[before..].contains(&field) {
+        if listed.insert(field.clone()) {
             found.push(field);
         }
     }
-    Ok(())
 }
 
 /// `value` (what these readers wrote of `original`) with what `based` (the
 /// baseline's) changed and it left: a field both changed differently is
-/// replaced whole.
+/// replaced whole. Subtrees of the same shape are walked, and compared only
+/// where they differ in shape or at a leaf, so each node is compared once.
 fn unite_fields(original: &Value, value: &mut Value, based: &Value) {
-    if based == original || *value == *based {
-        return;
-    }
-    let unchanged = *value == *original;
     match (original, &mut *value, based) {
         (Value::Object(original), Value::Object(fields), Value::Object(based)) => {
             for (key, field) in fields.iter_mut() {
@@ -4231,8 +4239,9 @@ fn unite_fields(original: &Value, value: &mut Value, based: &Value) {
                 unite_fields(original, item, based);
             }
         }
-        _ if unchanged => *value = based.clone(),
-        _ => *value = Value::String(REDACTED.to_owned()),
+        (_, item, _) if based == original || *item == *based => {}
+        (_, item, _) if *item == *original => *item = based.clone(),
+        (_, item, _) => *item = Value::String(REDACTED.to_owned()),
     }
 }
 

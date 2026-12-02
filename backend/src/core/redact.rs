@@ -2808,7 +2808,7 @@ fn mask_value_expressions_in(
 }
 
 /// What [`mask_value_expressions`] writes in place of a literal's body.
-const VALUE_MASK: &str = "***REDACTED***";
+pub(crate) const VALUE_MASK: &str = "***REDACTED***";
 
 /// The bodies, in order, of the literals [`mask_value_expressions`] masks in
 /// `text` (see there).
@@ -3004,10 +3004,7 @@ pub fn redact_for_audit_artifact(input: &str) -> (String, usize) {
         input,
         redact_for_audit_artifact_extended(input),
         crate::core::baseline::redact::redact_for_audit_artifact(input),
-        (
-            &redact_for_audit_artifact_extended,
-            &crate::core::baseline::redact::redact_for_audit_artifact,
-        ),
+        &redact_for_audit_artifact_extended,
     )
 }
 
@@ -3018,15 +3015,14 @@ pub(crate) fn redact_for_audit_artifact_extended(input: &str) -> (String, usize)
 
 /// `extended` (these readers' output for `input`) joined with `based` (the
 /// baseline's, [`crate::core::baseline`]): every byte either masks is
-/// masked. Unaligned, the two are composed: the baseline reads these
-/// readers' output when that keeps no word the baseline took out of `input`;
-/// else these readers read the baseline's output, which keeps every mask of
-/// it, with each word they took out of `input` masked there too.
+/// masked. Unaligned, these readers read the baseline's output, which keeps
+/// every mask of it, and each word they took out of `input` is masked there
+/// too: nothing the baseline took out can show.
 fn with_baseline(
     input: &str,
     extended: (String, usize),
     based: (String, usize),
-    (read, read_based): (TextRedactor<'_>, TextRedactor<'_>),
+    read: TextRedactor<'_>,
 ) -> (String, usize) {
     if based.0 == input || based.0 == extended.0 {
         return extended;
@@ -3037,11 +3033,6 @@ fn with_baseline(
     ) {
         (Some(one), Some(other)) => masked_union(input, one.into_iter().chain(other).collect()),
         _ => {
-            let removed = removed_words(input, &based.0);
-            let (over, count) = read_based(&extended.0);
-            if words(&over).is_disjoint(&removed) {
-                return (over, extended.1.saturating_add(count).max(1));
-            }
             let (out, count) = read(&based.0);
             let (out, words) = mask_words(&out, &removed_words(input, &extended.0));
             (
@@ -3074,11 +3065,26 @@ fn removed_words<'a>(input: &'a str, out: &str) -> std::collections::HashSet<&'a
         .collect()
 }
 
-/// `text` with each of `removed` masked where it is a whole word.
+/// `text` with each of `removed` masked where it is a whole word, outside the
+/// placeholders already there (`REDACTED` of `***REDACTED***` is no word).
 fn mask_words(text: &str, removed: &std::collections::HashSet<&str>) -> (String, usize) {
     if removed.is_empty() {
         return (text.to_owned(), 0);
     }
+    let (mut out, mut count) = (String::with_capacity(text.len()), 0usize);
+    for (index, part) in text.split(VALUE_MASK).enumerate() {
+        if index > 0 {
+            out.push_str(VALUE_MASK);
+        }
+        let (masked, words) = mask_words_in(part, removed);
+        out.push_str(&masked);
+        count += words;
+    }
+    (out, count)
+}
+
+/// [`mask_words`] on a text without placeholders.
+fn mask_words_in(text: &str, removed: &std::collections::HashSet<&str>) -> (String, usize) {
     let (mut out, mut count, mut at) = (String::with_capacity(text.len()), 0usize, 0usize);
     let mut start = None;
     for (index, c) in text.char_indices().chain([(text.len(), ' ')]) {
@@ -4132,7 +4138,7 @@ pub fn redact_stored_text(text: &str) -> String {
         )
     };
     let based = |text: &str| (crate::core::baseline::redact::redact_stored_text(text), 0);
-    with_baseline(text, extended(text), based(text), (&extended, &based)).0
+    with_baseline(text, extended(text), based(text), &extended).0
 }
 
 /// The text pass of stored text: the URL strip and the audit's patterns, then
@@ -4176,7 +4182,7 @@ pub fn redact_agent_output(input: &str) -> String {
         )
     };
     let based = |text: &str| (crate::core::baseline::redact::redact_agent_output(text), 0);
-    with_baseline(input, extended(input), based(input), (&extended, &based)).0
+    with_baseline(input, extended(input), based(input), &extended).0
 }
 
 /// The text pass of stored agent output: its guarded patterns, then the
@@ -9744,6 +9750,18 @@ mod tests {
         ] {
             assert_eq!(redact_stored_text(plain), plain);
         }
+    }
+
+    #[test]
+    fn a_word_the_union_masks_is_never_one_inside_a_placeholder() {
+        let removed: std::collections::HashSet<&str> = ["REDACTED", "hunter2Secret"].into();
+        assert_eq!(
+            mask_words("x=***REDACTED*** REDACTED hunter2Secret", &removed),
+            (
+                "x=***REDACTED*** ***REDACTED*** ***REDACTED***".to_owned(),
+                2
+            )
+        );
     }
 
     #[test]
