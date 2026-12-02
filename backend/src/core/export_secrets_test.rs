@@ -7837,8 +7837,9 @@ fn the_round_25_readers_stay_linear() {
 
 // ── Round 26 ───────────────────────────────────────────
 
-/// A quote no line of its item closes ends with the item: the items after it
-/// are read as such.
+/// A quote no line of its item closes ends at the next item or key at or left
+/// of its key: the items after it are read as such. A line of text there
+/// still closes it.
 #[test]
 fn an_unclosed_quote_ends_with_its_item() {
     r14_cases(&[
@@ -7860,7 +7861,7 @@ fn an_unclosed_quote_ends_with_its_item() {
         ),
         (
             "- name: DB_PASSWORD\n  value: \"hunter2\nnote\" here",
-            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\nnote\" here"),
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\" here"),
         ),
         (
             "- name: WORKDIR\n  value: \"C:\\build\\\"\n- name: LOG_LEVEL\n  value: debug",
@@ -7923,5 +7924,387 @@ fn the_round_26_readers_stay_linear() {
         ),
     ] {
         assert_linear(&format!("{label}: audit"), make, size, &audit);
+    }
+}
+
+// ── Round 27 ───────────────────────────────────────────
+
+/// Every input the reviews of these readers gave, with the secrets in it:
+/// none is shown on any surface.
+const REVIEWED: &[(&str, &[&str])] = &[
+    (
+        "env:\n- name: WORKDIR\n  value: \"C:\\build\\\"\n- name: DB_PASSWORD\n  value: hunter2",
+        &["hunter2"],
+    ),
+    (
+        "env:\n  - name: GREETING\n    value: \"Hello\n  - name: DB_PASSWORD\n    value: hunter2",
+        &["hunter2"],
+    ),
+    (
+        "- name: MOTD\n  value: \"Welcome\n- name: DB_PASSWORD\n  value: \"hunter2\"",
+        &["hunter2"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value:\n# rotated weekly\n    hunter2",
+        &["hunter2"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: |\n# note\n    hunter2",
+        &["hunter2"],
+    ),
+    (
+        "note \u{E000}\u{E010}\u{E001} here\n- name: DB_PASSWORD\n  value: hunter2\n{\"password\": \"s3cr3t-value-1\", \"user\": \"bob\"}",
+        &["hunter2", "s3cr3t-value"],
+    ),
+    (
+        "{'password':\n 'hunter2', 'meta': {\"api_key\": \"zzz-secret-1\"}}",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        concat!("Use --password s", "k-proj-abc123def456ghi789jkl to log in"),
+        &["abc123def456"],
+    ),
+    (
+        "curl 'a=1&password='hunter2",
+        &["hunter2"],
+    ),
+    (
+        "- {name: DB_PASSWORD, value: 8f3a9c2d}",
+        &["8f3a"],
+    ),
+    (
+        "- {name: DB_PASSWORD, value: 12345678}",
+        &["12345678"],
+    ),
+    (
+        "mysql -h db \\\n  -phunter2",
+        &["hunter2"],
+    ),
+    (
+        "password =\n\n\n{\"user\":\"x\",\"pass\":\"hunter2\"}",
+        &["hunter2"],
+    ),
+    (
+        "api_key = Some({\"value\": \"abc123secret\"})",
+        &["abc123secret"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \"hunter2\n    continued\"",
+        &["hunter2"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: hunter2\n{\"password\": \"s3cr3t-value-2\"}\n- name: API_TOKEN\n  meta: {\"a\": \"b\"}\n  value: tok-zzz-9",
+        &["hunter2", "zzz-9", "s3cr3t-value"],
+    ),
+    (
+        "- name: API_TOKEN\n  meta: {\"password\": \"s3cr3t-value-3\"}\n  value: tok-zzz-9\n",
+        &["zzz-9", "s3cr3t-value"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: debug\nexport API_TOKEN=hunter2{\"password\":\"zz-sec-1\"}",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: debug\ncurl -d '{\"password\":\"zz-sec-2\"}' -u admin:hunter2Secret https://x.test",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: debug\npassword: \"hunter2 {\"api_key\":\"zz-sec-3\"}\"",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: debug\nDB_PASSWORD={\"a\":\"zz-sec-4\",\"password\":\"x\"}hunter2",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: debug\ntoken = '{\"password\":\"zz-sec-5\"}' + 'hunter2tail'",
+        &["hunter2", "zz-sec"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \u{E000}\u{E011}\u{E001}\n{\"password\": \"zz-sec-6\"}\n{\"password\": \"zz-sec-7\"}",
+        &["zz-sec"],
+    ),
+    (
+        "- name: LOG_LEVEL\n  value: \"C:\\tmp\\\"\n- name: API_KEY\n  value: 'abc'\n- name: DB_PASSWORD\n  value: hunter2\"\n- name: SECRET_KEY\n  value: s3cretvalue",
+        &["hunter2", "s3cretvalue"],
+    ),
+    (
+        "env:\n  - name: DB_PASSWORD\n    value:\n  # comment at item level\n      hunter2\n",
+        &["hunter2"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: '{\n    \"primary\": \"S3cr3tVal-99\",\n    \"replica\": \"R3plicaVal-77\"\n  }'\n- name: API_TOKEN\n  value: tok-zzz-9\n",
+        &["S3cr3tVal", "R3plicaVal", "zzz-9"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \"{\n    \\\"primary\\\": \\\"S3cr3tVal-99\\\"\n  }\"\n- name: API_TOKEN\n  value: tok-zzz-9\n",
+        &["S3cr3tVal", "zzz-9"],
+    ),
+    (
+        concat!("- name: TLS_KEY\n  value: \"-----BEGIN PRIVATE ", "KEY-----\n    MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n    -----END PRIVATE ", "KEY-----\"\n- name: DB_PASSWORD\n  value: hunter2\n"),
+        &["hunter2", "MIIEv"],
+    ),
+    (
+        "- name: SSH_PRIVATE\n  value: \"line1\n  Zm9vYmFyYmF6cXV4c2VjcmV0\n  end\"\n- name: DB_PASSWORD\n  value: hunter2\n",
+        &["hunter2", "Zm9vYmFy"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \"first\n    CorrectHorseBattery\n  \"\n- name: LOG_LEVEL\n  value: debug\n",
+        &["CorrectHorseBattery"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: |\n    # first line is a hash\n    hunter2\n    # trailing\n- name: API_TOKEN\n  value: tok-zzz-9\n",
+        &["hunter2", "zzz-9"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: |\n# col0 comment\n    hunter2\n  # item comment\n    hunter3more\n",
+        &["hunter2", "hunter3"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \"first\n\t\tCorrectHorseBattery\"\n",
+        &["CorrectHorseBattery"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value:\n\thunter2\n",
+        &["hunter2"],
+    ),
+    (
+        "env:\n  - name: DB_PASSWORD\n    value:\n  # c\n      hunter2\n  - name: WORKDIR\n    value: \"C:\\build\\\"\n  - name: API_TOKEN\n    value: \"tok\n      zzz-9\"\n  - name: SECRET_KEY\n    value: s3cretvalue\n",
+        &["hunter2", "zzz-9", "s3cretvalue"],
+    ),
+    (
+        "- name: API_TOKEN\n  meta: {\"password\": \"zz-sec-8\"}\n  value: tok-zzz-9\nnote \u{E000}\n",
+        &["zzz-9", "zz-sec"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  meta: {\"token\": \"abc123def456\"}\n  value: hunter2\n{\"a\": 1} \u{E011}\n",
+        &["hunter2", "abc123def456"],
+    ),
+    (
+        "{'Name': 'DB_PASSWORD',\n 'Meta': {\"token\": \"abc123def456\"},\n 'Value': 'hunter2'}\n\u{E001}",
+        &["hunter2", "abc123def456"],
+    ),
+    (
+        "- name: DB_PASSWORD\n# c\n  value: \"hunter2\n# not a comment inside quotes\n    tail\"\n- name: API_KEY\n  value: abc999\n",
+        &["hunter2", "abc999"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  value: \"a\n    b: c\n    hunter2\"\n",
+        &["hunter2"],
+    ),
+    (
+        "- name: GREETING\n  value: \"Hello\n    world: it's me\n- name: DB_PASSWORD\n  value: hunter2\n",
+        &["hunter2"],
+    ),
+];
+
+#[test]
+fn no_reviewed_input_shows_a_secret_on_any_surface() {
+    let mut kept = Vec::new();
+    for (text, secrets) in REVIEWED {
+        let surfaces = [
+            ("audit", audited(text)),
+            ("stored", crate::core::redact::redact_stored_text(text)),
+            ("agent", stored(text)),
+            ("prompt", masked_prompt(text)),
+            ("exec", masked_line(text)),
+        ];
+        for (surface, out) in surfaces {
+            for secret in *secrets {
+                if out.contains(secret) {
+                    kept.push(format!("{surface} keeps {secret:?} of {text:?}: {out:?}"));
+                }
+            }
+        }
+    }
+    assert!(kept.is_empty(), "{}", kept.join("\n"));
+}
+
+/// Inside its quotes a YAML value runs to the closing one, over deeper keys
+/// and items and a closing line at its key's column; a tab-indented line
+/// continues a value.
+#[test]
+fn a_quoted_yaml_value_runs_to_its_close() {
+    r14_cases(&[
+        (
+            "- name: DB_PASSWORD\n  value: \"a\n    b: c\n    hunter2\"",
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\""),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: '{\n    \"primary\": \"S3cr3tVal-99\"\n  }'\n- name: API_TOKEN\n  value: tok-zzz-9",
+            Some("- name: DB_PASSWORD\n  value: '***REDACTED***'\n- name: API_TOKEN\n  value: ***REDACTED***"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: \"first\n    CorrectHorseBattery\n  \"\n- name: LOG_LEVEL\n  value: debug",
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\"\n- name: LOG_LEVEL\n  value: debug"),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value: \"first\n\t\tCorrectHorseBattery\"",
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\""),
+        ),
+        (
+            "- name: DB_PASSWORD\n  value:\n\thunter2",
+            Some("- name: DB_PASSWORD\n  value:\n\t***REDACTED***"),
+        ),
+        (
+            "- name: GREETING\n  value: \"Hello\n    world: it's me\n- name: DB_PASSWORD\n  value: hunter2",
+            Some("- name: GREETING\n  value: \"Hello\n    world: it's me\n- name: DB_PASSWORD\n  value: ***REDACTED***"),
+        ),
+        // Unclosed, it holds its lines up to the next item.
+        (
+            "- name: DB_PASSWORD\n  value: \"hunter2\n    CorrectHorseBattery\n- name: LOG_LEVEL\n  value: debug",
+            Some("- name: DB_PASSWORD\n  value: \"***REDACTED***\n- name: LOG_LEVEL\n  value: debug"),
+        ),
+    ]);
+}
+
+/// `private` closing a name after a key system names a key.
+#[test]
+fn a_key_system_private_names_a_secret() {
+    assert!(secret_name("SSH_PRIVATE") && secret_name("gpg_private"));
+    assert!(!secret_name("is_private") && !secret_name("private"));
+    r14_cases(&[
+        (
+            "- name: SSH_PRIVATE\n  value: Zm9vYmFyYmF6cXV4c2VjcmV0",
+            Some("- name: SSH_PRIVATE\n  value: ***REDACTED***"),
+        ),
+        ("- name: IS_PRIVATE\n  value: yes", None),
+    ]);
+}
+
+/// The stand-ins of a text's documents are characters it does not hold: its
+/// own private-use characters keep the whole-item reading.
+#[test]
+fn stand_ins_avoid_the_texts_own_characters() {
+    r14_cases(&[
+        (
+            "- name: API_TOKEN\n  meta: {\"password\": \"zz-sec-8\"}\n  value: tok-zzz-9\nnote \u{E000}",
+            Some("- name: API_TOKEN\n  meta: {\"password\": \"***REDACTED***\"}\n  value: ***REDACTED***\nnote \u{E000}"),
+        ),
+        (
+            "{'Name': 'DB_PASSWORD',\n 'Meta': {\"token\": \"abc123def456\"},\n 'Value': 'hunter2'}\n\u{E001}",
+            Some("{'Name': 'DB_PASSWORD',\n 'Meta': {\"token\": \"***REDACTED***\"},\n 'Value': '***REDACTED***'}\n\u{E001}"),
+        ),
+    ]);
+}
+
+/// A lone `=` or `:` sets an option's value apart; with no literal after it,
+/// it is read as the value.
+#[test]
+fn a_spaced_separator_sets_an_option_value_apart() {
+    for (text, want) in [
+        ("x -password = hunter2", "x -password = ***REDACTED***"),
+        (
+            "cmd --password = hunter2 && x",
+            "cmd --password = ***REDACTED*** && x",
+        ),
+        ("hunter2 -passwd =", "hunter2 -passwd ***REDACTED***"),
+    ] {
+        assert_eq!(audited(text), want, "{text}");
+        assert_eq!(stored(text), want, "{text}");
+        assert_eq!(masked_line(text), REDACTED, "{text}");
+    }
+    let text = "{\"password\":\"1\"} -password = hunter2";
+    for out in [audited(text), stored(text), masked_line(text)] {
+        assert!(!out.contains("hunter2"), "{out:?}");
+    }
+    assert_eq!(masked_prompt("hunter2 -passwd = ,"), REDACTED);
+}
+
+/// In free text, a key after a password option is read as a key.
+#[test]
+fn a_key_after_a_password_option_is_read() {
+    for text in [
+        "--password password = hunter2",
+        "Use --password password = hunter2 here",
+        "--password password: hunter2",
+    ] {
+        assert_eq!(masked_prompt(text), REDACTED, "{text}");
+    }
+}
+
+/// A document glued to a word is read in its run and apart, and a value
+/// either reading masks is masked: a quote or a value opened before it reads
+/// on after it, an option after it starts.
+#[test]
+fn a_glued_document_is_read_both_ways() {
+    for (text, want) in [
+        (
+            "password=:{\"password\": \"1\"}hunter2",
+            "password=***REDACTED***",
+        ),
+        (
+            "password =&{\"password\":\"1\"}'hunter2",
+            "password =***REDACTED***'***REDACTED***",
+        ),
+        (
+            "e \"name: x {\"password\": \"1\"}--password 'shunter2",
+            "e \"name: x {\"password\": \"***REDACTED***\"}--password '***REDACTED***",
+        ),
+    ] {
+        assert_eq!(audited(text), want, "{text}");
+        assert_eq!(
+            crate::core::redact::redact_stored_text(text),
+            want,
+            "{text}"
+        );
+    }
+    let text = "password=\u{E000}{\"password\": \"1\"}'\"password='s\"\nhunter2";
+    for out in [audited(text), crate::core::redact::redact_stored_text(text)] {
+        let stand_in = |c: char| ('\u{F0000}'..='\u{FFFFD}').contains(&c);
+        assert!(
+            !out.contains("hunter2") && !out.contains(stand_in),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn the_round_27_readers_stay_linear() {
+    let audit = |text: &str| {
+        crate::core::redact::redact_for_audit_artifact(text);
+    };
+    let stored_text = |text: &str| {
+        crate::core::redact::redact_stored_text(text);
+    };
+    for (label, make, size) in [
+        (
+            "glued documents",
+            &(|n: usize| "x{\"password\": \"1\"}'a ".repeat(n)) as &dyn Fn(usize) -> String,
+            300,
+        ),
+        (
+            "ambiguous masks",
+            &|n| {
+                format!(
+                    "password=\u{E000}{{\"a\": 1}}{}",
+                    "'\"password='s\"\n".repeat(n)
+                )
+            },
+            300,
+        ),
+        (
+            "quoted value over keys",
+            &|n| {
+                format!(
+                    "- name: DB_PASSWORD\n  value: \"a\n{}",
+                    "    b: c\n".repeat(n)
+                )
+            },
+            2_000,
+        ),
+        (
+            "tab lines",
+            &|n| format!("- name: DB_PASSWORD\n  value:\n{}", "\thunter2\n".repeat(n)),
+            2_000,
+        ),
+        (
+            "spaced separators",
+            &|n| "-password = : = ".repeat(n),
+            1_000,
+        ),
+    ] {
+        assert_linear(&format!("{label}: audit"), make, size, &audit);
+        assert_linear(&format!("{label}: stored"), make, size, &stored_text);
     }
 }
