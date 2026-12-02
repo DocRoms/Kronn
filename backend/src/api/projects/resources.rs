@@ -21,8 +21,8 @@ use crate::models::{
     ProjectRepositoryResourceStatus, ProjectRepositoryResources, ProjectRepositorySkill,
     ProjectRepositorySkillProvenance, PublishProjectRepositoryResourceRequest, QuickApi, QuickExec,
     QuickPrompt, RepositoryNativeSkillRequest, RepositoryResourceComparison,
-    RepositoryResourceFileContent, RepositoryResourceFileDiff, ResourceAdrLevel, Skill,
-    UpdateLivePageRequest, Workflow,
+    RepositoryResourceFileContent, RepositoryResourceFileDiff, RepositoryResourceSkill,
+    ResourceAdrLevel, Skill, UpdateLivePageRequest, Workflow,
 };
 use crate::AppState;
 
@@ -207,6 +207,61 @@ pub(super) fn portable_workflow(
     Ok(workflow)
 }
 
+/// The custom catalog skills a published workflow names (steps, shadows and
+/// payloads) that the repository file does not carry. Built-in skills and
+/// `ref:skill:` repository skills are not custom and never listed.
+fn skills_not_carried(resource: &serde_json::Value) -> Vec<RepositoryResourceSkill> {
+    let Ok(workflow) = serde_json::from_value::<Workflow>(resource.clone()) else {
+        return Vec::new();
+    };
+    let dependencies = crate::api::workflows::workflow_dependency_ids(std::iter::once(&workflow));
+    let ids: BTreeSet<String> = dependencies
+        .skills
+        .into_iter()
+        .chain(dependencies.payload_skills)
+        .filter(|id| id.starts_with("custom-"))
+        .map(|id| base_skill_id(&id))
+        .collect();
+    let bundled = crate::core::skill_bundle::bundle_skills(&ids);
+    let mut listed: Vec<RepositoryResourceSkill> = bundled
+        .into_iter()
+        .map(|skill| RepositoryResourceSkill {
+            id: skill.id,
+            name: skill.name,
+        })
+        .collect();
+    for id in ids {
+        if !listed.iter().any(|skill| skill.id == id) {
+            listed.push(RepositoryResourceSkill {
+                name: id.clone(),
+                id,
+            });
+        }
+    }
+    listed.sort_by(|a, b| a.id.cmp(&b.id));
+    listed
+}
+
+/// Skill ids a repository workflow names that this Kronn cannot resolve.
+fn skills_unresolved(resource: &serde_json::Value) -> Vec<String> {
+    let Ok(workflow) = serde_json::from_value::<Workflow>(resource.clone()) else {
+        return Vec::new();
+    };
+    let ids: BTreeSet<String> =
+        crate::api::workflows::missing_skills(std::iter::once(&workflow), &[], &Default::default())
+            .iter()
+            .map(|id| base_skill_id(id))
+            .collect();
+    ids.into_iter().collect()
+}
+
+/// The skill an id names, whatever version it pins: a skill is listed once.
+fn base_skill_id(id: &str) -> String {
+    crate::core::skill_versions::split_pin(id)
+        .map(|(base, _)| base.to_string())
+        .unwrap_or_else(|_| id.to_string())
+}
+
 /// Reads a resource by kind and id.
 pub(super) fn load_database_resource(
     conn: &rusqlite::Connection,
@@ -342,6 +397,7 @@ struct AlignmentView {
 struct RepositoryRead {
     hash: String,
     adr_level: ResourceAdrLevel,
+    skills_unresolved: Vec<String>,
 }
 
 /// Kinds Kronn can execute: the only ones an imported definition must be
@@ -1304,6 +1360,11 @@ pub async fn repository_resources(
                 repository_reads.push(Some(RepositoryRead {
                     hash,
                     adr_level: crate::core::repository_resources::resource_adr_level(&document),
+                    skills_unresolved: if entry.kind == ProjectRepositoryResourceKind::Workflow {
+                        skills_unresolved(&document.resource)
+                    } else {
+                        Vec::new()
+                    },
                 }));
                 repository_side.insert(
                     (entry.kind.identity_kind(), entry.slug.clone()),
@@ -1366,6 +1427,18 @@ pub async fn repository_resources(
                     .map(|path| dates.updated_at(path))
                     .unwrap_or((None, None));
                 let write_preview = write_preview_paths(&side_effects, &entry.paths);
+                let (skills_not_carried, skills_unresolved) =
+                    if seed.kind == ProjectRepositoryResourceKind::Workflow {
+                        (
+                            skills_not_carried(&rendered.document.resource),
+                            listed_at
+                                .and_then(|index| repository_reads[index].as_ref())
+                                .map(|read| read.skills_unresolved.clone())
+                                .unwrap_or_default(),
+                        )
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
                 resources.push(ProjectRepositoryResource {
                     id: seed.id,
                     name: seed.name,
@@ -1392,6 +1465,8 @@ pub async fn repository_resources(
                     kronn_fingerprint: view.kronn_fingerprint,
                     uses: Vec::new(),
                     used_by: Vec::new(),
+                    skills_not_carried,
+                    skills_unresolved,
                 });
             }
             if let Some(lock) = lock.as_ref() {
@@ -1446,6 +1521,10 @@ pub async fn repository_resources(
                         kronn_fingerprint: None,
                         uses: Vec::new(),
                         used_by: Vec::new(),
+                        skills_not_carried: Vec::new(),
+                        skills_unresolved: repository_file
+                            .map(|read| read.skills_unresolved.clone())
+                            .unwrap_or_default(),
                     });
                 }
             }
@@ -2287,6 +2366,12 @@ fn publish_one(
         slug,
         status: ProjectRepositoryResourceStatus::UpToDate,
         approved,
+        skills_not_carried: if request.kind == ProjectRepositoryResourceKind::Workflow {
+            skills_not_carried(&rendered.document.resource)
+        } else {
+            Vec::new()
+        },
+        skills_unresolved: Vec::new(),
     })
 }
 
@@ -2368,9 +2453,15 @@ pub async fn import_repository_resource(
             Ok(ProjectRepositoryResourceMutation {
                 kind: request.kind,
                 id: target_id,
+                skills_unresolved: if request.kind == ProjectRepositoryResourceKind::Workflow {
+                    skills_unresolved(&document.resource)
+                } else {
+                    Vec::new()
+                },
                 slug: request.slug,
                 status: ProjectRepositoryResourceStatus::UpToDate,
                 approved: false,
+                skills_not_carried: Vec::new(),
             })
         })
         .await;
@@ -2420,6 +2511,8 @@ pub async fn approve_repository_resource(
                 slug: alignment.slug,
                 status: ProjectRepositoryResourceStatus::UpToDate,
                 approved: true,
+                skills_not_carried: Vec::new(),
+                skills_unresolved: Vec::new(),
             })
         })
         .await;
@@ -2529,6 +2622,8 @@ pub async fn use_native_skill(
                 slug,
                 status: ProjectRepositoryResourceStatus::NativeSkill,
                 approved: false,
+                skills_not_carried: Vec::new(),
+                skills_unresolved: Vec::new(),
             })
         })
         .await;
@@ -2627,6 +2722,8 @@ pub async fn copy_native_skill(
                 id: target_id,
                 status: ProjectRepositoryResourceStatus::KronnOnly,
                 approved: false,
+                skills_not_carried: Vec::new(),
+                skills_unresolved: Vec::new(),
             })
         })
         .await;
@@ -7117,5 +7214,102 @@ mod tests {
             })
             .await
             .expect("approved for execution");
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_published_workflow_names_the_skills_it_does_not_carry_and_an_import_lists_the_unresolved(
+    ) {
+        isolate_config_dir();
+        let skill_id = crate::core::skills::save_custom_skill(
+            "Unshared Review",
+            "desc",
+            "🔎",
+            &crate::models::SkillCategory::Domain,
+            "Body.",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let pinned = format!("{skill_id}@1");
+        let workflow = sample_workflow_json(
+            "wf-skills",
+            "Shared Skills",
+            "project-1",
+            serde_json::json!([{
+                "name": "review", "step_type": {"type": "Agent"}, "prompt_template": "Go",
+                "skill_ids": [skill_id, "rust"],
+                "shadows": [{"id": "s1", "skills": {skill_id.clone(): pinned.clone()}}]
+            }]),
+        );
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &workflow))
+            .await
+            .unwrap();
+
+        let before = list_resources(&state, "project-1").await;
+        let row = before
+            .resources
+            .iter()
+            .find(|resource| resource.id == "wf-skills")
+            .expect("the workflow is listed");
+        let listed: Vec<&str> = row
+            .skills_not_carried
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            vec![skill_id.as_str()],
+            "one entry per skill, pins folded in"
+        );
+        assert_eq!(row.skills_not_carried[0].name, "Unshared Review");
+
+        let published = publish_repository_resource(
+            State(state.clone()),
+            AxumPath("project-1".into()),
+            Json(PublishProjectRepositoryResourceRequest {
+                kind: ProjectRepositoryResourceKind::Workflow,
+                id: "wf-skills".into(),
+                overwrite_repository_changes: false,
+            }),
+        )
+        .await
+        .0
+        .data
+        .expect("the write itself still proceeds");
+        assert_eq!(published.skills_not_carried.len(), 1);
+
+        // A teammate's Kronn: same repository, no such skill.
+        crate::core::skills::delete_custom_skill(&skill_id).unwrap();
+        let mate = test_state();
+        seed_project(&mate, mk_project("project-1", root.path())).await;
+        let imported = import_repository_resource(
+            State(mate.clone()),
+            AxumPath("project-1".into()),
+            Json(ImportProjectRepositoryResourceRequest {
+                kind: ProjectRepositoryResourceKind::Workflow,
+                slug: published.slug.clone(),
+                overwrite_kronn_changes: false,
+            }),
+        )
+        .await
+        .0
+        .data
+        .expect("the import proceeds");
+        assert_eq!(imported.skills_unresolved, vec![skill_id.clone()]);
+        assert!(!imported.skills_unresolved.contains(&"rust".to_string()));
+        let listing = list_resources(&mate, "project-1").await;
+        let row = listing
+            .resources
+            .iter()
+            .find(|resource| resource.slug == published.slug)
+            .unwrap();
+        assert!(row.skills_unresolved.contains(&skill_id));
     }
 }

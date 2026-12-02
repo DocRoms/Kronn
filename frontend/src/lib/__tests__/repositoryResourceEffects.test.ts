@@ -42,6 +42,31 @@ describe('transfer effects', () => {
     expect(keysOf('import', passive)).toContain('noExecution');
   });
 
+  it('a publish names the custom skills it does not carry and an import the ones Kronn cannot resolve', () => {
+    const carried = listing({
+      resources: [resource({
+        id: 'w', name: 'W', kind: 'workflow', status: 'kronn_only',
+        skills_not_carried: [{ id: 'custom-a@1', name: 'A (v1)' }, { id: 'custom-b', name: 'B' }],
+      })],
+    });
+    const publish = describeTransfer({ kind: 'publish', rows: buildRows(carried).automation }, context);
+    expect(publish.find(line => line.key.includes('skillsNotCarried'))).toMatchObject({
+      key: 'projects.repositoryResources.effect.skillsNotCarried.other',
+      args: [2, 'A (v1) (custom-a@1), B (custom-b)'],
+    });
+    const missing = listing({
+      resources: [resource({ id: 'w', name: 'W', kind: 'workflow', status: 'repository_only', skills_unresolved: ['custom-gone'] })],
+    });
+    const load = describeTransfer({ kind: 'import', rows: buildRows(missing).automation }, context);
+    expect(load.find(line => line.key.includes('skillsUnresolved'))).toMatchObject({
+      key: 'projects.repositoryResources.effect.skillsUnresolved.one',
+      args: [1, 'custom-gone'],
+    });
+    // A skill line already names a loss: the closing line must not say nothing is lost.
+    expect(publish.at(-1)?.key).toBe('projects.repositoryResources.effect.lossNoneElse');
+    expect(load.at(-1)?.key).toBe('projects.repositoryResources.effect.lossNoneElse');
+  });
+
   it('updating Kronn says which Kronn version is replaced', () => {
     const data = listing({
       resources: [resource({ id: 'a', name: 'A', kind: 'workflow', status: 'repository_newer', kronn_updated_at: '2026-09-02T08:00:00Z' })],

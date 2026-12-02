@@ -75,6 +75,10 @@ export interface ResourceRow {
   approved: boolean;
   requiredSecrets: RequiredSecretStatus[];
   writePreview: string[];
+  /** Custom catalog skills a workflow names that a publish leaves out. */
+  skillsNotCarried: Array<{ id: string; name: string }>;
+  /** Skill ids the repository copy names that this Kronn cannot resolve. */
+  skillsUnresolved: string[];
   repositoryUpdatedAt?: string;
   repositoryUpdatedBy?: string;
   kronnUpdatedAt?: string;
@@ -188,6 +192,8 @@ function resourceRow(resource: ProjectRepositoryResource): ResourceRow {
     approved: resource.approved,
     requiredSecrets: resource.required_secrets ?? [],
     writePreview: resource.write_preview ?? [],
+    skillsNotCarried: resource.skills_not_carried ?? [],
+    skillsUnresolved: resource.skills_unresolved ?? [],
     repositoryUpdatedAt: resource.repository_updated_at,
     repositoryUpdatedBy: resource.repository_updated_by,
     kronnUpdatedAt: resource.kronn_updated_at,
@@ -247,6 +253,8 @@ function skillRow(skill: ProjectRepositorySkill, available: boolean): ResourceRo
     approved: skill.approved,
     requiredSecrets: skill.required_secrets ?? [],
     writePreview: skill.write_preview ?? [],
+    skillsNotCarried: [],
+    skillsUnresolved: [],
     repositoryUpdatedAt: skill.repository_updated_at,
     repositoryUpdatedBy: skill.repository_updated_by,
     kronnUpdatedAt: skill.kronn_updated_at,

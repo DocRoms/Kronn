@@ -476,6 +476,24 @@ pub struct ProjectRepositoryResource {
     /// The resources of this project that reference this one.
     #[serde(default)]
     pub used_by: Vec<RepositoryResourceLink>,
+    /// Custom catalog skills this workflow names that a publish does not
+    /// carry: a teammate's Kronn will not know them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RepositoryResourceSkill>>")]
+    pub skills_not_carried: Vec<RepositoryResourceSkill>,
+    /// Skill ids the repository copy of this workflow names that this Kronn
+    /// cannot resolve: an import keeps them and loads nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub skills_unresolved: Vec<String>,
+}
+
+/// A catalog skill a repository workflow depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RepositoryResourceSkill {
+    pub id: String,
+    pub name: String,
 }
 
 /// One edge of the reference graph between a project's resources, seen from
@@ -801,6 +819,12 @@ pub struct ProjectRepositoryResourceMutation {
     pub slug: String,
     pub status: ProjectRepositoryResourceStatus,
     pub approved: bool,
+    /// Custom skills a publish left out of the repository.
+    #[serde(default)]
+    pub skills_not_carried: Vec<RepositoryResourceSkill>,
+    /// Skill ids an import could not resolve on this Kronn.
+    #[serde(default)]
+    pub skills_unresolved: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

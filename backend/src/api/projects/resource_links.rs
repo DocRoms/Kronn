@@ -273,6 +273,8 @@ mod tests {
             repository_fingerprint: None,
             kronn_fingerprint: None,
             uses: Vec::new(),
+            skills_not_carried: Vec::new(),
+            skills_unresolved: Vec::new(),
             used_by: Vec::new(),
         }
     }
