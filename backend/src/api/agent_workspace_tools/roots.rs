@@ -109,9 +109,18 @@ impl HttpRoots {
         {
             return Err(Refusal::KronnData(requested.to_string()));
         }
-        if crate::acp::secret_files::is_secret_path(&wanted)
-            || crate::acp::secret_files::is_secret_path(&resolved)
+        // Judged below the root that holds each path: the folders a root sits in
+        // never count (a project under `~/credentials`).
+        let secret = |path: &Path| match self
+            .roots
+            .iter()
+            .filter(|root| path.starts_with(&root.path))
+            .max_by_key(|root| root.path.components().count())
         {
+            Some(root) => crate::acp::secret_files::is_secret_path_below(&root.path, path),
+            None => crate::acp::secret_files::is_secret_path(path),
+        };
+        if secret(&wanted) || secret(&resolved) {
             return Err(Refusal::SecretFile(requested.to_string()));
         }
         let root = self
@@ -486,6 +495,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A root under a folder named like a credential still resolves its ordinary
+    /// files, and still refuses its own credentials.
+    #[test]
+    fn a_root_under_a_credential_named_folder_resolves_its_ordinary_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().canonicalize().unwrap().join("credentials");
+        std::fs::create_dir_all(&parent).unwrap();
+        let own = repo(&parent, "myapp");
+        std::fs::write(own.join(".env"), "TOKEN=x\n").unwrap();
+        std::fs::write(own.join("a.rs"), "fn a() {}\n").unwrap();
+        let roots = HttpRoots::build(&own, &[], None, &[]);
+        assert!(roots.resolve("a.rs", false).is_ok());
+        assert!(matches!(
+            roots.resolve(".env", false),
+            Err(Refusal::SecretFile(_))
+        ));
     }
 
     /// A glob with no wildcard is a path: it is checked whole.

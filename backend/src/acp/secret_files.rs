@@ -102,6 +102,31 @@ pub fn is_secret_file(path: &Path) -> bool {
 /// the `.ssh` the directory chain passes through, although the canonical path
 /// (`vault/review-key`) no longer says so.
 pub fn is_secret_path(path: &Path) -> bool {
+    secret_walk(path, &is_secret_file)
+}
+
+/// [`is_secret_path`] for a path in the root `base`: the folders `base` sits in
+/// never count (a project under `~/credentials`); its own name and every name
+/// below it do (a root that is `.ssh` holds nothing to show). A name reached out
+/// of `base` through a link is judged on its whole path.
+pub fn is_secret_path_below(base: &Path, path: &Path) -> bool {
+    let canonical = std::fs::canonicalize(base).ok();
+    let bases: Vec<&Path> = std::iter::once(base).chain(canonical.as_deref()).collect();
+    let judge = |walked: &Path| {
+        if let Some(below) = bases.iter().find_map(|base| {
+            walked
+                .starts_with(base)
+                .then(|| walked.strip_prefix(base.parent().unwrap_or(base)).ok())
+                .flatten()
+        }) {
+            return is_secret_file(below);
+        }
+        !bases.iter().any(|base| base.starts_with(walked)) && is_secret_file(walked)
+    };
+    secret_walk(path, &judge)
+}
+
+fn secret_walk(path: &Path, is_secret_file: &dyn Fn(&Path) -> bool) -> bool {
     if is_secret_file(path) {
         return true;
     }

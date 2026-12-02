@@ -246,20 +246,26 @@ fn settled_inside(base: &Path, real: &Path) -> bool {
     real.starts_with(base) && named_in_listing(base, real)
 }
 
-/// Whether `path` (resolved, below `base`) may be named to the model: no name
-/// on its way below `base` is a credential's, and it is not Kronn's data. The
-/// root's own ancestors never count either way (a project under `~/credentials`).
+/// Whether `path` (below the canonical `base`) may be named to the model: no
+/// name it reaches below `base`, links followed, is a credential's, a link lands
+/// inside `base`, and it is not Kronn's data. The folders `base` sits in never
+/// count (a project under `~/credentials`); its own name does (a root `.ssh`).
 fn named_in_listing(base: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(base) else {
+    if !path.starts_with(base) || crate::acp::secret_files::is_secret_path_below(base, path) {
         return false;
+    }
+    let landing = if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        match path.canonicalize() {
+            Ok(real) if real.starts_with(base) => real,
+            _ => return false,
+        }
+    } else {
+        path.to_path_buf()
     };
-    let mut walked = PathBuf::new();
-    !relative.components().any(|component| {
-        walked.push(component);
-        crate::acp::secret_files::is_secret_file(&walked)
-    }) && !crate::core::trust_sandbox::protected_dirs()
+    !crate::core::trust_sandbox::protected_dirs()
         .iter()
-        .any(|dir| path.starts_with(dir) && !base.starts_with(dir))
+        .any(|dir| (path.starts_with(dir) || landing.starts_with(dir)) && !base.starts_with(dir))
 }
 
 fn settled_elsewhere(path: &Path) -> std::io::Error {
@@ -558,7 +564,7 @@ pub fn resolve_in_workspace(root: &Path, requested: &str) -> Result<PathBuf, Ref
     // that leaves the workspace even though the textual path looks innocent.
     // A credential file is never reached, whatever the caller; a link with
     // nothing behind it would be created wherever it points.
-    if crate::acp::secret_files::is_secret_path(&target) {
+    if crate::acp::secret_files::is_secret_path_below(&root_canonical, &target) {
         return Err(Refusal::SecretFile(requested.to_string()));
     }
     if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink())
@@ -737,7 +743,8 @@ pub fn git_diff_payload(
     let mut secrets: Vec<String> = git_read(root, &listing)?
         .split('\0')
         .filter(|name| {
-            !name.is_empty() && crate::acp::secret_files::is_secret_path(&root.join(name))
+            !name.is_empty()
+                && crate::acp::secret_files::is_secret_path_below(root, &root.join(name))
         })
         .map(|name| format!(":(exclude,literal){name}"))
         .collect();
@@ -778,7 +785,8 @@ fn omit_secret_hunks(root: &Path, diff: &str) -> (String, usize) {
             let header = header.trim_end().replace('"', "");
             let secret = header.split(" b/").any(|part| {
                 let name = part.strip_prefix("a/").unwrap_or(part);
-                !name.is_empty() && crate::acp::secret_files::is_secret_path(&root.join(name))
+                !name.is_empty()
+                    && crate::acp::secret_files::is_secret_path_below(root, &root.join(name))
             });
             skipping = secret;
             if secret {
@@ -2416,8 +2424,14 @@ fn glob_literal_prefix(pattern: &str) -> String {
 /// The literal path a glob names before its first wildcard, kept whole: what a
 /// search is checked against (`.env` and `conf.d` are paths, not prefixes).
 pub(crate) fn glob_scope_path(pattern: &str) -> String {
+    // Windows reads `\` as a separator too: `.env\*` is scoped at `.env`.
+    let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+    glob_scope_path_with(pattern, separators)
+}
+
+fn glob_scope_path_with(pattern: &str, separators: &[char]) -> String {
     pattern
-        .split('/')
+        .split(separators)
         .take_while(|segment| !segment.contains('*') && !segment.contains('?'))
         .collect::<Vec<_>>()
         .join("/")
@@ -2505,10 +2519,10 @@ pub fn search_text_payload_guarded(
         if entry["size"].as_u64().unwrap_or_default() > MAX_SEARCH_FILE_BYTES {
             continue;
         }
-        if skip_secrets && crate::acp::secret_files::is_secret_path(&root.join(relative)) {
+        let file = canonical_root.join(relative);
+        if skip_secrets && !named_in_listing(&canonical_root, &file) {
             continue;
         }
-        let file = canonical_root.join(relative);
         if protected.iter().any(|dir| file.starts_with(dir)) {
             continue;
         }
@@ -5304,8 +5318,84 @@ mod tests {
             !listed.contains(".env") && listed.contains("src"),
             "{listed}"
         );
+        // Searches and reads of its ordinary files still work.
+        std::fs::write(base.join("src/b.rs"), "// hunter2 is a test word\n").unwrap();
         let found = search_text_payload_guarded(&base, "hunter2", None, false, true).unwrap();
-        assert_eq!(found["count"], json!(0), "{found}");
+        assert_eq!(found["count"], json!(1), "{found}");
+        assert!(found.to_string().contains("src/b.rs"), "{found}");
+        assert!(!found.to_string().contains(".env"), "{found}");
+        assert!(read_file_payload(&base, "src/a.rs", None, None).is_ok());
+        let scoped =
+            search_text_payload_guarded(&base, "hunter2", Some("src/*.rs"), false, true).unwrap();
+        assert_eq!(scoped["count"], json!(1), "{scoped}");
+    }
+
+    /// A link is named only when where it lands may be named: a link to a
+    /// credential, or out of the root, is never listed nor found.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_credential_or_out_of_the_root_is_never_named() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        for file in [".ssh/id_rsa", ".env", "src/a.rs"] {
+            let path = base.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        std::fs::write(outside.path().join("away.txt"), "x").unwrap();
+        let link = |target: &Path, name: &str| {
+            std::os::unix::fs::symlink(target, base.join(name)).unwrap()
+        };
+        link(Path::new(".env"), "notes.txt");
+        link(Path::new(".ssh"), "keys");
+        link(&outside.path().join("away.txt"), "away.txt");
+        link(outside.path(), "elsewhere");
+        link(Path::new("src/a.rs"), "alias.rs");
+        let plain = list_files_payload(&base, None, false).unwrap()["entries"].to_string();
+        let deep = list_files_payload(&base, None, true).unwrap()["entries"].to_string();
+        let found = find_files_payload(&base, "**/*").unwrap().to_string();
+        for listing in [&plain, &deep, &found] {
+            for hidden in ["notes.txt", "keys", "away.txt", "elsewhere", ".env", ".ssh"] {
+                assert!(!listing.contains(hidden), "{hidden} in {listing}");
+            }
+            assert!(listing.contains("alias.rs"), "{listing}");
+        }
+    }
+
+    /// A root that is itself a credential folder shows nothing of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_that_is_a_credential_folder_shows_nothing() {
+        let parent = tempfile::tempdir().unwrap();
+        let base = parent.path().canonicalize().unwrap().join(".ssh");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("notes.md"), "hunter2\n").unwrap();
+        // Refused, or answered with nothing: never a name nor a line of it.
+        let nothing = |answer: Result<Value, String>| {
+            answer.map_or(true, |value| {
+                value["count"] == json!(0) && !value.to_string().contains("notes")
+            })
+        };
+        assert!(nothing(list_files_payload(&base, None, false)));
+        assert!(nothing(list_files_payload(&base, None, true)));
+        assert!(nothing(find_files_payload(&base, "**/*")));
+        assert!(nothing(search_text_payload_guarded(
+            &base, "hunter2", None, false, true
+        )));
+        assert!(read_file_payload(&base, "notes.md", None, None).is_err());
+    }
+
+    /// A glob's scope is cut at the first wildcard on either separator Windows reads.
+    #[test]
+    fn a_glob_scope_splits_on_each_separator_given() {
+        let both = ['/', '\\'];
+        assert_eq!(glob_scope_path_with(".env\\*", &both), ".env");
+        assert_eq!(glob_scope_path_with(".ssh\\id_rsa*", &both), ".ssh");
+        assert_eq!(glob_scope_path_with("sub\\.env", &both), "sub/.env");
+        assert_eq!(glob_scope_path_with("src/**/*.rs", &both), "src");
+        assert_eq!(glob_scope_path_with("a\\b*", &['/']), "");
+        assert_eq!(glob_scope_path_with("sub/.env", &['/']), "sub/.env");
     }
 
     /// A plain listing never names a credential file either.
