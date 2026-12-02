@@ -56,6 +56,17 @@ export function writtenPaths(rows: ResourceRow[]): string[] {
     .sort();
 }
 
+/** The skills a transfer leaves unshared or unresolved, as one line each. */
+function skillLines(plan: TransferPlan, writes: boolean): EffectLine[] {
+  const rows = [...(plan.linked ?? []), ...plan.rows];
+  const named = writes
+    ? [...new Set(rows.flatMap(row => row.skillsNotCarried.map(skill => `${skill.name} (${skill.id})`)))]
+    : [...new Set(rows.flatMap(row => row.skillsUnresolved))];
+  if (named.length === 0) return [];
+  const base = writes ? 'skillsNotCarried' : 'skillsUnresolved';
+  return [line('loss', `${base}.${named.length === 1 ? 'one' : 'other'}`, named.length, named.join(', '))];
+}
+
 /** The sentence(s) shown before a transfer: what is written and where,
  *  whether a commit is left to do, what runs, and what gets replaced. */
 export function describeTransfer(plan: TransferPlan, context: EffectContext): EffectLine[] {
@@ -67,22 +78,26 @@ export function describeTransfer(plan: TransferPlan, context: EffectContext): Ef
     lines.push(...linkedLine);
     if (!context.kronnExists) lines.push(line('write', 'createsFolder'));
     lines.push(line('commit', 'commitTodo'), line('activation', 'publishNoActivation'));
+    const skills = skillLines(plan, true);
+    lines.push(...skills);
     lines.push(plan.kind === 'update_repository'
       ? line('loss', 'lossRepository', context.formatDate(row.repositoryUpdatedAt))
-      : line('loss', 'lossNone'));
+      : line('loss', skills.length > 0 ? 'lossNoneElse' : 'lossNone'));
     return lines;
   }
   if (plan.kind === 'import' || plan.kind === 'update_kronn') {
     const path = row.displayPath;
+    const skills = skillLines(plan, false);
     return [
       line('write', 'repositoryUntouched'),
       line('write', plan.kind === 'import' ? 'kronnCreates' : 'kronnReplaces', row.name, path),
       ...linkedLine,
       line('commit', 'commitNone'),
       line('activation', isExecutable(row.kind) ? 'needsApproval' : 'noExecution'),
+      ...skills,
       plan.kind === 'update_kronn'
         ? line('loss', 'lossKronn', context.formatDate(row.kronnUpdatedAt))
-        : line('loss', 'lossNone'),
+        : line('loss', skills.length > 0 ? 'lossNoneElse' : 'lossNone'),
     ];
   }
   const nativePath = context.nativePath ?? row.displayPath;

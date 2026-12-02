@@ -5033,7 +5033,7 @@ pub async fn import_workflow(
 /// Skills the steps of `workflows`, their refs and `prompts` name that this
 /// Kronn does not have, `bundled` ones aside (the import brings them).
 /// Repository skills resolve from the project's checkout at run time.
-fn missing_skills<'a>(
+pub fn missing_skills<'a>(
     workflows: impl IntoIterator<Item = &'a Workflow>,
     prompts: &[QuickPrompt],
     bundled: &std::collections::BTreeSet<String>,
