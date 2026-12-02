@@ -1381,18 +1381,28 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
             continue;
         }
         if let Some((column, kind)) = scalar {
-            let holder = stack.last_mut().and_then(|top| top.holders.last_mut());
-            if let (Scalar::Quoted(quote), Some(holder)) = (kind, holder) {
-                match closing_quote(rest, quote) {
-                    Some(close) => {
-                        holder.end = start + indent + close;
+            let item_ends = indent <= column
+                || rest.starts_with("- ")
+                || rest == "-"
+                || yaml_key(rest).is_some();
+            if let Scalar::Quoted(quote) = kind {
+                // A quote no line of its item closes (`"C:\build\"`) leaves the
+                // value its first line; the next item is read as such.
+                if !item_ends {
+                    if let Some(close) = closing_quote(rest, quote) {
+                        let holder = stack.last_mut().and_then(|top| top.holders.last_mut());
+                        if let Some(holder) = holder {
+                            holder.end = start + indent + close;
+                        }
                         scalar = None;
                     }
-                    None => holder.end = start + body.len(),
+                    continue;
                 }
-                continue;
+                scalar = None;
             }
-            if indent > column && matches!(kind, Scalar::Plain) && rest.starts_with('#') {
+            // A comment line is no text, at any indent, and ends nothing; a
+            // block scalar's deeper `#…` line is its text.
+            if rest.starts_with('#') && (indent <= column || matches!(kind, Scalar::Plain)) {
                 continue;
             }
             let text = matches!(kind, Scalar::Block)
