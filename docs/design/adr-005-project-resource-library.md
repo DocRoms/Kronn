@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:1741-1813#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:1752-1824#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1546-1583#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:143-189#approved_script_child].
 
@@ -313,7 +313,7 @@ reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
 `[src: file: backend/src/workflows/run_pins.rs:777-791#DefaultBranch]`
-`[src: file: backend/src/core/repository_skills.rs:339-372#default_branch_commit]`
+`[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
 `[src: file: backend/src/api/projects/used_skills.rs:25-41#resolve_repository_skills]`
 
 ## Identity
@@ -331,7 +331,7 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:4851-4878#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:4867-4894#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
   already does [src: file: backend/src/api/artifact_portability/import.rs:378-417#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,

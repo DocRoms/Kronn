@@ -1958,6 +1958,7 @@ fn record_step_completion_seeds_ctx_from_the_snapshot() {
     let mut step = fake_step("reason");
     step.agent = AgentType::Codex;
     step.agent_settings = Some(crate::models::AgentSettings {
+        chrome: false,
         fallback: None,
         tools: None,
         model: Some("gpt-5.6-sol".into()),

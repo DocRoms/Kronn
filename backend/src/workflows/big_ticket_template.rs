@@ -280,6 +280,7 @@ fn agent_retry() -> Option<crate::models::workflows::RetryConfig> {
 
 fn blank_agent_settings() -> AgentSettings {
     AgentSettings {
+        chrome: false,
         fallback: None,
         tools: None,
         model: None,
@@ -437,6 +438,7 @@ fn build_triage_step(agent: AgentType, ticket_ref: &str, reviewer: AgentType) ->
     // « Deux cerveaux » (2026-06-12) — the PLAN must come from the strongest
     // reasoning tier; execution is then routed to cheap tiers per item.
     s.agent_settings = Some(AgentSettings {
+        chrome: false,
         fallback: None,
         tools: None,
         model: None,

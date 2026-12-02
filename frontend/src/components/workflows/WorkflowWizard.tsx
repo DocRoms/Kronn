@@ -4762,6 +4762,23 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       </div>
                     )}
 
+                    {/* The step drives the owner's real Chrome (`claude --chrome`); Claude Code only. */}
+                    {(!step.step_type || step.step_type.type === 'Agent') && step.agent === 'ClaudeCode' && (
+                      <div className="mb-5">
+                        <label className="flex-row gap-2 text-xs" style={{ alignItems: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={step.agent_settings?.chrome ?? false}
+                            onChange={e => updateStep(i, {
+                              agent_settings: { ...step.agent_settings, chrome: e.target.checked || undefined },
+                            })}
+                          />
+                          {t('wiz.stepChrome')}
+                        </label>
+                        <p className="text-2xs text-muted">{t('wiz.stepChromeHint')}</p>
+                      </div>
+                    )}
+
                     {/* KT-793 — the room this step's agent joins as principal. */}
                     {(!step.step_type || step.step_type.type === 'Agent') && (
                       <div className="mb-5">

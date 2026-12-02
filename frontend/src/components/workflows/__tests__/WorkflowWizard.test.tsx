@@ -734,6 +734,27 @@ describe('WorkflowWizard — step list handlers', () => {
     expect(updateMock.mock.calls[0][1].steps[1].read_only_repos).toBeUndefined();
   });
 
+  it('saves the Chrome switch of a Claude Code step and keeps its other settings', async () => {
+    toStepsPage([mkStep({ agent_settings: { tier: 'default', fallback: [] } }), mkStep({ name: 'beta' })]);
+    fireEvent.click(screen.getByText('wiz.advanced *'));
+    const chrome = screen.getByRole('checkbox', { name: 'wiz.stepChrome' });
+    expect(chrome).not.toBeChecked();
+    expect(screen.getByText('wiz.stepChromeHint')).toBeInTheDocument();
+    fireEvent.click(chrome);
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.save'));
+    await waitFor(() => expect(updateMock).toHaveBeenCalled());
+    expect(updateMock.mock.calls[0][1].steps[0].agent_settings).toEqual({ tier: 'default', fallback: [], chrome: true });
+    expect(updateMock.mock.calls[0][1].steps[1].agent_settings).toBeUndefined();
+  });
+
+  it('offers Chrome to Claude Code steps only', () => {
+    toStepsPage([mkStep({ agent: 'Codex', agent_settings: { tier: 'default' } }), mkStep({ name: 'beta' })]);
+    fireEvent.click(screen.getByText('wiz.advanced *'));
+    expect(screen.queryByRole('checkbox', { name: 'wiz.stepChrome' })).toBeNull();
+  });
+
   it('adding a rollback (on_failure) step renders a Notify rollback row', () => {
     toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
     const addRb = screen.getByText('wiz.addRollbackStep').closest('button') as HTMLButtonElement;

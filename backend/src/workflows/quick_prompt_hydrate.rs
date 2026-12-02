@@ -180,6 +180,7 @@ pub async fn hydrate_step_from_quick_prompt(
         }
         None => {
             step.agent_settings = Some(crate::models::AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: qp_model,
@@ -466,6 +467,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut qp = make_qp("qp-model", "Résumez {{host}}");
         qp.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("qwen3:8b".to_string()),
@@ -553,6 +555,7 @@ mod tests {
         let qp_id = seed_qp(&db, qp).await;
         let mut step = blank_step(Some(qp_id));
         step.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -586,6 +589,7 @@ mod tests {
         qp.agent = AgentType::Custom;
         qp.connection_id = Some("conn-of-the-qp".to_string());
         qp.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("model-of-the-qp".to_string()),
@@ -614,6 +618,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut qp = make_qp("qp-model2", "x");
         qp.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("qwen3:8b".to_string()),
@@ -625,6 +630,7 @@ mod tests {
         let qp_id = seed_qp(&db, qp).await;
         let mut step = blank_step(Some(qp_id));
         step.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("llama3.3:70b".to_string()),
@@ -650,6 +656,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut qp = make_qp("qp-effort", "Résumez {{host}}");
         qp.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -677,6 +684,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut qp = make_qp("qp-effort2", "x");
         qp.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -688,6 +696,7 @@ mod tests {
         let qp_id = seed_qp(&db, qp).await;
         let mut step = blank_step(Some(qp_id));
         step.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,

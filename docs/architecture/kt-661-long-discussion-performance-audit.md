@@ -30,13 +30,13 @@ alone does not establish a user-visible duration.
    key. [src: file: backend/src/db/sql/082_message_sequence.sql:14-15#idx_messages_discussion_sort_order_unique]
 4. The frontend polls `GET /api/discussions/{id}/poll` on active-discussion
    changes, immediately and then every five seconds.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1019-1027#fetchActive]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:841-874#reloadDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1036-1044#fetchActive]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:861-894#reloadDiscussion]
    The server builds the complete detail on every poll and omits it only when
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
    [src: file: backend/src/api/discussions/crud.rs:195-225#poll]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:808-809#reconcileLoadedDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:828-829#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
    [src: file: backend/src/db/discussions.rs:3106-3150#list_discussion_message_targets]
@@ -49,7 +49,7 @@ alone does not establish a user-visible duration.
 1. The active transcript is rendered as the complete `activeDiscussion.messages`
    collection inside one scrolling container; this code does not window or
    paginate visible message rows.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:3707-3727#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:3729-3749#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:3889-3948#MessageBubble]
@@ -57,8 +57,8 @@ alone does not establish a user-visible duration.
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
    metadata and reply/turn anchors.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:3102-3119#transcriptIndex]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:3706-3789#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:3126-3143#transcriptIndex]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:3729-3812#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
    [src: file: frontend/src/lib/messageTargets.ts:319-367#messagesInConversationOrder]
@@ -89,18 +89,18 @@ alone does not establish a user-visible duration.
 1. On initial settling of a loaded discussion, `scrollToBottomSettled` writes
    `scrollTop = scrollHeight` on animation frames for up to 700 ms; the effect
    is reached after a non-empty message list loads.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1860-1899#bottomSettleRafRef]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1939-1953#lastSettledDiscIdRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1882-1921#bottomSettleRafRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1961-1975#lastSettledDiscIdRef]
 2. For streaming content while stuck to the bottom, the page calls
    `scrollIntoView` no more often than once per 250 ms.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1831-1846#lastScrollRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1851-1866#lastScrollRef]
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
    [src: file: frontend/src/hooks/useRafBatchedStream.ts:20-49#useRafBatchedStream]
    The active streaming text is
    deferred before being passed to the streaming reply renderer.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1393-1399#deferredStreamingText]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1393-1401#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1410-1416#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1410-1418#deferredStreamingText]
 
 ## Findings and priorities
 

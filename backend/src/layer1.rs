@@ -124,6 +124,7 @@ pub mod workflows {
     pub mod api_call_binary;
     pub mod api_call_executor;
     pub mod big_ticket_template;
+    pub mod chrome_lock;
     pub mod gate_step;
     pub mod json_data_step;
     pub mod refs;

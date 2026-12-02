@@ -741,7 +741,15 @@ tools?: StepTools,
  * `Some(empty)`: no fallback for this step; links: they replace the row,
  * then the rows of the fallbacks go on.
  */
-fallback?: Array<AgentFallback>, };
+fallback?: Array<AgentFallback>,
+/**
+ * The step drives the owner's real Chrome: Claude Code starts with
+ * `--chrome` and gets the `mcp__claude-in-chrome__*` tools. Claude Code
+ * only (refused at save for another agent). The extension is attached to
+ * one browser, so Kronn runs one such step at a time across every run
+ * (`workflows::chrome_lock`).
+ */
+chrome?: boolean, };
 
 export type AgentType = "ClaudeCode" | "Codex" | "OpenCode" | "Vibe" | "GeminiCli" | "Kiro" | "CopilotCli" | "Ollama" | "LiteLlm" | "Nvidia" | "Custom";
 

@@ -91,7 +91,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:977#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1043#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:314-333#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -197,7 +197,7 @@ single standalone Artifact, so combining reports does not merge their HTML, CSS 
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
-[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:135#standalone-live-page-mosaic-caption]
+[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:139#standalone-live-page-mosaic-caption]
 
 An Artifact may also be linked to one or more Discussions. `created_from` records
 the room where an agent authored the Artifact; `attached` is an explicit later
@@ -266,7 +266,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:7524-7550#delete_run]
+[src: file: backend/src/api/workflows.rs:7594-7620#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -631,8 +631,8 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:579-582#KronnPagePref]`
-`[src: file: frontend/src/lib/live-page-sandbox.ts:888-894#LIVE_PAGE_PREF_KEYS]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:618-621#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:53-59#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
 board tag; it refuses any task without it. The order of open cards lives in
@@ -843,7 +843,7 @@ see "Trusted actions" below); a Discussion card never relaunches, since a
 fence carries one intention.
 [src: file: backend/src/db/live_page_actions.rs:622-626#latest_launches_for_live_page]
 [src: file: frontend/src/lib/live-page-sandbox.ts:296-311#postLivePageActionStates]
-[src: file: frontend/src/lib/live-page-sandbox.ts:490-509#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:529-548#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:339-342#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:276-288#anyInFlight]
@@ -857,7 +857,7 @@ components when moving a ticket between queues; missing cached details must not
 be treated as a confirmed absence of components. Action-state marking and
 dataset delivery are separate bridge operations, so an action's `succeeded`
 state alone does not refresh those details.
-[src: file: frontend/src/lib/live-page-sandbox.ts:490-509#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:529-548#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:725-728]
 
 Authoring guidance for shared automation reports: the next action must be
@@ -900,7 +900,7 @@ rows, the bridge reopens the collapse under the row that now carries the same
 binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
-[src: file: frontend/src/lib/live-page-sandbox.ts:510-517#openSlot]
+[src: file: frontend/src/lib/live-page-sandbox.ts:454-461#openSlot]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:73-83#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
@@ -958,7 +958,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:5494-5496#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:5564-5566#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1006,7 +1006,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:5643-5839#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:5718-5914#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1155,8 +1155,8 @@ own cap (8) is applied by the host after its check, so refused placeholders
 never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
-[src: file: frontend/src/lib/live-page-sandbox.ts:667-696#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:697-706#queueEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:706-735#sendEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:737-746#queueEmbeds]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)

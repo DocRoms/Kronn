@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3686-3705#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3692-3711#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -222,7 +222,7 @@ same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:14718-14749#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:352-365#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:462-501#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:5644-5672#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:5659-5687#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is

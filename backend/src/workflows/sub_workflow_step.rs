@@ -1664,6 +1664,7 @@ async fn execute_foreach(
                     Some(st) if st.tier.is_none() => st.tier = Some(tier),
                     None => {
                         s.agent_settings = Some(crate::models::AgentSettings {
+                            chrome: false,
                             fallback: None,
                             tools: None,
                             model: None,

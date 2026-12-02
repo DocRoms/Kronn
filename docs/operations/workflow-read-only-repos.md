@@ -49,7 +49,7 @@ Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5011-5012#read_only_repos]
-[src: file: backend/src/agents/runner.rs:5160-5163#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5830-5833#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5221-5223#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3368-3378#apply]
 [src: file: backend/src/agents/runner.rs:15575-15586#sandbox_required]
@@ -61,7 +61,7 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:15400-15419#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:15415-15434#codex_project_trust_override]
 [src: file: backend/src/agents/runner.rs:15577-15591#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous

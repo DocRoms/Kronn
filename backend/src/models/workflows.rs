@@ -1977,6 +1977,25 @@ pub struct AgentSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fallback: Option<Vec<AgentFallback>>,
+    /// The step drives the owner's real Chrome: Claude Code starts with
+    /// `--chrome` and gets the `mcp__claude-in-chrome__*` tools. Claude Code
+    /// only (refused at save for another agent). The extension is attached to
+    /// one browser, so Kronn runs one such step at a time across every run
+    /// (`workflows::chrome_lock`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chrome: bool,
+}
+
+impl AgentSettings {
+    /// Save-time rule for `chrome` on a step running on `agent`.
+    pub fn validate_chrome(&self, agent: &crate::models::AgentType) -> Result<(), String> {
+        if self.chrome && *agent != crate::models::AgentType::ClaudeCode {
+            return Err(format!(
+                "`agent_settings.chrome` drives the browser through Claude Code's `--chrome`; it is not available for {agent:?}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// What a workflow Agent step may call (KT-908). Both lists empty = no tool.

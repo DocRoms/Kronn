@@ -83,7 +83,7 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6108-6110#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6557-6576#task_cancel] [src: file: backend/src/agents/runner.rs:6637-6643#shutdown].
+   [src: file: backend/src/agents/runner.rs:6123-6125#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6557-6576#task_cancel] [src: file: backend/src/agents/runner.rs:6637-6643#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
    with it [src: file: backend/src/acp.rs:1087-1091#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1885-1893#shutdown].

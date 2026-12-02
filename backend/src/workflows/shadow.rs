@@ -249,6 +249,9 @@ pub(super) fn apply_shadow_agent(step: &mut WorkflowStep, choice: &ShadowAgent) 
     {
         settings.tools = None;
     }
+    // A shadow never drives the owner's real browser: it would act beside the
+    // step it shadows, in the same signed-in Chrome.
+    settings.chrome = false;
     step.agent = choice.agent.clone();
 }
 

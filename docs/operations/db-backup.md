@@ -109,7 +109,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   256, `0` = whole) is stored as its first and last halves around a note of what
   was left out; `output_bytes` keeps the real size. A run in progress, paused or
   interrupted keeps its outputs whole for its resume. New runs only.
-  `[src: file: backend/src/models/workflows.rs:2728-2730#cap_step_output]`
+  `[src: file: backend/src/models/workflows.rs:2747-2749#cap_step_output]`
 - **Row deletion, opt-in.** `server.run_retention_days > 0` deletes old runs
   with the same rules and chunking. `0` (default) never deletes history.
 - **Runs without changes (KT-1100), on by default.** A top-level run that

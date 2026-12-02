@@ -3110,6 +3110,9 @@ pub struct AgentStartConfig<'a> {
     pub room_scope_prompt: &'a str,
     /// KT-908 — the tools a workflow Agent step declared; `None` = unchanged.
     pub step_tools: Option<&'a crate::models::StepTools>,
+    /// The workflow step drives the owner's Chrome (`agent_settings.chrome`):
+    /// a Claude Code launch adds `--chrome`. Ignored for every other agent.
+    pub chrome: bool,
     pub prompt: &'a str,
     pub tokens: &'a TokensConfig,
     pub full_access: bool,
@@ -3296,6 +3299,7 @@ impl<'a> AgentStartConfig<'a> {
             registered,
             room_scope_prompt: "",
             step_tools: None,
+            chrome: false,
             full_access: false,
             skill_ids: &[],
             repository_skills: &[],
@@ -5170,6 +5174,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 worker_args,
                 api_key: get_api_key(env_key, config.tokens),
                 step_tools: config.step_tools.cloned(),
+                chrome: config.chrome && *config.agent_type == AgentType::ClaudeCode,
                 github_env: crate::core::github_connection::env_for_launch(config.project_id).await,
                 bridge_token: bridge_value.clone(),
                 priority: config.priority,
@@ -5199,6 +5204,14 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             "{:?}: `agent_settings.tools` needs the ACP route; it is not applied by the direct CLI fallback",
             config.agent_type
         ));
+    }
+    // Same for Chrome: the adapter allows the `claude-in-chrome` tools the
+    // direct route's restricted `--allowedTools` would deny.
+    if config.chrome && *config.agent_type == AgentType::ClaudeCode {
+        return Err(
+            "ClaudeCode: `agent_settings.chrome` needs the ACP route; it is not applied by the direct CLI fallback"
+                .into(),
+        );
     }
     let (binary, npx_pkg, mut args, env_key, stderr_mode, output_mode) =
         agent_command_with_task_worker_policy(
@@ -5622,6 +5635,8 @@ pub struct AdapterLaunchOptions {
     pub api_key: Option<String>,
     /// KT-908 — a workflow step's declared tools; `None` = today's argv.
     pub step_tools: Option<crate::models::StepTools>,
+    /// See [`AgentStartConfig::chrome`]: the Claude adapter adds `--chrome`.
+    pub chrome: bool,
     /// `core::github_connection::env_for_launch` for this launch's project.
     pub github_env: Vec<(String, String)>,
     /// The launch's scoped bridge token (layer B); revoked with the launch.

@@ -1191,6 +1191,7 @@ fn escalation_step(step: &WorkflowStep) -> WorkflowStep {
     let mut escalated = step.clone();
     escalated.agent = crate::models::AgentType::ClaudeCode;
     escalated.agent_settings = Some(crate::models::AgentSettings {
+        chrome: false,
         fallback: None,
         tools: step.agent_settings.as_ref().and_then(|s| s.tools.clone()),
         model: None,
@@ -1244,6 +1245,7 @@ pub fn reviewer_step_for(
     s.on_result = vec![];
     s.output_format = crate::models::StepOutputFormat::FreeText;
     s.agent_settings = Some(AgentSettings {
+        chrome: false,
         fallback: None,
         tools: None,
         model: None,
@@ -1494,6 +1496,15 @@ async fn run_agent_with_timeout(
     run_id: Option<&str>,
     registered: &runner::RegisteredProjects,
 ) -> Result<AgentOutput> {
+    // Only one step drives the owner's Chrome at a time: queue here, before
+    // the attempt's clock starts, and hold the browser until it ends.
+    let chrome = step.agent == AgentType::ClaudeCode
+        && step.agent_settings.as_ref().is_some_and(|s| s.chrome);
+    let _chrome = if chrome {
+        Some(super::chrome_lock::acquire(progress_tx).await)
+    } else {
+        None
+    };
     let started_at = chrono::Utc::now();
     let started = Instant::now();
     let capture = crate::agents::provenance::AgentProvenanceCapture::default();
@@ -1527,6 +1538,7 @@ async fn run_agent_with_timeout(
             read_only_repos: &step.read_only_repos,
             read_only_dirs,
             step_tools: step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()),
+            chrome,
             full_access,
             skill_ids: &catalog_skill_ids,
             repository_skills: &repository_skills,
@@ -2570,6 +2582,7 @@ mod tests {
         let mut local = make_step("summarize {{x}}");
         local.agent = crate::models::AgentType::Ollama;
         local.agent_settings = Some(crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("qwen3:8b".into()),
@@ -2630,6 +2643,7 @@ mod tests {
         let step = WorkflowStep {
             agent: AgentType::ClaudeCode,
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 model: Some("manual-model".into()),
                 tier: Some(ModelTier::Default),
@@ -2713,6 +2727,7 @@ mod tests {
         let mut step = make_step("anything");
         step.agent = AgentType::Custom;
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -2777,6 +2792,7 @@ mod tests {
         let mut step = make_step("anything");
         step.agent = AgentType::Custom;
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -2803,6 +2819,7 @@ mod tests {
         let mut step = make_step("anything");
         step.agent = AgentType::Custom;
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -2820,6 +2837,7 @@ mod tests {
     fn explicit_workflow_model_remains_the_dispatch_and_preflight_model() {
         let mut step = make_step("anything");
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("expert-model".into()),
@@ -3688,6 +3706,7 @@ mod http_native_tool_step_tests {
             agent: AgentType::Custom,
             prompt_template: "Answer from the selected connection".into(),
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: model.map(str::to_string),
@@ -4053,6 +4072,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             agent: AgentType::ClaudeCode,
             prompt_template: "Use the selected model".into(),
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: Some("retired-alias".into()),
@@ -4228,6 +4248,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             agent: AgentType::LiteLlm,
             prompt_template: "Which task is active?".into(),
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: Some("test-model".into()),
@@ -4293,6 +4314,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             agent: AgentType::LiteLlm,
             prompt_template: template.into(),
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: Some("test-model".into()),
@@ -4448,6 +4470,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
             agent: AgentType::Ollama,
             prompt_template: "Which task is active?".into(),
             agent_settings: Some(AgentSettings {
+                chrome: false,
                 fallback: None,
                 tools: None,
                 model: Some("test-model".into()),

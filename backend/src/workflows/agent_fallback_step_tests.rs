@@ -886,3 +886,16 @@ async fn a_waiting_step_is_never_offered_a_link_without_its_provider_key() {
         Some(AgentType::Nvidia)
     );
 }
+
+/// A step that drives Chrome stays on Claude Code: no other agent has
+/// `--chrome`, so its fallback stops there instead of running without a browser.
+#[test]
+fn a_chrome_step_is_not_moved_to_an_agent_without_chrome() {
+    let mut chrome = step();
+    chrome.agent_settings.as_mut().unwrap().chrome = true;
+    let refused = apply(&chrome, &link(AgentType::Codex)).unwrap_err();
+    assert!(refused.contains("drives Chrome"), "{refused}");
+    let kept = apply(&chrome, &link(AgentType::ClaudeCode)).expect("Claude Code keeps Chrome");
+    assert!(kept.agent_settings.unwrap().chrome);
+    apply(&step(), &link(AgentType::Codex)).expect("a step without Chrome moves");
+}

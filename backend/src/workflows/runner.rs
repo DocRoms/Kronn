@@ -6309,6 +6309,7 @@ mod tests {
         let mut step = mk_step_for_snapshot(StepType::Agent);
         step.agent = AgentType::ClaudeCode;
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: None,
@@ -6329,6 +6330,7 @@ mod tests {
         );
         // explicit model override wins, default tier → bare model
         step.agent_settings = Some(AgentSettings {
+            chrome: false,
             fallback: None,
             tools: None,
             model: Some("o3".into()),

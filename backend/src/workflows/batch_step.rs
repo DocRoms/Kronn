@@ -332,6 +332,7 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
     item.quick_prompt_id = None;
     item.multi_agent_review = None;
     item.agent_settings = Some(AgentSettings {
+        chrome: false,
         fallback: None,
         tools: None,
         model: settings.and_then(|s| s.model.clone()),

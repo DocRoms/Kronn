@@ -118,6 +118,14 @@ pub fn validate(workflow: &Workflow, requested: &StepAgents) -> Result<ResolvedS
                     )
                 })?;
             }
+            if let Some(settings) = step.agent_settings.as_ref() {
+                settings.validate_chrome(&normalized.agent).map_err(|error| {
+                    format!(
+                        "`step_agents.{key}`: step `{}` drives Chrome, which {:?} cannot do ({error}); keep {:?}",
+                        step.name, normalized.agent, step.agent
+                    )
+                })?;
+            }
         }
         if normalized == planned(step) {
             continue;

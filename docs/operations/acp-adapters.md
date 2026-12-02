@@ -47,8 +47,8 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:5644-5672#adapter_task_worker_args]
-[src: file: backend/src/agents/runner.rs:4086-4104#task_worker_route_policy]
+[src: file: backend/src/agents/runner.rs:5659-5687#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:4092-4110#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5047#acp_resume_id]
 [src: file: backend/src/agents/runner.rs:15837-15847#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
@@ -63,7 +63,7 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:248-267#install]
 [src: file: backend/src/acp/adapter_process.rs:292-302#cancel]
 [src: file: backend/src/agents/runner.rs:6623-6639#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:6623-6633#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:6688-6698#acp_failure_diagnostic]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13558#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:13570-13573#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5885]
 [src: file: backend/src/agents/runner.rs:5989]
 [src: file: backend/src/api/discussions/streaming.rs:4851]
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1180-1197#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7022-7041#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7037-7056#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:14107-14158#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:14180-14231#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
@@ -305,7 +305,7 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:6754-6827#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:6769-6842#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:147-272#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:139-245#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
@@ -326,20 +326,20 @@ project path never reuses that identifier.
 
 `agent_settings.tools` (`{cli: [...], kronn_internal: [...]}`) replaces what a
 workflow Agent step is launched with. Undeclared, the argv is unchanged.
-[src: file: backend/src/models/workflows.rs:1978-1989#StepTools]
+[src: file: backend/src/models/workflows.rs:2001-2012#StepTools]
 
 - Claude adapter: `--tools <cli list>` (empty string = no built-in tool),
   `--disable-slash-commands` (no skill listing), and an MCP config holding
   only `kronn-internal` started with `--step-tools=<list>`, with one
   `--allowedTools mcp__kronn-internal__<tool>` per tool and
   `ENABLE_TOOL_SEARCH=false` in the CLI's environment; no Kronn tool means
-  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:188-220#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:384-393#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:235-248#allowed_tools]
+  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:188-220#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:400-409#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:235-248#allowed_tools]
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
   [src: file: backend/src/acp/codex_adapter.rs:139-168#codex_project_mcp_override]
-  [src: file: backend/src/models/workflows.rs:1992-2013#validate]
+  [src: file: backend/src/models/workflows.rs:2015-2036#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:6731-6752#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:6746-6767#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
   [src: file: backend/scripts/disc-introspection-mcp.py:5994-6009#_declared_step_tools]
@@ -353,6 +353,29 @@ step, and whether `--disable-slash-commands` still adds tokens when combined
 with an empty MCP config (it did alone, KT-908). `ENABLE_TOOL_SEARCH` is
 Claude Code's documented switch for deferred MCP tools; check the transcript
 of a declared step shows no `ToolSearch` before relying on it.
+
+## Chrome-driving workflow Agent step
+
+`agent_settings.chrome: true` lets a workflow Agent step drive the owner's
+real Chrome. Claude Code only: saving it on another agent, a launch-time
+agent override or a fallback link to another agent is refused, because no
+other CLI has `--chrome` and dropping it silently would run the step blind.
+A shadow run always clears it.
+[src: file: backend/src/models/workflows.rs:1980-1998#chrome]
+
+The Claude adapter then adds `--chrome`, which keeps the `claude-in-chrome`
+server even under `--strict-mcp-config`, and allows `mcp__claude-in-chrome__*`.
+[src: file: backend/src/acp/claude_adapter.rs:375-380#chrome]
+
+The extension is attached to one browser, so one such step runs at a time
+across every run. A waiting step prints a "Waiting for Chrome" line in its
+live progress and starts when the browser frees; it does not fail.
+[src: file: backend/src/workflows/chrome_lock.rs:25-44#acquire]
+[src: file: backend/src/workflows/steps.rs:1498-1507#chrome_lock]
+
+The direct CLI fallback route refuses a chrome step rather than run it
+without the browser tools.
+[src: file: backend/src/agents/runner.rs:5208-5215#chrome]
 
 ## Troubleshooting
 

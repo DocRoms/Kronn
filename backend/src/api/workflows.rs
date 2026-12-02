@@ -810,6 +810,17 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             .validate(&s.agent)
             .map_err(|error| format!("Step « {} »: {error}", s.name))?;
     }
+    if let Some(settings) = s.agent_settings.as_ref().filter(|a| a.chrome) {
+        if !matches!(s.step_type, StepType::Agent) {
+            return Err(format!(
+                "Step « {} »: `agent_settings.chrome` applies to Agent steps only",
+                s.name
+            ));
+        }
+        settings
+            .validate_chrome(&s.agent)
+            .map_err(|error| format!("Step « {} »: {error}", s.name))?;
+    }
     if !s.read_only_repos.is_empty() {
         if !matches!(s.step_type, StepType::Agent)
             || !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
@@ -12785,11 +12796,46 @@ mod tests {
     }
 
     #[test]
+    fn a_chrome_step_round_trips_and_is_claude_code_only() {
+        // The settings deliver-ticket wrote, as JSON: `chrome` used to be dropped.
+        let settings: crate::models::AgentSettings =
+            serde_json::from_str(r#"{"tier":"default","fallback":[],"chrome":true}"#).unwrap();
+        assert!(settings.chrome);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["chrome"], serde_json::json!(true));
+        let back: crate::models::AgentSettings = serde_json::from_value(json).unwrap();
+        assert!(back.chrome, "survives a save and an export/import");
+        let off = crate::models::AgentSettings::default();
+        assert!(
+            serde_json::to_value(&off).unwrap().get("chrome").is_none(),
+            "off is not written"
+        );
+        let legacy: crate::models::AgentSettings =
+            serde_json::from_str(r#"{"tier":"default"}"#).unwrap();
+        assert!(!legacy.chrome, "absent is off");
+
+        let mut step = mk_step("recette", StepType::Agent);
+        step.prompt_template = "Check the page".into();
+        step.agent = AgentType::ClaudeCode;
+        step.agent_settings = Some(settings);
+        validate_step_required_fields(&step).expect("Claude Code drives Chrome");
+        step.agent = AgentType::Codex;
+        let refused = validate_step_required_fields(&step).unwrap_err();
+        assert!(refused.contains("agent_settings.chrome"), "{refused}");
+        assert!(refused.contains("Codex"), "{refused}");
+        step.agent = AgentType::ClaudeCode;
+        step.step_type = StepType::Exec;
+        let misplaced = validate_step_required_fields(&step).unwrap_err();
+        assert!(misplaced.contains("Agent steps only"), "{misplaced}");
+    }
+
+    #[test]
     fn declared_step_tools_are_validated_at_save() {
         let mut step = mk_step("redaction", StepType::Agent);
         step.prompt_template = "Write the verdict".into();
         step.agent = AgentType::ClaudeCode;
         let tools = |cli: &[&str], kronn: &[&str]| crate::models::AgentSettings {
+            chrome: false,
             fallback: None,
             model: None,
             tier: None,

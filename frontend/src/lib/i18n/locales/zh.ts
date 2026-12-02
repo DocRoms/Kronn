@@ -7059,6 +7059,8 @@ const zh: TranslationDict = {
   "wiz.stepTools.cli": "CLI 工具（Claude Code，以逗号分隔）",
   "wiz.stepTools.kronn": "Kronn 工具（以逗号分隔）",
   "wiz.stepTools.hint": "声明的工具会替代其他一切：没有其他 MCP 服务器、没有技能列表、没有 Kronn 目录。若步骤不调用任何工具，请将两个列表都留空。CLI 工具仅适用于 Claude Code。",
+  "wiz.stepChrome": "控制 Chrome（Claude in Chrome）",
+  "wiz.stepChromeHint": "以 --chrome 启动 Claude Code：该步骤通过 Claude in Chrome 扩展使用你真实的 Chrome 及其登录状态。所有运行中同一时间只执行一个此类步骤，其余步骤排队等待。",
   "wiz.projectScope": "服务的项目",
   "wiz.projectScope.home": "仅此项目",
   "wiz.projectScope.all": "所有项目",

@@ -101,6 +101,15 @@ fn apply(step: &WorkflowStep, link: &crate::models::AgentFallback) -> Result<Wor
             )
         })?;
     }
+    if let Some(settings) = step.agent_settings.as_ref() {
+        settings.validate_chrome(&link.agent).map_err(|error| {
+            format!(
+                "step `{}` drives Chrome, which {} cannot do ({error})",
+                step.name,
+                fallback::display_name(&link.agent)
+            )
+        })?;
+    }
     let mut next = step.clone();
     super::step_agents::apply_to_step(
         &mut next,
@@ -417,6 +426,7 @@ pub async fn continue_after_in(
                 .tools
                 .as_ref()
                 .is_some_and(|tools| tools.validate(&agent).is_err())
+                || settings.validate_chrome(&agent).is_err()
             {
                 return Next::Keep;
             }

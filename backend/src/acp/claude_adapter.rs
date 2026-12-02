@@ -41,6 +41,9 @@ use crate::agents::runner::{
     parse_claude_stream_line, AdapterLaunchOptions, SpawnIo, StreamJsonEvent,
 };
 
+/// The tools `--chrome` mounts, allowed for a step that drives Chrome.
+const CHROME_ALLOWED_TOOLS: &str = "mcp__claude-in-chrome__*";
+
 pub struct ClaudeAcpAdapter {
     program: String,
     cwd: Mutex<Option<PathBuf>>,
@@ -368,7 +371,13 @@ impl AcpTransport for ClaudeAcpAdapter {
             args.push(self.project_mcp_config.lock().await.clone());
             args.push("--strict-mcp-config".into());
         }
-        let allowed_tools = self.allowed_tools.lock().await.clone();
+        let mut allowed_tools = self.allowed_tools.lock().await.clone();
+        if self.launch.chrome {
+            // The CLI mounts its own `claude-in-chrome` server, kept under
+            // `--strict-mcp-config`; its tools must be allowed by name too.
+            args.push("--chrome".into());
+            allowed_tools.push(CHROME_ALLOWED_TOOLS.into());
+        }
         if self.launch.worker_context.is_none() && !allowed_tools.is_empty() {
             // One `=` argument: the CLI refuses a separate value it could take for a prompt.
             args.push(format!("--allowedTools={}", allowed_tools.join(",")));
@@ -1343,6 +1352,64 @@ exec sleep 30"#,
             .skip_while(|arg| !arg.starts_with("--allowedTools"))
             .nth(1);
         assert!(after.is_none_or(|arg| arg.starts_with("--")), "{argv}");
+    }
+
+    /// A workflow step with `agent_settings.chrome` starts Claude Code with
+    /// `--chrome` and allows the tools it mounts; any other launch gets neither.
+    #[tokio::test]
+    async fn only_a_chrome_launch_passes_chrome_and_allows_its_tools() {
+        for chrome in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let argv_file = dir.path().join("argv.txt");
+            let fixture = crate::acp::test_support::write_fixture_script(
+                dir.path(),
+                &format!(
+                    r#"printf '%s\n' "$@" > '{}'
+                    cat > /dev/null
+                    printf '%s\n' '{{"type":"result","subtype":"success","usage":{{"input_tokens":1,"output_tokens":2}}}}'"#,
+                    argv_file.display(),
+                ),
+            );
+            let adapter = ClaudeAcpAdapter {
+                program: fixture.to_string_lossy().into_owned(),
+                launch: AdapterLaunchOptions {
+                    chrome,
+                    ..AdapterLaunchOptions::default()
+                },
+                ..ClaudeAcpAdapter::new(
+                    None,
+                    None,
+                    false,
+                    Some("disc-chrome".into()),
+                    AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-chrome"),
+                )
+            };
+            let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+            host.negotiate(init_request(&dir.path().to_string_lossy()))
+                .await
+                .unwrap();
+            let target = host.create_session().await.unwrap();
+            let (tx, rx) = mpsc::channel(16);
+            host.prompt(&target, "hello", tx).await.unwrap();
+            drain(rx).await;
+
+            let argv = std::fs::read_to_string(argv_file).unwrap();
+            let args: Vec<&str> = argv.lines().collect();
+            assert_eq!(args.contains(&"--chrome"), chrome, "{argv}");
+            let allowed = args
+                .iter()
+                .find_map(|arg| arg.strip_prefix("--allowedTools="))
+                .unwrap_or_default();
+            assert_eq!(
+                allowed
+                    .split(',')
+                    .any(|rule| rule == "mcp__claude-in-chrome__*"),
+                chrome,
+                "{argv}"
+            );
+            // The browser server is the CLI's own: strict MCP config stays.
+            assert!(args.contains(&"--strict-mcp-config"), "{argv}");
+        }
     }
 
     #[test]

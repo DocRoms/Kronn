@@ -21,8 +21,8 @@ Normal resolution prefers explicit configuration and then available durable
 tier assignments. HTTP agents may use their explicit/durable default tier;
 they do not revive the old embedded model list. Frontend display fallback is
 also configuration/caller supplied, rather than a second embedded catalogue.
-[src: file: backend/src/agents/runner.rs:3633-3684#configured_model_flag]
-[src: file: backend/src/agents/runner.rs:3686-3705#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3639-3690#configured_model_flag]
+[src: file: backend/src/agents/runner.rs:3692-3711#resolve_model_flag]
 [src: file: frontend/src/lib/constants.ts:60-75#modelForAgentTier]
 
 The production-library migration tests cover file-backed reopen, deletion
