@@ -4955,7 +4955,7 @@ mod tests {
 
     /// A link committed in a repository: `read_file` refuses it, so a search
     /// must not read through it either.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn search_text_never_reads_through_a_link_out_of_the_workspace() {
         let root = tempfile::tempdir().unwrap();
@@ -4987,7 +4987,7 @@ mod tests {
 
     /// A FIFO in the tree is skipped: opening it for a plain read would block
     /// the search forever.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates a FIFO with mkfifo
     #[test]
     fn search_text_skips_a_fifo_without_blocking() {
         let root = tempfile::tempdir().unwrap();
@@ -5014,7 +5014,7 @@ mod tests {
     /// Another process swaps a checked folder for a link to a place the root
     /// does not hold, between the path check and the write: every write tool
     /// refuses, and nothing outside the root changes.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_folder_swapped_for_a_link_after_the_check_is_never_written_through() {
         let root = tempfile::tempdir().unwrap();
@@ -5100,7 +5100,7 @@ mod tests {
 
     /// A second name for a file kept outside the root: an edit would rewrite
     /// that file, so every in-place tool refuses it.
-    #[cfg(unix)]
+    #[cfg(unix)] // a hard link counted through std::os::unix (st_nlink)
     #[test]
     fn an_edit_never_rewrites_a_file_that_has_another_name() {
         let root = tempfile::tempdir().unwrap();
@@ -5137,7 +5137,7 @@ mod tests {
 
     /// `read_file` refuses a FIFO without blocking, and so does the structure
     /// check of a whole-file write.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates a FIFO with mkfifo
     #[test]
     fn read_file_and_the_write_check_never_block_on_a_fifo() {
         let root = tempfile::tempdir().unwrap();
@@ -5160,7 +5160,7 @@ mod tests {
     }
 
     /// A second name for a file outside the root is never read.
-    #[cfg(unix)]
+    #[cfg(unix)] // a hard link counted through std::os::unix (st_nlink)
     #[test]
     fn read_file_never_reads_a_file_that_has_another_name() {
         let root = tempfile::tempdir().unwrap();
@@ -5181,7 +5181,7 @@ mod tests {
 
     /// A folder swapped for a link to a place outside the root between the
     /// check and the read: nothing outside is read or listed.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_folder_swapped_for_a_link_after_the_check_is_never_read_or_listed() {
         let root = tempfile::tempdir().unwrap();
@@ -5230,7 +5230,7 @@ mod tests {
 
     /// A file or folder swapped after the check for a link to a credential of the
     /// root itself is refused, never read or listed.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_link_swapped_in_after_the_check_never_reaches_a_credential_of_the_root() {
         let root = tempfile::tempdir().unwrap();
@@ -5281,7 +5281,7 @@ mod tests {
     /// A file swapped after the check for a link out of the root answers the
     /// same whether its target exists or not: the read tells nothing of what
     /// lies outside.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_link_out_of_the_root_reads_the_same_whether_its_target_exists() {
         let root = tempfile::tempdir().unwrap();
@@ -5305,7 +5305,7 @@ mod tests {
 
     /// A file swapped after the check for a link to Kronn's data inside the root
     /// is refused.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     #[serial_test::serial] // KRONN_DATA_DIR is process-wide
     fn a_link_swapped_in_after_the_check_never_reaches_kronn_data() {
@@ -5338,7 +5338,6 @@ mod tests {
 
     /// A root that sits under a folder named like a credential (`credentials`)
     /// still keeps the credentials inside it: only the names below the root count.
-    #[cfg(unix)]
     #[test]
     fn a_root_under_a_credential_named_folder_still_hides_its_credentials() {
         let parent = tempfile::tempdir().unwrap();
@@ -5376,7 +5375,7 @@ mod tests {
 
     /// A link is named only when where it lands may be named: a link to a
     /// credential, or out of the root, is never listed nor found.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_link_to_a_credential_or_out_of_the_root_is_never_named() {
         let root = tempfile::tempdir().unwrap();
@@ -5408,7 +5407,6 @@ mod tests {
     }
 
     /// A root that is itself a credential folder shows nothing of it.
-    #[cfg(unix)]
     #[test]
     fn a_root_that_is_a_credential_folder_shows_nothing() {
         let parent = tempfile::tempdir().unwrap();
@@ -5508,7 +5506,7 @@ mod tests {
 
     /// A search whose start folder is swapped for a link after its check is
     /// refused, never answered as an empty, complete walk.
-    #[cfg(unix)]
+    #[cfg(unix)] // creates symlinks through std::os::unix
     #[test]
     fn a_search_start_swapped_after_its_check_is_refused() {
         let root = tempfile::tempdir().unwrap();
@@ -5568,7 +5566,7 @@ mod tests {
 
     /// An audit step's own receipt never blocks on a FIFO nor reads a file that
     /// has another name.
-    #[cfg(unix)]
+    #[cfg(unix)] // a FIFO (mkfifo) and st_nlink
     #[test]
     fn an_audit_receipt_never_blocks_nor_reads_another_name() {
         let root = tempfile::tempdir().unwrap();

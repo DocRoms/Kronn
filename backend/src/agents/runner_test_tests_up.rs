@@ -15597,7 +15597,7 @@ async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
 // The repository's CLAUDE.md is inlined only when it is a plain file of the
 // root: a link (out of the root, or to a credential), a FIFO and a file with
 // another name are left out, and a long one is cut.
-#[cfg(unix)]
+#[cfg(unix)] // symlinks, a FIFO (mkfifo) and st_nlink
 #[test]
 fn claude_repository_instructions_inline_only_a_plain_file_of_the_root() {
     use crate::agents::runner::claude_repository_instructions as read;
@@ -15828,7 +15828,7 @@ fn the_setting_sources_are_held_once() {
 }
 
 // A `.claude` folder that is a link is never read through.
-#[cfg(unix)]
+#[cfg(unix)] // creates symlinks through std::os::unix
 #[test]
 fn a_linked_claude_folder_is_not_inlined() {
     let root = tempfile::tempdir().unwrap();

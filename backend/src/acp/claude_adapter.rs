@@ -1272,6 +1272,11 @@ exec sleep 30"#,
 
         let argv = std::fs::read_to_string(argv_file).unwrap();
         assert!(!argv.contains(secret_marker));
+        // Below full access the setting sources open the flags; the prompt is stdin only.
+        assert!(
+            argv.starts_with("--setting-sources user --print "),
+            "{argv}"
+        );
         assert!(argv.contains("--strict-mcp-config"));
         assert!(argv.contains("--allowedTools=mcp__kronn-internal"));
         // Below full access a project server is mounted, its tools never approved up front.
