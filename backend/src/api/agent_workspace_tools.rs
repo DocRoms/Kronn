@@ -196,7 +196,7 @@ fn open_for_edit(
     match crate::core::fs_guard::guarded_open_rw(&write_root(root)?, path) {
         Ok(Some(file)) => Ok(file),
         Err(error) if crate::core::fs_guard::is_link_refusal(&error) => Err(format!(
-            "`{requested}` is now reached through a link; nothing was written."
+            "`{requested}` was refused ({error}); nothing was written."
         )),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
             Err(format!("`{requested}` is not a regular file."))
@@ -4876,6 +4876,43 @@ mod tests {
                 "{tool} created a file outside the root"
             );
         }
+    }
+
+    /// A second name for a file kept outside the root: an edit would rewrite
+    /// that file, so every in-place tool refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_never_rewrites_a_file_that_has_another_name() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let original = "one\ntwo\n";
+        let target = outside.path().join("zshrc");
+        std::fs::write(&target, original).unwrap();
+        std::fs::hard_link(&target, root.path().join("a.txt")).unwrap();
+        let receipt = revision(root.path(), "a.txt");
+        let edits: Vec<(&str, Result<Value, String>)> = vec![
+            (
+                "write_file",
+                write_file_payload_with_receipt(root.path(), "a.txt", "pwned\n", Some(&receipt)),
+            ),
+            (
+                "edit_file",
+                edit_file_payload(root.path(), "a.txt", "one", "pwned", false, &receipt),
+            ),
+            (
+                "edit_lines",
+                edit_lines_payload(root.path(), "a.txt", 1, 1, "pwned", &receipt),
+            ),
+            (
+                "insert_after_line",
+                insert_after_line_payload(root.path(), "a.txt", 1, "pwned", &receipt),
+            ),
+        ];
+        for (tool, edited) in edits {
+            let refused = edited.expect_err(tool);
+            assert!(refused.contains("names"), "{tool}: {refused}");
+        }
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
     }
 }
 
