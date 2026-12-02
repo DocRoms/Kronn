@@ -22,7 +22,10 @@ A long run (32 characters or more among letters, digits and `_ - / + =`, at
 least 15 % digits, as a whole or in a part between `=` or `/`, so that a name
 glued to a value does not hide it) is a possible secret, not a known one: its form cannot tell
 a token from a dated identifier or a hash the document cites. It is a known
-secret, and fails the step, when a sensitive file of the worktree holds it:
+secret, and fails the step, when a sensitive file of the worktree holds it
+(a committed template such as `.env.example`, `.env.mcp.example` or
+`.env.dist` is not one: its values are empty or public, and a document may
+quote its URLs):
 a value or a line of the file found in the document, or a stretch the
 document shares with the text of the files (also read without NUL bytes, for
 UTF-16, and with the escapes of a JSON string undone, `\uXXXX` included)

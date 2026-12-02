@@ -26,7 +26,8 @@
 //!    stands (KT-1796). `check_docs_write` still rejects on it.
 //! 4. **Substring match against sensitive worktree files** : on entry
 //!    the runner Bloom-prefixes the content of `.env*`, `*.pem`, `*.key`,
-//!    `id_rsa*`, `credentials*`, `.aws/`, `.ssh/`. A write that contains
+//!    `id_rsa*`, `credentials*`, `.aws/`, `.ssh/`, committed templates
+//!    (`.env.example`, `*.dist`, …) aside. A write that contains
 //!    any matching substring (≥ 12 chars) is rejected — catches the
 //!    "agent grepped my .env then wrote a doc about it" failure mode.
 
@@ -526,7 +527,7 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
             || name.starts_with("credentials")
             || rel.contains(".aws/")
             || rel.contains(".ssh/");
-        if !is_sensitive {
+        if !is_sensitive || is_committed_template(name) {
             return;
         }
         // Whatever the syntax or the encoding around it, a long run of a
@@ -562,6 +563,26 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
     });
 
     subs
+}
+
+/// A template that ships with the repository (`.env.example`,
+/// `.env.mcp.example`, `.env.dist`, `credentials.sample.json`) holds empty
+/// secrets and public values: a document quoting one of its URLs leaks
+/// nothing. The suffixes are those of `ENV_TEMPLATE_SUFFIXES` in
+/// `audit_baseline.rs`, which this crate layer cannot reach.
+fn is_committed_template(name: &str) -> bool {
+    const TEMPLATE_SUFFIXES: &[&str] =
+        &["dist", "example", "sample", "template", "tpl", "defaults"];
+    let name = name.to_ascii_lowercase();
+    let mut parts = name.rsplit('.');
+    let is_template =
+        |part: Option<&str>| part.is_some_and(|part| TEMPLATE_SUFFIXES.contains(&part));
+    let last = parts.next();
+    is_template(last)
+        || (matches!(
+            last,
+            Some("json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg")
+        ) && is_template(parts.next()))
 }
 
 /// Content identities, independent of HEAD/index status. No document contents
@@ -1550,6 +1571,73 @@ mod tests {
             !subs.is_empty(),
             "expected to capture at least one pem line"
         );
+    }
+
+    /// The `.env.mcp.example` of front_euronews: a committed template whose
+    /// public URL a document links to. It failed a 23-minute develop step.
+    const MCP_TEMPLATE: &str = "ATLASSIAN_URL=https://euronews.atlassian.net\n\
+        JIRA_USERNAME=prenom.nom@euronews.com\nJIRA_API_TOKEN=\n";
+    const HEARTBEAT_DOC: &str = "# Adobe Analytics heartbeat\n\n\
+        Overview.\n\
+        > Canonical documentation: [Confluence — Adobe - Technical Implementation](https://euronews.atlassian.net/wiki/spaces/SD/pages/742424579)\n";
+
+    #[test]
+    fn a_committed_template_is_no_source_of_secrets() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(tmp.path().join(".env.mcp.example"), MCP_TEMPLATE).unwrap();
+        let subs = scan_sensitive_files(tmp.path());
+        assert_eq!(
+            check_docs_content(HEARTBEAT_DOC, &subs),
+            Ok(()),
+            "a URL of a template is public"
+        );
+    }
+
+    #[test]
+    fn the_same_value_in_a_real_env_file_is_still_caught() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(tmp.path().join(".env.mcp.example"), MCP_TEMPLATE).unwrap();
+        std::fs::write(
+            tmp.path().join(".env"),
+            "ATLASSIAN_URL=https://euronews.atlassian.net\nJIRA_API_TOKEN=ATATT3xFfGF0kQ9zR7wLmN2pV5sT8\n",
+        )
+        .unwrap();
+        let subs = scan_sensitive_files(tmp.path());
+        let leak = "Token for local runs: ATATT3xFfGF0kQ9zR7wLmN2pV5sT8\n";
+        assert_eq!(
+            check_docs_content(leak, &subs),
+            Err(SecretRejection::SensitiveFileSubstring {
+                source: ".env".into(),
+                line: 1
+            })
+        );
+    }
+
+    #[test]
+    fn only_template_suffixes_mark_a_template() {
+        for template in [
+            ".env.example",
+            ".env.mcp.example",
+            ".env.sample",
+            ".env.template",
+            ".env.dist",
+            ".env.local.dist",
+            ".ENV.EXAMPLE",
+            "credentials.example.json",
+        ] {
+            assert!(is_committed_template(template), "{template}");
+        }
+        for real in [
+            ".env",
+            ".env.local",
+            ".env.example.local",
+            ".env.production",
+            "credentials.json",
+            "server.key",
+            "id_rsa",
+        ] {
+            assert!(!is_committed_template(real), "{real}");
+        }
     }
 
     // ─── KT-1796 — identifiers, runs already there, line numbers ─────
