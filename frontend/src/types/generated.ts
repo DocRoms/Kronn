@@ -8629,13 +8629,31 @@ uses: Array<RepositoryResourceLink>,
 /**
  * The resources of this project that reference this one.
  */
-used_by: Array<RepositoryResourceLink>, };
+used_by: Array<RepositoryResourceLink>,
+/**
+ * Custom catalog skills this workflow names that a publish does not
+ * carry: a teammate's Kronn will not know them.
+ */
+skills_not_carried?: Array<RepositoryResourceSkill>,
+/**
+ * Skill ids the repository copy of this workflow names that this Kronn
+ * cannot resolve: an import keeps them and loads nothing.
+ */
+skills_unresolved?: Array<string>, };
 
 export type ProjectRepositoryResourceKind = "skill" | "workflow" | "quick_prompt" | "quick_api" | "quick_exec" | "artifact";
 
 export type ProjectRepositoryResourceLevel = "usable_without_kronn" | "kronn_required";
 
-export type ProjectRepositoryResourceMutation = { kind: ProjectRepositoryResourceKind, id: string, slug: string, status: ProjectRepositoryResourceStatus, approved: boolean, };
+export type ProjectRepositoryResourceMutation = { kind: ProjectRepositoryResourceKind, id: string, slug: string, status: ProjectRepositoryResourceStatus, approved: boolean,
+/**
+ * Custom skills a publish left out of the repository.
+ */
+skills_not_carried: Array<RepositoryResourceSkill>,
+/**
+ * Skill ids an import could not resolve on this Kronn.
+ */
+skills_unresolved: Array<string>, };
 
 /**
  * Synchronization state between the repository and Kronn's database for one
@@ -9723,6 +9741,11 @@ name: string,
  * import would not carry it.
  */
 missing: boolean, };
+
+/**
+ * A catalog skill a repository workflow depends on.
+ */
+export type RepositoryResourceSkill = { id: string, name: string, };
 
 /**
  * Why Kronn cannot write into a repository right now — a code the UI

@@ -28,6 +28,8 @@ export const resource = (overrides: Partial<ProjectRepositoryResource> & Pick<Pr
   required_secrets: [],
   uses: [],
   used_by: [],
+  skills_not_carried: [],
+  skills_unresolved: [],
   ...overrides,
 });
 
