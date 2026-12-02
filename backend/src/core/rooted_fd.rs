@@ -622,9 +622,24 @@ mod unix {
         /// holding the open forever; the `fstat` that follows refuses it.
         /// `None` when there is no such entry.
         pub fn open_regular(&self, name: impl AsRef<OsStr>) -> io::Result<Option<std::fs::File>> {
-            let name = name.as_ref();
+            self.open_regular_with(name.as_ref(), libc::O_RDONLY)
+        }
+
+        /// [`Self::open_regular`] for reading and writing in place.
+        pub fn open_regular_rw(
+            &self,
+            name: impl AsRef<OsStr>,
+        ) -> io::Result<Option<std::fs::File>> {
+            self.open_regular_with(name.as_ref(), libc::O_RDWR)
+        }
+
+        fn open_regular_with(
+            &self,
+            name: &OsStr,
+            access: libc::c_int,
+        ) -> io::Result<Option<std::fs::File>> {
             let c = c_name(name)?;
-            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+            let flags = access | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
             let fd = match check(unsafe { libc::openat(self.fd.as_raw_fd(), c.as_ptr(), flags) }) {
                 Ok(fd) => fd,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

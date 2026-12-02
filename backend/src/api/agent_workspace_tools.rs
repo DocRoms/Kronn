@@ -177,6 +177,60 @@ fn try_lock_for_edit(file: std::fs::File, requested: &str) -> Result<ExclusiveEd
     Ok(ExclusiveEditFile(file))
 }
 
+/// The canonical workspace root: what `resolve_*_in_workspace` paths sit under.
+fn write_root(root: &Path) -> Result<PathBuf, String> {
+    root.canonicalize()
+        .map_err(|_| Refusal::NoWorkspace.message())
+}
+
+/// The existing file at `path` (checked under `root`), opened for an in-place
+/// edit through the held folders: a folder swapped for a link after the check
+/// is refused, never written through.
+fn open_for_edit(
+    root: &Path,
+    path: &Path,
+    requested: &str,
+    missing: impl FnOnce() -> String,
+) -> Result<std::fs::File, String> {
+    after_write_check();
+    match crate::core::fs_guard::guarded_open_rw(&write_root(root)?, path) {
+        Ok(Some(file)) => Ok(file),
+        Err(error) if crate::core::fs_guard::is_link_refusal(&error) => Err(format!(
+            "`{requested}` is now reached through a link; nothing was written."
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+            Err(format!("`{requested}` is not a regular file."))
+        }
+        Ok(None) | Err(_) => Err(missing()),
+    }
+}
+
+/// Runs between a write's path check and its open: a test swaps a folder there.
+fn after_write_check() {
+    #[cfg(test)]
+    write_check_hook::fire();
+}
+
+#[cfg(test)]
+pub(crate) mod write_check_hook {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// `hook` runs once, at the next write of this thread, after its path check.
+    pub fn arm(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn fire() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
 /// Directories that are never worth walking into: they are enormous, generated,
 /// and contain nothing the model reasons about. Skipping them is what makes a
 /// bounded walk useful rather than exhausted on build artefacts.
@@ -1699,25 +1753,17 @@ fn write_file_payload_inner(
 ) -> Result<Value, String> {
     let path =
         resolve_writable_in_workspace(root, requested).map_err(|refusal| refusal.message())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create `{}`: {error}", parent.display()))?;
-    }
 
     let (created, previous_sha256) = if let Some(expected_sha256) = expected_sha256 {
         if !sha256_receipt_is_well_formed(expected_sha256) {
             return Err(invalid_sha256_receipt_message());
         }
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|_| {
-                format!(
-                    "`{requested}` does not exist, so an overwrite receipt cannot apply. \
-                     Retry without `expected_sha256` to create it."
-                )
-            })?;
+        let file = open_for_edit(root, &path, requested, || {
+            format!(
+                "`{requested}` does not exist, so an overwrite receipt cannot apply. \
+                 Retry without `expected_sha256` to create it."
+            )
+        })?;
         let mut file = try_lock_for_edit(file, requested)?;
         let metadata = file
             .metadata()
@@ -1762,25 +1808,18 @@ fn write_file_payload_inner(
                 "`{requested}` exceeds the {MAX_EDIT_FILE_BYTES}-byte whole-file write ceiling."
             ));
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| {
-                if path.exists() {
-                    format!(
-                        "`{requested}` already exists. Nothing was written. Read it first, then \
-                         pass its `content_sha256` to replace it, or use `edit_lines` for a \
-                         bounded change."
-                    )
-                } else {
-                    format!("could not create `{requested}`: {error}")
-                }
-            })?;
-        file.write_all(content.as_bytes())
-            .map_err(|error| format!("could not write `{requested}`: {error}"))?;
-        file.sync_data()
-            .map_err(|error| format!("could not flush `{requested}` after writing: {error}"))?;
+        after_write_check();
+        // Created no-clobber through the held folders, never through a link.
+        let created =
+            crate::core::fs_guard::guarded_write_new(&write_root(root)?, &path, content.as_bytes())
+                .map_err(|error| format!("could not create `{requested}`: {error}"))?;
+        if !created {
+            return Err(format!(
+                "`{requested}` already exists. Nothing was written. Read it first, then \
+                 pass its `content_sha256` to replace it, or use `edit_lines` for a \
+                 bounded change."
+            ));
+        }
         (true, None)
     };
     let next_sha256 = content_sha256(content.as_bytes());
@@ -1828,11 +1867,9 @@ pub fn edit_file_payload(
     if !sha256_receipt_is_well_formed(expected_sha256) {
         return Err(invalid_sha256_receipt_message());
     }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|_| format!("`{requested}` does not exist. `edit_file` never creates a file; use `write_file` for a new one."))?;
+    let file = open_for_edit(root, &path, requested, || {
+        format!("`{requested}` does not exist. `edit_file` never creates a file; use `write_file` for a new one.")
+    })?;
     // Avoid two Kronn HTTP workers editing the same inode concurrently. The
     // hash below is still the authoritative CAS guard; the lock only closes
     // the check/write gap between cooperating tool calls.
@@ -1954,11 +1991,9 @@ pub fn edit_lines_payload(
     }
     let path =
         resolve_writable_in_workspace(root, requested).map_err(|refusal| refusal.message())?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|_| format!("`{requested}` does not exist. `edit_lines` never creates a file; use `write_file` for a new one."))?;
+    let file = open_for_edit(root, &path, requested, || {
+        format!("`{requested}` does not exist. `edit_lines` never creates a file; use `write_file` for a new one.")
+    })?;
     let mut file = try_lock_for_edit(file, requested)?;
     let metadata = file
         .metadata()
@@ -2073,13 +2108,9 @@ pub fn insert_after_line_payload(
     }
     let path =
         resolve_writable_in_workspace(root, requested).map_err(|refusal| refusal.message())?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|_| {
-            format!("`{requested}` does not exist. `insert_after_line` never creates a file.")
-        })?;
+    let file = open_for_edit(root, &path, requested, || {
+        format!("`{requested}` does not exist. `insert_after_line` never creates a file.")
+    })?;
     let mut file = try_lock_for_edit(file, requested)?;
     let metadata = file
         .metadata()
@@ -4770,6 +4801,81 @@ mod tests {
             .expect("search_text blocked on a FIFO")
             .unwrap();
         assert_eq!(found["count"], json!(1), "{found}");
+    }
+
+    /// Another process swaps a checked folder for a link to a place the root
+    /// does not hold, between the path check and the write: every write tool
+    /// refuses, and nothing outside the root changes.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_check_is_never_written_through() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let original = "one\ntwo\n";
+        std::fs::write(outside.path().join("a.txt"), original).unwrap();
+        let dir = root.path().join("dir");
+        let moved = root.path().join("dir.moved");
+        type WriteTool = Box<dyn Fn(&Path, &str) -> Result<Value, String>>;
+        let writes: Vec<(&str, WriteTool)> = vec![
+            (
+                "write_file (create)",
+                Box::new(|root, _| write_file_payload_with_receipt(root, "dir/new.txt", "x", None)),
+            ),
+            (
+                "write_file (replace)",
+                Box::new(|root, receipt| {
+                    write_file_payload_with_receipt(root, "dir/a.txt", "pwned\n", Some(receipt))
+                }),
+            ),
+            (
+                "edit_file",
+                Box::new(|root, receipt| {
+                    edit_file_payload(root, "dir/a.txt", "one", "pwned", false, receipt)
+                }),
+            ),
+            (
+                "edit_lines",
+                Box::new(|root, receipt| {
+                    edit_lines_payload(root, "dir/a.txt", 1, 1, "pwned", receipt)
+                }),
+            ),
+            (
+                "insert_after_line",
+                Box::new(|root, receipt| {
+                    insert_after_line_payload(root, "dir/a.txt", 1, "pwned", receipt)
+                }),
+            ),
+        ];
+        for (tool, write) in writes {
+            let _ = std::fs::remove_file(&dir);
+            let _ = std::fs::remove_dir_all(&moved);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), original).unwrap();
+            let receipt = revision(root.path(), "dir/a.txt");
+            let (from, to, target) = (dir.clone(), moved.clone(), outside.path().to_path_buf());
+            write_check_hook::arm(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &from).unwrap();
+            });
+            let written = write(root.path(), &receipt);
+            assert!(
+                std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()),
+                "{tool} never reached its write: {written:?}"
+            );
+            assert!(
+                written.is_err(),
+                "{tool} wrote through the link: {written:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(outside.path().join("a.txt")).unwrap(),
+                original,
+                "{tool} changed a file outside the root"
+            );
+            assert!(
+                !outside.path().join("new.txt").exists(),
+                "{tool} created a file outside the root"
+            );
+        }
     }
 }
 

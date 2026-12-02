@@ -14588,6 +14588,16 @@ pub fn agent_command(
     )
 }
 
+/// Kronn's own MCP bridge, as a Claude Code launch names it.
+pub const KRONN_BRIDGE_SERVER: &str = "kronn-internal";
+
+/// Whether a Claude Code launch approves the tools of the MCP server `server`
+/// up front, on the direct and the adapter route alike: every server at full
+/// access (nothing is asked), Kronn's own bridge alone below it.
+pub fn claude_preapproves_mcp_server(full_access: bool, server: &str) -> bool {
+    full_access || server == KRONN_BRIDGE_SERVER
+}
+
 /// Build a provider command with the stricter policy required by a spawned
 /// task worker. A worktree is an ownership boundary, not a sandbox by itself:
 /// every CLI that offers a global bypass must ignore it for worker runs.
@@ -14689,9 +14699,10 @@ pub fn agent_command_with_task_worker_policy(
             } else if full_access {
                 args.push("--dangerously-skip-permissions".into());
             } else {
-                // `--print` cannot ask, so Kronn's own tools must be allowed up front.
+                // `--print` cannot ask, so the tools `claude_preapproves_mcp_server`
+                // grants below full access (Kronn's own) are allowed up front.
                 // The `=` form matters: a variadic flag followed by a space eats the prompt.
-                args.push("--allowedTools=mcp__kronn-internal".into());
+                args.push(format!("--allowedTools=mcp__{KRONN_BRIDGE_SERVER}"));
             }
             // KT-1495 — the Read, Edit and Write tools refuse the Kronn data
             // directory, in full access too (a deny rule outranks the mode). A task
