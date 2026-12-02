@@ -839,8 +839,20 @@ fn closes_its_word(captures: &regex_lite::Captures<'_>, text: &str) -> bool {
         .is_some_and(|quote| {
             // Read on its line: one cut value per line, each line read once.
             let start = text[..quote].rfind('\n').map_or(0, |newline| newline + 1);
-            crate::core::export_secrets::closing_quotes(&text[start..=quote])[quote - start]
+            ends_a_word(text, quote)
+                && crate::core::export_secrets::closing_quotes(&text[start..=quote])[quote - start]
         })
+}
+
+/// Whether the quote at `quote` is followed by a blank or the end of the text:
+/// only then can it close a shell word. A value glued to it is the word's
+/// (`'a=1&password='hunter`), whatever an unmatched quote before it reads
+/// (`&'a str`, `users'`).
+fn ends_a_word(text: &str, quote: usize) -> bool {
+    text[quote + 1..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace)
 }
 
 /// KT-2039 / KT-2044 — whether a bare-value match (group 2) is only the calls
@@ -2808,6 +2820,7 @@ fn value_expression_bodies(
         let rest = &text[separator_end..];
         let quote = separator_end + rest.len() - rest.trim_start_matches([' ', '\t']).len();
         if matches!(text.as_bytes().get(quote), Some(b'\'' | b'"'))
+            && ends_a_word(text, quote)
             && closing.get_or_init(|| crate::core::export_secrets::closing_quotes(text))[quote]
         {
             index += 1;
@@ -3242,10 +3255,18 @@ fn redact_documents(
     let mut run = String::new();
     let mut lines = LineCursor::default();
     let mut context: Option<LineValues> = None;
-    let flush = |run: &mut String, out: &mut String, count: &mut usize| {
+    // A YAML item or a printed dict around a document is read whole by the
+    // text pass: the document is left in the run as a stand-in, put back
+    // after (`- name: DB_PASSWORD⏎  meta: {…}⏎  value: …`).
+    let whole = !crate::core::export_secrets::text_secret_values(text).is_empty();
+    let mut placed: Vec<Option<String>> = vec![None; documents.len()];
+    let flush = |run: &mut String,
+                 out: &mut String,
+                 count: &mut usize,
+                 placed: &mut Vec<Option<String>>| {
         if !run.is_empty() {
             let (clean, changed) = redact(run);
-            out.push_str(&clean);
+            out.push_str(&place_documents(&clean, placed));
             *count = count.saturating_add(changed);
             run.clear();
         }
@@ -3291,8 +3312,13 @@ fn redact_documents(
                 };
                 let assigned = assigned_document(text, span.start);
                 if !assigned && (changed > 0 || fills_its_line(text, span)) {
-                    flush(&mut run, &mut out, &mut count);
-                    out.push_str(&clean);
+                    if whole {
+                        run.push_str(&document_stand_in(*index));
+                        placed[*index] = Some(clean);
+                    } else {
+                        flush(&mut run, &mut out, &mut count, &mut placed);
+                        out.push_str(&clean);
+                    }
                     count = count.saturating_add(changed);
                     if changed > 0 {
                         context = lines.after(text, span.end, context.take());
@@ -3312,7 +3338,7 @@ fn redact_documents(
             }
         }
     }
-    flush(&mut run, &mut out, &mut count);
+    flush(&mut run, &mut out, &mut count, &mut placed);
     if out == text {
         (out, 0)
     } else {
@@ -3453,10 +3479,65 @@ enum Item {
     Document(usize),
 }
 
+/// What stands for document `index` in the text pass: private-use characters
+/// no reader takes apart (a value under a secret's name masks it whole).
+fn document_stand_in(index: usize) -> String {
+    let mut stand_in = String::from('\u{E000}');
+    stand_in.extend(
+        format!("{index:x}")
+            .chars()
+            .filter_map(|digit| digit.to_digit(16))
+            .filter_map(|digit| char::from_u32(0xE010 + digit)),
+    );
+    stand_in.push('\u{E001}');
+    stand_in
+}
+
+/// `text` with each whole stand-in put back as its document, once; a stand-in
+/// the text pass masked stays masked.
+fn place_documents(text: &str, placed: &mut [Option<String>]) -> String {
+    if !text.contains('\u{E000}') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\u{E000}') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + '\u{E000}'.len_utf8()..];
+        let digits: String = after
+            .chars()
+            .take_while(|c| ('\u{E010}'..='\u{E01F}').contains(c))
+            .collect();
+        let tail = &after[digits.len()..];
+        let index = digits.chars().try_fold(0usize, |index, c| {
+            index.checked_mul(16)?.checked_add(c as usize - 0xE010)
+        });
+        let document = match (index, tail.strip_prefix('\u{E001}')) {
+            (Some(index), Some(_)) if !digits.is_empty() => {
+                placed.get_mut(index).and_then(Option::take)
+            }
+            _ => None,
+        };
+        match document {
+            Some(document) => {
+                out.push_str(&document);
+                rest = &tail['\u{E001}'.len_utf8()..];
+            }
+            None => {
+                out.push('\u{E000}');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Whether the JSON at `start` is the value of a secret-ish name written
-/// right before it, on its line or at the end of the line above, a quote
-/// aside (`password = {…}`, `API_KEY = […]`, `api_key =⏎  {…}`,
-/// `SECRET_KEY='[…]'`): the text pass then reads it with that name
+/// right before it, on its line or at the end of a line above (blank and
+/// comment lines between), a quote or a wrapping call aside (`password =
+/// {…}`, `API_KEY = […]`, `api_key =⏎⏎  {…}`, `SECRET_KEY='[…]'`, `password =
+/// Some({…})`): the text pass then reads it with that name
 /// ([`mask_value_expressions`]). Only a bounded tail before it is read.
 fn assigned_document(text: &str, start: usize) -> bool {
     const TAIL: usize = 256;
@@ -3467,13 +3548,28 @@ fn assigned_document(text: &str, start: usize) -> bool {
         }
         text[from..end].rfind('\n').map_or(from, |at| from + at + 1)
     };
-    let line = tail_start(start);
+    let mut line = tail_start(start);
     let mut head = &text[line..start];
-    if head.trim().is_empty() && line > 0 && text.as_bytes()[line - 1] == b'\n' {
-        let above = tail_start(line - 1);
-        head = &text[above..line - 1];
+    // Blank and comment lines between the name and the value, a few at most.
+    let mut above = 0;
+    while above < 8
+        && (head.trim().is_empty() || head.trim_start().starts_with(['#', '/']) && above > 0)
+        && line > 0
+        && text.as_bytes()[line - 1] == b'\n'
+    {
+        let from = tail_start(line - 1);
+        head = &text[from..line - 1];
+        line = from;
+        above += 1;
     }
     let head = head.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`'));
+    // A call wrapping the value: `password = Some({…})`, `json.loads(`.
+    let head = match head.strip_suffix('(') {
+        Some(call) => call
+            .trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '!'))
+            .trim_end(),
+        None => head,
+    };
     head.ends_with([':', '='])
         && VALUE_EXPRESSION_NAME
             .find_iter(head)
@@ -3525,6 +3621,7 @@ fn mask_line_secrets(text: &str, keep_placeholders: bool) -> (String, usize) {
         at += line.len();
     }
     ranges.extend(crate::core::export_secrets::text_secret_values(text));
+    ranges.extend(joined_group_values(text));
     ranges.retain(|range| {
         let value = &text[range.clone()];
         !(value.is_empty()
@@ -3549,6 +3646,30 @@ fn mask_line_secrets(text: &str, keep_placeholders: bool) -> (String, usize) {
     }
     out.push_str(&text[copied..]);
     (out, count)
+}
+
+/// r17 — the coarse reader's values over each group of lines a trailing `\`
+/// or an open quote joins (`mysql -h db \⏎ -phunter2`), as ranges of `text`.
+fn joined_group_values(text: &str) -> Vec<Range<usize>> {
+    use crate::core::export_secrets::{joined_line_values, joining_breaks};
+    let joined = joining_breaks(text);
+    let mut found = Vec::new();
+    let (mut group, mut at, mut lines) = (0usize, 0usize, 0usize);
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        lines += 1;
+        if !(line.ends_with('\n') && joined[at - 1]) || at == text.len() {
+            if lines > 1 {
+                found.extend(
+                    joined_line_values(&text[group..at])
+                        .into_iter()
+                        .map(|value| group + value.start..group + value.end),
+                );
+            }
+            (group, lines) = (at, 0);
+        }
+    }
+    found
 }
 
 fn redact_for_audit_artifact_text(input: &str) -> (String, usize) {

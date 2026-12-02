@@ -1108,7 +1108,7 @@ fn keyed_pair(marked: &str, strict: bool) -> Vec<Range<usize>> {
         keyed_pairs(&unescaped, strict, true)
             .into_iter()
             .filter(|range| !range.is_empty())
-            .map(|range| map[range.start]..map[range.end - 1] + 1),
+            .map(|range| map[range.start]..map[range.end]),
     );
     found
 }
@@ -1137,7 +1137,7 @@ fn single_quoted_pairs(marked: &str) -> Vec<Range<usize>> {
             keyed_pairs(&json, true, true)
                 .into_iter()
                 .filter(|range| !range.is_empty())
-                .map(|range| map[range.start]..map[range.end - 1] + 1),
+                .map(|range| map[range.start]..map[range.end]),
         );
     }
     found
@@ -1183,7 +1183,7 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
             (Some(_), '\\') if index + 1 < text.len() => {
                 let next = bytes[index + 1];
                 if string == Some(b'\'') && next == b'\'' {
-                    push(&mut out, &mut map, "'", index + 1);
+                    push(&mut out, &mut map, "'", index);
                     changed = true;
                 } else if next.is_ascii() {
                     out.push('\\');
@@ -1261,7 +1261,7 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
                 }
                 copy(&mut out, &mut map, index..end);
                 if key {
-                    push(&mut out, &mut map, "\"", end - 1);
+                    push(&mut out, &mut map, "\"", end);
                 }
                 index = end;
                 continue;
@@ -1271,9 +1271,8 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
                 let rest = &text[index + 1..];
                 let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
                 let value_at = index + 1 + blank;
-                let starts_bare = text[value_at..].starts_with(|c: char| {
-                    !c.is_ascii_digit() && !"'\"{}[],-\n\r.$@&*!|>%`".contains(c)
-                });
+                let starts_bare =
+                    text[value_at..].starts_with(|c: char| !"'\"{}[],\n\r.$&*|>%`".contains(c));
                 // A path, a reference, an alias or a tag is no literal (`{"token":
                 // .access_token}`). Read up to what ends a flow scalar, once:
                 // the value is consumed whole when bare.
@@ -1286,6 +1285,7 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
                 };
                 let value = text[value_at..value_end].trim_end();
                 let bare = !value.is_empty()
+                    && !json_number(value)
                     && !matches!(
                         value,
                         "None" | "null" | "undefined" | "true" | "false" | "True" | "False" | "~"
@@ -1300,7 +1300,7 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
                         let at = value_at + at;
                         copy(&mut out, &mut map, at..at + c.len_utf8());
                     }
-                    push(&mut out, &mut map, "\"", value_at + value.len() - 1);
+                    push(&mut out, &mut map, "\"", value_at + value.len());
                     changed = true;
                     index = value_at + value.len();
                     continue;
@@ -1312,6 +1312,15 @@ fn printed_as_json(text: &str) -> Option<(String, Vec<usize>)> {
     }
     map.push(text.len());
     changed.then_some((out, map))
+}
+
+/// Whether `value` is a JSON number whole (`3306`, `-1.5e3`), not a word a
+/// digit starts (`8f3a…`).
+fn json_number(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
+        && value.parse::<f64>().is_ok()
 }
 
 /// A YAML mapping that pairs a name with its value over several lines, as a
@@ -1349,10 +1358,18 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
         }
     };
     let (mut stack, mut found): (Vec<Block>, Vec<Range<usize>>) = (Vec::new(), Vec::new());
-    // The scalar being read over the lines after its key: the column of its
-    // key, and whether it is plain (`value:⏎  hunter2`), which a key or an item
-    // ends, or a block scalar (`value: |`).
-    let mut scalar: Option<(usize, bool)> = None;
+    // The scalar being read over the lines after its key, and the column of
+    // its key.
+    #[derive(Clone, Copy)]
+    enum Scalar {
+        /// `value:⏎  hunter2`: a key, an item or a comment ends it.
+        Plain,
+        /// `value: |`: every deeper line is its text, `#…` too.
+        Block,
+        /// `value: "a⏎  b"`: it runs to its closing quote.
+        Quoted(u8),
+    }
+    let mut scalar: Option<(usize, Scalar)> = None;
     let mut at = 0usize;
     for line in marked.split_inclusive('\n') {
         let start = at;
@@ -1360,13 +1377,27 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
         let body = line.trim_end_matches(['\n', '\r']);
         let rest = body.trim_start_matches(' ');
         let indent = body.len() - rest.len();
-        if rest.trim().is_empty() || rest.starts_with('#') {
+        if rest.trim().is_empty() {
             continue;
         }
-        if let Some((column, plain)) = scalar {
-            let nested =
-                plain && (rest.starts_with("- ") || rest == "-" || yaml_key(rest).is_some());
-            if indent > column && !nested {
+        if let Some((column, kind)) = scalar {
+            let holder = stack.last_mut().and_then(|top| top.holders.last_mut());
+            if let (Scalar::Quoted(quote), Some(holder)) = (kind, holder) {
+                match closing_quote(rest, quote) {
+                    Some(close) => {
+                        holder.end = start + indent + close;
+                        scalar = None;
+                    }
+                    None => holder.end = start + body.len(),
+                }
+                continue;
+            }
+            if indent > column && matches!(kind, Scalar::Plain) && rest.starts_with('#') {
+                continue;
+            }
+            let text = matches!(kind, Scalar::Block)
+                || !(rest.starts_with("- ") || rest == "-" || yaml_key(rest).is_some());
+            if indent > column && text {
                 if let Some(holder) = stack.last_mut().and_then(|top| top.holders.last_mut()) {
                     if holder.start == holder.end {
                         holder.start = start + indent;
@@ -1376,6 +1407,9 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
                 continue;
             }
             scalar = None;
+        }
+        if rest.starts_with('#') {
+            continue;
         }
         let (column, rest, item) = match rest.strip_prefix('-') {
             Some(after) if after.is_empty() || after.starts_with(' ') => {
@@ -1412,7 +1446,7 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
         let offset = start + body.len() - rest.len() + value_at;
         let raw = &rest[value_at..];
         let lead = raw.len() - raw.trim_start().len();
-        let value = yaml_scalar(raw.trim_start(), offset + lead);
+        let (value, closed) = yaml_scalar(raw.trim_start(), offset + lead);
         let lowered = key.to_ascii_lowercase();
         if NAMERS.contains(&lowered.as_str()) {
             let name = &marked[value.clone()];
@@ -1427,10 +1461,19 @@ fn yaml_named_values(marked: &str) -> Vec<Range<usize>> {
                 && text[1..]
                     .bytes()
                     .all(|b| matches!(b, b'-' | b'+' | b'0'..=b'9'));
-            if folded || text.is_empty() {
-                scalar = Some((column, !folded));
+            let quote = raw
+                .trim_start()
+                .bytes()
+                .next()
+                .filter(|b| matches!(b, b'"' | b'\''));
+            if folded || (text.is_empty() && quote.is_none()) {
+                let kind = if folded { Scalar::Block } else { Scalar::Plain };
+                scalar = Some((column, kind));
                 block.holders.push(start + body.len()..start + body.len());
             } else {
+                if let (Some(quote), false) = (quote, closed) {
+                    scalar = Some((column, Scalar::Quoted(quote)));
+                }
                 block.holders.push(value);
             }
         }
@@ -1461,21 +1504,40 @@ fn yaml_key(line: &str) -> Option<(&str, usize)> {
         .then_some((key, after + 1))
 }
 
-/// Where the scalar `raw` (starting at `offset`) holds its value: inside its
-/// quotes (to the end of the line when none closes them), or before a ` #`
-/// comment.
-fn yaml_scalar(raw: &str, offset: usize) -> Range<usize> {
+/// Where the scalar `raw` (starting at `offset`) holds its value, and whether
+/// it ends on its line: inside its quotes, to its first closing one (`'…'`
+/// doubles a quote, `"…"` escapes one), to the end of the line when none
+/// closes them; else before a ` #` comment.
+fn yaml_scalar(raw: &str, offset: usize) -> (Range<usize>, bool) {
     match raw.as_bytes().first() {
         Some(&quote @ (b'"' | b'\'')) => {
             let inner = &raw[1..];
-            let end = inner.rfind(quote as char).unwrap_or(inner.len());
-            offset + 1..offset + 1 + end
+            match closing_quote(inner, quote) {
+                Some(end) => (offset + 1..offset + 1 + end, true),
+                None => (offset + 1..offset + 1 + inner.trim_end().len(), false),
+            }
         }
         _ => {
             let end = raw.find(" #").unwrap_or(raw.len());
-            offset..offset + raw[..end].trim_end().len()
+            (offset..offset + raw[..end].trim_end().len(), true)
         }
     }
+}
+
+/// Where the quote closing a YAML scalar opened before `text` sits in it.
+fn closing_quote(text: &str, quote: u8) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if quote == b'"' => index += 1,
+            b'\'' if quote == b'\'' && bytes.get(index + 1) == Some(&b'\'') => index += 1,
+            byte if byte == quote => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 /// The values the readers of a whole text find over its lines, which a
@@ -1496,12 +1558,12 @@ pub(crate) fn text_secret_values(text: &str) -> Vec<Range<usize>> {
 }
 
 /// `text` with each `\"` read as `"`, and where each byte of the result comes
-/// from in `text`.
+/// from in `text` (an escape: where it starts), one more for the end.
 fn unescape_quotes_mapped(text: &str) -> (String, Vec<usize>) {
     let mut unescaped = String::with_capacity(text.len());
     let mut map = Vec::with_capacity(text.len());
     if !text.contains("\\\"") {
-        return (text.to_owned(), (0..text.len()).collect());
+        return (text.to_owned(), (0..=text.len()).collect());
     }
     // Escaped JSON: `\\` is a backslash as `\"` a quote, read left to right
     // (`\"p@ss\\\"word\"` holds the JSON string `"p@ss\"word"`).
@@ -1512,7 +1574,7 @@ fn unescape_quotes_mapped(text: &str) -> (String, Vec<usize>) {
         match text.as_bytes().get(found + 1) {
             Some(&escaped @ (b'"' | b'\\')) => {
                 unescaped.push(escaped as char);
-                map.push(found + 1);
+                map.push(found);
                 at = found + 2;
             }
             _ => {
@@ -1523,7 +1585,7 @@ fn unescape_quotes_mapped(text: &str) -> (String, Vec<usize>) {
         }
     }
     unescaped.push_str(&text[at..]);
-    map.extend(at..text.len());
+    map.extend(at..=text.len());
     (unescaped, map)
 }
 
@@ -2181,6 +2243,8 @@ fn without_prose_password_words(text: &str) -> std::borrow::Cow<'_, str> {
         .into_iter()
         .filter(|range| !commands.contains(&(range.start, range.end)))
         .map(|range| map[range.start]..map[range.end])
+        // A word with a secret's own shape stays (`sk-proj-…`, `xoxb-…`).
+        .filter(|range| !suspicious(&text[range.clone()]))
         .collect();
     if prose.is_empty() {
         return std::borrow::Cow::Borrowed(text);
