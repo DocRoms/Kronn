@@ -10,6 +10,8 @@ use crate::agents::tools::ToolCall;
 /// Tools whose `path` is checked against the roots; the rest stay in the own root.
 const WRITE_TOOLS: [&str; 4] = ["write_file", "edit_file", "edit_lines", "insert_after_line"];
 const READ_TOOLS: [&str; 4] = ["read_file", "list_files", "git_diff", "git_log"];
+/// Tools that walk from their glob's literal folder, with the field holding it.
+const SEARCH_TOOLS: [(&str, &str); 2] = [("search_text", "path_glob"), ("find_files", "pattern")];
 
 /// Where one HTTP agent's file tools may read and write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +156,18 @@ impl HttpRoots {
     pub fn scope_call(&self, call: &ToolCall) -> Result<Option<(PathBuf, ToolCall)>, Refusal> {
         if self.roots.is_empty() {
             return Err(Refusal::NoWorkspace);
+        }
+        // A search walks the own root from its glob's literal folder: that folder
+        // is checked like a read, and the call stays in the own root.
+        if let Some((_, field)) = SEARCH_TOOLS.iter().find(|(name, _)| *name == call.name) {
+            let start = call.arguments[*field]
+                .as_str()
+                .map(super::glob_literal_prefix)
+                .filter(|prefix| !prefix.is_empty());
+            if let Some(start) = start {
+                self.resolve(&start, false)?;
+            }
+            return Ok(None);
         }
         let write = WRITE_TOOLS.contains(&call.name.as_str());
         if !write && !READ_TOOLS.contains(&call.name.as_str()) {
@@ -443,6 +457,35 @@ mod tests {
         // A link into a project the level opens lands in that project's rules.
         assert!(standard(&f).resolve("to-other/x", false).is_err());
         assert_eq!(full(&f).resolve("to-other/x", false).unwrap().root, f.other);
+    }
+
+    #[test]
+    fn a_search_starts_only_where_a_read_may_go() {
+        let f = fixture();
+        std::os::unix::fs::symlink(&f.stray, f.own.join("to-stray")).unwrap();
+        let call = |name: &str, field: &str, glob: &str| {
+            let mut arguments = serde_json::json!({ "query": "token" });
+            arguments[field] = serde_json::Value::String(glob.into());
+            ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                arguments,
+            }
+        };
+        for roots in [standard(&f), full(&f)] {
+            for (name, field) in SEARCH_TOOLS {
+                assert!(
+                    matches!(
+                        roots.scope_call(&call(name, field, "to-stray/**/*.yml")),
+                        Err(Refusal::OutsideRoots(_))
+                    ),
+                    "{name}"
+                );
+                for inside in ["src/**/*.rs", "**/*.rs"] {
+                    assert_eq!(roots.scope_call(&call(name, field, inside)), Ok(None));
+                }
+            }
+        }
     }
 
     #[test]
