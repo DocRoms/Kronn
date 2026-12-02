@@ -3980,6 +3980,50 @@ mod tests {
         );
     }
 
+    /// A repository under a folder named like a credential still shows the diff
+    /// of its ordinary files, and never its own credentials'.
+    #[test]
+    fn a_diff_under_a_credential_named_folder_keeps_its_ordinary_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("credentials/myapp");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            crate::core::cmd::git_cmd()
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q", "--initial-branch=main"]);
+        git(&["config", "user.email", "t@t.t"]);
+        git(&["config", "user.name", "T"]);
+        std::fs::write(repo.join("a.rs"), "fn old() {}\n").unwrap();
+        std::fs::write(repo.join(".env"), "TOKEN=old\n").unwrap();
+        git(&["add", "-f", "a.rs", ".env"]);
+        git(&["commit", "-q", "-m", "first"]);
+        std::fs::write(repo.join("a.rs"), "fn changed() {}\n").unwrap();
+        std::fs::write(repo.join(".env"), "TOKEN=hunter2\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "change"]);
+        for range in [Some("HEAD~1..HEAD"), None] {
+            if range.is_none() {
+                std::fs::write(repo.join("a.rs"), "fn changed_again() {}\n").unwrap();
+                std::fs::write(repo.join(".env"), "TOKEN=hunter3\n").unwrap();
+            }
+            let payload = git_diff_payload(&repo, range, None).unwrap();
+            let diff = payload["diff"].as_str().unwrap();
+            assert!(diff.contains("fn changed"), "{diff}");
+            assert!(
+                !diff.contains("hunter") && !diff.contains("TOKEN"),
+                "{diff}"
+            );
+            assert_eq!(payload["secret_files_omitted"], json!(1), "{diff}");
+        }
+    }
+
     #[test]
     fn a_diff_omits_the_hunks_of_secret_files_and_keeps_templates() {
         let repo = tiny_repo();
