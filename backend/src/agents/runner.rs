@@ -14683,8 +14683,11 @@ pub fn claude_repository_instructions_section(work_dir: &Path) -> Option<String>
         .replace("\r\n", "\n")
         .chars()
         .filter(|c| !is_format_character(*c))
+        // Every control character but a tab ends a line for some reader (VT, FF,
+        // FS..RS, NEL): each becomes `\n`, so each line gets its quote.
         .map(|c| match c {
-            '\r' | '\u{2028}' | '\u{2029}' | '\u{0085}' => '\n',
+            '\u{2028}' | '\u{2029}' => '\n',
+            c if c.is_control() && c != '\t' => '\n',
             other => other,
         })
         .collect();
