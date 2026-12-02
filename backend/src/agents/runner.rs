@@ -4845,6 +4845,17 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             memory_prelude
         ));
     }
+    // Below full access Claude Code skips the repository's CLAUDE.md
+    // ([`claude_setting_sources`]): it reaches the launch here, last, so the
+    // argument size cut takes it before the tools and the requirements.
+    if *config.agent_type == AgentType::ClaudeCode && !discovers_files {
+        let instructions = claude_repository_instructions(Path::new(agent_cwd));
+        if !instructions.is_empty() {
+            parts.push(format!(
+                "=== REPOSITORY INSTRUCTIONS (CLAUDE.md) ===\n\n{instructions}"
+            ));
+        }
+    }
     let extra_context = parts.join("\n\n");
 
     // 0.6.0 — observability log : trace ce qui est INJECTÉ à chaque
@@ -14630,6 +14641,36 @@ pub fn hold_claude_setting_sources(args: &mut Vec<String>, full_access: bool) {
     if let Some(sources) = claude_setting_sources(full_access) {
         args.splice(0..0, ["--setting-sources".to_string(), sources.to_string()]);
     }
+}
+
+/// What a launch inlines at most of each repository instruction file.
+const MAX_INLINE_INSTRUCTIONS: u64 = 24 * 1024;
+
+/// The repository's `CLAUDE.md` and `.claude/CLAUDE.md` in `work_dir`, for a
+/// Claude Code launch that does not load the project's settings source (the CLI
+/// then skips them): read without following a link, each one bounded.
+pub fn claude_repository_instructions(work_dir: &Path) -> String {
+    let Ok(root) = work_dir.canonicalize() else {
+        return String::new();
+    };
+    let mut found = Vec::new();
+    for rel in ["CLAUDE.md", ".claude/CLAUDE.md"] {
+        let Ok(Some(mut bytes)) = crate::core::fs_guard::guarded_read_head_one_name(
+            &root,
+            &root.join(rel),
+            MAX_INLINE_INSTRUCTIONS + 1,
+        ) else {
+            continue;
+        };
+        let cut = bytes.len() as u64 > MAX_INLINE_INSTRUCTIONS;
+        bytes.truncate(MAX_INLINE_INSTRUCTIONS as usize);
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if cut {
+            text.push_str("\n\n[... truncated by Kronn ...]");
+        }
+        found.push(format!("`{rel}`:\n\n{text}"));
+    }
+    found.join("\n\n")
 }
 
 /// Whether `agent` discovers the skill and profile files Kronn writes into its

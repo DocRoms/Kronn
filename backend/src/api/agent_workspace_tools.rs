@@ -2636,6 +2636,12 @@ pub fn list_files_payload(
     }
     if recursive {
         let (mut entries, truncated) = walk_bounded(root, &dir, MAX_WALK_DEPTH)?;
+        // A credential file is never named, as in `find_files`.
+        entries.retain(|entry| {
+            entry["path"]
+                .as_str()
+                .is_some_and(|path| !crate::acp::secret_files::is_secret_path(&root.join(path)))
+        });
         entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         let count = entries.len();
         let (entries, omitted) = bounded_entries(entries);
@@ -5245,6 +5251,24 @@ mod tests {
                 .is_err_and(|refused| !refused.contains("hunter2")),
             "{read:?}"
         );
+    }
+
+    /// A recursive listing never names a credential file either.
+    #[test]
+    fn a_recursive_listing_never_names_a_credential_file() {
+        let root = tempfile::tempdir().unwrap();
+        for file in [".ssh/id_rsa", "keys/id_rsa.pub", ".env", "src/a.rs"] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let listed = list_files_payload(root.path(), None, true).unwrap();
+        let entries = listed["entries"].to_string();
+        assert!(
+            !entries.contains("id_rsa") && !entries.contains(".env") && !entries.contains(".ssh"),
+            "{entries}"
+        );
+        assert!(entries.contains("src/a.rs"), "{entries}");
     }
 
     /// `find_files` never names a credential file, as `search_text` never opens one.
