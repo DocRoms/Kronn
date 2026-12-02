@@ -269,3 +269,50 @@ async fn a_saved_personal_settings_value_reaches_the_process_and_is_removed() {
     assert_eq!(own, !global, "the save did not publish the project's value");
     assert_eq!(back, global, "removing the value did not unpublish it");
 }
+
+/// A personal-settings value saved alone (no lane warm-up, no hook, nothing else
+/// in the workspace) is stored, comes back from the database, and a rebuild of
+/// the process state from the reloaded projects publishes it again.
+#[tokio::test]
+#[serial_test::serial(agent_user_config)]
+async fn a_personal_settings_value_saved_alone_survives_a_reload_from_the_database() {
+    use crate::core::agent_user_config::{global_reads, reads_for, set_project};
+    let _shared = test_guard::shared_async().await;
+    let root = tempfile::tempdir().unwrap();
+    let state = test_state();
+    seed(&state, "p-user-config-alone", root.path()).await;
+    let value = !global_reads();
+    let saved = set_project_workspace(
+        State(state.clone()),
+        Path("p-user-config-alone".into()),
+        Json(Some(ProjectWorkspace {
+            agents_read_user_config: Some(value),
+            ..ProjectWorkspace::default()
+        })),
+    )
+    .await;
+    assert!(saved.0.success, "{:?}", saved.0.error);
+
+    let reloaded = state
+        .db
+        .with_conn(crate::db::projects::list_projects)
+        .await
+        .expect("reload the projects");
+    let stored = reloaded
+        .iter()
+        .find(|project| project.id == "p-user-config-alone")
+        .and_then(|project| project.workspace.as_ref())
+        .and_then(|workspace| workspace.agents_read_user_config);
+
+    // A fresh process: nothing published, then the reloaded table.
+    set_project("p-user-config-alone", None);
+    let before_reload = reads_for(Some("p-user-config-alone"));
+    crate::core::agent_user_config::set_projects(&reloaded);
+    let after_reload = reads_for(Some("p-user-config-alone"));
+    crate::core::agent_user_config::set_projects(&[]);
+    crate::core::task_worker_lane_settings::forget_project(root.path());
+
+    assert_eq!(stored, Some(value), "the lone value was not persisted");
+    assert_eq!(before_reload, global_reads());
+    assert_eq!(after_reload, value, "the reloaded value was not published");
+}

@@ -391,7 +391,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               disabled={activating}
               title={t('config.rtk.deactivateHint')}
             >
-              {t('config.rtk.deactivate', configured)}
+              {t('config.rtk.deactivate', configured + ignored)}
             </button>
           )}
 

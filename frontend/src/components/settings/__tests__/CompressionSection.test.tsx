@@ -151,6 +151,8 @@ describe('CompressionSection', () => {
     // The hooks are written already: enabling again would change nothing.
     expect(screen.queryByRole('button', { name: /config\.rtk\.activate/ })).not.toBeInTheDocument();
     expect(screen.getByText('config.rtk.badgeIgnoredHint')).toBeInTheDocument();
+    // Disabling removes every hook written, Claude's ignored one included: 3, not 2.
+    expect(screen.getByRole('button', { name: 'config.rtk.deactivate:3' })).toBeInTheDocument();
   });
 
   it('excludes API-only and hookless agents from the count', () => {
