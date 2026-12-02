@@ -1398,10 +1398,14 @@ async fn every_step_prompt_the_full_and_partial_pipelines_hand_the_agent_ends_on
             for turn in &prompts {
                 // The recorder logs the prompt, then the CLI arguments on ONE
                 // line: the prompt ends where that line starts, and nothing but
-                // the arguments may follow the directive.
+                // the arguments may follow the directive. Below full access the
+                // line opens on the setting sources, before `--print`.
                 let prompt = match turn.rfind("--print --output-format") {
                     Some(at) => {
                         assert!(!turn[at..].contains('\n'), "{pipeline}: one argument line");
+                        let at = turn[..at]
+                            .strip_suffix("--setting-sources user ")
+                            .map_or(at, str::len);
                         &turn[..at]
                     }
                     None => turn.as_str(),
