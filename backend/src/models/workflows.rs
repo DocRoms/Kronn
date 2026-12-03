@@ -3148,6 +3148,12 @@ pub struct ActiveRunSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_activity_at: Option<DateTime<Utc>>,
+    /// The Gate a `WaitingApproval` run waits on: its waiting step's name. A
+    /// decision taken from this row pins it (`gate_step`), so a later Gate is
+    /// never decided in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_step: Option<String>,
 }
 
 /// What a `WaitingQuota` run is parked on.

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LivePageDetail, StepArtifactLink } from '../types/generated';
 import { pages as pagesApi } from '../lib/api';
+import { useLivePageRuns } from '../hooks/useLivePageRuns';
+import type { LivePageGateRequest } from '../lib/live-page-runs';
 import {
   buildSandboxDocument,
   hostTheme,
@@ -21,6 +23,7 @@ import {
 } from '../hooks/useLivePageActions';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
+import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import { artifactRowLabel } from '../lib/stepArtifacts';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
@@ -98,6 +101,8 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
   // Display preferences a Page asks to keep are stored for the Page shown.
   const shownPageIdRef = useRef<string | null>(null);
   useEffect(() => { shownPageIdRef.current = detail?.id ?? null; }, [detail]);
+  // Filled once the run feed below exists; the relay is created before it.
+  const decideGateRef = useRef<(request: LivePageGateRequest) => void>(() => {});
   useEffect(() => {
     const relay = createLivePageOpenLinkRelay(bridgeChannel, {
       pageId: () => shownPageIdRef.current,
@@ -108,6 +113,7 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
       onAnchor: movePageActionAnchor,
       onHeight: height => setFrameSize({ doc: frameDocRef.current, height }),
       onEmbeds: embeds => setEmbedsReport({ doc: frameDocRef.current, embeds }),
+      onGate: request => decideGateRef.current(request),
     });
     linkRelayRef.current = relay;
     return () => {
@@ -118,6 +124,9 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
   usePublishPageDataWhenChanged(detail, publishToFrame);
   // Each button shows how its row's last run went, and keeps up while it runs.
   const publishAllToFrame = useActionStatesInFrame(iframeRef, bridgeChannel, pageLaunches, publishToFrame);
+  // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
+  const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
+  useLayoutEffect(() => { decideGateRef.current = decideGate; }, [decideGate]);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
   useLivePageActionSlot(iframeRef, bridgeChannel, pageActiveAction, actionCardHeight);
@@ -149,10 +158,11 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
         title={detail.title}
         sandbox="allow-scripts"
         srcDoc={sandboxDocument}
-        onLoad={publishAllToFrame}
+        onLoad={onFrameLoad}
         data-testid="standalone-live-page-mosaic-frame"
       />
       <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
+      <LivePageGateConfirm {...gateConfirm} />
       <LivePageActionOverlay
         active={pageActiveAction}
         action={pageSelectedAction}

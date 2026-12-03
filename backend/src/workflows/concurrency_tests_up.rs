@@ -277,3 +277,40 @@ fn a_multi_project_limit_counts_each_projects_runs_apart() {
             .is_err()
     );
 }
+
+/// A run read from the active board names the Gate it waits on, so a decision
+/// taken from that row is pinned to it, never to a later Gate.
+#[test]
+fn the_active_board_names_the_gate_a_waiting_run_waits_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    limited_workflow(&conn);
+    let step = |name: &str, status: &str| -> crate::models::StepResult {
+        serde_json::from_value(serde_json::json!({
+            "step_name": name, "status": status, "output": "", "duration_ms": 0
+        }))
+        .unwrap()
+    };
+    let mut waiting = run_for("r-gate", "p", crate::models::RunStatus::WaitingApproval);
+    waiting.step_results = vec![
+        step("review", "Success"),
+        step("build", "Success"),
+        step("deploy", "WaitingApproval"),
+    ];
+    crate::db::workflows::insert_run(&conn, &waiting).unwrap();
+    let running = run_for("r-running", "p", crate::models::RunStatus::Running);
+    crate::db::workflows::insert_run(&conn, &running).unwrap();
+
+    let board = crate::db::workflows::list_active_runs(&conn, None).unwrap();
+    let step_of = |id: &str| {
+        board
+            .iter()
+            .find(|run| run.run_id == id)
+            .map(|run| run.waiting_step.clone())
+    };
+    assert_eq!(step_of("r-gate"), Some(Some("deploy".to_string())));
+    assert_eq!(
+        step_of("r-running"),
+        Some(None),
+        "only a waiting run names a Gate"
+    );
+}

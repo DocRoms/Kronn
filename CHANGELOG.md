@@ -77,6 +77,23 @@ Release notes for 0.9.3 and earlier are available in the
   and a part under 8 bytes is not masked alone, the password excepted.
 ### Added
 
+- Artifacts: an Artifact that declares `<meta name="kronn-runs">` follows the
+  unfinished workflow runs of its project live, Gates included. The host reads
+  them once from `GET /api/workflows/active-runs`, then forwards each
+  `workflow_run_updated` the backend pushes, so a run's step, a Gate waiting for
+  a decision or a finished run reaches the page within the second instead of
+  the next cron publication. The page reads `window.KronnRuns` and the
+  `kronn:page-runs` event; each run carries a `link` that opens it in Kronn.
+  With `content="decide"`, the page can also approve, request changes on or
+  reject a waiting Gate from a click, through `window.KronnDecideGate`. The
+  click only asks: Kronn draws its own confirmation card, naming the workflow,
+  the Gate and the decision, and only that card decides, one Gate per
+  gesture (its button ignores the click of a double-click that opened it). The decision is pinned to the Gate the page showed. `active-runs` names the step
+  a waiting run stops on (`waiting_step`), so a run read from the list, or read
+  again on reconnection, is pinned to its current Gate rather than to a step a
+  missed push left; a waiting run with no named step is refused. An Artifact
+  without the tag receives nothing.
+
 - Live Pages: a Page can dress its own action card with a `kronn-action-skin`
   JSON block of validated tokens (colours, radius, border width, one of three
   local fonts), one set per host theme (`light`, `dark`). Kronn drops any
@@ -135,6 +152,12 @@ Release notes for 0.9.3 and earlier are available in the
   fills in itself (`refs.*`, `run.*`, `time.*`, `now*`, `project.*`), as the
   backend does. A backend test compares the frontend copy of these lists with
   its own.
+- Activity bell: a workflow run stopped on a Gate now shows as "Waiting for
+  you", is counted on the bell's badge and opens the run where the decision is
+  taken. The overview used to drop these runs, so a Gate stayed unseen unless
+  that workflow's page was open. The bell also reads the overview as soon as a
+  run update is pushed over the WebSocket, and again on each reconnection,
+  instead of waiting up to 15 s for the idle poll.
 - Discussions: deleting a discussion never destroys work (KT-2084). The delete
   is refused while the discussion is the room or the sub-discussion of an
   unfinished task execution, and every refusal is decided before anything is

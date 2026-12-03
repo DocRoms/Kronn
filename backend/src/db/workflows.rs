@@ -2927,6 +2927,20 @@ pub fn pending_wait(run: &WorkflowRun) -> Option<&QuotaWait> {
         .and_then(|step| step.quota_wait.as_ref())
 }
 
+/// The Gate a `WaitingApproval` run waits on: its latest waiting step's name,
+/// the one a decision pinned with `gate_step` must name.
+pub fn waiting_gate_step(run: &WorkflowRun) -> Option<&str> {
+    (run.status == RunStatus::WaitingApproval)
+        .then(|| {
+            run.step_results
+                .iter()
+                .rev()
+                .find(|step| step.status == RunStatus::WaitingApproval)
+        })
+        .flatten()
+        .map(|step| step.step_name.as_str())
+}
+
 /// A run's row on the active board; `workflow_name` falls back to the id.
 pub fn active_run_summary(
     run: &WorkflowRun,
@@ -2952,6 +2966,7 @@ pub fn active_run_summary(
         parent_run_id: run.parent_run_id.clone(),
         quota,
         last_activity_at: Some(last_run_activity(run)),
+        waiting_step: waiting_gate_step(run).map(str::to_owned),
     }
 }
 
