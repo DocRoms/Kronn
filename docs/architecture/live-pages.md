@@ -78,8 +78,8 @@ What the exported content names and the file does not hold is listed in
 profile that no longer exists, and the id of a saved Artifact, workflow or Quick
 object pasted in a step text. The Workflows and Artifacts pages show that list
 before the file is downloaded.
-[src: file: backend/src/api/artifact_portability/import.rs:621-627#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:846-848#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:643-649#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:868-875#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:71-74#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -91,7 +91,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:977#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1043#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:314-333#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -104,7 +104,7 @@ or Quick Exec (authorization header, secret query/body value, `--token`-style
 argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
 references are kept.
-[src: file: backend/src/core/export_secrets.rs:26-27#REDACTED]
+[src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
 JSON) and which identifiers are never scanned (ids, enum tags, dates, agents,
@@ -113,7 +113,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:3085-3117#redact_as]
+[src: file: backend/src/core/export_secrets.rs:3972-4004#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]
@@ -126,7 +126,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1234-1255#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1213-1215#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1289-1291#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -197,7 +197,7 @@ single standalone Artifact, so combining reports does not merge their HTML, CSS 
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
-[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:135#standalone-live-page-mosaic-caption]
+[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:139#standalone-live-page-mosaic-caption]
 
 An Artifact may also be linked to one or more Discussions. `created_from` records
 the room where an agent authored the Artifact; `attached` is an explicit later
@@ -266,7 +266,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:7524-7550#delete_run]
+[src: file: backend/src/api/workflows.rs:7583-7609#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -631,8 +631,8 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:579-582#KronnPagePref]`
-`[src: file: frontend/src/lib/live-page-sandbox.ts:888-894#LIVE_PAGE_PREF_KEYS]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:616-619#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:925-931#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
 board tag; it refuses any task without it. The order of open cards lives in
@@ -843,7 +843,7 @@ see "Trusted actions" below); a Discussion card never relaunches, since a
 fence carries one intention.
 [src: file: backend/src/db/live_page_actions.rs:622-626#latest_launches_for_live_page]
 [src: file: frontend/src/lib/live-page-sandbox.ts:296-311#postLivePageActionStates]
-[src: file: frontend/src/lib/live-page-sandbox.ts:490-509#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:527-546#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:339-342#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:276-288#anyInFlight]
@@ -857,7 +857,7 @@ components when moving a ticket between queues; missing cached details must not
 be treated as a confirmed absence of components. Action-state marking and
 dataset delivery are separate bridge operations, so an action's `succeeded`
 state alone does not refresh those details.
-[src: file: frontend/src/lib/live-page-sandbox.ts:490-509#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:527-546#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:725-728]
 
 Authoring guidance for shared automation reports: the next action must be
@@ -900,7 +900,7 @@ rows, the bridge reopens the collapse under the row that now carries the same
 binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
-[src: file: frontend/src/lib/live-page-sandbox.ts:510-517#openSlot]
+[src: file: frontend/src/lib/live-page-sandbox.ts:547-554#openSlot]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:73-83#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
@@ -958,7 +958,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:5494-5496#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:5553-5555#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1006,7 +1006,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:5643-5839#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:5702-5898#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1155,8 +1155,8 @@ own cap (8) is applied by the host after its check, so refused placeholders
 never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
-[src: file: frontend/src/lib/live-page-sandbox.ts:667-696#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:697-706#queueEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:704-733#sendEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:734-743#queueEmbeds]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)
@@ -1219,9 +1219,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:171#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:92-105#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1234-1239#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1310-1315#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1257-1261#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1333-1337#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

@@ -145,7 +145,7 @@ the width of the controls instead of hanging off its chip. There is no "Filters
 The project tab's Automation sub-tab (`ProjectRepositoryResourcesPanel`) is
 unchanged: it keeps the fold and the tab's own `rr-chip` for a type filter, All
 / QP / QA / QE / Workflow, that stacks with the location filter and the search.
-[src: file: frontend/src/lib/repositoryResourceRows.ts:341-349#AutomationTypeFilter]
+[src: file: frontend/src/lib/repositoryResourceRows.ts:349-357#AutomationTypeFilter]
 [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:396-400#matchesAutomationType]
 [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:592-625#FilterFold]
 
