@@ -49,8 +49,8 @@ temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:5659-5687#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4092-4110#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5047#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:15837-15847#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5051#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:15866-15876#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -62,7 +62,7 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:184-245#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs:248-267#install]
 [src: file: backend/src/acp/adapter_process.rs:292-302#cancel]
-[src: file: backend/src/agents/runner.rs:6623-6639#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:6691-6707#acp_failure_diagnostic]
 [src: file: backend/src/agents/runner.rs:6688-6698#acp_failure_diagnostic]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13570-13573#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:13573-13576#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5885]
 [src: file: backend/src/agents/runner.rs:5989]
 [src: file: backend/src/api/discussions/streaming.rs:4851]
@@ -186,7 +186,7 @@ When the adapter route is taken, the backend logs an `info`-level line
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
 [src: file: backend/src/agents/runner.rs:5035-5039#acp_route]
-[src: file: backend/src/agents/runner.rs:5099-5105#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5108-5114#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is
@@ -221,7 +221,7 @@ project path never reuses that identifier.
   implementation limit, not a claim that no vendor interface supports callbacks.
   [src: file: backend/src/acp/permission_broker.rs:559-573#decide_tool_call_permission]
   [src: file: backend/src/acp/permission_broker.rs:868-895#session_policy]
-  [src: file: backend/src/acp/claude_adapter.rs:376-378#claude_skip_permissions]
+  [src: file: backend/src/acp/claude_adapter.rs:390-392#claude_skip_permissions]
   [src: file: backend/src/acp/codex_adapter.rs:502-513#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
   identify either an authorized MCP server/tool or at least one path wholly

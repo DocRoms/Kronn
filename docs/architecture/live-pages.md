@@ -78,8 +78,8 @@ What the exported content names and the file does not hold is listed in
 profile that no longer exists, and the id of a saved Artifact, workflow or Quick
 object pasted in a step text. The Workflows and Artifacts pages show that list
 before the file is downloaded.
-[src: file: backend/src/api/artifact_portability/import.rs:621-627#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:846-848#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:649-655#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:874-876#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:71-74#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -126,7 +126,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1234-1255#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1213-1215#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1247-1249#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -1219,9 +1219,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:171#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:92-105#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1234-1239#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1296-1301#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1257-1261#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1230-1234#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

@@ -297,7 +297,7 @@ and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
 [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1377-1419#StepAgentSwitcher]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:780-830#explicit]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:801-851#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
 ## Workflow compensation targets

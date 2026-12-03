@@ -7,7 +7,7 @@ with `write claude prompt: Broken pipe (os error 32)`. The adapter writes the
 prompt to its child's stdin, but the success fixture emitted its result and
 exited without reading that pipe. Whether a small prompt fit before the child
 exited was a scheduling accident, not a coverage-threshold failure.
-[src: file: backend/src/acp/claude_adapter.rs:410-438#write_all]
+[src: file: backend/src/acp/claude_adapter.rs:418-446#write_all]
 [src: file: backend/src/acp/claude_adapter.rs:606-627#FIXTURE_BODY]
 [src: url: https://github.com/DocRoms/Kronn/actions/runs/34250607216/job/102143783105]
 
@@ -19,7 +19,7 @@ pipe before the drain was added and passed afterwards. No production write
 error is swallowed, and no retry, sleep or timeout increase was added.
 [src: file: backend/src/acp/claude_adapter.rs:606-627#FIXTURE_BODY]
 [src: file: backend/src/acp/claude_adapter.rs:637-691#create_then_prompt_uses_session_id_then_resume_uses_resume_flag]
-[src: file: backend/src/acp/claude_adapter.rs:420-437#prompt_write_failure]
+[src: file: backend/src/acp/claude_adapter.rs:428-445#prompt_write_failure]
 
 ## Windows compilation is not POSIX execution
 

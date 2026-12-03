@@ -97,7 +97,7 @@ entry is an arrival like any other.
   relay resolves any same-origin address of the app (a legacy hash included)
   to its canonical path and follows it in the current tab, and opens anything
   else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:838-853#internalKronnLinkPath]`
-  `[src: file: frontend/src/lib/live-page-sandbox.ts:915-923#navigateInternal]`
+  `[src: file: frontend/src/lib/live-page-sandbox.ts:888-896#navigateInternal]`
 - **Arrival intents** — what a navigation asks the page to do once it lands
   (run the agent, focus a batch group, open a discussion's Git panel on a
   workspace, flash a just-improved Quick Prompt, point Configuration at the
@@ -138,7 +138,7 @@ entry is an arrival like any other.
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:31-46#addressed]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:92#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:190-194#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2177-2186#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2206-2215#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it
   in a new tab on Ctrl/Cmd/Shift-click or a middle click, and in this tab on a
   plain click. The dashboard tabs, the run-card links and an Artifact's
