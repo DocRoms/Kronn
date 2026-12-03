@@ -113,6 +113,7 @@ fn with_data<T: serde::Serialize, U: serde::Serialize>(
         error_code: response.error_code,
         notice: response.notice,
         readiness: response.readiness,
+        connection_notes: response.connection_notes,
     }
 }
 

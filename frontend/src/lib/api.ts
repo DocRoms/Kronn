@@ -242,6 +242,7 @@ import type {
   StepAgentOverride,
   SwitchQuotaAgentResponse,
   ImportWorkflowRequest,
+  ConnectionImportNote,
   WorkflowImportPreview,
   ImportQuickPromptRequest,
   VersionCheck,
@@ -770,6 +771,15 @@ interface ApiResponse<T> {
   data: T | null;
   error: string | null;
   error_code?: string;
+  /** KT-2203 — what an import left to configure about connections. */
+  connection_notes?: ConnectionImportNote[];
+}
+
+/** KT-2203 — the imported workflow, and what the import left to configure
+ *  about connections (the server reads it from what it stored). */
+export interface ImportWorkflowResult {
+  workflow: Workflow;
+  connection_notes: ConnectionImportNote[];
 }
 
 /**
@@ -792,6 +802,8 @@ async function api<T>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  /** Reads what a successful answer carries besides its data (a write). */
+  onAnswer?: (json: ApiResponse<T>) => void,
 ): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders() };
   // Distinguish "no body" (undefined — e.g. GET, or POST with no payload)
@@ -855,6 +867,7 @@ async function api<T>(
       throw new ApiRequestError(json.error ?? 'Unknown API error', json.error_code, json);
     }
 
+    onAnswer?.(json);
     return json.data as T;
   };
 
@@ -3142,8 +3155,13 @@ export const workflows = {
     return { filename, blob: await r.blob() };
   },
   /** 0.7.0 UX pass — import a workflow from a previously-exported JSON. */
-  importWorkflow: (payload: ImportWorkflowRequest) =>
-    api<Workflow>('POST', '/workflows/import', payload),
+  importWorkflow: async (payload: ImportWorkflowRequest): Promise<ImportWorkflowResult> => {
+    let notes: ConnectionImportNote[] = [];
+    const workflow = await api<Workflow>('POST', '/workflows/import', payload, undefined, json => {
+      notes = json.connection_notes ?? [];
+    });
+    return { workflow, connection_notes: notes };
+  },
   /** KT-1446 — what importing this file does with its custom skills. Read-only. */
   previewImport: (payload: ImportWorkflowRequest) =>
     api<WorkflowImportPreview>('POST', '/workflows/import/preview', payload),

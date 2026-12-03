@@ -12,6 +12,7 @@ import {
 } from '../../lib/api';
 import { WorkflowsPage } from '../WorkflowsPage';
 import { readAutomationLastVisit } from '../../lib/automationNavigation';
+import { useToast } from '../../hooks/useToast';
 import type { AgentsConfig, QuickApi, QuickExec, QuickPrompt, Skill, Workflow, WorkflowSummary } from '../../types/generated';
 
 const mockWorkflowsApi = vi.hoisted(() => ({
@@ -3151,7 +3152,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('dispatches the Pages capability reconciliation after a workflow import', async () => {
-    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ id: 'wf-imported' });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-imported' }, connection_notes: [] });
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-imported', name: 'Imported workflow', project_id: null,
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
@@ -3183,7 +3184,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     });
 
     await waitFor(() => expect(activated).toHaveBeenCalledOnce());
-    expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [] });
+    expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [], connection_choices: [] });
     window.removeEventListener('kronn:pages-activated', activated);
   });
 
@@ -3199,7 +3200,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       ],
       missing_skills: ['custom-gone'],
     });
-    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ id: 'wf-skills' });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-skills' }, connection_notes: [] });
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-skills', name: 'Skilled', project_id: null,
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
@@ -3236,15 +3237,153 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
       content, project_id: null,
       skill_choices: [{ source_id: 'custom-review', resolution: 'use_existing' }],
+      connection_choices: [],
     }));
     mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
   });
 
+  // KT-2203 — a connection the file names and this Kronn lacks is bound on import.
+  it('lists the missing connections and imports with the chosen local one', async () => {
+    mockWorkflowsApi.previewImport.mockResolvedValue({
+      skills: [], bindings: [], missing_skills: [],
+      connections: [
+        {
+          kind: 'plugin_connection', id: 'foreign-gh', plugin: 'mcp-github', plugin_name: 'GitHub',
+          usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['List PRs', 'Comment'], trigger: false, prompt_agent: null }],
+          candidates: [{ id: 'cfg-gh', label: 'GitHub perso' }], preselected: 'cfg-gh', local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+        },
+        {
+          kind: 'plugin_connection', id: 'foreign-jira', plugin: 'mcp-atlassian', plugin_name: 'Atlassian',
+          usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['Open ticket'], trigger: false, prompt_agent: null }], candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+        },
+      ],
+    });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-conn' }, connection_notes: [] });
+    mockWorkflowsApi.get.mockResolvedValueOnce({
+      id: 'wf-conn', name: 'Reviews', project_id: null,
+      trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
+      pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    });
+    const { container } = await wrap(
+      <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
+    );
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Reviews', steps: [] } });
+    const file = new File([content], 'workflow.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+        target: { files: [file] },
+      });
+    });
+    const block = await screen.findByTestId('import-connections');
+    expect(within(block).getByText('Connexions à relier')).toBeInTheDocument();
+    expect(within(block).getByText('1 sur 2 reliée')).toBeInTheDocument();
+    expect(within(block).getByText('2 étapes de « Reviews »')).toBeInTheDocument();
+    expect(within(block).getByText('Seule connexion GitHub ici, choisie d’office')).toBeInTheDocument();
+    expect(within(block).getByRole('link', { name: 'Configurer Atlassian' })).toHaveAttribute('href', '/plugins');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
+    });
+    await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
+      content, project_id: null, skill_choices: [],
+      connection_choices: [
+        { kind: 'plugin_connection', source_id: 'foreign-gh', target_id: 'cfg-gh' },
+        { kind: 'plugin_connection', source_id: 'foreign-jira', target_id: null },
+      ],
+    }));
+    // No note from the server: the drawer closes, as before.
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Importer un workflow' })).not.toBeInTheDocument());
+    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  });
+
+  // KT-2203 round 2 — a Quick Prompt left without its connection says what it
+  // runs on, in the row and once the workflow is imported. Round 4: what the
+  // import left stays in the drawer, on the real toast stack (at most 3
+  // transient toasts): four notes, four rows, none evicted.
+  it('says a Quick Prompt left without its connection runs on the default endpoint', async () => {
+    mockWorkflowsApi.previewImport.mockResolvedValue({
+      skills: [], bindings: [], missing_skills: [],
+      connections: [{
+        kind: 'model_connection', id: 'src-nvidia', plugin: null, plugin_name: null,
+        usages: [{ owner_kind: 'quick_prompt', owner_id: 'qp-1', owner: 'Summarise', steps: [], trigger: false, prompt_agent: 'Nvidia' }],
+        candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: ['Nvidia'], for_decision_models: [],
+      }],
+    });
+    // What the server stored and left to configure: the prompt, a step on a
+    // connection this Kronn lacks, the Watch trigger's plugin config and a
+    // Decide step whose model is not served. The drawer says all four.
+    const note = {
+      kind: 'model_connection', owner_kind: 'workflow', owner_id: 'wf-qp', owner: 'Reviews',
+      step: null, part: null, shadow_id: null, connection_label: null, plugin_name: null,
+      agent: null, expected_agent: null, decision_model: null, message: 'English sentence',
+    };
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-qp' }, connection_notes: [
+      { ...note, reason: 'prompt_default_endpoint', owner_kind: 'quick_prompt', owner_id: 'qp-new', owner: 'Summarise',
+        connection_id: 'src-nvidia', agent: 'Nvidia' },
+      { ...note, reason: 'missing', step: 'Résumer le diff', connection_id: 'src-litellm' },
+      { ...note, reason: 'missing', kind: 'plugin_connection', part: 'trigger', connection_id: 'src-gh', plugin_name: 'GitHub' },
+      { ...note, reason: 'decision_model', step: 'Trier', part: 'decision', connection_id: 'or-1',
+        connection_label: 'OpenRouter', decision_model: 'm-small' },
+    ] });
+    mockWorkflowsApi.get.mockResolvedValueOnce({
+      id: 'wf-qp', name: 'Reviews', project_id: null,
+      trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
+      pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    });
+    function WithToasts() {
+      const { toast, ToastContainer } = useToast();
+      return <>
+        <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} toast={toast} />
+        <ToastContainer />
+      </>;
+    }
+    const { container } = await wrap(<WithToasts />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Reviews', steps: [] } });
+    const file = new File([content], 'workflow.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+        target: { files: [file] },
+      });
+    });
+    const block = await screen.findByTestId('import-connections');
+    const sentence = 'Sans connexion, « Summarise » utilisera le point d’accès NVIDIA par défaut de ce Kronn.';
+    expect(within(block).getByTestId('import-connection-prompt-default')).toHaveTextContent(sentence);
+    expect(within(block).getByTestId('import-connection-none'))
+      .toHaveTextContent('Aucune connexion compatible (pour NVIDIA) sur ce Kronn.');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
+    });
+    const left = await within(modal).findByTestId('import-connection-followups');
+    expect(left).toHaveTextContent('Importé. Reste à configurer :');
+    const rows = within(left).getAllByRole('listitem').map(row => row.textContent);
+    expect(rows).toEqual([
+      sentence,
+      'Workflow « Reviews », étape « Résumer le diff » : la connexion modèle src-litellm n’est pas sur ce Kronn ; le run la refuse tant qu’aucune n’est choisie.',
+      expect.stringContaining('src-gh'),
+      expect.stringContaining('« OpenRouter » ne sert pas le modèle de décision m-small'),
+    ]);
+    // One toast only, the success one: nothing to evict.
+    expect(screen.getByText(/^Workflow « Reviews » importé, désactivé/)).toBeInTheDocument();
+    // The drawer no longer offers to import, and refreshes nothing on focus.
+    expect(within(modal).queryByTestId('import-connections')).not.toBeInTheDocument();
+    const previews = mockWorkflowsApi.previewImport.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(mockWorkflowsApi.previewImport.mock.calls.length).toBe(previews);
+    await act(async () => { fireEvent.click(within(modal).getByRole('button', { name: 'Fermer' })); });
+    expect(screen.queryByTestId('import-connection-followups')).not.toBeInTheDocument();
+    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  });
+
   it('imports once when Confirm is clicked twice in the same task', async () => {
-    let resolveImport: (v: { id: string }) => void = () => {};
+    let resolveImport: (v: { workflow: { id: string }; connection_notes: [] }) => void = () => {};
     mockWorkflowsApi.importWorkflow.mockClear();
     mockWorkflowsApi.importWorkflow.mockImplementationOnce(
-      () => new Promise<{ id: string }>((resolve) => { resolveImport = resolve; }),
+      () => new Promise<{ workflow: { id: string }; connection_notes: [] }>((resolve) => { resolveImport = resolve; }),
     );
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-once', name: 'Once', project_id: null,
@@ -3270,7 +3409,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       confirm.click();
       confirm.click();
     });
-    await act(async () => { resolveImport({ id: 'wf-once' }); });
+    await act(async () => { resolveImport({ workflow: { id: 'wf-once' }, connection_notes: [] }); });
     expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledTimes(1);
   });
 

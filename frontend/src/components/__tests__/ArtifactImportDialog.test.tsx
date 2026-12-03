@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArtifactImportPreview, ArtifactImportResult } from '../../types/generated';
+import type { ArtifactImportPreview, ArtifactImportResult, ConnectionImportNeed, ConnectionImportNote } from '../../types/generated';
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
 import { resetEmbedAllowedOriginsForTests, useEmbedAllowedOrigins } from '../../hooks/useEmbedAllowedOrigins';
 
@@ -24,11 +24,12 @@ const preview: ArtifactImportPreview = {
     { kind: 'artifact', source_id: 'a', name: 'Équipe 🦀', disposition: 'create', existing_id: 'a', reason: 'root' },
     { kind: 'quick_api', source_id: 'qa', name: 'Metrics', disposition: 'reuse', existing_id: 'qa', reason: 'identical' },
   ], issues: [], warnings: [], digest: 'digest-1', can_import: true, embed_origins: [], skills: [], bindings: [],
+  connections: [],
 };
 const result: ArtifactImportResult = { artifact: {
   id: 'new-a', title: 'Équipe 🦀', slug: 'new-a', project_id: null, current_revision_id: 'new-r', data_revision: 0,
   created_at: '2026-09-23T00:00:00Z', updated_at: '2026-09-23T00:00:00Z', last_published_at: null, pinned: false, archived: false, html_size_bytes: 0,
-}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null };
+}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null, connection_notes: [] };
 const content = JSON.stringify({ kind: 'kronn.artifact', version: 1 });
 const chooseFile = async (text = content, size?: number) => {
   const file = new File([text], 'team.kronn-artifact.json', { type: 'application/json' });
@@ -227,7 +228,7 @@ describe('ArtifactImportDialog', () => {
     act(() => { button.click(); button.click(); });
     await waitFor(() => expect(imported).toHaveBeenCalledWith(result.artifact));
     expect(mocks.commit).toHaveBeenCalledTimes(1);
-    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [] });
+    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [], connection_choices: [] });
   });
 
   it('requires a new preview after changing a dependency choice', async () => {
@@ -323,5 +324,280 @@ describe('ArtifactImportDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
     await waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(2));
     expect(mocks.preview).toHaveBeenLastCalledWith(expect.objectContaining({ choices: [{ kind: 'quick_api', source_id: 'qa', action: 'reuse', target_id: 'qa' }] }));
+  });
+
+  // KT-2203 — « Connexions à relier ».
+  describe('connections to link', () => {
+    const github: ConnectionImportNeed = {
+      kind: 'plugin_connection', id: 'd37e78d6-github', plugin: 'mcp-github', plugin_name: 'GitHub',
+      usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['List PRs', 'Comment'], trigger: false, prompt_agent: null }],
+      candidates: [{ id: 'cfg-gh', label: 'GitHub perso' }], preselected: 'cfg-gh', local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+    };
+    const atlassian: ConnectionImportNeed = {
+      kind: 'plugin_connection', id: 'e5bfefc5-jira', plugin: 'mcp-atlassian', plugin_name: 'Atlassian',
+      usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['Open ticket'], trigger: false, prompt_agent: null }], candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+    };
+    const slack: ConnectionImportNeed = {
+      kind: 'plugin_connection', id: 'slack-foreign', plugin: 'mcp-slack', plugin_name: 'Slack',
+      usages: [{ owner_kind: 'quick_api', owner_id: 'qa-1', owner: 'Ping', steps: [], trigger: false, prompt_agent: null }],
+      candidates: [{ id: 'cfg-s1', label: 'Team' }, { id: 'cfg-s2', label: 'Ops' }], preselected: null, local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+    };
+    const model: ConnectionImportNeed = {
+      kind: 'model_connection', id: 'model-foreign', plugin: null, plugin_name: null,
+      usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['Summarise'], trigger: false, prompt_agent: null }], candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+    };
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-connection="${id}"]`)!;
+    // What the server says an import left to configure.
+    const note = (over: Partial<ConnectionImportNote>): ConnectionImportNote => ({
+      reason: 'missing', kind: 'model_connection', owner_kind: 'workflow', owner_id: 'wf-new', owner: 'Reviews',
+      step: null, part: null, shadow_id: null, connection_id: 'x', connection_label: null, plugin_name: null,
+      agent: null, expected_agent: null, decision_model: null, message: 'English sentence', ...over,
+    });
+    const open = async (connections: ConnectionImportNeed[]) => {
+      mocks.preview.mockResolvedValue({ ...preview, connections });
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await chooseFile();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+      return screen.findByTestId('import-connections');
+    };
+
+    it('names the plugin, its id and the steps of each workflow that use it', async () => {
+      const block = await open([github, atlassian]);
+      expect(within(block).getByText('imp.connections.title')).toBeInTheDocument();
+      expect(within(block).getByText('imp.connections.count:1,2')).toBeInTheDocument();
+      const item = row('d37e78d6-github');
+      expect(within(item).getByText('GitHub')).toBeInTheDocument();
+      expect(within(item).getByText('d37e78d6-github').tagName).toBe('CODE');
+      const steps = within(item).getByText('imp.connections.stepsMany:2,Reviews');
+      expect(steps.tagName).toBe('SUMMARY');
+      expect(within(item).getByText('List PRs')).toBeInTheDocument();
+      expect(within(item).getByText('Comment')).toBeInTheDocument();
+      expect(within(row('e5bfefc5-jira')).getByText('imp.connections.steps:1,Reviews')).toBeInTheDocument();
+      expect(screen.queryByText(/pages\.import\.warning\.plugin_connection/)).toBeNull();
+    });
+
+    it('preselects the only connection of the plugin and imports with it', async () => {
+      await open([github]);
+      const select = within(row('d37e78d6-github')).getByRole('combobox', { name: 'imp.connections.choice:GitHub' });
+      expect(select).toHaveValue('cfg-gh');
+      expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['GitHub perso', 'imp.connections.later']);
+      expect(row('d37e78d6-github')).toHaveTextContent('imp.connections.only:GitHub');
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({
+        connection_choices: [{ kind: 'plugin_connection', source_id: 'd37e78d6-github', target_id: 'cfg-gh' }],
+      })));
+    });
+
+    it('leaves the steps on the file id when the row says configure later', async () => {
+      await open([github]);
+      fireEvent.change(within(row('d37e78d6-github')).getByRole('combobox'), { target: { value: '__later' } });
+      expect(screen.getByText('imp.connections.countNone:0,1')).toBeInTheDocument();
+      expect(row('d37e78d6-github')).not.toHaveTextContent('imp.connections.only');
+      // A connection choice is checked on commit: no new preview needed.
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({
+        connection_choices: [{ kind: 'plugin_connection', source_id: 'd37e78d6-github', target_id: null }],
+      })));
+    });
+
+    it('asks to choose among several connections, then reads « Importer »', async () => {
+      await open([slack]);
+      const item = row('slack-foreign');
+      const select = within(item).getByRole('combobox', { name: 'imp.connections.choice:Slack' });
+      expect(select).toHaveValue('__choose');
+      expect(within(item).getByText('imp.connections.usedBy.quick_api:Ping')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' })).toBeEnabled();
+      fireEvent.change(select, { target: { value: 'cfg-s2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({
+        connection_choices: [{ kind: 'plugin_connection', source_id: 'slack-foreign', target_id: 'cfg-s2' }],
+      })));
+    });
+
+    it('links to the plugin configuration when none exists, and refreshes the preview on return', async () => {
+      await open([atlassian]);
+      const item = row('e5bfefc5-jira');
+      const select = within(item).getByRole('combobox');
+      expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['imp.connections.later']);
+      expect(within(item).getByTestId('import-connection-none')).toHaveTextContent('imp.connections.none:Atlassian');
+      const link = within(item).getByRole('link', { name: 'imp.connections.configure:Atlassian' });
+      expect(link).toHaveAttribute('href', '/plugins');
+      expect(link).toHaveAttribute('target', '_blank');
+      mocks.preview.mockResolvedValue({ ...preview, connections: [{ ...atlassian, candidates: [{ id: 'cfg-j', label: 'Jira' }], preselected: 'cfg-j' }] });
+      act(() => { window.dispatchEvent(new Event('focus')); });
+      await waitFor(() => expect(within(row('e5bfefc5-jira')).getByRole('combobox')).toHaveValue('cfg-j'));
+      expect(mocks.preview).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'pages.import.confirm' })).toBeEnabled();
+    });
+
+    it('stops refreshing the preview once a partial import is done', async () => {
+      mocks.commit.mockResolvedValue({ ...result, allowed_embed_origins: [], not_allowed_embed_origins: ['https://player.example.com'] });
+      await open([atlassian]);
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      await screen.findByTestId('import-embed-not-allowed');
+      act(() => { window.dispatchEvent(new Event('focus')); });
+      expect(mocks.preview).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps two workflows of the same name apart, and names a Watch trigger', async () => {
+      await open([{
+        ...github,
+        usages: [
+          { owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['List PRs'], trigger: true, prompt_agent: null },
+          { owner_kind: 'workflow', owner_id: 'wf-2', owner: 'Reviews', steps: [], trigger: true, prompt_agent: null },
+        ],
+      }]);
+      const item = row('d37e78d6-github');
+      // The summary counts the trigger the list shows with the step.
+      expect(within(item).getByText('imp.connections.stepsAndTrigger:1,Reviews')).toBeInTheDocument();
+      // One in the first workflow's step list, one on its own for the second.
+      const triggers = within(item).getAllByText('imp.connections.trigger:Reviews');
+      expect(triggers.map(node => node.tagName)).toEqual(['LI', 'SMALL']);
+    });
+
+    it('offers model connections in the same row, with a link to their settings', async () => {
+      await open([model]);
+      const item = row('model-foreign');
+      expect(item).toHaveAttribute('data-kind', 'model_connection');
+      expect(within(item).getByText('imp.connections.model')).toBeInTheDocument();
+      expect(within(item).getByTestId('import-connection-none')).toHaveTextContent('imp.connections.noneModel');
+      expect(within(item).getByRole('link', { name: 'imp.connections.configureModel:imp.connections.model' }))
+        .toHaveAttribute('href', '/config/agents#settings-agent-config');
+    });
+
+    // Round 2 — the candidates are the connections the use runs on.
+    it('says « compatible » when the candidates are narrowed to what the use runs on', async () => {
+      await open([
+        { ...model, id: 'src-litellm', for_agents: ['LiteLlm'] },
+        { ...model, id: 'src-decide', for_decision_models: ['m-decide'], candidates: [{ id: 'dst-or', label: 'OpenRouter' }], preselected: 'dst-or' },
+      ]);
+      expect(within(row('src-litellm')).getByTestId('import-connection-none'))
+        .toHaveTextContent('imp.connections.noneCompatible:imp.connections.forAgent:LiteLLM');
+      expect(row('src-litellm')).not.toHaveTextContent('imp.connections.noneModel');
+      expect(within(row('src-decide')).getByRole('combobox')).toHaveValue('dst-or');
+      expect(row('src-decide')).toHaveTextContent('imp.connections.onlyCompatible:imp.connections.forDecision:m-decide');
+      expect(row('src-decide')).not.toHaveTextContent('imp.connections.onlyModel');
+    });
+
+    it('names a local connection that goes with another agent, and offers the ones that fit', async () => {
+      await open([{
+        ...model, id: 'dst-or', local_label: 'OpenRouter', for_agents: ['LiteLlm'],
+        candidates: [{ id: 'dst-litellm', label: 'LiteLLM' }], preselected: 'dst-litellm',
+      }]);
+      const item = row('dst-or');
+      expect(within(item).getByTestId('import-connection-mismatch')).toHaveTextContent('imp.connections.mismatch:OpenRouter');
+      expect(within(item).getByRole('combobox')).toHaveValue('dst-litellm');
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({
+        connection_choices: [{ kind: 'model_connection', source_id: 'dst-or', target_id: 'dst-litellm' }],
+      })));
+    });
+
+    it('says a Quick Prompt left without its connection runs on the default endpoint, then lists it once imported', async () => {
+      const onImported = vi.fn();
+      const prompt: ConnectionImportNeed = {
+        ...model, id: 'src-litellm', for_agents: ['LiteLlm'],
+        usages: [{ owner_kind: 'quick_prompt', owner_id: 'qp-1', owner: 'Summarise', steps: [], trigger: false, prompt_agent: 'LiteLlm' }],
+        candidates: [{ id: 'dst-litellm', label: 'LiteLLM' }], preselected: 'dst-litellm',
+      };
+      mocks.preview.mockResolvedValue({ ...preview, connections: [prompt] });
+      mocks.commit.mockResolvedValue({ ...result, connection_notes: [note({
+        reason: 'prompt_default_endpoint', owner_kind: 'quick_prompt', owner_id: 'qp-new', owner: 'Summarise',
+        connection_id: 'src-litellm', agent: 'LiteLlm',
+      })] });
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={onImported} />);
+      await chooseFile();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+      await screen.findByTestId('import-connections');
+      expect(screen.queryByTestId('import-connection-prompt-default')).toBeNull();
+      fireEvent.change(within(row('src-litellm')).getByRole('combobox'), { target: { value: '__later' } });
+      expect(screen.getByTestId('import-connection-prompt-default'))
+        .toHaveTextContent('imp.connections.promptDefault:Summarise,LiteLLM');
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      const left = await screen.findByTestId('import-connection-followups');
+      expect(left).toHaveTextContent('imp.connections.leftTitle');
+      expect(left).toHaveTextContent('imp.connections.promptDefault:Summarise,LiteLLM');
+      expect(screen.queryByTestId('import-embed-not-allowed')).toBeNull();
+      expect(onImported).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.embeds.continue' }));
+      expect(onImported).toHaveBeenCalledWith(result.artifact);
+    });
+
+    // Round 3 — the list after import is the server's, read from what it
+    // stored: every row left for later, not only the Quick Prompts.
+    it('lists every connection the server says the import left to configure', async () => {
+      mocks.commit.mockResolvedValue({ ...result, connection_notes: [
+        note({ reason: 'prompt_default_endpoint', owner_kind: 'quick_prompt', owner: 'Summarise', connection_id: 'src-litellm', agent: 'LiteLlm' }),
+        note({ reason: 'other_agent', step: 'Vérifier les tests', connection_id: 'or-perso', connection_label: 'or-perso', agent: 'LiteLlm', expected_agent: 'Custom' }),
+        note({ reason: 'missing', step: 'Résumer le diff', connection_id: 'src-litellm-2' }),
+      ] });
+      await open([{ ...model, id: 'src-litellm', for_agents: ['LiteLlm'] }]);
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      const left = await screen.findByTestId('import-connection-followups');
+      const items = within(left).getAllByRole('listitem').map(item => item.textContent);
+      expect(items).toEqual([
+        'imp.connections.promptDefault:Summarise,LiteLLM',
+        'imp.connections.note.otherAgent:imp.connections.note.step:Reviews,Vérifier les tests,or-perso,Custom,LiteLLM',
+        'imp.connections.note.missingModel:imp.connections.note.step:Reviews,Résumer le diff,src-litellm-2',
+      ]);
+    });
+
+    it('names a Decide step, a shadow, a merge, the trigger and a plugin in the list', async () => {
+      mocks.commit.mockResolvedValue({ ...result, connection_notes: [
+        note({ reason: 'decision_model', step: 'Route', part: 'decision', connection_id: 'dst-or', connection_label: 'OpenRouter', decision_model: 'm-decide' }),
+        note({ reason: 'missing', step: 'Review', part: 'shadow', shadow_id: 'sh-1', connection_id: 'src-sh' }),
+        note({ reason: 'missing', step: 'Review', part: 'merge', connection_id: 'src-merge' }),
+        note({ reason: 'missing', kind: 'plugin_connection', part: 'trigger', connection_id: 'src-gh', plugin_name: 'GitHub' }),
+        note({ reason: 'missing', kind: 'plugin_connection', owner_kind: 'quick_api', owner: 'Ping', connection_id: 'src-slack' }),
+      ] });
+      await open([atlassian]);
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      const left = await screen.findByTestId('import-connection-followups');
+      expect(within(left).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'imp.connections.note.decisionModel:imp.connections.note.decision:imp.connections.note.step:Reviews,Route,OpenRouter,m-decide',
+        'imp.connections.note.missingModel:imp.connections.note.shadow:imp.connections.note.step:Reviews,Review,sh-1,src-sh',
+        'imp.connections.note.missingModel:imp.connections.note.merge:imp.connections.note.step:Reviews,Review,src-merge',
+        'imp.connections.note.missingPlugin:imp.connections.trigger:Reviews,GitHub,src-gh',
+        'imp.connections.note.missingPluginUnknown:imp.connections.note.quick_api:Ping,src-slack',
+      ]);
+    });
+
+    // Round 4 — two workflows of the same name give the same sentence: both
+    // rows stay (no duplicate key), and a Decide step that names no model of
+    // its own says so rather than « decision model — ».
+    it('keeps two identical notes and words a Decide step with no model of its own', async () => {
+      const twin = note({ reason: 'missing', step: 'Résumer le diff', connection_id: 'src-litellm' });
+      mocks.commit.mockResolvedValue({ ...result, connection_notes: [
+        twin, { ...twin, owner_id: 'wf-other' },
+        note({ reason: 'decision_model', step: 'Route', part: 'decision', connection_id: 'dst-or', connection_label: 'OpenRouter', decision_model: null }),
+      ] });
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await open([atlassian]);
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
+      const left = await screen.findByTestId('import-connection-followups');
+      expect(within(left).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'imp.connections.note.missingModel:imp.connections.note.step:Reviews,Résumer le diff,src-litellm',
+        'imp.connections.note.missingModel:imp.connections.note.step:Reviews,Résumer le diff,src-litellm',
+        'imp.connections.note.decisionNoModel:imp.connections.note.decision:imp.connections.note.step:Reviews,Route,OpenRouter',
+      ]);
+      expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
+      errors.mockRestore();
+    });
+
+    it('says a local Decide connection does not serve the step’s decision model', async () => {
+      await open([{
+        ...model, id: 'dst-or', local_label: 'OpenRouter', local_misfit: ['decision'], for_decision_models: ['m-decide'],
+      }]);
+      const hints = within(row('dst-or')).getAllByTestId('import-connection-mismatch');
+      expect(hints.map(hint => hint.textContent)).toEqual(['imp.connections.mismatchDecision:OpenRouter']);
+    });
+
+    it('says a Custom Quick Prompt cannot run without its connection', async () => {
+      await open([{
+        ...model, id: 'src-or', for_agents: ['Custom'],
+        usages: [{ owner_kind: 'quick_prompt', owner_id: 'qp-1', owner: 'Translate', steps: [], trigger: false, prompt_agent: 'Custom' }],
+      }]);
+      expect(screen.getByTestId('import-connection-prompt-default')).toHaveTextContent('imp.connections.promptCustom:Translate');
+    });
   });
 });

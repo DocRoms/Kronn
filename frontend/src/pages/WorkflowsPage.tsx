@@ -19,8 +19,10 @@ import type {
   QuickApi, CreateQuickApiRequest, QuickExec, CreateQuickExecRequest,
   JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep, PendingApprovalLine, UpdateWorkflowRequest,
 } from '../types/generated';
-import type { NotCarried, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { ConnectionImportNote, NotCarried, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
+import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
+import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 import {
   Plus, Play, Loader2, ChevronLeft, ChevronRight, ChevronDown,
@@ -825,11 +827,19 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     content: string;
     preview: { name: string; stepCount?: number; qpVarsCount?: number; trigger?: string; execSteps?: number; execAllowlist?: string[] };
     targetProjectId: string;
+    // KT-2203 — set once a workflow import left connections to configure: the
+    // drawer stays open on them (a toast per note would evict the others).
+    done?: ConnectionImportNote[];
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
   // KT-1446 — the server's view of the file's custom skills, for its project.
   const [importSkillPreview, setImportSkillPreview] = useState<{ key: string; preview: WorkflowImportPreview } | null>(null);
   const [importSkillChoices, setImportSkillChoices] = useState<SkillImportChoice[]>([]);
+  // KT-2203 — the local connection chosen for each one the file lacks.
+  const [importConnectionPicks, setImportConnectionPicks] = useState<ConnectionPicks>({});
+  // Bumped when the window comes back while a connection has nothing to bind
+  // to: the user may have just configured its plugin in another tab.
+  const [importPreviewRound, setImportPreviewRound] = useState(0);
   const importWorkflowContent = importing?.kind === 'workflow' ? importing.content : '';
   const importTargetProject = importing?.targetProjectId ?? '';
   // A preview answers one file for one project: an older one is never shown.
@@ -843,7 +853,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       .then(preview => { if (active) setImportSkillPreview({ key, preview }); })
       .catch(e => console.warn('Workflow import preview failed:', e));
     return () => { active = false; };
-  }, [importWorkflowContent, importTargetProject]);
+  }, [importWorkflowContent, importTargetProject, importPreviewRound]);
+  const importConnections = importSkills?.connections ?? [];
+  // Not once the import is done: the drawer then only lists what it left.
+  const importAwaitsConnection = !importing?.done && importConnections.some(need => need.candidates.length === 0);
+  useEffect(() => {
+    if (!importAwaitsConnection) return;
+    const refresh = () => setImportPreviewRound(round => round + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [importAwaitsConnection]);
   // 0.6.0 UX pass — Launch modal state for workflows declaring variables.
   // null = no modal open. submitting=true = trigger in flight, fields disabled.
   const [launchingWorkflow, setLaunchingWorkflow] = useState<{
@@ -1141,14 +1160,21 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     try {
       const projectId = current.targetProjectId || null;
       if (current.kind === 'workflow') {
-        const imported = await workflowsApi.importWorkflow({
+        const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
+          connection_choices: connectionChoices(importConnections, importConnectionPicks),
         });
         if (toastProp) toastProp(t('imp.workflowDone').replace('{name}', current.preview.name), 'success');
         refetch();
         setTab('workflows');
         window.dispatchEvent(new Event('kronn:pages-activated'));
         void openDetail(imported.id);
+        // KT-2203 — what the server stored and left to configure, from its
+        // notes alone: the drawer stays open on them, as the Artifact dialog.
+        if (notes && notes.length > 0) {
+          setImporting({ ...current, done: notes });
+          return;
+        }
       } else if (current.kind === 'qp') {
         const imported = await quickPromptsApi.importQp({ content: current.content, project_id: projectId });
         if (toastProp) toastProp(t('imp.qpDone').replace('{name}', current.preview.name), 'success');
@@ -4776,6 +4802,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     };
                     const trigger = env.workflow?.trigger;
                     setImportSkillChoices([]);
+                    setImportConnectionPicks({});
                     setImporting({
                       ...importing,
                       kind: detection.kind,
@@ -4827,6 +4854,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   }
                 }}
               />
+            ) : importing.done ? (
+              <>
+                <ConnectionImportFollowUps notes={importing.done} t={t} />
+                <div className="flex-row gap-3 mt-6">
+                  <span className="flex-1" />
+                  <button className="wf-small-btn wf-small-btn-accent" onClick={() => setImporting(null)}>
+                    {t('common.close')}
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <div className="wf-import-preview">
@@ -4872,6 +4909,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           t={t}
                         />
                       )}
+                      <ConnectionImportRows
+                        needs={importConnections}
+                        picks={importConnectionPicks}
+                        onPick={setImportConnectionPicks}
+                        disabled={importingSubmit}
+                        t={t}
+                      />
                       <p className="text-sm text-muted mt-4" role="note" data-testid="import-disabled-note">
                         {t('imp.workflowDisabledNote')}
                       </p>
@@ -4937,7 +4981,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}
-                    {t('imp.confirm')}
+                    {t(importing.kind === 'workflow' && connectionsPending(importConnections, importConnectionPicks)
+                      ? 'pages.import.confirmWithSetup' : 'imp.confirm')}
                   </button>
                 </div>
               </>

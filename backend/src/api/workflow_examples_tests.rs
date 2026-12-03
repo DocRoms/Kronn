@@ -48,6 +48,7 @@ async fn docs_example_workflows_import() {
                 skill_choices: vec![],
                 content: (*content).to_string(),
                 project_id: None,
+                connection_choices: vec![],
             }),
         )
         .await;

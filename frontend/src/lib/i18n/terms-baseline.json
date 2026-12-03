@@ -140,7 +140,7 @@
         "Quick Execs?": 38
       },
       "settings": {
-        "配置": 202
+        "配置": 201
       },
       "step": {
         "steps?": 1
@@ -2165,7 +2165,6 @@
       "orch.resolution.restore_workspace": ["c347ab52","term:worktree:工作区"],
       "orch.reviewer.agent": ["8202588f","term:agent:智能体"],
       "pages.embed.configure": ["4cb83f29","term:settings:配置"],
-      "pages.import.boundaries": ["1aa6ab71","term:settings:配置"],
       "pages.import.configureLater": ["f77a4434","term:settings:配置"],
       "pages.import.confirmWithSetup": ["823fa0e8","term:settings:配置"],
       "pages.import.embeds.alreadyAllowed": ["02a8d8d1","term:settings:配置"],

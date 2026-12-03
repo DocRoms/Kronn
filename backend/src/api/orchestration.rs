@@ -21110,6 +21110,7 @@ pub async fn task_exec_reassign_as(
                 error_code: response.error_code,
                 notice: None,
                 readiness: None,
+                connection_notes: Vec::new(),
             })
         }
         ExecutionAmendment::ExtendReviewRounds(extension) => {
