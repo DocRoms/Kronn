@@ -75,6 +75,9 @@ Release notes for 0.9.3 and earlier are available in the
   label). A non-secret query value of 8 bytes or more inside a URL secret
   (`?mode=production&token=…`) is masked in the data of a successful call too,
   and a part under 8 bytes is not masked alone, the password excepted.
+- Dependencies: `calamine` 0.39 for RUSTSEC-2026-0628: 0.38 panics or
+  allocates without bound on a crafted `.xls`, `.xlsb` or `.ods` file. The
+  spreadsheet reader is unchanged.
 ### Added
 
 - Artifacts: an Artifact that declares `<meta name="kronn-runs">` follows the
