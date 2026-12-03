@@ -158,11 +158,9 @@ fn rerun(next: Next) -> (WorkflowStep, String) {
 
 #[tokio::test]
 async fn each_provider_side_trigger_reruns_the_step_on_the_fallback_with_the_same_tier() {
+    let quota = quota();
     let triggers = [
-        (
-            "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)",
-            "quota exhausted",
-        ),
+        (quota.as_str(), "quota exhausted"),
         (
             "HTTP 429 Too Many Requests: rate_limit_exceeded",
             "rate limited",
@@ -856,11 +854,17 @@ fn with_nvidia() -> Vec<AgentType> {
     usable
 }
 
-const QUOTA: &str = "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)";
+/// A Claude session limit whose reset is hours away from this run's clock (KT-2218).
+fn quota() -> String {
+    format!(
+        "Provider quota or session limit: {}",
+        fallback::claude_limit_from(Utc::now())
+    )
+}
 
 #[tokio::test]
 async fn a_fallback_link_without_its_provider_key_is_skipped_like_one_that_cannot_launch() {
-    let failed = outcome(RunStatus::Failed, QUOTA);
+    let failed = outcome(RunStatus::Failed, &quota());
     let (state, agents) =
         nvidia_chain(false, vec![link(AgentType::Nvidia), link(AgentType::Codex)]).await;
     let (moved, _) = rerun(

@@ -9,8 +9,13 @@ use crate::models::{AgentFallback, AgentType, FallbackGap, FallbackMode, Message
 use std::sync::Arc;
 
 const ROOM: &str = "d-fallback";
-const CLAUDE_LIMIT: &str =
-    "[Agent provider error] You've hit your limit · resets 11:59pm (UTC) (HTTP 429; terminal_reason=api_error)";
+/// A Claude session limit whose reset is hours away from this run's clock (KT-2218).
+fn claude_limit() -> String {
+    format!(
+        "[Agent provider error] {} (HTTP 429; terminal_reason=api_error)",
+        fallback::claude_limit_from(chrono::Utc::now())
+    )
+}
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {
@@ -185,7 +190,7 @@ async fn a_quota_refused_turn_continues_on_the_fallback_with_the_same_tier_and_t
     let state = state_with_chain(link(AgentType::Codex), None).await;
     let job = running_dispatch(&state, 1).await;
 
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
 
     // The same dispatch runs again, on Codex, with the tier the room had.
     let (status, override_json, error) = row(&state, "job-1").await;
@@ -233,7 +238,7 @@ async fn an_explicit_model_on_the_link_replaces_the_tier_in_the_room_line_and_th
     };
     let state = state_with_chain(named, None).await;
     let job = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     assert_eq!(
         pin(&state, "job-1").await.unwrap().model.as_deref(),
         Some("gpt-5.6-sol")
@@ -354,7 +359,7 @@ async fn an_agent_without_a_fallback_keeps_the_failure_as_it_was() {
         .mode_fallbacks
         .clear();
     let job = running_dispatch(&state, 1).await;
-    assert!(!intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(!intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     assert_eq!(row(&state, "job-1").await.0, "Running");
     assert!(cooldown(&state, AgentType::ClaudeCode).await.is_none());
 }
@@ -363,7 +368,7 @@ async fn an_agent_without_a_fallback_keeps_the_failure_as_it_was() {
 async fn a_fallback_billed_by_api_key_needs_no_opt_in() {
     let state = state_with_chain(link(AgentType::LiteLlm), None).await;
     let job = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     assert_eq!(row(&state, "job-1").await.1.as_deref(), Some("\"LiteLlm\""));
     let lines = room_system_lines(&state).await;
     assert!(
@@ -378,7 +383,7 @@ async fn a_fallback_that_is_not_installed_is_not_used() {
     let state = state_with_chain(link(AgentType::Codex), None).await;
     let job = running_dispatch(&state, 1).await;
     let only_claude = vec![AgentType::ClaudeCode];
-    assert!(!intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(only_claude)).await);
+    assert!(!intercept_failed_turn_among(&state, &job, &claude_limit(), Some(only_claude)).await);
     assert!(room_system_lines(&state).await[0].contains("Codex is not installed or not enabled"));
 }
 
@@ -386,7 +391,7 @@ async fn a_fallback_that_is_not_installed_is_not_used() {
 async fn a_fallback_that_fails_too_moves_on_to_the_next_link_with_the_same_tier() {
     let state = state_with_chain(link(AgentType::Codex), Some(link(AgentType::GeminiCli))).await;
     let job = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
 
     // The dispatch is claimed again, now as Codex, and Codex is refused too.
     let second = state
@@ -436,7 +441,7 @@ async fn a_fallback_that_fails_too_moves_on_to_the_next_link_with_the_same_tier(
 async fn new_turns_go_straight_to_the_fallback_while_the_agent_cools_down_and_return_after() {
     let state = state_with_chain(link(AgentType::Codex), None).await;
     let first = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &first, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &first, &claude_limit(), Some(everyone())).await);
 
     // A new turn while Claude Code is cooling down starts on Codex.
     settle_earlier_dispatches(&state).await;
@@ -561,7 +566,7 @@ async fn a_discussion_override_replaces_the_agents_chain_and_an_empty_one_cuts_i
         .await
         .unwrap();
     let job = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     let pinned = pin(&state, "job-1").await.unwrap();
     assert_eq!(pinned.to_agent, AgentType::GeminiCli);
     assert_eq!(pinned.tier, ModelTier::Economy);
@@ -580,7 +585,7 @@ async fn a_discussion_override_replaces_the_agents_chain_and_an_empty_one_cuts_i
         .await
         .unwrap();
     let job = running_dispatch(&cut, 1).await;
-    assert!(!intercept_failed_turn_among(&cut, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(!intercept_failed_turn_among(&cut, &job, &claude_limit(), Some(everyone())).await);
     assert_eq!(row(&cut, "job-1").await.0, "Running");
     assert!(pin(&cut, "job-1").await.is_none());
 }
@@ -738,7 +743,7 @@ async fn mention_codex(state: &crate::AppState, job: &mut AgentDispatchJob) {
 async fn the_room_line_credits_the_discussions_exact_model_to_its_own_agent() {
     let state = state_with_room_model().await;
     let job = running_dispatch(&state, 1).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     let lines = room_system_lines(&state).await;
     assert!(
         lines[0].starts_with("Claude Code · claude-room-exact: quota exhausted"),
@@ -752,7 +757,7 @@ async fn the_room_line_never_credits_the_discussions_exact_model_to_a_mentioned_
     let state = state_with_room_model().await;
     let mut job = running_dispatch(&state, 1).await;
     mention_codex(&state, &mut job).await;
-    assert!(intercept_failed_turn_among(&state, &job, CLAUDE_LIMIT, Some(everyone())).await);
+    assert!(intercept_failed_turn_among(&state, &job, &claude_limit(), Some(everyone())).await);
     let lines = room_system_lines(&state).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
