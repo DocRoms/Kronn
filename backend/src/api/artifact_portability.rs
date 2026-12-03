@@ -335,6 +335,9 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
         &carried,
         &crate::core::export_report::KnownIds::load(conn)?,
     );
+    // KT-2203 — the plugin of each config the steps name travels with them.
+    let connection_plugins =
+        crate::core::connection_import::connection_plugins(conn, &workflows, &quick_apis)?;
     let bundle = ArtifactBundle {
         kind: BUNDLE_KIND.into(),
         version: BUNDLE_VERSION,
@@ -350,6 +353,7 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
         referenced_profiles,
         redacted_fields,
         not_carried,
+        connection_plugins,
     };
     if serde_json::to_vec(&bundle)?.len() > MAX_BUNDLE_BYTES {
         bail!("Artifact bundle exceeds 64 MiB");
@@ -393,6 +397,676 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    fn plugin_config(id: &str, server: &str, label: &str) -> crate::models::McpConfig {
+        crate::models::McpConfig {
+            id: id.into(),
+            server_id: server.into(),
+            label: label.into(),
+            env_keys: Vec::new(),
+            env_encrypted: String::new(),
+            args_override: None,
+            is_global: true,
+            include_general: true,
+            config_hash: format!("hash-{id}"),
+            project_ids: Vec::new(),
+            host_sync: crate::models::HostSyncMode::None,
+        }
+    }
+
+    fn github_server() -> crate::models::McpServer {
+        crate::models::McpServer {
+            id: "mcp-github".into(),
+            name: "GitHub".into(),
+            description: String::new(),
+            transport: crate::models::McpTransport::ApiOnly,
+            source: crate::models::McpSource::Manual,
+            api_spec: None,
+        }
+    }
+
+    /// A page whose action runs a workflow: an ApiCall step and an Agent step
+    /// on the source's GitHub config, the Agent step on a model connection.
+    fn connection_bundle_source(conn: &Connection) -> Result<String> {
+        crate::db::mcps::upsert_server(conn, &github_server())?;
+        crate::db::mcps::insert_config(conn, &plugin_config("src-gh", "mcp-github", "Mine"))?;
+        conn.execute(
+            r#"INSERT INTO workflows (id, name, trigger_json, steps_json, enabled, created_at, updated_at)
+             VALUES ('wf-src', 'Reviews', '{"type":"Manual"}',
+                     '[{"name":"fetch","step_type":{"type":"ApiCall"},"api_plugin_slug":"mcp-github","api_config_id":"src-gh","api_endpoint_path":"/user"},
+                       {"name":"review","step_type":{"type":"Agent"},"prompt_template":"Review","agent":"Custom","mcp_config_ids":["src-gh"],"agent_settings":{"connection_id":"src-model"}}]', 1,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+            [],
+        )?;
+        export_page_running(conn, "workflow", "wf-src")
+    }
+
+    /// The bundle of a page whose one action runs `kind` `target`.
+    fn export_page_running(conn: &Connection, kind: &str, target: &str) -> Result<String> {
+        export_page_running_all(conn, &[(kind, target)])
+    }
+
+    /// The bundle of a page with one action per `(kind, target)`.
+    fn export_page_running_all(conn: &Connection, actions: &[(&str, &str)]) -> Result<String> {
+        let now = chrono::Utc::now();
+        let page = crate::models::LivePage {
+            id: "page-src".into(),
+            project_id: None,
+            title: "Reviews".into(),
+            slug: "reviews".into(),
+            current_revision_id: "rev-src".into(),
+            data_revision: 0,
+            created_at: now,
+            updated_at: now,
+            last_published_at: None,
+            pinned: false,
+            archived: false,
+            html_size_bytes: 0,
+        };
+        let revision = crate::models::LivePageRevision {
+            id: "rev-src".into(),
+            page_id: "page-src".into(),
+            revision: 1,
+            html: actions
+                .iter()
+                .enumerate()
+                .map(|(index, (kind, target))| {
+                    format!(
+                        r#"<script type="application/kronn-action" data-action-id="go-{index}">{{"kind":"{kind}","target_id":"{target}"}}</script>"#
+                    )
+                })
+                .collect(),
+            created_by_agent: None,
+            created_at: now,
+        };
+        let tx = conn.unchecked_transaction()?;
+        crate::db::live_pages::create_live_page_in_transaction(&tx, &page, &revision, &[], None)?;
+        tx.commit()?;
+        Ok(serde_json::to_string(&export_bundle(conn, "page-src")?)?)
+    }
+
+    /// KT-2203 — the preview names the missing connections' plugin and steps
+    /// and this Kronn's own; the import puts the chosen ones in every step.
+    #[tokio::test]
+    async fn an_artifact_import_binds_each_missing_connection_to_the_chosen_local_one() {
+        let content = state()
+            .db
+            .with_conn(connection_bundle_source)
+            .await
+            .unwrap();
+        let bundle: ArtifactBundle = serde_json::from_str(&content).unwrap();
+        assert_eq!(
+            bundle.connection_plugins,
+            BTreeMap::from([("src-gh".to_owned(), "mcp-github".to_owned())])
+        );
+
+        let target = state();
+        target
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(conn, &github_server())?;
+                crate::db::mcps::insert_config(
+                    conn,
+                    &plugin_config("dst-gh", "mcp-github", "Team"),
+                )?;
+                crate::db::mcps::insert_config(
+                    conn,
+                    &plugin_config("dst-gh-2", "mcp-github", "Bot"),
+                )?;
+                let now = chrono::Utc::now();
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &crate::models::ExternalApiConnection {
+                        id: "dst-model".into(),
+                        display_name: "LiteLLM".into(),
+                        mention_alias: "litellm".into(),
+                        endpoint: Some("https://api.example.test".into()),
+                        credential_slug: "credential-dst-model".into(),
+                        origin_preset: crate::models::ExternalApiConnectionPreset::Other,
+                        economy_model: None,
+                        default_model: Some("model".into()),
+                        reasoning_model: None,
+                        created_at: now,
+                        updated_at: now,
+                        image_model: None,
+                        video_model: None,
+                        media_endpoint: None,
+                        decision_model: None,
+                        tools_enabled: None,
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let request =
+            |digest: Option<String>, choices: Vec<ConnectionImportChoice>| ArtifactImportRequest {
+                content: content.clone(),
+                project_id: None,
+                choices: vec![],
+                approved_quick_exec_ids: vec![],
+                preview_digest: digest,
+                allow_embed_origins: vec![],
+                skill_choices: vec![],
+                connection_choices: choices,
+            };
+        let axum::Json(preview) = import::preview(
+            axum::extract::State(target.clone()),
+            axum::Json(request(None, vec![])),
+        )
+        .await;
+        let preview = preview.data.expect("preview");
+        assert!(
+            preview.warnings.is_empty(),
+            "the connections left the warning box: {:?}",
+            preview.warnings
+        );
+        let [github, model] = preview.connections.as_slice() else {
+            panic!("two connections to bind: {:?}", preview.connections);
+        };
+        assert_eq!(github.id, "src-gh");
+        assert_eq!(github.plugin_name.as_deref(), Some("GitHub"));
+        assert_eq!(github.usages[0].owner, "Reviews");
+        assert_eq!(github.usages[0].steps, vec!["fetch", "review"]);
+        assert_eq!(github.candidates.len(), 2);
+        assert_eq!(
+            github.preselected, None,
+            "two GitHub configs: the user chooses"
+        );
+        assert_eq!(model.id, "src-model");
+        assert_eq!(model.preselected.as_deref(), Some("dst-model"));
+
+        let choose = |github: Option<&str>| {
+            vec![
+                ConnectionImportChoice {
+                    kind: "plugin_connection".into(),
+                    source_id: "src-gh".into(),
+                    target_id: github.map(str::to_owned),
+                },
+                ConnectionImportChoice {
+                    kind: "model_connection".into(),
+                    source_id: "src-model".into(),
+                    target_id: Some("dst-model".into()),
+                },
+            ]
+        };
+        let axum::Json(refused) = import::import(
+            axum::extract::State(target.clone()),
+            axum::Json(request(
+                Some(preview.digest.clone()),
+                choose(Some("dst-model")),
+            )),
+        )
+        .await;
+        assert!(
+            refused
+                .error
+                .unwrap()
+                .contains("dst-model chosen for src-gh is not on this Kronn"),
+            "a model connection is not a GitHub config"
+        );
+        // Chosen, then configured later: the legacy rebind picks nothing then.
+        for (github, expected) in [(Some("dst-gh-2"), "dst-gh-2"), (None, "src-gh")] {
+            let axum::Json(fresh) = import::preview(
+                axum::extract::State(target.clone()),
+                axum::Json(request(None, choose(github))),
+            )
+            .await;
+            let digest = fresh.data.expect("preview").digest;
+            let axum::Json(imported) = import::import(
+                axum::extract::State(target.clone()),
+                axum::Json(request(Some(digest), choose(github))),
+            )
+            .await;
+            assert!(imported.success, "{:?}", imported.error);
+            let workflow = target
+                .db
+                .with_conn(crate::db::workflows::list_workflows)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|w| w.name == "Reviews")
+                .expect("imported workflow");
+            assert_eq!(workflow.steps[0].api_config_id.as_deref(), Some(expected));
+            assert_eq!(workflow.steps[1].mcp_config_ids, vec![expected.to_owned()]);
+            assert_eq!(
+                workflow.steps[1]
+                    .agent_settings
+                    .as_ref()
+                    .and_then(|s| s.connection_id.as_deref()),
+                Some("dst-model")
+            );
+            target
+                .db
+                .with_conn(move |conn| {
+                    conn.execute("DELETE FROM workflows WHERE id = ?1", [&workflow.id])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    fn model_connection(
+        id: &str,
+        preset: crate::models::ExternalApiConnectionPreset,
+    ) -> crate::models::ExternalApiConnection {
+        let now = chrono::Utc::now();
+        crate::models::ExternalApiConnection {
+            id: id.into(),
+            display_name: id.into(),
+            mention_alias: id.into(),
+            endpoint: Some("https://api.example.test".into()),
+            credential_slug: format!("credential-{id}"),
+            origin_preset: preset,
+            economy_model: None,
+            default_model: Some("model".into()),
+            reasoning_model: None,
+            created_at: now,
+            updated_at: now,
+            image_model: None,
+            video_model: None,
+            media_endpoint: None,
+            decision_model: None,
+            tools_enabled: None,
+        }
+    }
+
+    fn import_request(
+        content: &str,
+        digest: Option<String>,
+        choices: Vec<ConnectionImportChoice>,
+    ) -> ArtifactImportRequest {
+        ArtifactImportRequest {
+            content: content.to_owned(),
+            project_id: None,
+            choices: vec![],
+            approved_quick_exec_ids: vec![],
+            preview_digest: digest,
+            allow_embed_origins: vec![],
+            skill_choices: vec![],
+            connection_choices: choices,
+        }
+    }
+
+    /// Preview, then import with the preview's digest.
+    async fn preview_and_import(
+        state: &crate::AppState,
+        content: &str,
+        choices: Vec<ConnectionImportChoice>,
+    ) -> ApiResponse<ArtifactImportResult> {
+        let axum::Json(preview) = import::preview(
+            axum::extract::State(state.clone()),
+            axum::Json(import_request(content, None, choices.clone())),
+        )
+        .await;
+        let digest = preview.data.expect("preview").digest;
+        let axum::Json(imported) = import::import(
+            axum::extract::State(state.clone()),
+            axum::Json(import_request(content, Some(digest), choices)),
+        )
+        .await;
+        imported
+    }
+
+    /// KT-2203 — a bundled Quick Prompt's own connection is a row, bound to
+    /// the chosen local one; left for later, the prompt is stored without one
+    /// and the result says it runs on the agent's default endpoint here.
+    #[tokio::test]
+    async fn an_artifact_import_binds_a_quick_prompts_own_connection() {
+        use crate::models::ExternalApiConnectionPreset as Preset;
+        let content = state()
+            .db
+            .with_conn(|conn| {
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &model_connection("src-litellm", Preset::LiteLlm),
+                )?;
+                let mut qp = prompt("qp-src", "Summarise");
+                qp.agent = AgentType::LiteLlm;
+                qp.connection_id = Some("src-litellm".into());
+                crate::db::quick_prompts::insert_quick_prompt(conn, &qp)?;
+                export_page_running(conn, "quick_prompt", "qp-src")
+            })
+            .await
+            .unwrap();
+        let target = state();
+        target
+            .db
+            .with_conn(|conn| {
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &model_connection("dst-litellm", Preset::LiteLlm),
+                )?;
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &model_connection("dst-or", Preset::OpenRouter),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let axum::Json(preview) = import::preview(
+            axum::extract::State(target.clone()),
+            axum::Json(import_request(&content, None, vec![])),
+        )
+        .await;
+        let preview = preview.data.expect("preview");
+        let [need] = preview.connections.as_slice() else {
+            panic!("the prompt's connection: {:?}", preview.connections);
+        };
+        assert_eq!(need.id, "src-litellm");
+        assert_eq!(need.usages[0].owner_kind, "quick_prompt");
+        assert_eq!(need.usages[0].prompt_agent, Some(AgentType::LiteLlm));
+        assert_eq!(need.for_agents, vec![AgentType::LiteLlm]);
+        assert_eq!(
+            need.preselected.as_deref(),
+            Some("dst-litellm"),
+            "the only LiteLLM connection; the OpenRouter one does not fit"
+        );
+
+        let choose = |target: Option<&str>| {
+            vec![ConnectionImportChoice {
+                kind: "model_connection".into(),
+                source_id: "src-litellm".into(),
+                target_id: target.map(str::to_owned),
+            }]
+        };
+        for (target_id, stored) in [(Some("dst-litellm"), Some("dst-litellm")), (None, None)] {
+            let imported = preview_and_import(&target, &content, choose(target_id)).await;
+            assert!(imported.success, "{:?}", imported.error);
+            let notes = imported.data.unwrap().connection_notes;
+            let prompts = target
+                .db
+                .with_conn(crate::db::quick_prompts::list_quick_prompts)
+                .await
+                .unwrap();
+            let copy = prompts
+                .iter()
+                .find(|p| p.name == "Summarise")
+                .expect("imported prompt");
+            assert_eq!(copy.connection_id.as_deref(), stored);
+            if stored.is_some() {
+                assert!(notes.is_empty(), "{notes:?}");
+            } else {
+                let [note] = notes.as_slice() else {
+                    panic!("one note: {notes:?}");
+                };
+                assert_eq!(
+                    (note.reason.as_str(), note.owner_id.as_str()),
+                    ("prompt_default_endpoint", copy.id.as_str())
+                );
+                assert_eq!(
+                    note.message,
+                    "Quick Prompt « Summarise » is stored without a connection: it, and the steps that run it on the same agent, use this Kronn's default LiteLlm endpoint until one is chosen."
+                );
+            }
+            let id = copy.id.clone();
+            target
+                .db
+                .with_conn(move |conn| {
+                    conn.execute("DELETE FROM quick_prompts WHERE id = ?1", [&id])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    /// KT-2203 — everything an Artifact import leaves for later is in its
+    /// notes, read from what it stored: a workflow step on a plugin config,
+    /// a shadow and a Decide step on model connections this Kronn lacks, and
+    /// a Quick API on the same plugin config.
+    #[tokio::test]
+    async fn an_artifact_import_notes_each_workflow_step_and_quick_api_left_for_later() {
+        let content = state()
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(conn, &github_server())?;
+                crate::db::mcps::insert_config(
+                    conn,
+                    &plugin_config("src-gh", "mcp-github", "Mine"),
+                )?;
+                conn.execute(
+                    r#"INSERT INTO workflows (id, name, trigger_json, steps_json, enabled, created_at, updated_at)
+                     VALUES ('wf-src', 'Reviews', '{"type":"Manual"}',
+                             '[{"name":"fetch","step_type":{"type":"ApiCall"},"api_plugin_slug":"mcp-github","api_config_id":"src-gh","api_endpoint_path":"/user"},
+                               {"name":"review","step_type":{"type":"Agent"},"prompt_template":"Review","agent":"ClaudeCode",
+                                "shadows":[{"id":"alt","agent":{"agent":"LiteLlm","connection_id":"src-litellm"}}]},
+                               {"name":"route","step_type":{"type":"Decide"},"prompt_template":"",
+                                "decide":{"state":"x","questions":[{"id":"q1","kind":"choice","instructions":"Pick","options":{"a":"A","b":"B"}}],
+                                          "model":"m-decide","connection_id":"src-or"}}]', 1,
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+                    [],
+                )?;
+                let api: crate::models::QuickApi = serde_json::from_value(serde_json::json!({
+                    "id": "qa-src", "name": "Open PRs", "icon": "x",
+                    "api_plugin_slug": "mcp-github", "api_config_id": "src-gh",
+                    "api_endpoint_path": "/pulls", "project_id": null, "variables": [],
+                    "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+                }))?;
+                crate::db::quick_apis::insert_quick_api(conn, &api)?;
+                export_page_running_all(conn, &[("workflow", "wf-src"), ("quick_api", "qa-src")])
+            })
+            .await
+            .unwrap();
+        let target = state();
+        target
+            .db
+            .with_conn(|conn| crate::db::mcps::upsert_server(conn, &github_server()))
+            .await
+            .unwrap();
+        let axum::Json(preview) = import::preview(
+            axum::extract::State(target.clone()),
+            axum::Json(import_request(&content, None, vec![])),
+        )
+        .await;
+        let preview = preview.data.expect("preview");
+        let mut rows: Vec<_> = preview
+            .connections
+            .iter()
+            .map(|need| need.id.as_str())
+            .collect();
+        rows.sort_unstable();
+        assert_eq!(rows, vec!["src-gh", "src-litellm", "src-or"]);
+        // Each row left for later.
+        let later = preview
+            .connections
+            .iter()
+            .map(|need| ConnectionImportChoice {
+                kind: need.kind.clone(),
+                source_id: need.id.clone(),
+                target_id: None,
+            })
+            .collect();
+        let imported = preview_and_import(&target, &content, later).await;
+        assert!(imported.success, "{:?}", imported.error);
+        let notes = imported.data.unwrap().connection_notes;
+        let mut places: Vec<_> = notes
+            .iter()
+            .map(|note| {
+                (
+                    note.owner_kind.as_str(),
+                    note.reason.as_str(),
+                    note.kind.as_str(),
+                    note.step.as_deref(),
+                    note.part.as_deref(),
+                    note.connection_id.as_str(),
+                )
+            })
+            .collect();
+        places.sort_unstable();
+        assert_eq!(
+            places,
+            vec![
+                (
+                    "quick_api",
+                    "missing",
+                    "plugin_connection",
+                    None,
+                    None,
+                    "src-gh"
+                ),
+                (
+                    "workflow",
+                    "missing",
+                    "model_connection",
+                    Some("review"),
+                    Some("shadow"),
+                    "src-litellm"
+                ),
+                (
+                    "workflow",
+                    "missing",
+                    "model_connection",
+                    Some("route"),
+                    Some("decision"),
+                    "src-or"
+                ),
+                (
+                    "workflow",
+                    "missing",
+                    "plugin_connection",
+                    Some("fetch"),
+                    None,
+                    "src-gh"
+                ),
+            ],
+            "{notes:#?}"
+        );
+        let shadow = notes
+            .iter()
+            .find(|note| note.part.as_deref() == Some("shadow"))
+            .unwrap();
+        assert_eq!(shadow.shadow_id.as_deref(), Some("alt"));
+        assert!(notes
+            .iter()
+            .filter(|note| note.kind == "plugin_connection")
+            .all(|note| note.plugin_name.as_deref() == Some("GitHub")));
+        let decision = notes
+            .iter()
+            .find(|note| note.part.as_deref() == Some("decision"))
+            .unwrap();
+        assert_eq!(
+            decision.message,
+            "Workflow « Reviews », step `route`, decision: model connection src-or is not on this Kronn: the run refuses it until a connection is chosen there."
+        );
+    }
+
+    /// A bundled custom skill, directive and profile, as a file carries them.
+    fn bundled_bindings() -> (BundledSkill, Directive, AgentProfile) {
+        let content = "---\nname: Guide\ndescription: d\n---\nBody\n".to_owned();
+        let skill = BundledSkill {
+            id: "custom-guide".into(),
+            name: "Guide".into(),
+            version: None,
+            sha256: crate::core::skill_bundle::sha256_hex(&content),
+            content,
+        };
+        let directive = Directive {
+            id: "custom-tone".into(),
+            name: "Tone".into(),
+            description: "How to answer".into(),
+            icon: "T".into(),
+            category: DirectiveCategory::Output,
+            content: "Answer briefly.".into(),
+            is_builtin: false,
+            conflicts: vec![],
+            token_estimate: 0,
+            source_url: None,
+        };
+        let profile = AgentProfile {
+            id: "custom-captain".into(),
+            name: "Captain".into(),
+            persona_name: "Cap".into(),
+            role: "Ships".into(),
+            avatar: "C".into(),
+            color: "#123456".into(),
+            category: ProfileCategory::Technical,
+            persona_prompt: "You ship.".into(),
+            default_engine: None,
+            is_builtin: false,
+            token_estimate: 0,
+        };
+        (skill, directive, profile)
+    }
+
+    /// Every file under `dir`.
+    fn files_under(dir: &std::path::Path) -> BTreeSet<std::path::PathBuf> {
+        let mut files = BTreeSet::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files.extend(files_under(&path));
+            } else {
+                files.insert(path);
+            }
+        }
+        files
+    }
+
+    /// KT-2203 — a refused connection choice is refused before the bundled
+    /// skill, directive and profile files are written; the same file with a
+    /// valid choice writes them.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_refused_connection_choice_writes_no_skill_directive_or_profile_file() {
+        let _restore =
+            crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&["KRONN_DATA_DIR"]);
+        let data = tempfile::tempdir().unwrap();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+        let content = state()
+            .db
+            .with_conn(connection_bundle_source)
+            .await
+            .unwrap();
+        let mut bundle: ArtifactBundle = serde_json::from_str(&content).unwrap();
+        let (skill, directive, profile) = bundled_bindings();
+        bundle.referenced_skills = vec![skill];
+        bundle.referenced_directives = vec![directive];
+        bundle.referenced_profiles = vec![profile];
+        let content = serde_json::to_string(&bundle).unwrap();
+        let target = state();
+        target
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(conn, &github_server())?;
+                crate::db::mcps::insert_config(
+                    conn,
+                    &plugin_config("dst-gh", "mcp-github", "Team"),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let before = files_under(data.path());
+        let github = |target: &str| {
+            vec![ConnectionImportChoice {
+                kind: "plugin_connection".into(),
+                source_id: "src-gh".into(),
+                target_id: Some(target.into()),
+            }]
+        };
+        let refused = preview_and_import(&target, &content, github("dst-gone")).await;
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("dst-gone chosen for src-gh is not on this Kronn"),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(files_under(data.path()), before, "nothing written");
+
+        let imported = preview_and_import(&target, &content, github("dst-gh")).await;
+        assert!(imported.success, "{:?}", imported.error);
+        assert!(
+            files_under(data.path()).len() >= before.len() + 3,
+            "the valid choice writes the skill, the directive and the profile: {:?}",
+            files_under(data.path())
+        );
     }
 
     /// KT-1037: an Artifact import that brings a Quick Prompt shadowing a
@@ -473,6 +1147,7 @@ mod tests {
             preview_digest: digest,
             allow_embed_origins: vec![],
             skill_choices: vec![],
+            connection_choices: vec![],
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -608,6 +1283,7 @@ mod tests {
             preview_digest: digest,
             allow_embed_origins: vec![],
             skill_choices: vec![],
+            connection_choices: vec![],
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),

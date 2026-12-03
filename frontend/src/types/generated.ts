@@ -1011,7 +1011,12 @@ redacted_fields?: Array<RedactedField>,
  * KT-1843 — what the exported content names and the file does not hold;
  * shown before the file leaves.
  */
-not_carried?: Array<NotCarried>, };
+not_carried?: Array<NotCarried>,
+/**
+ * KT-2203 — the plugin each plugin config the steps name is for (config
+ * id → plugin id), so an importer can offer its own of the same plugin.
+ */
+connection_plugins?: { [key in string]: string }, };
 
 export type ArtifactBundleDataset = { name: string, kind: LivePageDatasetKind,
 /**
@@ -1065,7 +1070,12 @@ skills: Array<SkillImportDecision>,
 /**
  * What the import does with each bundled directive and profile (KT-1843).
  */
-bindings: Array<BindingImportDecision>, };
+bindings: Array<BindingImportDecision>,
+/**
+ * The plugin and model connections the created resources name that this
+ * Kronn lacks, to bind to a local one (KT-2203).
+ */
+connections: Array<ConnectionImportNeed>, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -1084,7 +1094,12 @@ allow_embed_origins?: Array<string>,
 /**
  * How each bundled skill in conflict is settled (KT-1446).
  */
-skill_choices?: Array<SkillImportChoice>, };
+skill_choices?: Array<SkillImportChoice>,
+/**
+ * The local connection chosen for each missing one (KT-2203). A missing
+ * connection without a choice keeps the legacy rebind.
+ */
+connection_choices?: Array<ConnectionImportChoice>, };
 
 export type ArtifactImportResult = { artifact: LivePage, entries: Array<ArtifactImportEntry>, skills: Array<SkillImportDecision>,
 /**
@@ -1100,7 +1115,13 @@ allowed_embed_origins: Array<string>,
  * Artifact was imported (the configuration could not be saved), with
  * `embed_origins_error` saying why. Empty when every choice was applied.
  */
-not_allowed_embed_origins: Array<string>, embed_origins_error: string | null, };
+not_allowed_embed_origins: Array<string>, embed_origins_error: string | null,
+/**
+ * What the import left to configure about connections (KT-2203), read
+ * from what was stored: a step or trigger on a connection this Kronn
+ * lacks or that cannot run there, a Quick Prompt stored without one.
+ */
+connection_notes: Array<ConnectionImportNote>, };
 
 export type ArtifactImportWarning = { kind: string, id: string, };
 
@@ -2864,6 +2885,163 @@ export type ConnectionFallback = { owner: string, row: FallbackMode, fallback: C
  * model; without one, the model that target has in its own slot of the mode.
  */
 export type ConnectionFallbackTarget = { connection: string, model?: string | null, };
+
+export type ConnectionImportCandidate = { id: string, label: string, };
+
+/**
+ * The importer's answer for one [`ConnectionImportNeed`]: a local connection,
+ * or `None` to configure it later (the steps keep the file's id).
+ */
+export type ConnectionImportChoice = { kind: string, source_id: string, target_id: string | null, };
+
+/**
+ * KT-2203 — a plugin or model connection the imported steps name that this
+ * Kronn does not have, with what the importer can bind it to instead.
+ */
+export type ConnectionImportNeed = {
+/**
+ * `plugin_connection` (a plugin config) or `model_connection`.
+ */
+kind: string,
+/**
+ * The id the file names, from the instance it was exported on.
+ */
+id: string,
+/**
+ * The plugin (server id, e.g. `mcp-github`) the connection is for, when
+ * the file says it; never set for a model connection.
+ */
+plugin: string | null,
+/**
+ * This Kronn's name for that plugin, else the plugin id.
+ */
+plugin_name: string | null,
+/**
+ * Where the file uses it, one entry per workflow or Quick object.
+ */
+usages: Array<ConnectionImportUsage>,
+/**
+ * This Kronn's connections of the same plugin, the preferred one first.
+ * For a model connection, the ones every use can run on: the agent each
+ * step, shadow or Quick Prompt pairs it with, or a Decide step's
+ * OpenRouter decision model.
+ */
+candidates: Array<ConnectionImportCandidate>,
+/**
+ * The candidate chosen when the user says nothing: the only one there is,
+ * for a known plugin or a model connection.
+ */
+preselected: string | null,
+/**
+ * A model connection this Kronn has under that id, but that cannot run
+ * where the file uses it (another agent, or not a Decide step's decision
+ * model): its name. `None` when the id is not here at all.
+ */
+local_label: string | null,
+/**
+ * Why that local connection does not fit: `agent` (it goes with another
+ * agent than a use's) and/or `decision` (it is not an OpenRouter
+ * connection with a Decide step's decision model). Empty otherwise.
+ */
+local_misfit: Array<string>,
+/**
+ * The agents a model connection must go with, where the file uses it.
+ */
+for_agents: Array<AgentType>,
+/**
+ * The decision models a model connection must serve (a Decide step's).
+ */
+for_decision_models: Array<string>, };
+
+/**
+ * KT-2203 — one connection an import left to configure, where it is used.
+ * Read from the stored content, so it says what a run will meet.
+ */
+export type ConnectionImportNote = {
+/**
+ * `missing` (not on this Kronn), `other_agent` (goes with another
+ * agent), `decision_model` (not an OpenRouter connection with the Decide
+ * step's decision model), `prompt_default_endpoint` or `prompt_custom`
+ * (a Quick Prompt stored without its connection).
+ */
+reason: string,
+/**
+ * `plugin_connection` or `model_connection`.
+ */
+kind: string,
+/**
+ * `workflow`, `quick_api` or `quick_prompt`.
+ */
+owner_kind: string,
+/**
+ * The owner's id on this Kronn, once imported.
+ */
+owner_id: string, owner: string,
+/**
+ * The step, when a step uses it.
+ */
+step: string | null,
+/**
+ * Where in the step or workflow: `shadow`, `merge`, `decision` or
+ * `trigger` (the Watch trigger); `None` for the step itself.
+ */
+part: string | null,
+/**
+ * The shadow's id, for `part = shadow`.
+ */
+shadow_id: string | null,
+/**
+ * The id the stored object names (the file's, or the cleared one).
+ */
+connection_id: string,
+/**
+ * The connection's name here, when it is here.
+ */
+connection_label: string | null,
+/**
+ * The plugin's name, for a plugin connection the file says the plugin of.
+ */
+plugin_name: string | null,
+/**
+ * The agent that uses it (a pair's, a Quick Prompt's).
+ */
+agent: AgentType | null,
+/**
+ * The agent the connection goes with, for `other_agent`.
+ */
+expected_agent: AgentType | null,
+/**
+ * The Decide step's decision model, for `decision_model`.
+ */
+decision_model: string | null,
+/**
+ * The same note in English, for API and MCP clients.
+ */
+message: string, };
+
+export type ConnectionImportUsage = {
+/**
+ * `workflow`, `quick_api` or `quick_prompt`.
+ */
+owner_kind: string,
+/**
+ * The owner's id in the file: two owners of the same name stay apart.
+ */
+owner_id: string, owner: string,
+/**
+ * The names of the steps that use it, in order; empty for a Quick object.
+ */
+steps: Array<string>,
+/**
+ * The workflow's Watch trigger polls through it.
+ */
+trigger: boolean,
+/**
+ * A Quick Prompt's own connection: the prompt's agent. Left to configure
+ * later, the prompt is stored without a connection and runs on this
+ * agent's default endpoint here (a Custom one cannot run without one).
+ */
+prompt_agent: AgentType | null, };
 
 /**
  * One link as Settings shows it.
@@ -5637,7 +5815,12 @@ export type ImportWorkflowRequest = { content: string, project_id?: string | nul
  * How each bundled skill in conflict is settled (KT-1446); a conflict
  * without a choice gets a copy.
  */
-skill_choices?: Array<SkillImportChoice>, };
+skill_choices?: Array<SkillImportChoice>,
+/**
+ * The local connection chosen for each missing one (KT-2203). A missing
+ * connection without a choice keeps the legacy rebind.
+ */
+connection_choices?: Array<ConnectionImportChoice>, };
 
 /**
  * `required: false` is the explicit "none" the contract asks for, so an
@@ -14118,7 +14301,12 @@ redacted_fields?: Array<RedactedField>,
  * KT-1843 — what the exported content names and the file does not hold;
  * shown before the file leaves.
  */
-not_carried?: Array<NotCarried>, };
+not_carried?: Array<NotCarried>,
+/**
+ * KT-2203 — the plugin each plugin config the steps name is for (config
+ * id → plugin id), so an importer can offer its own of the same plugin.
+ */
+connection_plugins?: { [key in string]: string }, };
 
 export type WorkflowExportPage = { id: string, slug: string, title: string, html: string, created_by_agent: string | null, datasets: Array<WorkflowExportPageDataset>, };
 
@@ -14164,7 +14352,12 @@ bindings: Array<BindingImportDecision>,
 /**
  * Skills the steps name that neither this Kronn nor the file has.
  */
-missing_skills: Array<string>, };
+missing_skills: Array<string>,
+/**
+ * The plugin and model connections the file names that this Kronn
+ * lacks, to bind to a local one (KT-2203).
+ */
+connections: Array<ConnectionImportNeed>, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

@@ -63,6 +63,10 @@ struct ImportPlan {
     bundled_directives: Vec<Directive>,
     bundled_profiles: Vec<AgentProfile>,
     bindings: Vec<BindingImportDecision>,
+    /// The file's config → plugin map, and the connections the created
+    /// resources name that this Kronn lacks (KT-2203).
+    connection_plugins: BTreeMap<String, String>,
+    connections: Vec<ConnectionImportNeed>,
     preview: ArtifactImportPreview,
     /// Distinct origins the bundle's Pages embed from, sorted.
     embed_origins: Vec<String>,
@@ -123,6 +127,7 @@ struct BundledFiles {
     skills: Vec<BundledSkill>,
     directives: Vec<Directive>,
     profiles: Vec<AgentProfile>,
+    connection_plugins: BTreeMap<String, String>,
 }
 
 fn kind_key(kind: ResourceKind) -> String {
@@ -276,6 +281,7 @@ fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, Bu
         bail!("Unsupported Artifact bundle kind or version");
     }
     let skills = bundle.referenced_skills;
+    let connection_plugins = bundle.connection_plugins;
     let (directives, profiles) = (bundle.referenced_directives, bundle.referenced_profiles);
     let bundled_skill_ids: BTreeSet<String> = skills.iter().map(|skill| skill.id.clone()).collect();
     let mut resources = Vec::new();
@@ -351,6 +357,7 @@ fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, Bu
             skills,
             directives,
             profiles,
+            connection_plugins,
         },
     ))
 }
@@ -513,18 +520,26 @@ fn execution_requirements(
     project_id: Option<&str>,
 ) -> Result<Vec<ArtifactImportWarning>> {
     let mut references = BTreeSet::new();
-    let mut collect = |value: &Value| {
+    // A created resource's connections are listed, with what to bind them
+    // to, by `connection_import::needs` (KT-2203); a reused one stays as it is.
+    let mut collect = |value: &Value, connections: bool| {
         for field in [
             "skill_ids",
             "profile_ids",
             "directive_ids",
             "mcp_config_ids",
         ] {
+            if field == "mcp_config_ids" && !connections {
+                continue;
+            }
             if let Some(ids) = value[field].as_array() {
                 for id in ids.iter().filter_map(Value::as_str) {
                     references.insert((field.to_owned(), id.to_owned()));
                 }
             }
+        }
+        if !connections {
+            return;
         }
         for id in [
             value["connection_id"].as_str(),
@@ -547,14 +562,15 @@ fn execution_requirements(
         } else {
             &item.source.value
         };
+        let connections = item.entry.disposition != ArtifactImportDisposition::Create;
         if item.source.kind == ResourceKind::Workflow {
             for group in ["steps", "on_failure"] {
                 for step in value[group].as_array().into_iter().flatten() {
-                    collect(step);
+                    collect(step, connections);
                 }
             }
         } else if item.source.kind != ResourceKind::Artifact {
-            collect(value);
+            collect(value, connections);
         }
     }
     let mut warnings = Vec::new();
@@ -611,12 +627,47 @@ fn execution_requirements(
     Ok(warnings)
 }
 
+/// The connections the resources this import creates name that this Kronn
+/// lacks (KT-2203). A reused resource keeps what it has.
+fn created_connection_needs(
+    conn: &Connection,
+    planned: &[PlannedResource],
+    plugins: &BTreeMap<String, String>,
+    project_id: Option<&str>,
+) -> Result<Vec<ConnectionImportNeed>> {
+    let created = |kind: ResourceKind| {
+        planned.iter().filter(move |item| {
+            item.source.kind == kind && item.entry.disposition == ArtifactImportDisposition::Create
+        })
+    };
+    let workflows: Vec<Workflow> = created(ResourceKind::Workflow)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    let quick_prompts: Vec<QuickPrompt> = created(ResourceKind::QuickPrompt)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    let quick_apis: Vec<QuickApi> = created(ResourceKind::QuickApi)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    crate::core::connection_import::needs(
+        conn,
+        &crate::core::connection_import::Imported {
+            workflows: workflows.iter().collect(),
+            quick_prompts: quick_prompts.iter().collect(),
+            quick_apis: quick_apis.iter().collect(),
+            plugins,
+        },
+        project_id,
+    )
+}
+
 fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<ImportPlan> {
     let (resources, files) = parse_resources(request)?;
     let BundledFiles {
         skills: bundled_skills,
         directives: bundled_directives,
         profiles: bundled_profiles,
+        connection_plugins,
     } = files;
     let bindings = crate::core::binding_bundle::plan(&bundled_directives, &bundled_profiles)
         .map_err(anyhow::Error::msg)?;
@@ -871,8 +922,17 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         &bundled_skill_ids,
         request.project_id.as_deref(),
     )?;
+    let connections = created_connection_needs(
+        conn,
+        &planned,
+        &connection_plugins,
+        request.project_id.as_deref(),
+    )?;
+    // The connections to bind are part of what was reviewed; the choices
+    // made for them are checked against this Kronn when the import commits.
+    let connection_keys: Vec<_> = connections.iter().map(|n| (&n.kind, &n.id)).collect();
     let digest = Sha256::digest(serde_json::to_vec(&json!({
-        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills
+        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills,"connections":connection_keys
     }))?).iter().fold(String::with_capacity(64), |mut result, byte| {
         write!(&mut result, "{byte:02x}").expect("writing to String"); result
     });
@@ -891,6 +951,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         embed_origins: Vec::new(),
         skills: skills.clone(),
         bindings: bindings.clone(),
+        connections: connections.clone(),
     };
     Ok(ImportPlan {
         resources: planned,
@@ -899,6 +960,8 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         bundled_directives,
         bundled_profiles,
         bindings,
+        connection_plugins,
+        connections,
         preview,
         embed_origins,
     })
@@ -1090,6 +1153,15 @@ fn commit_plan(
     let now = Utc::now();
     let project_key =
         crate::db::resource_identities::project_key(tx, request.project_id.as_deref())?;
+    // KT-2203 — the connection choices are checked before any file below is
+    // written. What stays to configure (a pair of another agent, a Quick
+    // Prompt stored without its connection) goes through, in `notes`.
+    let connections = crate::core::connection_import::ConnectionRemap::new(
+        tx,
+        &plan.connections,
+        &request.connection_choices,
+    )?;
+    let mut connection_notes = Vec::new();
     // Skills are files, written first: a later failure leaves them, and the
     // next import of this bundle reuses them.
     let mut skill_ids = crate::core::skill_bundle::apply(
@@ -1142,7 +1214,14 @@ fn commit_plan(
         let mut shadowing: Option<(&str, &str, String)> = None;
         match item.source.kind {
             ResourceKind::QuickPrompt => {
-                let prompt: QuickPrompt = serde_json::from_value(value)?;
+                let mut prompt: QuickPrompt = serde_json::from_value(value)?;
+                connections.apply_to_quick_prompt(&mut prompt);
+                connection_notes.extend(
+                    crate::core::connection_import::clear_unusable_prompt_connection(
+                        tx,
+                        &mut prompt,
+                    )?,
+                );
                 crate::db::quick_prompts::insert_quick_prompt(tx, &prompt)?;
                 shadowing = Some(("prompt", "Quick Prompt", prompt.name));
             }
@@ -1150,11 +1229,14 @@ fn commit_plan(
                 // Retarget to a local API config for the same plugin, reusing
                 // the same rebind the legacy workflow-import endpoint uses.
                 let mut api: QuickApi = serde_json::from_value(value)?;
-                super::super::workflows::rebind_quick_api_config(
+                connections.apply_to_quick_api(&mut api);
+                super::super::workflows::rebind_quick_api_config_except(
                     tx,
                     &mut api,
                     request.project_id.as_deref(),
+                    &connections,
                 );
+                connection_notes.extend(crate::core::connection_import::quick_api_note(tx, &api)?);
                 crate::db::quick_apis::insert_quick_api(tx, &api)?;
                 shadowing = Some(("qa", "Quick API", api.name));
             }
@@ -1173,16 +1255,20 @@ fn commit_plan(
                     step.gate_notify_url = None;
                     resolve_step_requirements(step);
                 }
-                super::super::workflows::rebind_api_configs(
+                connections.apply_to_workflow(&mut workflow, &plan.connection_plugins);
+                for steps in [&mut workflow.steps, &mut workflow.on_failure] {
+                    super::super::workflows::rebind_api_configs_except(
+                        tx,
+                        steps,
+                        request.project_id.as_deref(),
+                        &connections,
+                    );
+                }
+                connection_notes.extend(crate::workflows::connection_pairs::import_notes(
                     tx,
-                    &mut workflow.steps,
-                    request.project_id.as_deref(),
-                );
-                super::super::workflows::rebind_api_configs(
-                    tx,
-                    &mut workflow.on_failure,
-                    request.project_id.as_deref(),
-                );
+                    &workflow,
+                    &plan.connection_plugins,
+                )?);
                 crate::db::workflows::insert_workflow(tx, &workflow)?;
                 crate::db::workflows::mark_auto_disabled(
                     tx,
@@ -1229,6 +1315,7 @@ fn commit_plan(
         allowed_embed_origins: Vec::new(),
         not_allowed_embed_origins: Vec::new(),
         embed_origins_error: None,
+        connection_notes,
     })
 }
 
@@ -1247,6 +1334,7 @@ pub fn import_shipped_in_transaction(
         preview_digest: None,
         allow_embed_origins: Vec::new(),
         skill_choices: Vec::new(),
+        connection_choices: Vec::new(),
     };
     request.choices = parse_resources(&request)?
         .0
@@ -1389,6 +1477,7 @@ mod model_id_guard_tests {
                     preview_digest: None,
                     allow_embed_origins: vec![],
                     skill_choices: vec![],
+                    connection_choices: vec![],
                 }),
             )
             .await;
@@ -1415,6 +1504,7 @@ mod model_id_guard_tests {
             preview_digest: None,
             allow_embed_origins: vec![],
             skill_choices: vec![],
+            connection_choices: vec![],
         };
         parse_resources(&request).expect("a plain id is accepted");
     }

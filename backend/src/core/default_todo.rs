@@ -341,6 +341,7 @@ pub fn bundle(conn: &Connection, language: &str) -> Result<String> {
         referenced_profiles: vec![],
         redacted_fields: vec![],
         not_carried: Vec::new(),
+        connection_plugins: Default::default(),
     };
     Ok(serde_json::to_string(&bundle)?)
 }

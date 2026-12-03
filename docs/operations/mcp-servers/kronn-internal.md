@@ -848,7 +848,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:9599-9970#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:9744-9748#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:21422-21423#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:21423-21424#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6472-6518#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -866,7 +866,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:21422-21423#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:21423-21424#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6460-6485#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in

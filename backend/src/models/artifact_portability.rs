@@ -88,6 +88,11 @@ pub struct ArtifactBundle {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<NotCarried>>")]
     pub not_carried: Vec<NotCarried>,
+    /// KT-2203 — the plugin each plugin config the steps name is for (config
+    /// id → plugin id), so an importer can offer its own of the same plugin.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
+    pub connection_plugins: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -138,6 +143,11 @@ pub struct ArtifactImportRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<super::SkillImportChoice>>")]
     pub skill_choices: Vec<super::SkillImportChoice>,
+    /// The local connection chosen for each missing one (KT-2203). A missing
+    /// connection without a choice keeps the legacy rebind.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ConnectionImportChoice>>")]
+    pub connection_choices: Vec<ConnectionImportChoice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -198,6 +208,9 @@ pub struct ArtifactImportPreview {
     pub skills: Vec<super::SkillImportDecision>,
     /// What the import does with each bundled directive and profile (KT-1843).
     pub bindings: Vec<super::BindingImportDecision>,
+    /// The plugin and model connections the created resources name that this
+    /// Kronn lacks, to bind to a local one (KT-2203).
+    pub connections: Vec<ConnectionImportNeed>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -223,6 +236,50 @@ pub struct ArtifactImportResult {
     /// `embed_origins_error` saying why. Empty when every choice was applied.
     pub not_allowed_embed_origins: Vec<String>,
     pub embed_origins_error: Option<String>,
+    /// What the import left to configure about connections (KT-2203), read
+    /// from what was stored: a step or trigger on a connection this Kronn
+    /// lacks or that cannot run there, a Quick Prompt stored without one.
+    pub connection_notes: Vec<ConnectionImportNote>,
+}
+
+/// KT-2203 — one connection an import left to configure, where it is used.
+/// Read from the stored content, so it says what a run will meet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportNote {
+    /// `missing` (not on this Kronn), `other_agent` (goes with another
+    /// agent), `decision_model` (not an OpenRouter connection with the Decide
+    /// step's decision model), `prompt_default_endpoint` or `prompt_custom`
+    /// (a Quick Prompt stored without its connection).
+    pub reason: String,
+    /// `plugin_connection` or `model_connection`.
+    pub kind: String,
+    /// `workflow`, `quick_api` or `quick_prompt`.
+    pub owner_kind: String,
+    /// The owner's id on this Kronn, once imported.
+    pub owner_id: String,
+    pub owner: String,
+    /// The step, when a step uses it.
+    pub step: Option<String>,
+    /// Where in the step or workflow: `shadow`, `merge`, `decision` or
+    /// `trigger` (the Watch trigger); `None` for the step itself.
+    pub part: Option<String>,
+    /// The shadow's id, for `part = shadow`.
+    pub shadow_id: Option<String>,
+    /// The id the stored object names (the file's, or the cleared one).
+    pub connection_id: String,
+    /// The connection's name here, when it is here.
+    pub connection_label: Option<String>,
+    /// The plugin's name, for a plugin connection the file says the plugin of.
+    pub plugin_name: Option<String>,
+    /// The agent that uses it (a pair's, a Quick Prompt's).
+    pub agent: Option<super::AgentType>,
+    /// The agent the connection goes with, for `other_agent`.
+    pub expected_agent: Option<super::AgentType>,
+    /// The Decide step's decision model, for `decision_model`.
+    pub decision_model: Option<String>,
+    /// The same note in English, for API and MCP clients.
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -230,6 +287,85 @@ pub struct ArtifactImportResult {
 pub struct ArtifactImportWarning {
     pub kind: String,
     pub id: String,
+}
+
+/// KT-2203 — a plugin or model connection the imported steps name that this
+/// Kronn does not have, with what the importer can bind it to instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportNeed {
+    /// `plugin_connection` (a plugin config) or `model_connection`.
+    pub kind: String,
+    /// The id the file names, from the instance it was exported on.
+    pub id: String,
+    /// The plugin (server id, e.g. `mcp-github`) the connection is for, when
+    /// the file says it; never set for a model connection.
+    pub plugin: Option<String>,
+    /// This Kronn's name for that plugin, else the plugin id.
+    pub plugin_name: Option<String>,
+    /// Where the file uses it, one entry per workflow or Quick object.
+    pub usages: Vec<ConnectionImportUsage>,
+    /// This Kronn's connections of the same plugin, the preferred one first.
+    /// For a model connection, the ones every use can run on: the agent each
+    /// step, shadow or Quick Prompt pairs it with, or a Decide step's
+    /// OpenRouter decision model.
+    pub candidates: Vec<ConnectionImportCandidate>,
+    /// The candidate chosen when the user says nothing: the only one there is,
+    /// for a known plugin or a model connection.
+    pub preselected: Option<String>,
+    /// A model connection this Kronn has under that id, but that cannot run
+    /// where the file uses it (another agent, or not a Decide step's decision
+    /// model): its name. `None` when the id is not here at all.
+    #[serde(default)]
+    pub local_label: Option<String>,
+    /// Why that local connection does not fit: `agent` (it goes with another
+    /// agent than a use's) and/or `decision` (it is not an OpenRouter
+    /// connection with a Decide step's decision model). Empty otherwise.
+    #[serde(default)]
+    pub local_misfit: Vec<String>,
+    /// The agents a model connection must go with, where the file uses it.
+    #[serde(default)]
+    pub for_agents: Vec<super::AgentType>,
+    /// The decision models a model connection must serve (a Decide step's).
+    #[serde(default)]
+    pub for_decision_models: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportUsage {
+    /// `workflow`, `quick_api` or `quick_prompt`.
+    pub owner_kind: String,
+    /// The owner's id in the file: two owners of the same name stay apart.
+    pub owner_id: String,
+    pub owner: String,
+    /// The names of the steps that use it, in order; empty for a Quick object.
+    pub steps: Vec<String>,
+    /// The workflow's Watch trigger polls through it.
+    #[serde(default)]
+    pub trigger: bool,
+    /// A Quick Prompt's own connection: the prompt's agent. Left to configure
+    /// later, the prompt is stored without a connection and runs on this
+    /// agent's default endpoint here (a Custom one cannot run without one).
+    #[serde(default)]
+    pub prompt_agent: Option<super::AgentType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportCandidate {
+    pub id: String,
+    pub label: String,
+}
+
+/// The importer's answer for one [`ConnectionImportNeed`]: a local connection,
+/// or `None` to configure it later (the steps keep the file's id).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportChoice {
+    pub kind: String,
+    pub source_id: String,
+    pub target_id: Option<String>,
 }
 
 /// An object the exported content names and the file does not hold.

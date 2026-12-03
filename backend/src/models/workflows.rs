@@ -3244,6 +3244,11 @@ pub struct ImportWorkflowRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<super::SkillImportChoice>>")]
     pub skill_choices: Vec<super::SkillImportChoice>,
+    /// The local connection chosen for each missing one (KT-2203). A missing
+    /// connection without a choice keeps the legacy rebind.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<super::ConnectionImportChoice>>")]
+    pub connection_choices: Vec<super::ConnectionImportChoice>,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
@@ -3257,6 +3262,10 @@ pub struct WorkflowImportPreview {
     pub bindings: Vec<super::BindingImportDecision>,
     /// Skills the steps name that neither this Kronn nor the file has.
     pub missing_skills: Vec<String>,
+    /// The plugin and model connections the file names that this Kronn
+    /// lacks, to bind to a local one (KT-2203).
+    #[serde(default)]
+    pub connections: Vec<super::ConnectionImportNeed>,
 }
 
 /// 0.6.0 UX pass — optional payload for `POST /api/workflows/:id/trigger`.
@@ -3368,6 +3377,11 @@ pub struct WorkflowExportEnvelope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::models::NotCarried>>")]
     pub not_carried: Vec<crate::models::NotCarried>,
+    /// KT-2203 — the plugin each plugin config the steps name is for (config
+    /// id → plugin id), so an importer can offer its own of the same plugin.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
+    pub connection_plugins: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
