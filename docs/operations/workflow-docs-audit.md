@@ -2,16 +2,16 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:989-1027#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2824-2835#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1412-1450#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2824-2835#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
-remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:913-987#document_paths]
+remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:920-994#document_paths]
 On Unix, Git's NUL-delimited filename bytes are kept intact for filesystem
 access, including non-UTF-8 names. Diagnostics preserve ordinary Unicode names;
 invalid names, control characters and literal backslashes use an explicit
 `[escaped path bytes]` label with byte escapes instead of replacement characters.
 The label is never used to open a file. Platforms without Unix byte paths keep
-the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs:869-910#native_document_path]
+the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs:877-918#native_document_path]
 After the step, it checks new or changed text for credential
 patterns and overlaps with the run's sensitive-file scan: either one fails the
 step, and the rejection names the file and the line, never the content. A
@@ -70,11 +70,11 @@ The remote is fetched only when the snapshot holds a document, and once per run.
 A key body added under a PEM header the document already held is still
 rejected, and so is a value added under a keyword line the document already
 held (`password:` then `"hunter2-prod"`): the patterns that span a newline run
-on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:606-617#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:753-756#lines_at_commit]
+on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:606-617#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:759-762#lines_at_commit]
 A document's size alone is not a leak signal. Fingerprinting uses a streaming
 hash; the post-step check retains at most 16 MiB per file and inspects the same
 bytes that were hashed. An unchanged larger file is allowed; a changed larger
-file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs:827-867#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs:1056-1171#audit_docs_writes]
+file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs:835-875#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs:1479-1594#audit_docs_writes]
 
 The audit never restores, deletes, stages or commits files. A change observed
 during the step may have been written concurrently by a person or another
