@@ -1322,6 +1322,8 @@ pub enum TokenAccounting {
     InclusiveReadWrite,
     /// Includes cache reads (Codex).
     InclusiveRead,
+    /// Excludes cache reads and writes (OpenCode over ACP).
+    Disjoint,
 }
 
 impl TokenAccounting {
@@ -1330,6 +1332,7 @@ impl TokenAccounting {
             Self::AsReported => "as_reported",
             Self::InclusiveReadWrite => "inclusive_read_write",
             Self::InclusiveRead => "inclusive_read",
+            Self::Disjoint => "disjoint",
         }
     }
 
@@ -1339,25 +1342,44 @@ impl TokenAccounting {
             "as_reported" => Some(Self::AsReported),
             "inclusive_read_write" => Some(Self::InclusiveReadWrite),
             "inclusive_read" => Some(Self::InclusiveRead),
+            "disjoint" => Some(Self::Disjoint),
             _ => None,
         }
     }
 }
 
 impl StepTokens {
+    /// OpenCode sends a cache counter only above zero, so in a reported
+    /// OpenCode attempt an absent one is a zero: made explicit before attempts
+    /// are summed, or a retry that sent none would blank the cache read by the
+    /// one that did, and the step be priced as if it had no cache (under-estimate).
+    fn zero_omitted_cache(self) -> Self {
+        if self.accounting != TokenAccounting::Disjoint
+            || (self.input.is_none() && self.output.is_none())
+        {
+            return self;
+        }
+        Self {
+            cache_read: self.cache_read.or(Some(0)),
+            cache_write: self.cache_write.or(Some(0)),
+            ..self
+        }
+    }
+
     /// Sum reported usage across two executed attempts. A component either
     /// attempt did not report stays unknown: a partial sum would read as
     /// complete and be priced (KT-1094).
     pub fn plus(self, other: Self) -> Self {
+        let (this, other) = (self.zero_omitted_cache(), other.zero_omitted_cache());
         let sum = |a: Option<u64>, b: Option<u64>| Some(a?.saturating_add(b?));
         let reported = |tokens: &Self| tokens.input.is_some() || tokens.output.is_some();
         Self {
-            input: sum(self.input, other.input),
-            output: sum(self.output, other.output),
-            cache_read: sum(self.cache_read, other.cache_read),
-            cache_write: sum(self.cache_write, other.cache_write),
-            accounting: if reported(&self) {
-                self.accounting
+            input: sum(this.input, other.input),
+            output: sum(this.output, other.output),
+            cache_read: sum(this.cache_read, other.cache_read),
+            cache_write: sum(this.cache_write, other.cache_write),
+            accounting: if reported(&this) {
+                this.accounting
             } else {
                 other.accounting
             },
@@ -1413,8 +1435,8 @@ impl StepTokens {
 
     /// The agent's report, marked with what its input contains (KT-1021).
     /// Claude reports input without its cache reads and writes: they are added,
-    /// so the stored input includes the cache as Codex's does. Any other agent's
-    /// input is kept as reported, its cache split unknown.
+    /// so the stored input includes the cache as Codex's does. OpenCode's four
+    /// counters are disjoint; any other agent's cache split is unknown.
     pub fn inclusive_for(self, agent_type: &crate::models::AgentType) -> Self {
         match agent_type {
             crate::models::AgentType::ClaudeCode => Self {
@@ -1428,6 +1450,10 @@ impl StepTokens {
             },
             crate::models::AgentType::Codex => Self {
                 accounting: TokenAccounting::InclusiveRead,
+                ..self
+            },
+            crate::models::AgentType::OpenCode => Self {
+                accounting: TokenAccounting::Disjoint,
                 ..self
             },
             _ => Self {
@@ -1466,6 +1492,13 @@ impl StepTokens {
                     self.cache_write,
                 )
             }
+            TokenAccounting::Disjoint => crate::core::pricing::TokenCounters::from_agent_report(
+                "OpenCode",
+                input,
+                output,
+                self.cache_read,
+                self.cache_write,
+            ),
             TokenAccounting::AsReported => None,
         }
     }
@@ -2266,7 +2299,6 @@ mod tests {
         // An agent whose cache accounting pricing does not know: input as
         // reported, the split unknown, never a subtraction.
         for agent in [
-            AgentType::OpenCode,
             AgentType::CopilotCli,
             AgentType::LiteLlm,
             AgentType::GeminiCli,
@@ -2292,6 +2324,18 @@ mod tests {
                 "{agent:?}"
             );
         }
+        // OpenCode reports its input net of the cache: the cache is added on top.
+        let opencode = StepTokens {
+            input: Some(1_000),
+            output: Some(500),
+            cache_read: Some(900),
+            cache_write: Some(0),
+            ..StepTokens::UNKNOWN
+        }
+        .inclusive_for(&AgentType::OpenCode);
+        assert_eq!(opencode.total(), Some(1_500));
+        assert_eq!(opencode.breakdown().uncached_input, Some(1_000));
+        assert_eq!(opencode.breakdown().total_with_cache, Some(2_400));
         // Codex with more cache reads than its input: the split is not trusted.
         let unsplit = StepTokens {
             input: Some(10),
@@ -2426,6 +2470,36 @@ mod tests {
         );
     }
 
+    fn opencode_attempt(cache_read: Option<u64>) -> StepTokens {
+        StepTokens {
+            input: Some(3_000),
+            output: Some(100),
+            cache_read,
+            ..StepTokens::UNKNOWN
+        }
+        .inclusive_for(&crate::models::AgentType::OpenCode)
+    }
+
+    #[test]
+    fn an_opencode_retry_keeps_the_cache_counter_of_the_attempt_that_sent_it() {
+        // OpenCode omits a cache counter that is zero: an absent one is a zero
+        // for that attempt, so the sum must not turn unknown (and then be
+        // priced as zero cache, under-estimating the step).
+        for (first, second) in [
+            (opencode_attempt(Some(80_000)), opencode_attempt(None)),
+            (opencode_attempt(None), opencode_attempt(Some(80_000))),
+        ] {
+            let merged = StepTokens::after_attempt(Some(first), second);
+            assert_eq!(merged.cache_read, Some(80_000));
+            assert_eq!(merged.cache_write, Some(0));
+            assert_eq!(merged.input, Some(6_000));
+        }
+        // An attempt that reported nothing at all stays unknown.
+        let silent =
+            StepTokens::after_attempt(Some(opencode_attempt(Some(5))), StepTokens::UNKNOWN);
+        assert_eq!(silent.cache_read, None);
+    }
+
     #[test]
     fn a_retried_step_with_an_incomplete_attempt_is_never_estimated() {
         let conn = fresh_conn();
@@ -2463,10 +2537,8 @@ mod tests {
     #[test]
     fn an_agent_whose_cache_accounting_is_unknown_is_never_estimated() {
         let conn = fresh_conn();
-        for agent in [
-            crate::models::AgentType::OpenCode,
-            crate::models::AgentType::CopilotCli,
-        ] {
+        {
+            let agent = crate::models::AgentType::CopilotCli;
             let run = format!("r-{agent:?}");
             insert_running(&conn, &run, "p1", "Full", &format!("{agent:?}"), Utc::now()).unwrap();
             set_run_model(&conn, &run, "gpt-5").unwrap();
@@ -2498,6 +2570,28 @@ mod tests {
                 (None, Some(1_000))
             );
         }
+    }
+
+    #[test]
+    fn an_opencode_step_is_priced_from_disjoint_counters() {
+        let conn = fresh_conn();
+        insert_running(&conn, "r-oc", "p1", "Full", "OpenCode", Utc::now()).unwrap();
+        set_run_model(&conn, "r-oc", "gpt-5").unwrap();
+        let tokens = StepTokens {
+            input: Some(1_000),
+            output: Some(500),
+            cache_read: Some(300),
+            cache_write: Some(0),
+            ..StepTokens::UNKNOWN
+        }
+        .inclusive_for(&crate::models::AgentType::OpenCode);
+        finished_step(&conn, "r-oc", tokens);
+        let mut steps = list_audit_steps(&conn, "r-oc").unwrap();
+        price_steps(&conn, &mut steps).unwrap();
+        let step = &steps[0];
+        assert_eq!(step.step_tokens, Some(1_500));
+        assert!(step.estimated_cost_usd_micros.is_some_and(|m| m > 0));
+        assert_eq!(step.breakdown.unwrap().uncached_input, Some(1_000));
     }
 
     /// A row stored before its accounting was: its headline included the

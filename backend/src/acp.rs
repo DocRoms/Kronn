@@ -1550,10 +1550,21 @@ fn usage_from_prompt_result(result: &Value) -> Option<AcpSessionEvent> {
         .get("inputTokens")
         .and_then(Value::as_u64)
         .unwrap_or_default();
+    // ACP reports reasoning apart, as `thoughtTokens`; the provider bills it as
+    // output, so it is counted there rather than left out of the cost.
+    // OpenCode keeps the two apart: its `TokenUsage.total` sums `output` and
+    // `reasoning` as separate terms (anomalyco/opencode@e673ccdcf,
+    // packages/schema/src/token-usage.ts), so adding them does not double count.
     let output_tokens = usage
         .get("outputTokens")
         .and_then(Value::as_u64)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .saturating_add(
+            usage
+                .get("thoughtTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+        );
     // A usage block that counts nothing is a runtime that did not measure, not
     // a run that cost nothing: it reports no usage at all.
     (input_tokens > 0 || output_tokens > 0).then_some(AcpSessionEvent::Usage {
@@ -3790,6 +3801,20 @@ mod tests {
             "s1",
         );
         assert_eq!(events, vec![AcpSessionEvent::TextDelta("hello".into())]);
+    }
+
+    #[test]
+    fn reasoning_tokens_are_counted_as_output() {
+        let result =
+            json!({"usage": {"inputTokens": 100, "outputTokens": 20, "thoughtTokens": 300}});
+        assert_eq!(
+            usage_from_prompt_result(&result),
+            Some(AcpSessionEvent::Usage {
+                input_tokens: 100,
+                output_tokens: 320,
+                prompt_cache: Default::default(),
+            }),
+        );
     }
 
     /// ACP reports the turn's tokens on the response. Dropping it recorded the

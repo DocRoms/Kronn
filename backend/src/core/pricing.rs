@@ -11,7 +11,11 @@
 //!
 //! Rates updated: 2026-09-29. Sources: OpenAI and Anthropic pricing pages.
 //! A model absent from the table is unknown on purpose — add its row once its
-//! rate is confirmed rather than borrowing another model's.
+//! rate is confirmed rather than borrowing another model's. Only the
+//! pass-through prefixes `litellm/`, `openrouter/`, `openai/` and `anthropic/`
+//! are stripped; an alias behind `litellm/` is billed at the rate of the listed
+//! model it is named after, the one assumption made, and any other prefix stays
+//! unknown.
 
 /// The counters one message is billed on. Every field is disjoint from the
 /// others: `input_tokens` is the input that was NOT served from cache and is NOT
@@ -80,6 +84,18 @@ impl TokenCounters {
                 output_tokens,
                 cache_read_tokens,
                 cache_write_tokens,
+            )),
+            // OpenCode's ACP `session/prompt` usage reports `inputTokens` net of
+            // `cachedReadTokens`/`cachedWriteTokens`, whatever the upstream. Its
+            // `thoughtTokens` are added to the output by `acp::usage_from_prompt_result`.
+            // It sends each cache counter only when it is above zero
+            // (anomalyco/opencode@e673ccdcf, packages/cli/src/acp/translate.ts:177-178),
+            // so for OpenCode an absent counter is a zero, not an unmeasured one.
+            "OpenCode" => Some(Self::from_disjoint_input(
+                input_tokens,
+                output_tokens,
+                cache_read_tokens.or(Some(0)),
+                cache_write_tokens.or(Some(0)),
             )),
             "Codex" => Self::from_inclusive_input(
                 input_tokens,
@@ -261,9 +277,25 @@ fn strip_snapshot_suffix(model: &str) -> &str {
     model
 }
 
+const PASSTHROUGH_PREFIXES: [&str; 4] = ["litellm/", "openrouter/", "openai/", "anthropic/"];
+
+fn strip_passthrough_prefixes(model: &str) -> &str {
+    let mut model = model;
+    while let Some(rest) = PASSTHROUGH_PREFIXES
+        .iter()
+        .find_map(|prefix| model.strip_prefix(prefix))
+    {
+        model = rest;
+    }
+    model
+}
+
 fn rates_for_model(model: &str) -> Option<ModelRates> {
     let normalized = model.trim().to_ascii_lowercase();
-    let family = strip_snapshot_suffix(&normalized);
+    // Only known pass-through prefixes are stripped: a `litellm/<alias>` id is
+    // the operator's own alias, priced only when it is a listed model's name.
+    let normalized = strip_passthrough_prefixes(&normalized);
+    let family = strip_snapshot_suffix(normalized);
     MODEL_RATES
         .iter()
         .find(|(id, _)| *id == family)

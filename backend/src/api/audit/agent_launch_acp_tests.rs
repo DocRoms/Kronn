@@ -1285,7 +1285,7 @@ async fn an_acp_step_records_the_tokens_its_runtime_reported(pipeline: Pipeline)
         .await
         .unwrap();
 
-    // OpenCode's cache accounting is unknown to pricing: input as reported.
+    // OpenCode's four counters are disjoint: the headline is input plus output.
     let done = first_step_done(&body);
     assert_eq!(done["tokens"], json!(120), "{pipeline:?}: {done}");
     assert_eq!(done["total_tokens"], json!(120), "{pipeline:?}: {done}");
