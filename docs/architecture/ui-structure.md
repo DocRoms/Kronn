@@ -96,8 +96,8 @@ entry is an arrival like any other.
 - **Artifact links** — a sandboxed Artifact asks the parent to open a link; the
   relay resolves any same-origin address of the app (a legacy hash included)
   to its canonical path and follows it in the current tab, and opens anything
-  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:801-816#internalKronnLinkPath]`
-  `[src: file: frontend/src/lib/live-page-sandbox.ts:915-923#navigateInternal]`
+  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:838-853#internalKronnLinkPath]`
+  `[src: file: frontend/src/lib/live-page-sandbox.ts:955-960#navigateInternal]`
 - **Arrival intents** — what a navigation asks the page to do once it lands
   (run the agent, focus a batch group, open a discussion's Git panel on a
   workspace, flash a just-improved Quick Prompt, point Configuration at the
@@ -597,8 +597,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:5926-5958#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:6586-6600#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:5990-6022#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:6645-6659#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1644-1680#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
