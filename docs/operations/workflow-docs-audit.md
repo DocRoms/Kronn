@@ -2,7 +2,7 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:735-757#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2824-2835#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:735-757#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2831-2842#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
 remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:675-750#document_paths]
@@ -36,6 +36,15 @@ other: nothing is set aside as binary. A
 changed document that cannot be read whole (over 16 MiB, unreadable) fails
 the step once what the others hold is recorded. The
 sensitive files are scanned at the start of the run and again at each audit.
+A `.env*` file that holds, byte for byte, the blob `HEAD` records at its
+path (a committed Symfony `.env`, an `.env.example`) is not scanned: its values
+are already in the repository the documents live in, whatever its keys are
+named. A committed key or credentials file stays scanned, even unchanged.
+The blob is read raw (no filters) through the bounded, driver-free
+`agent_git_output`, so a skip-worktree, assume-unchanged or git-crypt file,
+whose real content is not in `HEAD`, is scanned. Edited in place, untracked or
+ignored, it is scanned as before; outside a Git repository, or when git fails,
+every sensitive file is. [src: file: backend/src/core/docs_write_filter.rs:869-878#matches_head] [src: file: backend/src/core/docs_write_filter.rs:510-535#scan_sensitive_files]
 Any other run fails nothing: the step stands, and the run records, per step,
 the documents and the lines that hold one (50 documents and 5 lines each at
 most, then a count; never the content). A rejected document still lists its

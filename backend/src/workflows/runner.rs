@@ -2143,10 +2143,11 @@ async fn execute_run_body(
     // .ssh/credentials. Cheap (only reads small files), happens once per
     // run, results reused across every Agent step audit. Empty when the
     // run has no project (Notify-only / ApiCall-only workflows).
+    // Off the async runtime: the walk spawns git per `.env*` file.
     let sensitive_substrings = std::sync::Arc::new(if work_dir.is_empty() {
         crate::core::docs_write_filter::SensitiveSubstrings::new()
     } else {
-        crate::core::docs_write_filter::scan_sensitive_files(std::path::Path::new(&work_dir))
+        scan_sensitive_files_blocking(std::path::PathBuf::from(&work_dir), "run start").await
     });
 
     // The zone pinned with the run (KT-1103): a resume after a Settings
@@ -3101,12 +3102,11 @@ async fn execute_run_body(
                         if let Ok(Some(before)) = &docs_before {
                             // Scanned again: a sensitive file can appear
                             // during the run (a hook, the step itself).
-                            let root = std::path::PathBuf::from(&work_dir);
-                            let mut sensitive = tokio::task::spawn_blocking(move || {
-                                crate::core::docs_write_filter::scan_sensitive_files(&root)
-                            })
-                            .await
-                            .unwrap_or_default();
+                            let mut sensitive = scan_sensitive_files_blocking(
+                                std::path::PathBuf::from(&work_dir),
+                                "step audit",
+                            )
+                            .await;
                             sensitive.extend_from(sensitive_substrings.as_ref());
                             let audit = crate::core::docs_write_filter::audit_docs_writes(
                                 std::path::Path::new(&work_dir),
@@ -5564,6 +5564,29 @@ fn interrupted_step_tokens(step_type: &StepType) -> Option<u64> {
         | StepType::SubWorkflow
         | StepType::DelegateSubtasks => None,
         _ => Some(0),
+    }
+}
+
+/// The sensitive-file walk spawns git per `.env*` file (a key or credentials
+/// file never reaches git), so it runs off the async runtime. A task that panicked or was cancelled leaves the audit with no
+/// known secrets: that is logged, never silent.
+async fn scan_sensitive_files_blocking(
+    root: std::path::PathBuf,
+    when: &'static str,
+) -> crate::core::docs_write_filter::SensitiveSubstrings {
+    match tokio::task::spawn_blocking(move || {
+        crate::core::docs_write_filter::scan_sensitive_files(&root)
+    })
+    .await
+    {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::warn!(
+                target: "kronn::docs_write_filter",
+                "Sensitive-file scan at {when} did not finish ({error}); the document audit runs without those values"
+            );
+            Default::default()
+        }
     }
 }
 

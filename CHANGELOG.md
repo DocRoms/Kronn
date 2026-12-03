@@ -122,6 +122,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Docs audit: a committed `.env*` file no longer counts as a secret. Its
+  public defaults (`URLS_BASE=local.euronews.com`) made the post-step audit
+  reject any document citing them. A `.env*` file is skipped only when it is
+  byte-identical to the blob `HEAD` records at its path; edited, skip-worktree,
+  assume-unchanged, untracked or ignored (`.env.local`), it is scanned, and
+  outside a Git repository every sensitive file is.
+
 - Workflows: launching by hand a workflow whose steps use `{{refs.page}}` no
   longer asks for `refs.page`, then fails on « Le nom de variable `refs.page`
   est réservé à Kronn » (KT-2204, #804). The launch form skips every name Kronn
