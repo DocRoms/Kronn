@@ -1283,18 +1283,13 @@ exec sleep 30"#,
 
         let argv = std::fs::read_to_string(argv_file).unwrap();
         assert!(!argv.contains(secret_marker));
-        // Below full access the setting sources open the flags; the prompt is stdin only.
+        // Below full access the setting sources open the flags, and the owner
+        // turned the user source off: none is left. The prompt is stdin only.
         assert!(
-            argv.starts_with("--setting-sources user --print "),
-            "{argv}"
-        );
-        assert!(argv.contains("--strict-mcp-config"));
-        // Below full access the user source is the only one held, and the
-        // owner turned it off: no source is left.
-        assert!(
-            argv.contains("--setting-sources") && !argv.contains("--setting-sources user"),
+            argv.starts_with("--setting-sources  --print "),
             "the user settings stay out of a turn when the owner turned them off: {argv}"
         );
+        assert!(argv.contains("--strict-mcp-config"));
         assert!(argv.contains("--allowedTools=mcp__kronn-internal"));
         // Below full access a project server is mounted, its tools never approved up front.
         assert!(!argv.contains("mcp__project-safe__"), "{argv}");
