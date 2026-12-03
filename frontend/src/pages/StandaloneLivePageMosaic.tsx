@@ -124,7 +124,7 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
   // Each button shows how its row's last run went, and keeps up while it runs.
   const publishAllToFrame = useActionStatesInFrame(iframeRef, bridgeChannel, pageLaunches, publishToFrame);
   // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
-  const { onFrameLoad, decideGate } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
+  const { onFrameLoad, decideGate, gateDialog } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
   useLayoutEffect(() => { decideGateRef.current = decideGate; }, [decideGate]);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
@@ -161,6 +161,7 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
         data-testid="standalone-live-page-mosaic-frame"
       />
       <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
+      {gateDialog}
       <LivePageActionOverlay
         active={pageActiveAction}
         action={pageSelectedAction}

@@ -46,7 +46,7 @@ const publications: LivePagePublication[] = [3, 2, 1].map(dataRevision => ({
   published_at: `2026-08-13T0${dataRevision}:00:00Z`,
 }));
 const linkRelay = vi.hoisted(() => ({ connect: vi.fn(), dispose: vi.fn() }));
-const actionRelay = vi.hoisted(() => ({ onAction: null as ((intent: {
+const actionRelay = vi.hoisted(() => ({ onGate: null as ((request: { requestId: string; runId: string; decision: 'approve'; comment: null }) => void) | null, onAction: null as ((intent: {
   actionRef: string;
   bindings: Record<string, string>;
   anchor: { left: number; top: number; width: number; height: number };
@@ -83,6 +83,7 @@ vi.mock('../../lib/live-page-sandbox', async importOriginal => ({
   ...await importOriginal<Record<string, unknown>>(),
   createLivePageOpenLinkRelay: vi.fn((_channel, options) => {
     actionRelay.onAction = options?.onAction;
+    actionRelay.onGate = options?.onGate ?? null;
     return linkRelay;
   }),
   requestRenderedPageHtml: vi.fn(),
@@ -151,6 +152,24 @@ afterEach(() => {
 });
 
 describe('PagesPage', () => {
+  it('wires the run feed: a loaded frame gets the runs, and a Gate request reaches the host', async () => {
+    const withRuns = { ...detail, revision: { ...detail.revision, html: '<html><head><meta name="kronn-runs"></head><body></body></html>' } };
+    vi.mocked(pagesApi.get).mockResolvedValue(withRuns);
+    render(<PagesPage />);
+    const frame = await screen.findByTestId('live-page-frame') as HTMLIFrameElement;
+    await waitFor(() => expect(frame.getAttribute('srcdoc')).toContain('kronn-runs'));
+    await waitFor(() => expect(actionRelay.onGate).not.toBeNull());
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+
+    // Dropping `onFrameLoad` leaves the fresh document without its runs.
+    act(() => { frame.dispatchEvent(new Event('load')); });
+    expect(post.mock.calls.map(([message]) => (message as { type?: string }).type)).toContain('kronn:page-runs');
+
+    // Dropping `onGate` leaves the request unanswered: a Page that only shows runs is refused.
+    act(() => actionRelay.onGate?.({ requestId: 'gate-1', runId: 'run-1', decision: 'approve', comment: null }));
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'kronn:page-gate-result', request_id: 'gate-1', ok: false }), '*');
+  });
+
   it('downloads the portable JSON bundle exactly once for synchronous clicks', async () => {
     const bundle = { kind: 'kronn.artifact', version: 1, artifact: { html: '<h1>Équipe</h1>' } };
     vi.mocked(pagesApi.exportArtifact).mockResolvedValue(bundle as never);

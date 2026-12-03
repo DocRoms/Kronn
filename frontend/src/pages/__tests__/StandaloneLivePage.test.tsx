@@ -5,6 +5,7 @@ import type { LivePage, LivePageAction, LivePageDataDelta, LivePageDatasetView, 
 const linkRelay = vi.hoisted(() => ({
   connect: vi.fn(),
   dispose: vi.fn(),
+  onGate: null as ((request: { requestId: string; runId: string; decision: 'approve'; comment: null }) => void) | null,
   onAction: null as ((intent: {
     actionRef: string;
     bindings: Record<string, string>;
@@ -44,6 +45,7 @@ vi.mock('../../lib/live-page-sandbox', async importOriginal => ({
   ...await importOriginal<Record<string, unknown>>(),
   createLivePageOpenLinkRelay: vi.fn((_channel, options) => {
     linkRelay.onAction = options?.onAction ?? null;
+    linkRelay.onGate = options?.onGate ?? null;
     return linkRelay;
   }),
 }));
@@ -668,5 +670,21 @@ describe('StandaloneLivePage', () => {
 
     expect(await screen.findByText('The linked workflow failed.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /disc\.action\.openDiscussion/ })).not.toBeInTheDocument();
+  });
+
+  it('wires the run feed: a loaded frame gets the runs, and a Gate request reaches the host', async () => {
+    const withRuns = { ...detail, revision: { ...detail.revision, html: '<html><head><meta name="kronn-runs"></head><body></body></html>' } };
+    vi.mocked(pagesApi.get).mockResolvedValue(withRuns);
+    render(<StandaloneLivePage pageId="page-1" />);
+    const frame = await loadedFrame();
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+
+    // Dropping `onFrameLoad` leaves the fresh document without its runs.
+    act(() => { frame.dispatchEvent(new Event('load')); });
+    expect(post.mock.calls.map(([message]) => (message as { type?: string }).type)).toContain('kronn:page-runs');
+
+    // Dropping `onGate` leaves the Page's request unanswered: this one only shows runs, so it is refused.
+    act(() => linkRelay.onGate?.({ requestId: 'gate-1', runId: 'run-1', decision: 'approve', comment: null }));
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'kronn:page-gate-result', request_id: 'gate-1', ok: false }), '*');
   });
 });

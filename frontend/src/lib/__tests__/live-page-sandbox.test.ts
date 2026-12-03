@@ -355,7 +355,7 @@ describe('Live Page sandbox', () => {
   });
 
   it('sends a Gate decision through the port and resolves it with the host\'s answer', async () => {
-    const script = buildSandboxDocument('<main></main>', 'chan-gate').match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-gate'));
     const channel = new MessageChannel();
     const domPort = globalThis.MessagePort;
     globalThis.MessagePort = channel.port2.constructor as typeof MessagePort;

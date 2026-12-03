@@ -86,7 +86,7 @@ Release notes for 0.9.3 and earlier are available in the
   `kronn:page-runs` event; each run carries a `link` that opens it in Kronn.
   With `content="decide"`, the page can also approve, request changes on or
   reject a waiting Gate from a click, through `window.KronnDecideGate`; the
-  decision is pinned to the Gate the page showed. An Artifact without the tag
+  decision is pinned to the Gate the page showed, and Kronn asks a person to confirm it in its own dialog. An Artifact without the tag
   receives nothing.
 
 - Live Pages: a Page can dress its own action card with a `kronn-action-skin`

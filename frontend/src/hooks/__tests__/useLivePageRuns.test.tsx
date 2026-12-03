@@ -2,7 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActiveRunSummary, LivePageDetail, WsMessage } from '../../types/generated';
 
-vi.mock('../../lib/api', () => ({ workflows: { activeRuns: vi.fn(), decideRun: vi.fn() } }));
+const confirmDialog = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('../../components/ui/useConfirm', () => ({ useConfirm: () => ({ confirm: confirmDialog.confirm, dialog: null }) }));
+vi.mock('../../lib/api', () => ({ workflows: { activeRuns: vi.fn(), decideRun: vi.fn(), getRun: vi.fn() } }));
 
 let wsMessage: ((message: WsMessage) => void) | null = null;
 let wsConnect: (() => void) | undefined;
@@ -58,6 +60,7 @@ describe('useLivePageRuns', () => {
     wsMessage = null;
     vi.mocked(workflows.activeRuns).mockReset();
     vi.mocked(workflows.decideRun).mockReset();
+    vi.mocked(workflows.getRun).mockReset();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -139,6 +142,41 @@ describe('useLivePageRuns', () => {
     expect(posted().at(-1).runs).toHaveLength(1);
   });
 
+  it('leaves a sub-workflow child out, as the bell does, and ignores its pushes', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([
+      summary({ run_id: 'run-parent', status: 'WaitingApproval' }),
+      summary({ run_id: 'run-child', workflow_id: 'wf-child', status: 'WaitingApproval', parent_run_id: 'run-parent' }),
+    ]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    expect(posted().at(-1).runs.map((run: { run_id: string }) => run.run_id)).toEqual(['run-parent']);
+    const count = posted().length;
+    act(() => wsMessage!(runUpdate({ run_id: 'run-child', workflow_id: 'wf-child', status: 'WaitingApproval' })));
+    expect(posted()).toHaveLength(count);
+  });
+
+  it('reads the list, not a frame, for a run it has not listed: it may be a child', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const count = posted().length;
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => wsMessage!(runUpdate({ run_id: 'run-new' })));
+    expect(posted()).toHaveLength(count);
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads + 1);
+  });
+
+  it('costs no read for a finished run of a workflow it never listed', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([]);
+    setup(page(OPTED_IN));
+    await flushRefresh();
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => wsMessage!(runUpdate({ workflow_id: 'wf-idle', run_id: 'run-9', status: 'Success' })));
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads);
+  });
+
   it('follows every project for a Page that belongs to none', async () => {
     vi.mocked(workflows.activeRuns).mockResolvedValue([
       summary({ run_id: 'run-1' }),
@@ -151,6 +189,8 @@ describe('useLivePageRuns', () => {
 
   describe('decideGate', () => {
     const DECIDES = '<html><head><meta name="kronn-runs" content="decide"></head></html>';
+    const confirm = confirmDialog.confirm;
+    beforeEach(() => { confirm.mockReset().mockResolvedValue(true); });
     const gate = (overrides: Record<string, unknown> = {}) => ({
       requestId: 'gate-1', runId: 'run-1', decision: 'approve' as const, comment: null, ...overrides,
     });
@@ -172,6 +212,46 @@ describe('useLivePageRuns', () => {
       expect(posted().at(-1)).toEqual({
         type: 'kronn:page-gate-result', version: 1, channel_id: 'chan', request_id: 'gate-1', run_id: 'run-1', ok: true, status: 'Running',
       });
+    });
+
+    it('asks a person in the host before it decides, and does nothing if refused', async () => {
+      confirm.mockResolvedValue(false);
+      const { hook, posted } = await waitingOnGate(DECIDES);
+      await act(async () => { hook.result.current.decideGate(gate()); });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: 'wf.gate.approve' }));
+      expect(workflows.decideRun).not.toHaveBeenCalled();
+      expect(posted().at(-1)).toMatchObject({ type: 'kronn:page-gate-result', ok: false });
+    });
+
+    it('pins a Gate it never saw the step of to the Gate the run waits on', async () => {
+      vi.mocked(workflows.activeRuns).mockResolvedValue([summary({ status: 'WaitingApproval' })]);
+      vi.mocked(workflows.getRun).mockResolvedValue({
+        status: 'WaitingApproval',
+        step_results: [{ step_name: 'build', status: 'Success' }, { step_name: 'review', status: 'WaitingApproval' }],
+      } as never);
+      vi.mocked(workflows.decideRun).mockResolvedValue({ run_id: 'run-1', new_status: 'Running' });
+      const { hook } = setup(page(DECIDES));
+      await flushRefresh();
+      await act(async () => { hook.result.current.decideGate(gate()); });
+      expect(workflows.getRun).toHaveBeenCalledWith('wf-1', 'run-1');
+      expect(workflows.decideRun).toHaveBeenCalledWith('wf-1', 'run-1', { decision: 'approve', comment: null, gate_step: 'review' });
+    });
+
+    it('does not keep a Gate name across a reconnection: the next Gate may have replaced it', async () => {
+      vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+      const { hook } = setup(page(DECIDES));
+      await flushRefresh();
+      act(() => wsMessage!(runUpdate({ status: 'WaitingApproval', step_index: 2, current_step: 'gate-a' })));
+      vi.mocked(workflows.activeRuns).mockResolvedValue([summary({ status: 'WaitingApproval' })]);
+      vi.mocked(workflows.getRun).mockResolvedValue({
+        status: 'WaitingApproval', step_results: [{ step_name: 'gate-b', status: 'WaitingApproval' }],
+      } as never);
+      vi.mocked(workflows.decideRun).mockResolvedValue({ run_id: 'run-1', new_status: 'Running' });
+      act(() => wsConnect!());
+      await flushRefresh();
+      await act(async () => { hook.result.current.decideGate(gate()); });
+      expect(workflows.decideRun).toHaveBeenCalledWith('wf-1', 'run-1', expect.objectContaining({ gate_step: 'gate-b' }));
     });
 
     it('refuses for a Page that only shows runs', async () => {

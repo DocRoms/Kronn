@@ -222,7 +222,7 @@ not tool calling.
   mosaic: the main execution first, then the shadows in the order they started.
   Each tile names its Artifact above the page.
   [src: file: backend/src/api/step_artifacts.rs:292-321#mosaic]
-  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:135#standalone-live-page-mosaic-caption]
+  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:147#standalone-live-page-mosaic-caption]
 - **One Artifact per execution.** The link Artifact ↔ (run, step result,
   execution) is stored in `step_execution_artifacts` (migration 302), unique per
   execution: after a reload the button opens the Artifact already made, never a
@@ -240,7 +240,7 @@ stay as written, and an Artifact made from an execution holds what one made from
 a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:199-206#redact_agent_output]
-[src: file: backend/src/core/redact.rs:3570-3619#redact_agent_output]
+[src: file: backend/src/core/redact.rs:4162-4211#redact_agent_output]
 [src: file: backend/src/db/discussions.rs:2911-2917#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see

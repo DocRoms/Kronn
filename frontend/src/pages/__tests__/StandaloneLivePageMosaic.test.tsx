@@ -28,6 +28,7 @@ const details: Record<string, LivePageDetail> = Object.fromEntries(['page-1', 'p
 const relays = vi.hoisted(() => [] as {
   connect: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
+  onGate: ((request: { requestId: string; runId: string; decision: 'approve'; comment: null }) => void) | undefined;
   onAction: ((intent: {
     actionRef: string;
     bindings: Record<string, string>;
@@ -52,7 +53,7 @@ vi.mock('../../lib/I18nContext', () => ({
 vi.mock('../../lib/live-page-sandbox', async importOriginal => ({
   ...await importOriginal<Record<string, unknown>>(),
   createLivePageOpenLinkRelay: vi.fn((_channel, options) => {
-    const relay = { connect: vi.fn(), dispose: vi.fn(), onAction: options?.onAction };
+    const relay = { connect: vi.fn(), dispose: vi.fn(), onAction: options?.onAction, onGate: options?.onGate };
     relays.push(relay);
     return relay;
   }),
@@ -207,5 +208,20 @@ describe('StandaloneLivePageMosaic', () => {
 
     expect(await screen.findByText('The Quick Exec failed.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /disc\.action\.openDiscussion/ })).not.toBeInTheDocument();
+  });
+
+  it('wires the run feed of each tile: a loaded frame gets the runs, and a Gate request reaches the host', async () => {
+    const html = '<html><head><meta name="kronn-runs"></head><body></body></html>';
+    vi.mocked(pagesApi.get).mockImplementation(async pageId => ({ ...details[pageId], revision: { ...details[pageId].revision, html } }));
+    render(<StandaloneLivePageMosaic pageIds={['page-1', 'page-2']} layout="two-columns" />);
+    const frames = await screen.findAllByTestId('standalone-live-page-mosaic-frame') as HTMLIFrameElement[];
+    await waitFor(() => expect(relays.filter(relay => relay.onGate)).toHaveLength(2));
+    const post = vi.spyOn(frames[0].contentWindow!, 'postMessage');
+
+    act(() => { frames[0].dispatchEvent(new Event('load')); });
+    expect(post.mock.calls.map(([message]) => (message as { type?: string }).type)).toContain('kronn:page-runs');
+
+    act(() => relays[0].onGate?.({ requestId: 'gate-1', runId: 'run-1', decision: 'approve', comment: null }));
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'kronn:page-gate-result', request_id: 'gate-1', ok: false }), '*');
   });
 });

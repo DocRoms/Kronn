@@ -6357,6 +6357,8 @@ suggestion KRONN:APPLY ; cela écraserait la vraie valeur par un placeholder
   'wf.safetyWarning.sandbox_outside_container': 'La sandbox (Docker) est cochée mais Kronn ne tourne pas dans un conteneur : chaque exécution de ce workflow sera refusée ici. Lancez Kronn depuis son image Docker, ou décochez Sandbox.',
   'wf.gate.commentPlaceholder': 'Commentaire (requis pour « Demander des changements »)…',
   'wf.gate.commentRequired': 'Un commentaire est requis pour demander des changements.',
+  'wf.gate.pageDecideTitle': 'Décider ce Gate depuis l\'Artifact ?',
+  'wf.gate.pageDecideMessage': 'Décision : {0}. Workflow : {1}.\n\nLe contenu de l\'Artifact est écrit par des agents : confirmez seulement si vous vouliez décider.',
   'wf.gate.approve': 'Approuver',
   'wf.gate.requestChanges': 'Demander des changements',
   'wf.gate.reject': 'Rejeter',

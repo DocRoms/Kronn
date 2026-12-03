@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { workflows as workflowsApi } from '../lib/api';
+import { useT } from '../lib/I18nContext';
+import { useConfirm } from '../components/ui/useConfirm';
 import {
   isFinishedRunStatus,
   liveRunFromSummary,
@@ -16,6 +18,12 @@ import { useWebSocket } from './useWebSocket';
 
 /** Run updates arrive in bursts (one per step); one read covers a burst. */
 export const LIVE_PAGE_RUNS_REFRESH_MS = 300;
+
+const DECISION_LABELS = {
+  approve: 'wf.gate.approve',
+  request_changes: 'wf.gate.requestChanges',
+  reject: 'wf.gate.reject',
+} as const;
 
 interface KnownWorkflow { name: string; projectId: string | null }
 
@@ -39,13 +47,16 @@ export function useLivePageRuns(
   channelId: string,
   detail: LivePageDetail | null,
   onLoad: () => void,
-): { onFrameLoad: () => void; decideGate: (request: LivePageGateRequest) => void } {
+): { onFrameLoad: () => void; decideGate: (request: LivePageGateRequest) => void; gateDialog: ReactNode } {
   const enabled = Boolean(detail && pageWantsRuns(detail.revision.html));
   const decides = Boolean(enabled && detail && pageDecidesGates(detail.revision.html));
   const pageId = detail?.id ?? null;
   const projectId = detail?.project_id ?? null;
   const runsRef = useRef(new Map<string, LivePageRun>());
   const workflowsRef = useRef(new Map<string, KnownWorkflow>());
+  const childRunsRef = useRef(new Set<string>());
+  const { t } = useT();
+  const { confirm, dialog: gateDialog } = useConfirm();
   const readSeq = useRef(0);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -72,13 +83,19 @@ export function useLivePageRuns(
       workflowsRef.current.set(run.workflow_id, { name: run.workflow_name, projectId: run.project_id });
     }
     const previous = runsRef.current;
+    // Like the bell: a sub-workflow child shows through its parent, so a Gate shows once.
+    childRunsRef.current = new Set(active.filter(run => run.parent_run_id).map(run => run.run_id));
     runsRef.current = new Map(active
-      .filter(run => inScope(run.project_id))
+      .filter(run => inScope(run.project_id) && !run.parent_run_id)
       .map(run => {
         const fresh = liveRunFromSummary(run);
         const known = previous.get(run.run_id);
-        // The list has no step: keep the one the last push gave.
-        return [run.run_id, known ? { ...fresh, step_index: known.step_index, total_steps: known.total_steps, current_step: known.current_step } : fresh];
+        // The list has no step: keep the one the last push gave, unless the run
+        // waits on a Gate, which may be another one than the push named (a
+        // reconnection can miss a decision and the next Gate). A Gate left
+        // without a step is read from the run when it is decided.
+        const keep = known && !fresh.awaits_decision && known.status === fresh.status;
+        return [run.run_id, keep ? { ...fresh, step_index: known.step_index, total_steps: known.total_steps, current_step: known.current_step } : fresh];
       }));
     post();
   }, [inScope, post]);
@@ -104,14 +121,18 @@ export function useLivePageRuns(
 
   const onMessage = useCallback((message: WsMessage) => {
     if (message.type !== 'workflow_run_updated') return;
-    const workflow = workflowsRef.current.get(message.workflow_id);
-    if (!workflow) {
-      scheduleRefresh();
-      return;
-    }
-    if (!inScope(workflow.projectId)) return;
     const status = message.status as RunStatus;
     const previous = runsRef.current.get(message.run_id);
+    if (childRunsRef.current.has(message.run_id)) return;
+    const workflow = workflowsRef.current.get(message.workflow_id);
+    // A run not listed yet may be a sub-workflow child, which the list tells
+    // from the frame; the list also names a workflow not seen yet. A finished
+    // run unknown to the list has nothing to show: it costs no read.
+    if (!previous && (!workflow || !isFinishedRunStatus(status))) {
+      if (!isFinishedRunStatus(status)) scheduleRefresh();
+      return;
+    }
+    if (!workflow || !inScope(workflow.projectId)) return;
     // The Gate's own push names no step: keep the name the step's start gave.
     const currentStep = message.current_step
       ?? (previous && previous.step_index === message.step_index ? previous.current_step : null);
@@ -158,16 +179,44 @@ export function useLivePageRuns(
       reply({ ok: false, error: 'Requesting changes needs a comment.' });
       return;
     }
-    workflowsApi.decideRun(run.workflow_id, run.run_id, {
-      decision: request.decision,
-      comment,
-      // Pins the decision to the Gate the Page showed: a later Gate is not decided by it.
-      gate_step: run.current_step,
-    }).then(
-      response => reply({ ok: true, status: response.new_status }),
-      (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
-    );
-  }, [channelId, decides, iframeRef]);
+    // The Artifact HTML is written by agents, which cannot decide a Gate
+    // themselves: a person confirms here, in the host, whatever the Page drew.
+    void (async () => {
+      try {
+        const decisionLabel = t(DECISION_LABELS[request.decision]);
+        const confirmed = await confirm({
+          title: t('wf.gate.pageDecideTitle'),
+          message: t('wf.gate.pageDecideMessage', decisionLabel, run.workflow_name),
+          confirmLabel: decisionLabel,
+          tone: request.decision === 'approve' ? 'primary' : 'danger',
+        });
+        if (!confirmed) {
+          reply({ ok: false, error: 'The decision was not confirmed.' });
+          return;
+        }
+        // Pins the decision to the Gate the Page showed: a later Gate is not decided by it.
+        // A Page that never saw the step (fresh read) gets the Gate the run waits on now.
+        let gateStep = run.current_step;
+        if (!gateStep) {
+          const detail = await workflowsApi.getRun(run.workflow_id, run.run_id);
+          const waiting = [...detail.step_results].reverse().find(step => step.status === 'WaitingApproval');
+          if (detail.status !== 'WaitingApproval' || !waiting) {
+            reply({ ok: false, error: 'This run is not waiting for a decision.' });
+            return;
+          }
+          gateStep = waiting.step_name;
+        }
+        const response = await workflowsApi.decideRun(run.workflow_id, run.run_id, {
+          decision: request.decision,
+          comment,
+          gate_step: gateStep,
+        });
+        reply({ ok: true, status: response.new_status });
+      } catch (error: unknown) {
+        reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+    })();
+  }, [channelId, confirm, decides, iframeRef, t]);
 
-  return { onFrameLoad, decideGate };
+  return { onFrameLoad, decideGate, gateDialog };
 }

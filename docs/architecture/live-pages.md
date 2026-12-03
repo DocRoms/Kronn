@@ -104,7 +104,7 @@ or Quick Exec (authorization header, secret query/body value, `--token`-style
 argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
 references are kept.
-[src: file: backend/src/core/export_secrets.rs:26-27#REDACTED]
+[src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
 JSON) and which identifiers are never scanned (ids, enum tags, dates, agents,
@@ -113,7 +113,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:3085-3117#redact_as]
+[src: file: backend/src/core/export_secrets.rs:3972-4004#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]
@@ -197,7 +197,7 @@ single standalone Artifact, so combining reports does not merge their HTML, CSS 
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
-[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:143#standalone-live-page-mosaic-caption]
+[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:147#standalone-live-page-mosaic-caption]
 
 An Artifact may also be linked to one or more Discussions. `created_from` records
 the room where an agent authored the Artifact; `attached` is an explicit later
@@ -448,7 +448,14 @@ activation, like links. The request goes through the private port as
 `kronn:page-gate`; the host accepts it only for a run of the Artifact's list
 that waits for a decision, and calls
 `POST /api/workflows/{id}/runs/{run}/decide` with `gate_step` set to the step
-the Artifact showed, so a decision never lands on a later Gate. The returned
+the Artifact showed, so a decision never lands on a later Gate; a run whose
+step the Artifact never saw (a fresh read, or a list read again after a
+reconnection) is pinned to the Gate the run waits on when the decision is
+taken. Artifact HTML is written by agents, which cannot decide a Gate
+themselves, so the host asks a person to confirm each decision in its own
+dialog (`useConfirm`, naming the decision and the workflow) before anything
+is sent; a refusal answers `ok: false`. The run list leaves out a
+sub-workflow child, as the bell does. The returned
 Promise resolves with `{ ok, run_id, status, error }` once the host answers
 with `kronn:page-gate-result`. Without `content="decide"`, every request is
 refused.
@@ -456,7 +463,7 @@ refused.
 An Artifact without the tag costs no request and learns nothing about the
 project's workflows. Datasets stay the place for history and aggregates; the
 run list only says what is happening now.
-`[src: file: frontend/src/hooks/useLivePageRuns.ts:37#useLivePageRuns]`
+`[src: file: frontend/src/hooks/useLivePageRuns.ts:30-45#useLivePageRuns]`
 
 ### Incremental read (KT-1819)
 
@@ -679,8 +686,8 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:592-595#KronnPagePref]`
-`[src: file: frontend/src/lib/live-page-sandbox.ts:934-940#LIVE_PAGE_PREF_KEYS]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:631-634#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:54-60#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
 board tag; it refuses any task without it. The order of open cards lives in
@@ -891,7 +898,7 @@ see "Trusted actions" below); a Discussion card never relaunches, since a
 fence carries one intention.
 [src: file: backend/src/db/live_page_actions.rs:622-626#latest_launches_for_live_page]
 [src: file: frontend/src/lib/live-page-sandbox.ts:307-322#postLivePageActionStates]
-[src: file: frontend/src/lib/live-page-sandbox.ts:502-521#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:350-353#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:276-288#anyInFlight]
@@ -905,7 +912,7 @@ components when moving a ticket between queues; missing cached details must not
 be treated as a confirmed absence of components. Action-state marking and
 dataset delivery are separate bridge operations, so an action's `succeeded`
 state alone does not refresh those details.
-[src: file: frontend/src/lib/live-page-sandbox.ts:502-521#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:725-728]
 
 Authoring guidance for shared automation reports: the next action must be
@@ -948,7 +955,7 @@ rows, the bridge reopens the collapse under the row that now carries the same
 binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
-[src: file: frontend/src/lib/live-page-sandbox.ts:522-529#openSlot]
+[src: file: frontend/src/lib/live-page-sandbox.ts:466-473#openSlot]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:73-83#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
@@ -1203,8 +1210,8 @@ own cap (8) is applied by the host after its check, so refused placeholders
 never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
-[src: file: frontend/src/lib/live-page-sandbox.ts:696-725#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:726-735#queueEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:735-764#sendEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:766-775#queueEmbeds]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)

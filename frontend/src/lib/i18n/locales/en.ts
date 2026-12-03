@@ -6344,6 +6344,8 @@ suggestion; that would overwrite the real value with a placeholder
   'wf.safetyWarning.sandbox_outside_container': 'Sandbox (Docker) is on but Kronn is not running in a container: every run of this workflow will be refused here. Run Kronn from its Docker image, or untick Sandbox.',
   'wf.gate.commentPlaceholder': 'Comment (required for "Request changes")…',
   'wf.gate.commentRequired': 'A comment is required when requesting changes.',
+  'wf.gate.pageDecideTitle': 'Decide this Gate from the Artifact?',
+  'wf.gate.pageDecideMessage': 'Decision: {0}. Workflow: {1}.\n\nThe Artifact\'s content is written by agents: confirm only if you meant to decide.',
   'wf.gate.approve': 'Approve',
   'wf.gate.requestChanges': 'Request changes',
   'wf.gate.reject': 'Reject',
