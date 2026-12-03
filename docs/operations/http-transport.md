@@ -129,7 +129,7 @@ path's included); and a step is blocked only by diagnostics absent before it ran
 (`documentary_preexisting` reports the others) unless the recovery plan hands
 them to it (KT-1306).
 [src: file: backend/src/api/audit/document_repair.rs:303-339#recovery_plan]
-[src: file: backend/src/db/audit_runs.rs:1509-1527#invalidate_documentary_steps]
+[src: file: backend/src/db/audit_runs.rs:1542-1560#invalidate_documentary_steps]
 
 A `TypedSchema` step sends its envelope schema as `response_format` with
 `strict: false` on the OpenAI wire: the envelope does not satisfy OpenAI's

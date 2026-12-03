@@ -130,7 +130,7 @@ to the displayed reply. Thought, tool-content and unknown labelled updates do
 not become answer text; tool and usage events still follow their own paths.
 Older runtimes with unlabelled content retain their compatibility path.
 An echo without an agent message therefore supplies no answer text.
-[src: file: backend/src/acp.rs:1544-1551#is_answer]
+[src: file: backend/src/acp.rs:1555-1562#is_answer]
 [ACP session updates](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-updates)
 
 Native tool banners retain the reported tool name, a bounded redacted input
@@ -167,7 +167,7 @@ subject to that filter. A permission request for a runtime-registered Kronn
 tool may read or write with `full_access=false`, but must still identify the
 bound protocol session and an authorized server/tool. Missing or ambiguous
 identity remains refused; registration does not grant filesystem access.
-[src: file: backend/src/acp.rs:1621-1660#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1632-1671#native_session_mcp_servers]
 [src: file: backend/src/acp/permission_broker.rs:646-654#trusted_internal_call]
 
 A native agent's `disc_append` can carry its runtime session id without having

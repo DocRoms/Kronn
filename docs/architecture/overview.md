@@ -262,7 +262,7 @@ of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:290-303#tool_stall_reason]
 [src: file: backend/src/agents/runner.rs:6385-6393#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6486-6501#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:1823-1946#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
-[src: file: backend/src/acp.rs:1570-1584#ToolCallEnded] [src: file: backend/src/acp.rs:524-529#Activity]
+[src: file: backend/src/acp.rs:1581-1595#ToolCallEnded] [src: file: backend/src/acp.rs:524-529#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.
 
