@@ -841,7 +841,7 @@ fn agent() -> Value {
 fn agent_settings() -> Value {
     json!({
         "model": "claude-opus-4", "tier": "reasoning", "connection_id": "conn-1",
-        "reasoning_effort": "high", "max_tokens": 4096,
+        "reasoning_effort": "high", "max_tokens": 4096, "chrome": true,
         "tools": { "cli": ["Read"], "kronn_internal": ["disc_get"] },
         "fallback": [{ "agent": "Codex", "model": "gpt-5", "mode": "standard" }],
     })
