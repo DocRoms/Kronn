@@ -257,6 +257,12 @@ Release notes for 0.9.3 and earlier are available in the
   to work around it. A room's own agent now reads its scope journal whole: a
   grant taken back on a project the room no longer reaches stays listed, with
   the project left blank.
+- Stats: an OpenCode step is priced from the token split ACP reports
+  (input, output, cache read and cache write) instead of showing « only a token
+  total was reported » and counting as 0 $; its reasoning tokens
+  (`thoughtTokens`) are billed as output. A `litellm/`, `openrouter/`,
+  `openai/` or `anthropic/` prefix is dropped to find the model's rate; a model
+  with no rate (`gemini-*` for now) reads « no rate for model ».
 
 ### Fixed
 

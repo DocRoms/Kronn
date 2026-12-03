@@ -39,12 +39,12 @@ One refused read therefore ended the whole audit step.
 The decision has to be made inside OpenCode, by pattern, before any question is
 asked. Kronn starts `opencode acp` with an inline configuration
 (`OPENCODE_CONFIG_CONTENT`, merged after the user's and the project's own files)
-[src: file: backend/src/acp.rs:970-983#apply_opencode_policy]:
+[src: file: backend/src/acp.rs:1027-1040#apply_opencode_policy]:
 
 - `permission.read` denies `*.env` and `*.env.*`, then allows the four template
   suffixes (`*.env.<suffix>` and `*.env.*.<suffix>`). OpenCode honours the last
   matching rule, in the order written, so the allows follow the deny — a test
-  pins that order [src: file: backend/src/acp/secret_files.rs:346-380#the_opencode_config_denies_real_env_files_and_allows_templates_in_that_order]. A denial is not a
+  pins that order [src: file: backend/src/acp/secret_files.rs:375-409#the_opencode_config_denies_real_env_files_and_allows_templates_in_that_order]. A denial is not a
   question put to Kronn: OpenCode hands its model an error as the tool's answer
   and the turn goes on.
 - `experimental.continue_loop_on_deny` is `true`, so a refusal the broker does
@@ -83,14 +83,14 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
-   [src: file: backend/src/agents/runner.rs:6108-6110#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6557-6576#task_cancel] [src: file: backend/src/agents/runner.rs:6637-6643#shutdown].
+   [src: file: backend/src/agents/runner.rs:6129-6131#ACP_CANCEL_GRACE] [src: file: backend/src/agents/runner.rs:6578-6597#task_cancel] [src: file: backend/src/agents/runner.rs:6658-6664#shutdown].
 3. The process is started as its own process group, and shutdown kills the
    group, so what the agent started — a shell command, an MCP server — stops
-   with it [src: file: backend/src/acp.rs:1087-1091#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1885-1893#shutdown].
+   with it [src: file: backend/src/acp.rs:1145-1149#process_group] [src: file: backend/src/acp.rs:780-793#kill_process_group] [src: file: backend/src/acp.rs:1957-1973#shutdown].
 4. The pipeline waits on the lifeline, which exits only after that shutdown, so
    the audit is finalised as `Cancelled` once the agent is really gone. This is
    also why the lifeline's PID is **not** killed: doing it ended the wait early
-   [src: file: backend/src/agents/runner.rs:6645-6648#lifeline_stdin].
+   [src: file: backend/src/agents/runner.rs:6666-6669#lifeline_stdin].
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
@@ -115,19 +115,22 @@ Every ACP step was recorded at 0 tokens, per step and per run. Now:
   runtime puts them on the `session/prompt` response — OpenCode sends
   `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, which
   the ACP host now keeps apart instead of dropping the cache
-  [src: file: backend/src/acp.rs:1484-1507#usage_from_prompt_result]. The counters are read as the stream goes and
+  [src: file: backend/src/acp.rs:1545-1579#usage_from_prompt_result]. The counters are read as the stream goes and
   once more when it ends, because ACP reports them with the end of the turn.
 - **What is recorded.** `audit_run_steps` keeps `input_tokens`, `output_tokens`,
   `cache_read_tokens` and `cache_write_tokens` (migration 205), and
   `step_tokens` stays the headline figure, input plus output, as before. Input is
   as the runtime states it; whether it already contains the cached share depends
   on the agent, as in `core::pricing::TokenCounters::from_agent_report`.
-  `reasoning` tokens OpenCode reports as `thoughtTokens` are not added to the
-  output: the figure is the runtime's own `outputTokens`.
+  `reasoning` tokens ACP reports as `thoughtTokens` are added to the output
+  (`usage_from_prompt_result`): the provider bills them as output, so a cost
+  that left them out would read too low.
 - **Unknown is not zero.** A runtime that reports nothing — or a usage block that
   counts nothing — leaves every figure `NULL` and the `step_done` event's
   `tokens` and `total_tokens` `null`; a cache figure the runtime did not give is
-  absent, not 0. The run total is unknown until a step has reported, then the
+  absent, not 0. OpenCode is the exception at pricing time: it sends a cache
+  counter only when it is above zero, so its absent figure is stored `NULL` but
+  priced as 0 (`core::pricing::TokenCounters::from_agent_report`). The run total is unknown until a step has reported, then the
   sum of the steps that did: a lower bound when a later step is unknown. A step
   that never started an agent (its target could not be read, the agent failed to
   start) still says 0, because nothing was consumed.
@@ -144,11 +147,11 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:15976-15982#total_cost_usd] [src: file: backend/src/agents/runner.rs:6541-6543#usd_micros] [src: file: backend/src/agents/runner.rs:11101-11107#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:16112-16118#total_cost_usd] [src: file: backend/src/agents/runner.rs:6562-6564#usd_micros] [src: file: backend/src/agents/runner.rs:11122-11128#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost
-  [src: file: backend/src/db/audit_runs.rs:1697-1743#price_steps].
+  [src: file: backend/src/db/audit_runs.rs:1730-1776#price_steps].
 - **Per step.** `audit_run_steps.cost_usd_micros` (integer micro-USD) sums the
   step's attempts. It stays `NULL` when any attempt that ran reported no cost:
   a sum over a silent attempt would be a floor shown as the whole. A reported
