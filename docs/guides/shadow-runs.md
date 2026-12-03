@@ -222,7 +222,7 @@ not tool calling.
   mosaic: the main execution first, then the shadows in the order they started.
   Each tile names its Artifact above the page.
   [src: file: backend/src/api/step_artifacts.rs:292-321#mosaic]
-  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:135#standalone-live-page-mosaic-caption]
+  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:148#standalone-live-page-mosaic-caption]
 - **One Artifact per execution.** The link Artifact ↔ (run, step result,
   execution) is stored in `step_execution_artifacts` (migration 302), unique per
   execution: after a reload the button opens the Artifact already made, never a
@@ -240,7 +240,7 @@ stay as written, and an Artifact made from an execution holds what one made from
 a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:199-206#redact_agent_output]
-[src: file: backend/src/core/redact.rs:3570-3619#redact_agent_output]
+[src: file: backend/src/core/redact.rs:4162-4211#redact_agent_output]
 [src: file: backend/src/db/discussions.rs:2911-2917#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
@@ -426,7 +426,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:1446#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:1446#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3022-3025#split_shadows]
+[src: file: backend/src/db/workflows.rs:3037-3040#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

@@ -6995,16 +6995,11 @@ pub async fn decide_run(
     // Gate identity guard (2026-06-10 audit P1): a decision pinned to a
     // specific gate must match the gate the run is ACTUALLY waiting on.
     if let Some(ref expected_gate) = payload.gate_step {
-        let current_gate = run
-            .step_results
-            .iter()
-            .rev()
-            .find(|r| r.status == RunStatus::WaitingApproval)
-            .map(|r| r.step_name.clone());
-        if current_gate.as_deref() != Some(expected_gate.as_str()) {
+        let current_gate = crate::db::workflows::waiting_gate_step(&run);
+        if current_gate != Some(expected_gate.as_str()) {
             return Json(ApiResponse::err(format!(
                 "Decision targets gate `{expected_gate}` but the run is waiting on `{}` — stale decision rejected",
-                current_gate.as_deref().unwrap_or("(unknown)")
+                current_gate.unwrap_or("(unknown)")
             )));
         }
     }

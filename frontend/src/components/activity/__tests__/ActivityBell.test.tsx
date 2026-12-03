@@ -10,6 +10,21 @@ vi.mock('../../../lib/api', async () => {
 });
 
 import { activity as activityApi } from '../../../lib/api';
+import type { WsMessage } from '../../../types/generated';
+import { ACTIVITY_PUSH_COALESCE_MS } from '../../../hooks/useActivityOverview';
+
+const ws: { message?: (message: WsMessage) => void; connect?: () => void } = {};
+vi.mock('../../../hooks/useWebSocket', () => ({
+  useWebSocket: (onMessage: (message: WsMessage) => void, onConnect?: () => void) => {
+    ws.message = onMessage; ws.connect = onConnect;
+    return { connected: true, connectionState: 'connected' };
+  },
+}));
+
+const runUpdated = (status: string): WsMessage => ({
+  type: 'workflow_run_updated', run_id: 'run-1', workflow_id: 'wf-1', status,
+  step_index: 2, total_steps: 5, current_step: 'deployer_gate',
+});
 
 const row = (overrides: Partial<ActivityRow> & Pick<ActivityRow, 'id' | 'type'>): ActivityRow => ({
   compartment: 'running', state: 'running', source: 'test', title: overrides.id,
@@ -147,6 +162,48 @@ describe('ActivityBell', () => {
     expect(entry).toHaveTextContent('4 lignes');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir PR Review v3.4' })); });
     expect(onOpenLink).toHaveBeenCalledWith({ target: 'workflow_review', id: 'wf-1' });
+  });
+
+  it('lists a run stopped on a Gate as a decision, without pause wording, and opens the run', async () => {
+    serve([row({
+      id: 'workflow_runs:run-1', type: 'workflow_gate', compartment: 'needs_decision', state: 'paused',
+      title: 'to-test-cross-repo', link: { target: 'workflow', id: 'wf-1', run_id: 'run-1' },
+    })]);
+    const onOpenLink = vi.fn();
+    const bell = await renderBell({ onOpenLink });
+    expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
+    await act(async () => { fireEvent.click(bell); });
+    const entry = screen.getByRole('dialog');
+    expect(entry).toHaveTextContent('Attend une décision');
+    expect(entry).toHaveTextContent('Gate');
+    expect(screen.queryByTestId('activity-row-state')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir to-test-cross-repo' })); });
+    expect(onOpenLink).toHaveBeenCalledWith({ target: 'workflow', id: 'wf-1', run_id: 'run-1' });
+  });
+
+  it('reads the overview once per burst of pushed run updates, without waiting for the poll', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    await renderBell();
+    const before = vi.mocked(activityApi.overview).mock.calls.length;
+    serve([row({
+      id: 'workflow_runs:run-1', type: 'workflow_gate', compartment: 'needs_decision', state: 'paused',
+    })]);
+    act(() => {
+      ws.message?.(runUpdated('Running'));
+      ws.message?.(runUpdated('WaitingApproval'));
+      ws.message?.({ type: 'embed_origins_changed' });
+    });
+    expect(vi.mocked(activityApi.overview).mock.calls.length).toBe(before);
+    await act(async () => { vi.advanceTimersByTime(ACTIVITY_PUSH_COALESCE_MS); });
+    expect(vi.mocked(activityApi.overview).mock.calls.length).toBe(before + 1);
+    expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
+  });
+
+  it('reads the overview again when the socket reconnects', async () => {
+    await renderBell();
+    const before = vi.mocked(activityApi.overview).mock.calls.length;
+    await act(async () => { ws.connect?.(); });
+    expect(vi.mocked(activityApi.overview).mock.calls.length).toBe(before + 1);
   });
 
   it('drops the entry once the workflow is approved and enabled', async () => {

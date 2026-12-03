@@ -114,7 +114,13 @@ quota?: ActiveRunQuota,
  * The last sign of life the run records: the end of its latest finished
  * step, else its start. A step in progress records nothing until it ends.
  */
-last_activity_at?: string, };
+last_activity_at?: string,
+/**
+ * The Gate a `WaitingApproval` run waits on: its waiting step's name. A
+ * decision taken from this row pins it (`gate_step`), so a later Gate is
+ * never decided in its place.
+ */
+waiting_step?: string, };
 
 export type ActiveWorkflowStep = { agent_type: AgentType, started_at: string,
 /**
