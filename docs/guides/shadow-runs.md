@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3110#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:3119#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1122-1124#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
