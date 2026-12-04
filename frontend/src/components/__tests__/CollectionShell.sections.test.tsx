@@ -279,3 +279,22 @@ describe('CollectionShell — list settings (KT-1893)', () => {
     expect(triggerRef.current).toBe(screen.getByRole('button', { name: 'New thing' }));
   });
 });
+
+describe('CollectionShell — a title per section (KT-1893)', () => {
+  it('lets a section name a row its own way, the label still naming its controls', () => {
+    render(<Fixture
+      row={{
+        getTitle: (item, state) => (state.sectionId === 'b' ? `Run of ${item.name}` : item.name),
+        getTitleHint: (item, state) => (state.sectionId === 'b' ? item.name : undefined),
+        rowActions: () => [{ id: 'noop', label: 'Noop', onSelect: () => {} }],
+      }}
+      sections={groups}
+    />);
+    const groupB = document.querySelector('[data-section-id="b"]') as HTMLElement;
+    const title = within(groupB).getByText('Run of Item 5');
+    expect(title.closest('.collection-row-title-text')).toHaveAttribute('title', 'Item 5');
+    expect(within(groupB).getByRole('button', { name: 'Actions · Item 5' })).toBeInTheDocument();
+    const groupA = document.querySelector('[data-section-id="a"]') as HTMLElement;
+    expect(within(groupA).getByText('Item 0').closest('.collection-row-title-text')).not.toHaveAttribute('title');
+  });
+});

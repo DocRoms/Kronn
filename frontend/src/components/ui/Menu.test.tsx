@@ -110,6 +110,16 @@ describe('Menu', () => {
     expect(seen.at(-1)).toMatch(/^Duplicate /);
   });
 
+  it('shows an item\'s hint as its tooltip', async () => {
+    render(<Menu label="Folder actions" items={[
+      { id: 'mosaic', label: 'Open in mosaic', disabled: true, hint: 'Select at least 2', onSelect: vi.fn() },
+      { id: 'rename', label: 'Rename', onSelect: vi.fn() },
+    ]} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Folder actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Open in mosaic' })).toHaveAttribute('title', 'Select at least 2');
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).not.toHaveAttribute('title');
+  });
+
   it('moves with the arrows, wraps, skips a disabled item, and goes Home and End', async () => {
     const { user, trigger } = setup({}, true);
     await user.click(trigger);

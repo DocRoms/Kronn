@@ -18,6 +18,8 @@ export interface MenuItem {
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  /** Why the item is as it is (a disabled item's reason), shown as its tooltip. */
+  hint?: string;
   /** An app address: a Ctrl/Cmd/Shift or middle click opens it in a new tab
    *  instead of choosing the item, as on a link. */
   newTabPath?: string | null;
@@ -190,6 +192,7 @@ export function Menu<L extends string>({
                   className="ui-menu-item"
                   data-destructive={destructive || undefined}
                   disabled={entry.disabled}
+                  title={entry.hint}
                   onClick={() => choose(entry)}
                 >
                   {entry.icon && <span className="ui-menu-item-icon" aria-hidden="true">{entry.icon}</span>}
