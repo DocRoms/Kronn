@@ -136,7 +136,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   nothing until a human enables it.
   `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
   `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:3084-3095#retention_from_column]`
+  `[src: file: backend/src/db/workflows.rs:3103-3114#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:453-455#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1403-1406#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1407-1410#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

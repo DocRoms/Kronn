@@ -6783,7 +6783,7 @@ KRONN:APPLY; eso sobreescribiría el valor real con un placeholder
   'wiz.stepTypeSubWorkflowHint': 'Ejecuta OTRO workflow como run hijo anidado (con sus propios bucles/condiciones). Ideal para reutilizar un pipeline (implementar→revisar→tests) como bloque.',
   'wiz.stepTypeTriggerWorkflow': 'Lanzar un workflow',
   'wiz.stepTypeTaskBoard': 'Tablero de tareas',
-  'wiz.stepTypeTaskBoardHint': 'Lee o modifica las tareas del planning con esta etiqueta, en tablero (por hacer, en curso, hecho). Sin agente ni red.',
+  'wiz.stepTypeTaskBoardHint': 'Lee o modifica las tareas con esta etiqueta, en tablero (por hacer, en curso, hecho). En un workflow con proyecto, actúa en el proyecto de la ejecución: añadir crea ahí la tarea, discutir abre ahí su discusión, y solo ve las tareas de ese proyecto y de los proyectos donde su acceso le permite planificar. Sin proyecto, actúa solo sobre sus tareas personales. Sin agente ni red.',
   'wiz.stepTypeDecide': 'Decisión (IA)',
   'wiz.stepTypeDecideHint': 'Un modelo de decisión responde preguntas cerradas (sí/no, elección, puntuación) y orienta lo siguiente. Sin agente.',
   'wiz.stepTypeDecideUnavailable': 'Elige primero un modelo de decisión en Config › Agents › Ollama (fila « Décision »).',

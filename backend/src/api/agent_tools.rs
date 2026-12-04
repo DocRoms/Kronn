@@ -5215,9 +5215,8 @@ fn unwrap_api_compact_task(
     error: Option<String>,
 ) -> ToolOutcome {
     match (success, data) {
-        (true, Some(task)) => ok(
-            call,
-            json!({
+        (true, Some(task)) => {
+            let mut receipt = json!({
                 "id": task.summary.id,
                 "reference": task.summary.reference,
                 "title": task.summary.title,
@@ -5231,9 +5230,63 @@ fn unwrap_api_compact_task(
                     task.definition_of_done.len()
                 ),
                 "omitted": "description, full definition_of_done, events — call task_get for them"
-            }),
-        ),
+            });
+            // KT-2210 — a tag the agent left out but the update kept is said.
+            if !task.kept_board_tags.is_empty() {
+                receipt["kept_board_tags"] = json!(task.kept_board_tags);
+                receipt["kept_board_tags_note"] = json!(crate::db::planning::KEPT_BOARD_TAGS_NOTE);
+            }
+            ok(call, receipt)
+        }
         _ => fail(call, error.unwrap_or_else(|| "call failed".into())),
+    }
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod compact_task_tests {
+    use super::*;
+
+    /// KT-2210 — the receipt names a board tag the update kept, with the
+    /// note; without one it says nothing.
+    #[test]
+    fn a_kept_board_tag_is_named_in_the_receipt() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let mut task = crate::db::planning::create_task(
+            &conn,
+            &crate::models::CreatePlanningTaskRequest {
+                title: "card".into(),
+                discussion_id: None,
+                idempotency_key: None,
+                description: String::new(),
+                status: crate::models::PlanningTaskStatus::Todo,
+                priority: Default::default(),
+                parent_id: None,
+                project_ids: vec![],
+                tags: vec!["todo".into()],
+                definition_of_done: vec![],
+                links: vec![],
+                actor: Default::default(),
+            },
+        )
+        .unwrap();
+        let call = ToolCall {
+            id: "c".into(),
+            name: "task_update".into(),
+            arguments: json!({}),
+        };
+        let quiet = unwrap_api_compact_task(&call, true, Some(task.clone()), None);
+        assert!(quiet.content.get("kept_board_tags").is_none());
+        assert!(quiet.content.get("kept_board_tags_note").is_none());
+
+        task.kept_board_tags = vec!["todo".into()];
+        let said = unwrap_api_compact_task(&call, true, Some(task), None);
+        assert!(said.ok);
+        assert_eq!(said.content["kept_board_tags"], json!(["todo"]));
+        assert_eq!(
+            said.content["kept_board_tags_note"],
+            json!(crate::db::planning::KEPT_BOARD_TAGS_NOTE)
+        );
     }
 }
 

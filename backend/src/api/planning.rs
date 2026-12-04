@@ -136,6 +136,28 @@ pub async fn read_task(
 /// work, not a history that grows with every edit.
 pub const TASK_EVENTS_BRIEF_CAP: usize = 10;
 
+/// Keys of an `updated` event's changes that report what the update did
+/// besides its fields (KT-2210): a board tag it kept, rooms a migration moved.
+const EVENT_NOTES: &[&str] = &["kept_board_tags", "moved_rooms"];
+
+/// An `updated` event's brief: the fields it changed, without their bodies,
+/// and its notes on their own (they are not task fields).
+fn brief_changes(changes: &serde_json::Value, brief: &mut serde_json::Value) {
+    let Some(fields) = changes.as_object() else {
+        return;
+    };
+    brief["changed"] = fields
+        .keys()
+        .filter(|key| !EVENT_NOTES.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    for note in EVENT_NOTES {
+        if let Some(value) = fields.get(*note) {
+            brief[*note] = value.clone();
+        }
+    }
+}
+
 /// KT-1984 — a task as an agent reads it: everything but the bodies of its
 /// history. An `updated` event carries the whole previous description, so the
 /// answer grew with each edit; the event keeps who, when and which fields.
@@ -157,9 +179,7 @@ pub fn task_compact_view(task: &PlanningTaskDetail) -> serde_json::Value {
                 "created_at": event.created_at,
             });
             if event.action == "updated" {
-                if let Some(fields) = event.changes.as_object() {
-                    brief["changed"] = fields.keys().cloned().collect();
-                }
+                brief_changes(&event.changes, &mut brief);
             }
             brief
         })
@@ -704,5 +724,31 @@ pub async fn decide_proposal_item(
             StatusCode::INTERNAL_SERVER_ERROR,
             planning_error::<ProposalDecisionResponse>(error),
         ),
+    }
+}
+
+#[cfg(test)]
+mod brief_changes_tests {
+    use super::brief_changes;
+    use serde_json::json;
+
+    /// KT-2210 — a kept board tag or a moved room is not a changed field.
+    #[test]
+    fn an_event_note_is_named_apart_from_the_changed_fields() {
+        let mut brief = json!({});
+        brief_changes(
+            &json!({"tags": ["a", "todo"], "kept_board_tags": ["todo"]}),
+            &mut brief,
+        );
+        assert_eq!(brief["changed"], json!(["tags"]));
+        assert_eq!(brief["kept_board_tags"], json!(["todo"]));
+
+        let mut brief = json!({});
+        brief_changes(
+            &json!({"project_ids": ["p1"], "moved_rooms": ["d1"]}),
+            &mut brief,
+        );
+        assert_eq!(brief["changed"], json!(["project_ids"]));
+        assert_eq!(brief["moved_rooms"], json!(["d1"]));
     }
 }

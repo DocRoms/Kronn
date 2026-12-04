@@ -6783,7 +6783,7 @@ suggestion; that would overwrite the real value with a placeholder
   'wiz.stepTypeSubWorkflowHint': 'Runs ANOTHER workflow as a nested child run (with its own loops/conditions). Great for reusing a pipeline (implement→review→tests) as a building block.',
   'wiz.stepTypeTriggerWorkflow': 'Trigger a workflow',
   'wiz.stepTypeTaskBoard': 'Task board',
-  'wiz.stepTypeTaskBoardHint': 'Reads or changes the planning tasks carrying this tag, as a board (to do, in progress, done). No agent, no network.',
+  'wiz.stepTypeTaskBoardHint': 'Reads or changes the tasks carrying this tag, as a board (to do, in progress, done). In a workflow with a project, it works in the run’s project: add creates the task there, discuss opens its discussion there, and it sees only the tasks of that project and of the projects its access lets it plan in. Without a project, it works on your personal tasks only. No agent, no network.',
   'wiz.stepTypeDecide': 'Decision (AI)',
   'wiz.stepTypeDecideHint': 'A decision model answers closed questions (yes/no, choice, score) and steers what comes next. No agent.',
   'wiz.stepTypeDecideUnavailable': 'First choose a decision model in Config › Agents › Ollama (row « Décision »).',

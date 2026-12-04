@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::db::task_boards::{self, BoardTask};
@@ -48,6 +48,11 @@ pub struct BoardInput {
     pub description: String,
     pub tags: String,
     pub done_limit: u32,
+    /// The run's project: where `add` creates its task and `discuss` its room.
+    pub project_id: Option<String>,
+    /// The projects whose tasks the board reads and changes; empty = the
+    /// personal list (project-less tasks only). See [`board_projects`].
+    pub project_ids: Vec<String>,
 }
 
 fn render(context: &TemplateContext, template: &str) -> Result<String> {
@@ -74,6 +79,8 @@ fn render_input(config: &TaskBoardConfig, context: &TemplateContext) -> Result<B
             .done_limit
             .unwrap_or(DEFAULT_DONE_LIMIT)
             .clamp(1, MAX_DONE_LIMIT),
+        project_id: None,
+        project_ids: vec![],
     })
 }
 
@@ -137,15 +144,28 @@ fn open_in_order<'a>(tasks: &'a [BoardTask], order: &[String]) -> Vec<&'a BoardT
     fresh
 }
 
-fn open_ids(conn: &Connection, tag: &str) -> Result<Vec<String>> {
-    let tasks = task_boards::load_tasks(conn, tag)?;
-    let order = task_boards::get_order(conn, tag)?;
-    Ok(open_in_order(&tasks, &order)
+/// Store `ids` as the board's order. Several scopes share one tag (each project,
+/// the personal list): the open cards this scope does not see keep their
+/// stored order after its own.
+fn save_order(conn: &Connection, tag: &str, visible: &[BoardTask], ids: &[String]) -> Result<()> {
+    let seen: std::collections::HashSet<&str> =
+        visible.iter().map(|task| task.id.as_str()).collect();
+    let open_elsewhere: std::collections::HashSet<String> = task_boards::open_task_ids(conn, tag)?
         .into_iter()
-        .map(|task| task.id.clone())
-        .collect())
+        .filter(|id| !seen.contains(id.as_str()))
+        .collect();
+    let mut all = ids.to_vec();
+    all.extend(
+        task_boards::get_order(conn, tag)?
+            .into_iter()
+            .filter(|id| open_elsewhere.contains(id)),
+    );
+    task_boards::set_order(conn, tag, &all)
 }
 
+/// A board row. Its tags leave the board tag out: a Page shows them as chips,
+/// and every card carries it. An agent update that copies them keeps the task
+/// on its board all the same (`db::planning::update_task`).
 fn row(task: &BoardTask, tag: &str) -> Value {
     let mut row = json!({
         "id": task.id,
@@ -165,10 +185,20 @@ fn row(task: &BoardTask, tag: &str) -> Value {
     row
 }
 
-/// The board as Page rows: open cards in order, the latest done ones, then one
-/// end marker per column.
+/// The personal board as Page rows: project-less tasks only.
 pub fn board_rows(conn: &Connection, tag: &str, done_limit: u32) -> Result<Vec<Value>> {
-    let tasks = task_boards::load_tasks(conn, tag)?;
+    board_rows_in_projects(conn, tag, done_limit, &[])
+}
+
+/// The board as Page rows, as `projects` see it (empty = the personal list):
+/// open cards in order, the latest done ones, then one end marker per column.
+pub fn board_rows_in_projects(
+    conn: &Connection,
+    tag: &str,
+    done_limit: u32,
+    projects: &[String],
+) -> Result<Vec<Value>> {
+    let tasks = task_boards::load_tasks_in_projects(conn, tag, Some(projects))?;
     let order = task_boards::get_order(conn, tag)?;
     let mut done: Vec<&BoardTask> = tasks.iter().filter(|t| t.status == "done").collect();
     done.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -196,17 +226,25 @@ fn actor(workflow_id: &str) -> PlanningActor {
     }
 }
 
-/// The board task `reference` names; refuses any task without the board tag.
-fn board_task(conn: &Connection, tag: &str, reference: &str) -> Result<BoardTask> {
+/// The board task `reference` names; refuses any task without the board tag or
+/// outside `projects`.
+fn board_task(
+    conn: &Connection,
+    tag: &str,
+    reference: &str,
+    projects: &[String],
+) -> Result<BoardTask> {
     if reference.is_empty() {
         bail!("No task given");
     }
     let id = crate::db::planning::lookup_task_id(conn, reference)?
         .ok_or_else(|| anyhow!("Task {reference} not found"))?;
-    task_boards::load_tasks(conn, tag)?
+    task_boards::load_tasks_in_projects(conn, tag, Some(projects))?
         .into_iter()
         .find(|task| task.id == id)
-        .ok_or_else(|| anyhow!("Task {reference} is not on the board (tag `{tag}` missing)"))
+        .ok_or_else(|| {
+            anyhow!("Task {reference} is not on the board (tag `{tag}` missing, or outside its projects)")
+        })
 }
 
 fn update(
@@ -234,10 +272,17 @@ fn update(
     Ok(())
 }
 
-fn put_first(conn: &Connection, tag: &str, task_id: &str) -> Result<()> {
+fn put_first(conn: &Connection, tag: &str, task_id: &str, projects: &[String]) -> Result<()> {
+    let tasks = task_boards::load_tasks_in_projects(conn, tag, Some(projects))?;
+    let order = task_boards::get_order(conn, tag)?;
     let mut ids = vec![task_id.to_string()];
-    ids.extend(open_ids(conn, tag)?.into_iter().filter(|id| id != task_id));
-    task_boards::set_order(conn, tag, &ids)
+    ids.extend(
+        open_in_order(&tasks, &order)
+            .into_iter()
+            .map(|task| task.id.clone())
+            .filter(|id| id != task_id),
+    );
+    save_order(conn, tag, &tasks, &ids)
 }
 
 /// Apply every operation but `discuss`, in one transaction. Returns what the
@@ -270,18 +315,18 @@ pub fn apply(conn: &Connection, input: &BoardInput, workflow_id: &str) -> Result
                     status: PlanningTaskStatus::Todo,
                     priority: Default::default(),
                     parent_id: None,
-                    project_ids: vec![],
+                    project_ids: input.project_id.iter().cloned().collect(),
                     tags,
                     definition_of_done: vec![],
                     links: vec![],
                     actor: actor.clone(),
                 },
             )?;
-            put_first(&tx, tag, &created.summary.id)?;
+            put_first(&tx, tag, &created.summary.id, &input.project_ids)?;
             json!({"id": created.summary.id, "ref": created.summary.reference, "column": "todo"})
         }
         TaskBoardOperation::Toggle => {
-            let task = board_task(&tx, tag, &input.task)?;
+            let task = board_task(&tx, tag, &input.task, &input.project_ids)?;
             let reopen = task.status == "done";
             let status = if reopen {
                 PlanningTaskStatus::Todo
@@ -291,12 +336,12 @@ pub fn apply(conn: &Connection, input: &BoardInput, workflow_id: &str) -> Result
             update(&tx, &task.id, &actor, |r| r.status = Some(status))?;
             if reopen {
                 // A reopened task comes back on top, where one looks for it.
-                put_first(&tx, tag, &task.id)?;
+                put_first(&tx, tag, &task.id, &input.project_ids)?;
             }
             json!({"id": task.id, "ref": task.reference, "column": if reopen { "todo" } else { "done" }})
         }
         TaskBoardOperation::Move => {
-            let task = board_task(&tx, tag, &input.task)?;
+            let task = board_task(&tx, tag, &input.task, &input.project_ids)?;
             let current = column_of(&task.status);
             let target = COLUMNS
                 .iter()
@@ -315,7 +360,8 @@ pub fn apply(conn: &Connection, input: &BoardInput, workflow_id: &str) -> Result
                 })?;
             }
             if target != "done" {
-                let tasks = task_boards::load_tasks(&tx, tag)?;
+                let tasks =
+                    task_boards::load_tasks_in_projects(&tx, tag, Some(&input.project_ids))?;
                 let order = task_boards::get_order(&tx, tag)?;
                 let mut list: Vec<&BoardTask> = open_in_order(&tasks, &order)
                     .into_iter()
@@ -336,12 +382,12 @@ pub fn apply(conn: &Connection, input: &BoardInput, workflow_id: &str) -> Result
                     });
                 list.insert(position, moved);
                 let ids: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
-                task_boards::set_order(&tx, tag, &ids)?;
+                save_order(&tx, tag, &tasks, &ids)?;
             }
             json!({"id": task.id, "ref": task.reference, "column": target})
         }
         TaskBoardOperation::Edit => {
-            let task = board_task(&tx, tag, &input.task)?;
+            let task = board_task(&tx, tag, &input.task, &input.project_ids)?;
             // Only what the reader changed is written: an untouched field keeps
             // its stored bytes, whatever the card or the template did to it.
             let title = input.title.trim();
@@ -390,10 +436,14 @@ async fn discuss(
     input: &BoardInput,
     workflow_id: &str,
 ) -> Result<Value> {
-    let (tag, reference) = (input.tag.clone(), input.task.clone());
+    let (tag, reference, project_ids) = (
+        input.tag.clone(),
+        input.task.clone(),
+        input.project_ids.clone(),
+    );
     let task = state
         .db
-        .with_conn(move |conn| board_task(conn, &tag, &reference))
+        .with_conn(move |conn| board_task(conn, &tag, &reference, &project_ids))
         .await?;
     if let Some(existing) = &task.discussion_id {
         return Ok(
@@ -402,7 +452,7 @@ async fn discuss(
     }
     let language = state.config.read().await.language.clone();
     let request = crate::models::CreateDiscussionRequest {
-        project_id: None,
+        project_id: input.project_id.clone(),
         title: truncate(&task.title, 120),
         agent: step.agent.clone(),
         connection_id: None,
@@ -456,9 +506,72 @@ async fn discuss(
     )
 }
 
+/// The project a run's board acts in: the run's own project (the one the
+/// bridge gives the run's agents), when the stored workflow declares a project
+/// (a home project or a project scope). A workflow that declares none is the
+/// personal list wherever it is launched from: a launch context gives its run
+/// a project, never its board. A run without a project stays personal, even
+/// when its workflow has a home project since (a run from before that).
+/// The stored row, not the run's copy: a launch writes the context's project
+/// into the copy's `project_id`.
+pub fn board_project(
+    conn: &Connection,
+    workflow_id: &str,
+    run_project: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(run_project) = run_project else {
+        return Ok(None);
+    };
+    let declares_a_project: bool = conn
+        .query_row(
+            "SELECT project_id IS NOT NULL
+                 OR (project_scope_json IS NOT NULL AND project_scope_json <> 'null')
+               FROM workflows WHERE id = ?1",
+            [workflow_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    Ok(declares_a_project.then(|| run_project.to_string()))
+}
+
+/// The projects a run's board reads and changes. Without a project: none, the
+/// personal list. With one: the run's project and the projects the workflow's
+/// « Accès » lets it plan in, by the rule its agents' tokens follow
+/// (`Reach::writes`), so the board never acts where its agents could not.
+pub fn board_projects(
+    conn: &Connection,
+    run_id: &str,
+    project_id: Option<&str>,
+) -> Result<Vec<String>> {
+    let Some(project_id) = project_id else {
+        return Ok(Vec::new());
+    };
+    let reach = crate::core::bridge_token::Reach {
+        bound: Some(project_id.to_string()),
+        granted: crate::db::discussion_scope::run_granted_projects(conn, run_id)?,
+    };
+    let mut statement = conn.prepare("SELECT id FROM projects ORDER BY id")?;
+    let mut projects: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|id| reach.writes(id))
+        .collect();
+    if !projects.iter().any(|id| id == project_id) {
+        projects.push(project_id.to_string());
+    }
+    Ok(projects)
+}
+
+/// Run a TaskBoard step. `run_project` is the run's own project
+/// (`workflow_runs.project_id`); [`board_project`] decides whether the board
+/// acts there or on the personal list.
 pub async fn execute_task_board_step(
     step: &WorkflowStep,
     workflow_id: &str,
+    run_id: &str,
+    run_project: Option<&str>,
     state: &AppState,
     context: &TemplateContext,
 ) -> StepOutcome {
@@ -466,8 +579,28 @@ pub async fn execute_task_board_step(
     let Some(config) = step.task_board.as_ref() else {
         return fail(step, started, "TaskBoard step missing `task_board`");
     };
-    let input = match render_input(config, context) {
+    let mut input = match render_input(config, context) {
         Ok(input) => input,
+        Err(error) => return fail(step, started, error),
+    };
+    let (workflow, run, project) = (
+        workflow_id.to_string(),
+        run_id.to_string(),
+        run_project.map(str::to_string),
+    );
+    match state
+        .db
+        .with_read_conn(move |conn| {
+            let project = board_project(conn, &workflow, project.as_deref())?;
+            let projects = board_projects(conn, &run, project.as_deref())?;
+            Ok((project, projects))
+        })
+        .await
+    {
+        Ok((project, projects)) => {
+            input.project_id = project;
+            input.project_ids = projects;
+        }
         Err(error) => return fail(step, started, error),
     };
     let touched = if input.operation == TaskBoardOperation::Discuss {
@@ -483,10 +616,14 @@ pub async fn execute_task_board_step(
         Ok(touched) => touched,
         Err(error) => return fail(step, started, error),
     };
-    let (tag, limit) = (input.tag.clone(), input.done_limit);
+    let (tag, limit, projects) = (
+        input.tag.clone(),
+        input.done_limit,
+        input.project_ids.clone(),
+    );
     let rows = match state
         .db
-        .with_read_conn(move |conn| board_rows(conn, &tag, limit))
+        .with_read_conn(move |conn| board_rows_in_projects(conn, &tag, limit, &projects))
         .await
     {
         Ok(rows) => rows,
@@ -575,6 +712,35 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         crate::db::migrations::run(&conn).unwrap();
         conn
+    }
+
+    fn project(id: &str) -> crate::models::Project {
+        let now = chrono::Utc::now();
+        crate::models::Project {
+            id: id.into(),
+            name: id.into(),
+            path: format!("/tmp/{id}"),
+            repo_url: None,
+            token_override: None,
+            ai_config: crate::models::AiConfigStatus {
+                detected: false,
+                configs: vec![],
+            },
+            audit_status: Default::default(),
+            ai_todo_count: 0,
+            tech_debt_count: 0,
+            needs_docs_migration: false,
+            path_exists: true,
+            write_access: None,
+            mcp_sync_report: None,
+            default_skill_ids: vec![],
+            default_profile_id: None,
+            briefing_notes: None,
+            linked_repos: vec![],
+            workspace: None,
+            created_at: now,
+            updated_at: now,
+        }
     }
 
     fn run(
@@ -739,6 +905,639 @@ mod tests {
         assert!(row["ref"].as_str().unwrap().starts_with("KT-"));
         assert!(row["created_at"].as_str().is_some() && row["updated_at"].as_str().is_some());
         assert!(row.get("discussion_id").is_none());
+    }
+
+    /// A row's tags leave the board tag out (a Page shows them as chips), and
+    /// an agent's update built from them keeps the task on its board; a human
+    /// still takes a task off a board on purpose.
+    #[test]
+    fn an_update_built_from_a_row_keeps_the_board_tag() {
+        let conn = conn();
+        let id = run(&conn, TaskBoardOperation::Add, |i| {
+            i.title = "card".into();
+            i.tags = "ux".into();
+        })
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let row_tags = |conn: &Connection| -> Option<Vec<String>> {
+            let row = board_rows(conn, "todo", 15)
+                .unwrap()
+                .into_iter()
+                .find(|row| row["id"] == id.as_str())?;
+            Some(
+                row["tags"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|tag| tag.as_str().unwrap().to_string())
+                    .collect(),
+            )
+        };
+        let tags = row_tags(&conn).expect("on the board");
+        assert_eq!(tags, vec!["ux".to_string()], "no chip of the board tag");
+        let agent = PlanningActor {
+            kind: PlanningActorKind::Agent,
+            id: Some("Codex".into()),
+            ..Default::default()
+        };
+        let mut edited = tags.clone();
+        edited.push("later".into());
+        update(&conn, &id, &agent, |request| request.tags = Some(edited)).unwrap();
+        assert_eq!(
+            row_tags(&conn).expect("still on the board"),
+            vec!["later".to_string(), "ux".to_string()]
+        );
+        let stored = crate::db::planning::get_task(&conn, &id).unwrap().unwrap();
+        assert_eq!(stored.summary.tags, vec!["later", "todo", "ux"]);
+
+        let human = PlanningActor {
+            kind: PlanningActorKind::Human,
+            ..Default::default()
+        };
+        update(&conn, &id, &human, |request| {
+            request.tags = Some(vec!["ux".into()])
+        })
+        .unwrap();
+        assert!(row_tags(&conn).is_none(), "a human took it off the board");
+    }
+
+    fn agent_retags(
+        conn: &Connection,
+        id: &str,
+        tags: &[&str],
+    ) -> Result<crate::models::PlanningTaskDetail> {
+        crate::db::planning::update_task(
+            conn,
+            id,
+            &UpdatePlanningTaskRequest {
+                title: None,
+                description: None,
+                status: None,
+                priority: None,
+                parent_id: None,
+                blocked_reason: None,
+                rank: None,
+                project_ids: None,
+                tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                definition_of_done: None,
+                links: None,
+                actor: PlanningActor {
+                    kind: PlanningActorKind::Agent,
+                    id: Some("Codex".into()),
+                    ..Default::default()
+                },
+            },
+        )
+    }
+
+    /// The guard keeps only the tag of a board the open task is a card of, says
+    /// so in the answer, and counts it in the 50-tag cap. Any other tag, even
+    /// one a board of other tasks uses, goes as asked.
+    #[test]
+    fn only_the_tag_of_a_board_the_task_is_a_card_of_is_kept() {
+        let conn = conn();
+        let card = add(&conn, "card");
+        // A `bug` board exists, but `card` is not one of its cards.
+        let bug_card = run(&conn, TaskBoardOperation::Add, |i| {
+            i.tag = "bug".into();
+            i.title = "a bug card".into();
+        })
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        update(&conn, &card, &actor("wf-test"), |request| {
+            request.tags = Some(vec!["todo".into(), "bug".into(), "regression".into()])
+        })
+        .unwrap();
+        assert!(!task_boards::get_order(&conn, "bug")
+            .unwrap()
+            .contains(&card));
+
+        let answer = agent_retags(&conn, &card, &["regression"]).unwrap();
+        assert_eq!(answer.summary.tags, vec!["regression", "todo"]);
+        assert_eq!(
+            answer.kept_board_tags,
+            vec!["todo"],
+            "bug was removed as asked"
+        );
+        // Events come newest first.
+        let event = &answer.events.first().unwrap().changes;
+        assert_eq!(event["kept_board_tags"], json!(["todo"]));
+
+        // Nothing kept, nothing said.
+        let answer = agent_retags(&conn, &card, &["todo", "later"]).unwrap();
+        assert!(answer.kept_board_tags.is_empty());
+        assert!(serde_json::to_value(&answer)
+            .unwrap()
+            .get("kept_board_tags")
+            .is_none());
+
+        // A closed task is no card any more: its tag goes as asked.
+        run(&conn, TaskBoardOperation::Toggle, |i| i.task = card.clone()).unwrap();
+        let answer = agent_retags(&conn, &card, &["later"]).unwrap();
+        assert_eq!(answer.summary.tags, vec!["later"]);
+        assert!(answer.kept_board_tags.is_empty());
+
+        // The cap counts the kept tag.
+        let fifty: Vec<String> = (0..50).map(|n| format!("t{n}")).collect();
+        let fifty: Vec<&str> = fifty.iter().map(String::as_str).collect();
+        let error = agent_retags(&conn, &bug_card, &fifty).unwrap_err();
+        assert!(
+            error.to_string().contains("board tags kept included (bug)"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn scoped_board_reads_and_writes_only_allowed_projects_or_personal_tasks() {
+        let conn = conn();
+        crate::db::projects::insert_project(&conn, &project("p1")).unwrap();
+        crate::db::projects::insert_project(&conn, &project("p2")).unwrap();
+        let create = |title: &str, projects: Vec<String>| {
+            crate::db::planning::create_task(
+                &conn,
+                &CreatePlanningTaskRequest {
+                    title: title.into(),
+                    discussion_id: None,
+                    idempotency_key: None,
+                    description: String::new(),
+                    status: PlanningTaskStatus::Todo,
+                    priority: Default::default(),
+                    parent_id: None,
+                    project_ids: projects,
+                    tags: vec!["todo".into()],
+                    definition_of_done: vec![],
+                    links: vec![],
+                    actor: Default::default(),
+                },
+            )
+            .unwrap()
+            .summary
+        };
+        let allowed = create("allowed", vec!["p1".into()]);
+        let denied = create("denied", vec!["p2".into()]);
+        let personal = create("personal", vec![]);
+        assert_eq!(
+            board_rows_in_projects(&conn, "todo", 15, &["p1".into()])
+                .unwrap()
+                .iter()
+                .filter(|row| row.get("sentinel").is_none())
+                .count(),
+            1
+        );
+        assert!(board_task(&conn, "todo", &allowed.reference, &["p1".into()]).is_ok());
+        assert!(board_task(&conn, "todo", &denied.reference, &["p1".into()]).is_err());
+        assert!(board_task(&conn, "todo", &personal.reference, &[]).is_ok());
+        assert!(board_task(&conn, "todo", &allowed.reference, &[]).is_err());
+    }
+
+    /// One tag, several scopes: a project board's writes keep the personal
+    /// list's order, and the other way round. Each scope's order is first set
+    /// unlike the default (newest first), so an order lost shows.
+    #[test]
+    fn a_scope_reorders_its_cards_without_losing_another_scope_order() {
+        let conn = conn();
+        crate::db::projects::insert_project(&conn, &project("p1")).unwrap();
+        let in_project = |i: &mut BoardInput| {
+            i.project_id = Some("p1".into());
+            i.project_ids = vec!["p1".into()];
+        };
+        let project_titles = |conn: &Connection| -> Vec<String> {
+            board_rows_in_projects(conn, "todo", 15, &["p1".into()])
+                .unwrap()
+                .into_iter()
+                .filter(|row| row["column"] == "todo")
+                .filter_map(|row| row["title"].as_str().map(str::to_string))
+                .collect()
+        };
+        let add_in_project = |title: &str| {
+            run(&conn, TaskBoardOperation::Add, |i| {
+                in_project(i);
+                i.title = title.into();
+            })
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // The personal list: [first, second], the default would be [second, first].
+        let first = add(&conn, "first");
+        let second = add(&conn, "second");
+        run(&conn, TaskBoardOperation::Move, |i| {
+            i.task = second.clone();
+            i.column = column_marker("todo");
+        })
+        .unwrap();
+        assert_eq!(titles(&conn, "todo"), vec!["first", "second"]);
+
+        // The project's writes: add twice (each puts its card first), then the
+        // same reorder.
+        add_in_project("project first");
+        let project_second = add_in_project("project second");
+        assert_eq!(
+            project_titles(&conn),
+            vec!["project second", "project first"]
+        );
+        assert_eq!(titles(&conn, "todo"), vec!["first", "second"]);
+        run(&conn, TaskBoardOperation::Move, |i| {
+            in_project(i);
+            i.task = project_second.clone();
+            i.column = column_marker("todo");
+        })
+        .unwrap();
+        assert_eq!(
+            project_titles(&conn),
+            vec!["project first", "project second"]
+        );
+        assert_eq!(
+            titles(&conn, "todo"),
+            vec!["first", "second"],
+            "the personal order survives the project's writes"
+        );
+
+        // A personal write keeps the project's order in turn.
+        add(&conn, "third");
+        run(&conn, TaskBoardOperation::Toggle, |i| {
+            i.task = first.clone()
+        })
+        .unwrap();
+        assert_eq!(titles(&conn, "todo"), vec!["third", "second"]);
+        assert_eq!(
+            project_titles(&conn),
+            vec!["project first", "project second"],
+            "the project's order survives the personal writes"
+        );
+    }
+
+    /// A stored workflow with one TaskBoard `add` step on `todo`.
+    fn stored_workflow(conn: &Connection, id: &str, home: Option<&str>, scope: Option<Value>) {
+        let workflow: crate::models::Workflow = serde_json::from_value(json!({
+            "id": id, "name": id, "project_id": home, "project_scope": scope,
+            "trigger": {"type": "Manual"}, "actions": [], "safety": {}, "enabled": true,
+            "steps": [{"name": "board", "step_type": {"type": "TaskBoard"},
+                       "task_board": {"tag": "todo", "operation": "add", "title": "{{title}}"}}],
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        crate::db::workflows::insert_workflow(conn, &workflow).unwrap();
+    }
+
+    /// The board acts in the run's project only when the stored workflow
+    /// declares a project; a launch context never makes a global workflow's
+    /// board a project board, and a run without a project stays personal.
+    #[test]
+    fn a_board_acts_in_the_run_project_only_when_its_workflow_declares_one() {
+        let conn = conn();
+        for id in ["p1", "p2"] {
+            crate::db::projects::insert_project(&conn, &project(id)).unwrap();
+        }
+        stored_workflow(&conn, "wf-global", None, None);
+        stored_workflow(&conn, "wf-home", Some("p1"), None);
+        stored_workflow(
+            &conn,
+            "wf-multi",
+            None,
+            Some(json!({"type": "Projects", "project_ids": ["p1", "p2"]})),
+        );
+        let place =
+            |workflow: &str, run: Option<&str>| board_project(&conn, workflow, run).unwrap();
+        assert_eq!(place("wf-global", Some("p1")), None);
+        assert_eq!(place("wf-global", None), None);
+        assert_eq!(place("wf-home", Some("p1")), Some("p1".into()));
+        assert_eq!(place("wf-home", None), None, "a run without a project");
+        assert_eq!(place("wf-multi", Some("p2")), Some("p2".into()));
+        assert_eq!(place("wf-deleted", Some("p1")), None);
+    }
+
+    /// KT-2210 migration: a project-less task a project workflow's TaskBoard
+    /// created joins that workflow's project, and nothing else moves.
+    #[test]
+    fn the_migration_puts_a_project_board_task_back_in_its_project() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        crate::db::migrations::run_through(&conn, "312_trust_audit_facts").unwrap();
+        for id in ["p1", "p2"] {
+            crate::db::projects::insert_project(&conn, &project(id)).unwrap();
+        }
+        stored_workflow(&conn, "wf-home", Some("p1"), None);
+        stored_workflow(&conn, "wf-global", None, None);
+        stored_workflow(
+            &conn,
+            "wf-multi",
+            Some("p1"),
+            Some(json!({"type": "Projects", "project_ids": ["p2"]})),
+        );
+        let add_by = |workflow: &str, title: &str, tags: &str| -> String {
+            let input = BoardInput {
+                tag: "todo".into(),
+                operation: TaskBoardOperation::Add,
+                title: title.into(),
+                tags: tags.into(),
+                done_limit: 15,
+                ..Default::default()
+            };
+            apply(&conn, &input, workflow).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let board_task_id = add_by("wf-home", "from the project board", "");
+        let done_task = add_by("wf-home", "done since", "");
+        update(&conn, &done_task, &actor("wf-home"), |r| {
+            r.status = Some(PlanningTaskStatus::Done)
+        })
+        .unwrap();
+        let other_tag = add_by("wf-home", "other board", "");
+        conn.execute(
+            "DELETE FROM planning_task_tags WHERE task_id = ?1",
+            [&other_tag],
+        )
+        .unwrap();
+        let human_edited = add_by("wf-home", "edited by a human", "");
+        update(
+            &conn,
+            &human_edited,
+            &PlanningActor {
+                kind: PlanningActorKind::Human,
+                ..Default::default()
+            },
+            |r| r.title = Some("renamed".into()),
+        )
+        .unwrap();
+        let personal = add_by("wf-global", "personal", "");
+        let multi = add_by("wf-multi", "multi-project", "");
+        let by_hand = crate::db::planning::create_task(
+            &conn,
+            &CreatePlanningTaskRequest {
+                title: "by hand".into(),
+                discussion_id: None,
+                idempotency_key: None,
+                description: String::new(),
+                status: PlanningTaskStatus::Todo,
+                priority: Default::default(),
+                parent_id: None,
+                project_ids: vec![],
+                tags: vec!["todo".into()],
+                definition_of_done: vec![],
+                links: vec![],
+                actor: Default::default(),
+            },
+        )
+        .unwrap()
+        .summary
+        .id;
+
+        // The creating run, when kept: one with the home project moves its
+        // task, one without a project (a personal-list run) keeps it personal.
+        let created_at = |task: &str, at: &str| {
+            conn.execute(
+                "UPDATE planning_task_events SET created_at = ?2
+                  WHERE task_id = ?1 AND action = 'created'",
+                [task, at],
+            )
+            .unwrap();
+        };
+        let kept_run = |id: &str, project: Option<&str>, from: &str, to: &str| {
+            conn.execute(
+                "INSERT INTO workflow_runs (id, workflow_id, project_id, started_at, finished_at)
+                 VALUES (?1, 'wf-home', ?2, ?3, ?4)",
+                rusqlite::params![id, project, from, to],
+            )
+            .unwrap();
+        };
+        let in_a_project_run = add_by("wf-home", "in a project run", "");
+        created_at(&in_a_project_run, "2026-03-01T10:30:00.123456789+00:00");
+        kept_run(
+            "run-p1",
+            Some("p1"),
+            "2026-03-01T10:00:00+00:00",
+            "2026-03-01T11:00:00+00:00",
+        );
+        let in_a_personal_run = add_by("wf-home", "in a personal run", "");
+        created_at(&in_a_personal_run, "2026-02-01T10:30:00+00:00");
+        kept_run(
+            "run-personal",
+            None,
+            "2026-02-01T10:00:00.5+00:00",
+            "2026-02-01T11:00:00+00:00",
+        );
+        // A run of the same workflow in another project (its project was
+        // chosen at launch) made the task there: it does not go to p1.
+        let in_another_project_run = add_by("wf-home", "in a p2 run", "");
+        created_at(&in_another_project_run, "2026-04-01T10:30:00+00:00");
+        kept_run(
+            "run-p2",
+            Some("p2"),
+            "2026-04-01T10:00:00+00:00",
+            "2026-04-01T11:00:00+00:00",
+        );
+
+        // Rooms: the one the board opened moves with its task; one an agent
+        // linked and one of a task that stays personal do not. A task linked
+        // to a room of another project is in that project (its projects
+        // include its rooms'): neither moves. A task linked to a room of its
+        // workflow's own project still joins it: its board reads only the
+        // task's own projects. A board room that also holds a task that does
+        // not move with it (another project's, or a personal one) stays: that
+        // task would gain the project.
+        let in_a_p2_room = add_by("wf-home", "in a p2 room", "");
+        let in_a_p1_room = add_by("wf-home", "in a p1 room", "");
+        let beside_a_p2_task = add_by("wf-home", "beside a p2 task", "");
+        let beside_a_personal_task = add_by("wf-home", "beside a personal task", "");
+        let by_hand_in = |title: &str, project_ids: Vec<String>| -> String {
+            crate::db::planning::create_task(
+                &conn,
+                &CreatePlanningTaskRequest {
+                    title: title.into(),
+                    discussion_id: None,
+                    idempotency_key: None,
+                    description: String::new(),
+                    status: PlanningTaskStatus::Todo,
+                    priority: Default::default(),
+                    parent_id: None,
+                    project_ids,
+                    tags: vec![],
+                    definition_of_done: vec![],
+                    links: vec![],
+                    actor: Default::default(),
+                },
+            )
+            .unwrap()
+            .summary
+            .id
+        };
+        let p2_task = by_hand_in("a p2 task", vec!["p2".into()]);
+        let agent_personal_task = by_hand_in("an agent's personal task", vec![]);
+        let room = |id: &str, project: Option<&str>| {
+            conn.execute(
+                "INSERT INTO discussions (id, project_id, title, agent, created_at, updated_at)
+                 VALUES (?1, ?2, ?1, 'Codex', 'now', 'now')",
+                rusqlite::params![id, project],
+            )
+            .unwrap();
+        };
+        let link = |task: &str, room: &str, by: PlanningActor| {
+            crate::db::planning::link_discussion(
+                &conn,
+                task,
+                &LinkPlanningDiscussionRequest {
+                    discussion_id: room.into(),
+                    placement: Default::default(),
+                    is_primary: false,
+                    position: None,
+                    actor: by,
+                },
+            )
+            .unwrap();
+        };
+        let an_agent = PlanningActor {
+            kind: PlanningActorKind::Agent,
+            id: Some("Codex".into()),
+            ..Default::default()
+        };
+        for (id, project) in [
+            ("room-board", None),
+            ("room-agent", None),
+            ("room-p2", Some("p2")),
+            ("room-p1", Some("p1")),
+            ("room-personal", None),
+            ("room-shared-p2", None),
+            ("room-shared-personal", None),
+        ] {
+            room(id, project);
+        }
+        link(&board_task_id, "room-board", actor("wf-home"));
+        link(&board_task_id, "room-agent", an_agent.clone());
+        link(&in_a_p2_room, "room-p2", actor("wf-home"));
+        link(&in_a_p1_room, "room-p1", an_agent.clone());
+        link(&personal, "room-personal", actor("wf-global"));
+        link(&beside_a_p2_task, "room-shared-p2", actor("wf-home"));
+        link(&p2_task, "room-shared-p2", an_agent.clone());
+        link(
+            &beside_a_personal_task,
+            "room-shared-personal",
+            actor("wf-home"),
+        );
+        link(&agent_personal_task, "room-shared-personal", an_agent);
+        let updated_at = |id: &str| -> String {
+            conn.query_row(
+                "SELECT updated_at FROM planning_tasks WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let before = updated_at(&board_task_id);
+
+        crate::db::migrations::run(&conn).unwrap();
+
+        let projects = |id: &str| {
+            crate::db::planning::get_task(&conn, id)
+                .unwrap()
+                .unwrap()
+                .summary
+                .project_ids
+        };
+        assert_eq!(projects(&board_task_id), vec!["p1".to_string()]);
+        assert_eq!(projects(&done_task), vec!["p1".to_string()]);
+        assert_eq!(projects(&in_a_project_run), vec!["p1".to_string()]);
+        assert_eq!(projects(&in_a_p2_room), vec!["p2".to_string()]);
+        let own_projects = |id: &str| -> Vec<String> {
+            let mut statement = conn
+                .prepare("SELECT project_id FROM planning_task_projects WHERE task_id = ?1")
+                .unwrap();
+            statement
+                .query_map([id], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert!(own_projects(&in_a_p2_room).is_empty());
+        assert_eq!(own_projects(&in_a_p1_room), vec!["p1".to_string()]);
+        for moved in [&beside_a_p2_task, &beside_a_personal_task] {
+            assert_eq!(own_projects(moved), vec!["p1".to_string()], "{moved}");
+        }
+        assert_eq!(projects(&p2_task), vec!["p2".to_string()]);
+        for untouched in [
+            &other_tag,
+            &human_edited,
+            &personal,
+            &multi,
+            &by_hand,
+            &in_a_personal_run,
+            &in_another_project_run,
+            &agent_personal_task,
+        ] {
+            assert!(projects(untouched).is_empty(), "{untouched}");
+        }
+        assert_ne!(
+            updated_at(&board_task_id),
+            before,
+            "the move dates the task"
+        );
+        let room_project = |id: &str| -> Option<String> {
+            conn.query_row(
+                "SELECT project_id FROM discussions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(room_project("room-board").as_deref(), Some("p1"));
+        assert_eq!(room_project("room-agent"), None);
+        assert_eq!(room_project("room-p2").as_deref(), Some("p2"));
+        assert_eq!(room_project("room-p1").as_deref(), Some("p1"));
+        assert_eq!(room_project("room-personal"), None);
+        assert_eq!(room_project("room-shared-p2"), None);
+        assert_eq!(room_project("room-shared-personal"), None);
+        let room_updated_at = |id: &str| -> String {
+            conn.query_row(
+                "SELECT updated_at FROM discussions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_ne!(
+            room_updated_at("room-board"),
+            "now",
+            "the move dates the room"
+        );
+        assert_eq!(room_updated_at("room-shared-p2"), "now");
+        let journal = |id: &str| -> Vec<Value> {
+            let mut statement = conn
+                .prepare(
+                    "SELECT changes_json FROM planning_task_events
+                      WHERE task_id = ?1 AND actor_kind = 'system'",
+                )
+                .unwrap();
+            statement
+                .query_map([id], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|changes| serde_json::from_str(&changes.unwrap()).unwrap())
+                .collect()
+        };
+        assert_eq!(
+            journal(&board_task_id),
+            vec![json!({"project_ids": ["p1"], "moved_rooms": ["room-board"]})],
+            "the move and the room that moved with it are in the task's journal"
+        );
+        assert_eq!(
+            journal(&beside_a_p2_task),
+            vec![json!({"project_ids": ["p1"]})],
+            "a room that stays is not named"
+        );
+        let rows = board_rows_in_projects(&conn, "todo", 15, &["p1".into()]).unwrap();
+        for on_the_board in [&board_task_id, &in_a_p1_room] {
+            assert!(
+                rows.iter().any(|row| row["id"] == on_the_board.as_str()),
+                "{on_the_board}"
+            );
+        }
     }
 
     #[test]

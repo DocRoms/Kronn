@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:266-267#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:313-314#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -37,7 +37,7 @@ estimate counts that exported metadata.
 [src: file: backend/src/models/artifact_portability.rs:54-74#ArtifactBundle]
 [src: file: backend/src/api/artifact_portability.rs:26-29#MAX_BUNDLE_ITEMS]
 [src: file: backend/src/api/artifact_portability.rs:73-78#export_bare_page]
-[src: file: backend/src/api/artifact_portability.rs:359-368#export_bundle]
+[src: file: backend/src/api/artifact_portability.rs:363-372#export_bundle]
 
 Import is available in the library and in a workflow's publishing step before
 the library is activated. The user selects a project and reviews each planned
@@ -78,9 +78,9 @@ What the exported content names and the file does not hold is listed in
 profile that no longer exists, and the id of a saved Artifact, workflow or Quick
 object pasted in a step text. The Workflows and Artifacts pages show that list
 before the file is downloaded.
-[src: file: backend/src/api/artifact_portability/import.rs:643-649#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:874-876#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:71-74#setApprovedExecIds]
+[src: file: backend/src/api/artifact_portability/import.rs:694-700#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:934-936#digest]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:76-79#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -91,7 +91,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1043#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1106#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:327-346#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -116,7 +116,7 @@ cannot take the marker back fails the export with a message instead.
 [src: file: backend/src/core/export_secrets.rs:3972-4004#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
-[src: file: backend/src/api/artifact_portability/import.rs:419-423#remap_value]
+[src: file: backend/src/api/artifact_portability/import.rs:426-430#remap_value]
 
 `GET /api/pages/{id}/export`, `POST /api/pages/import/preview` and
 `POST /api/pages/import` retain the established Artifact API naming. Import requires
@@ -126,7 +126,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1234-1255#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1289-1291#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1377-1379#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -266,7 +266,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:7583-7609#delete_run]
+[src: file: backend/src/api/workflows.rs:7724-7750#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -379,7 +379,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8135-8142#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8145-8152#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -697,8 +697,58 @@ board tag; it refuses any task without it. The order of open cards lives in
 `task_board_orders` per tag, because the planning `rank` is renumbered across
 a priority band. Its `data.rows` ends with one `__col_<column>__` marker per
 column, which the Artifact binds to for "end of column" moves.
-`[src: file: backend/src/workflows/task_board_step.rs:199-200#board_task]`
-`[src: file: backend/src/db/task_boards.rs:78#task_board_orders]`
+
+Where a board acts (KT-2210):
+- **A workflow that declares a project** (a home project or a project scope)
+  acts in its run's project, the one the bridge gives the run's agents: `add`
+  creates the task there, `discuss` opens the task's room there (an Agent step
+  joins it by `room_id`). The board reads and changes only the tasks whose
+  every project is the run's project or one the workflow's « Accès » lets it
+  plan in (`Reach::writes` over the run's validated grants, the rule its
+  agents' tokens follow). A task also linked to a project outside that reach is
+  not on the board.
+- **A workflow that declares no project** (« Ma Todo ») is the personal list,
+  wherever it is launched from: only project-less tasks, created and discussed
+  without a project. A launch from a project's room, page or agent gives its
+  run that project, never its board. A run without a project is personal too,
+  even when its workflow has a home project since.
+- **One stored order per tag** is shared by every scope: a scope's write keeps
+  the stored order of the open cards it does not see.
+- **The board tag stays.** A row's `tags` leave it out (the Page shows tags as
+  chips). A tag replacement by an agent or the backend keeps the tag of each
+  board the open task is a card of (the board's stored order lists it), so an
+  update built from a row never takes a task off its board. Any other tag goes
+  as asked. The answer names what it kept in `kept_board_tags`, and the
+  `task_update` receipts (MCP and native) add a note saying so. The 50-tag cap
+  counts the kept tags. The task leaves the board when it is done or archived,
+  or when a human removes the tag.
+- A stored order is per tag, shared by every board of that tag, so deleting a
+  board's workflow does not delete it. Its open cards keep the tag until they
+  are done or a human removes it.
+- Migration `313_task_board_tasks_join_their_project` gave the tasks a
+  project workflow's board had created without a project (before KT-2210) its
+  home project, when no human changed them since and no linked room of
+  another project holds them, and moved the project-less
+  rooms that board's `discuss` had linked to them into that project too (the
+  project only, no worktree). A room moved only when every task linked to it
+  moved to that same project (a task's projects include its rooms', so
+  another task would have gained the project); each moved task's journal
+  event names the rooms that moved with it (`moved_rooms`, listed apart from
+  `changed` in `task_get`). The creating run is not recorded on the task: a
+  kept run of the workflow that was running then without that project keeps the
+  task personal; with no kept run, the workflow's current home project is
+  taken. A templated tag or a TaskBoard nested in another step is not
+  recognised. A Page keeps the rows its board last published until the
+  board's next run, so a moved task stays on the personal list's Page until
+  then.
+
+`[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
+`[src: file: backend/src/workflows/task_board_step.rs:517#board_project]`
+`[src: file: backend/src/workflows/task_board_step.rs:542#board_projects]`
+`[src: file: backend/src/db/planning.rs:499#keep_board_tags]`
+`[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
+`[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
+`[src: file: backend/src/db/task_boards.rs:115#task_board_orders]`
 `[src: file: backend/src/workflows/task_board_step.rs:34-37#column_marker]`
 `[src: file: backend/src/core/default_todo/board.html:297#marker]`
 
@@ -976,8 +1026,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10178-10213#_PAGE_ACTION_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10576-10585#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10188-10223#_PAGE_ACTION_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10586-10595#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:392-399#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1016,7 +1066,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:5553-5555#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:5654-5656#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1064,7 +1114,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:5707-5903#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:5848-6044#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1275,11 +1325,11 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:171#embed_origins]
-[src: file: backend/src/api/artifact_portability/import.rs:92-105#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1310-1315#apply_changes]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:195#embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
+[src: file: backend/src/api/artifact_portability/import.rs:1398-1403#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1333-1337#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1421-1425#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1338,7 +1388,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:604-625#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1075-1118#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1102-1112#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1121-1131#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

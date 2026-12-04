@@ -6684,7 +6684,7 @@ const zh: TranslationDict = {
   "wiz.stepTypeSubWorkflowHint": "作为嵌套子运行执行另一个工作流（拥有自己的循环/条件）。适用于将流水线（实现→评审→测试）作为构建模块复用。",
   "wiz.stepTypeTriggerWorkflow": "触发工作流",
   "wiz.stepTypeTaskBoard": "任务看板",
-  "wiz.stepTypeTaskBoardHint": "以看板形式（待办、进行中、已完成）读取或修改带有此标签的计划任务。无需代理，无需网络。",
+  "wiz.stepTypeTaskBoardHint": "以看板形式（待办、进行中、已完成）读取或修改带有此标签的任务。在关联项目的工作流中，它在本次运行的项目内操作：添加会在该项目中创建任务，讨论会在该项目中打开其讨论，并且只能看到该项目以及其访问权限允许其计划的项目中的任务。没有项目时，只操作你的个人任务。无需代理，无需网络。",
   "wiz.stepTypeDecide": "决策（AI）",
   "wiz.stepTypeDecideHint": "决策模型回答封闭式问题（是/否、选择、评分）并决定后续流程。无需代理。",
   "wiz.stepTypeDecideUnavailable": "请先在 Config › Agents › Ollama（« Décision » 一行）中选择决策模型。",

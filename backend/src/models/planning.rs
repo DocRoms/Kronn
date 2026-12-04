@@ -453,6 +453,11 @@ pub struct PlanningTaskDetail {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspaces: Vec<PlanningWorkspaceSummary>,
     pub events: Vec<PlanningTaskEvent>,
+    /// KT-2210 — on an update's answer only: the board tags the update kept
+    /// although its `tags` left them out (a task board's card keeps its tag
+    /// until it is done or a human removes the tag).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_board_tags: Vec<String>,
 }
 
 /// KT-30 — minimal, read-only dependency reference for the plan projection.

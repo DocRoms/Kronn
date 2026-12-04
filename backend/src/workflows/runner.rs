@@ -3322,6 +3322,8 @@ async fn execute_run_body(
                     super::task_board_step::execute_task_board_step(
                         step,
                         &workflow.id,
+                        &run.id,
+                        run.project_id.as_deref(),
                         &state,
                         &ctx,
                     )
@@ -4455,6 +4457,8 @@ async fn execute_run_body(
                     super::task_board_step::execute_task_board_step(
                         rb_step,
                         &workflow.id,
+                        &run.id,
+                        run.project_id.as_deref(),
                         &state,
                         &ctx,
                     )

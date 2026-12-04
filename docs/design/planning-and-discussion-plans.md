@@ -5,7 +5,7 @@ Status: **implemented for 0.9.1** (2026-07-25).
 The domain schema, compact HTTP/MCP contract, discussion panel, global backlog,
 human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/db/sql/081_planning_tasks.sql:1-99#planning_tasks]`
-`[src: file: backend/src/api/planning.rs:405-613#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:660-707#decide_proposal_item]`
+`[src: file: backend/src/api/planning.rs:425-633#get_discussion_plan]` `[src: file: backend/src/api/planning.rs:680-727#decide_proposal_item]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:326-650#plan_get]`
 `[src: file: frontend/src/pages/PlanningPage.tsx:191-216#withDiscussion]`
 `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:786-998#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:3998-4029#planning_change_count]`
@@ -184,10 +184,19 @@ Writes are separate tools with narrow schemas. Lists are compact by default and
 full content is returned only for an explicitly requested task.
 `task_update_dod(task_id, dod_id, completed)` is the preferred narrow write for
 checkbox progress. Delta timestamps are compared numerically as RFC3339
-instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:2933-2981#task_changes]` Agents are
+instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:2997-3045#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:569-599#introspection_notice]`
+
+`task_update(tags)` replaces a task's tags, with one exception (KT-2210): when
+the writer is not a human, the tag of each task board the open task is a card
+of (the board's stored order lists it) stays, because a board row leaves that
+tag out and an update built from a row would otherwise take the task off its
+board. The answer names what it kept in `kept_board_tags`, and both
+`task_update` receipts (MCP and native) add a note saying the task leaves the
+board when it is done, or when a human removes the tag. The 50-tag cap counts
+the kept tags. `[src: file: backend/src/db/planning.rs:499#keep_board_tags]`
 
 Runtime parity is capability-based:
 
