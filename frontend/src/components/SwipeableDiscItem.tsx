@@ -195,8 +195,9 @@ export const SwipeableDiscItem = memo(function SwipeableDiscItem({
   const msgCount = unseenBasis(disc);
   const unseen = msgCount - lastSeenCount;
   const showBadge = unseen > 0 && !isActive;
-  const bgColor = offsetX > 30 ? `rgba(59,130,246,${Math.min(Math.abs(offsetX) / 120, 0.4)})`
-                 : offsetX < -30 ? `rgba(239,68,68,${Math.min(Math.abs(offsetX) / 120, 0.4)})`
+  // KT-1875 — archiving is reversible: the info tone, never the delete red.
+  const bgColor = offsetX > 30 ? `rgba(var(--kr-info-rgb), ${Math.min(Math.abs(offsetX) / 120, 0.4)})`
+                 : offsetX < -30 ? `rgba(var(--kr-error-rgb), ${Math.min(Math.abs(offsetX) / 120, 0.4)})`
                  : 'transparent';
   const label = offsetX > 30 ? (archiveLabel ?? t('disc.archive')) : offsetX < -30 ? t('disc.delete') : '';
 

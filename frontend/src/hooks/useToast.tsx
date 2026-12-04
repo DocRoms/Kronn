@@ -96,8 +96,9 @@ export function useToast() {
     // ephemeral error (e.g. transient network blips).
     const persistent = options?.persistent ?? type === 'error';
     const copyable = options?.copyable ?? null;
+    const action = options?.action;
 
-    setToasts(prev => withToast(prev, { id, message, type, persistent, copyable }));
+    setToasts(prev => withToast(prev, { id, message, type, persistent, copyable, ...(action && { action }) }));
 
     if (!persistent) {
       window.setTimeout(() => dismiss(id), AUTO_DISMISS_MS[type]);

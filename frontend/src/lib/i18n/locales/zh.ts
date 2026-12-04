@@ -3237,6 +3237,8 @@ const zh: TranslationDict = {
   "disc.agentDisabled": "代理 {0} 当前已禁用或未安装。",
   "disc.agentDisabledLink": "管理代理",
   "disc.archive": "归档",
+  "disc.archivedToast": "讨论已归档",
+  "disc.archiveUndo": "撤销",
   "disc.favorites": "收藏",
   "disc.followUp": "跟进",
   "disc.recent": "最近",
