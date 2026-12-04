@@ -1190,7 +1190,7 @@
 .mcp-danger-zone p { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .mcp-btn-danger { border-color: rgba(var(--kr-error-rgb), .45); color: var(--kr-error); }
 
-.mcp-project-detail-layout { min-width: 0; }
+.mcp-project-detail-layout { min-width: 0; container: mcp-detail-layout / inline-size; }
 .mcp-project-detail-layout[data-sheet-open='true'] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(360px, 460px);
@@ -1205,9 +1205,15 @@
 .mcp-project-detail-layout[data-sheet-open='true'] > .mcp-detail-inline .mcp-detail-header {
   margin: calc(-1 * var(--kr-sp-6)) calc(-1 * var(--kr-sp-6)) var(--kr-sp-6);
 }
-.mcp-project-overview { min-width: 0; }
+/* KT-1877 — too narrow for the overview beside an open detail: the overview gives way. */
+@container mcp-detail-layout (width < 900px) {
+  .mcp-project-detail-layout[data-sheet-open='true'] > .mcp-project-overview { display: none; }
+  .mcp-project-detail-layout[data-sheet-open='true'] > .mcp-detail-inline { grid-column: 1 / -1; }
+}
+.mcp-project-overview { min-width: 0; container: mcp-overview / inline-size; }
 .mcp-project-overview-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--kr-sp-6);
@@ -1215,6 +1221,8 @@
   padding: 18px 20px;
 }
 .mcp-project-overview-header h2 { margin: 0; font-size: var(--kr-fs-xl); }
+/* The actions wrap under the title rather than squeezing it. */
+.mcp-project-overview-heading { min-width: 0; flex: 1 1 20rem; }
 .mcp-project-summary { display: flex; flex-wrap: wrap; gap: var(--kr-sp-2) var(--kr-sp-5); margin-top: var(--kr-sp-3); color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .mcp-project-summary span { display: inline-flex; align-items: baseline; gap: 4px; }
 .mcp-project-summary strong { color: var(--kr-text-primary); font-size: var(--kr-fs-md); }
@@ -1245,11 +1253,13 @@
 .mcp-access-card-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-used-access { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; color: var(--kr-accent-ink); font-size: 9px; font-weight: 700; }
 .mcp-access-lane-empty { padding: var(--kr-sp-5); text-align: center; }
+@container mcp-overview (width < 640px) {
+  .mcp-access-lanes { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 1050px) {
   .mcp-access-lanes { grid-template-columns: 1fr; }
   .mcp-project-detail-layout[data-sheet-open='true'] { grid-template-columns: 1fr; }
-  .mcp-project-detail-layout[data-sheet-open='true'] > .mcp-project-overview { display: none; }
 }
 
 @media (max-width: 520px) {
