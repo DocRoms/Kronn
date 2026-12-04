@@ -51,18 +51,6 @@
   padding: 0;
 }
 
-.disc-sidebar-header .disc-icon-btn.disc-sidebar-new-btn {
-  background: var(--kr-accent);
-  border-color: transparent;
-  color: var(--kr-text-on-accent);
-}
-
-.disc-sidebar-header .disc-icon-btn.disc-sidebar-new-btn:hover,
-.disc-sidebar-header .disc-icon-btn.disc-sidebar-new-btn:focus-visible {
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-}
-
 .disc-sidebar-header-menu-wrap {
   position: relative;
 }
@@ -2828,9 +2816,10 @@ button.disc-contact-open {
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  border: none;
+  /* KT-1899 — opaque but not solid: Send is the one solid button. */
+  background: var(--kr-bg-elevated);
+  color: var(--kr-accent-ink);
+  border: 1px solid var(--kr-accent-border);
   border-radius: 999px;
   padding: 6px 14px;
   font-size: var(--kr-fs-sm);
@@ -2899,9 +2888,8 @@ button.disc-contact-open {
  * only fallback when the user dismissed the pill or when the badge
  * status changes during scroll. */
 .disc-scroll-jump-btn[data-has-new="true"] {
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  border-color: transparent;
+  color: var(--kr-accent-ink);
+  border-color: var(--kr-accent-border);
 }
 
 .disc-messages-col {
@@ -3082,13 +3070,17 @@ button.disc-contact-open {
   width: max-content;
   margin-top: 7px;
   padding: 5px 8px;
-  border: 0;
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-sm);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   font-size: var(--kr-fs-xs);
   font-weight: 650;
   cursor: pointer;
+}
+
+.planning-proposal-open:hover {
+  background: var(--kr-bg-hover);
 }
 
 .planning-proposal[data-state="applied"],
@@ -3188,10 +3180,11 @@ button.disc-contact-open {
   cursor: pointer;
 }
 
+/* KT-1899 — tinted, not solid: in a discussion, Send is the one solid button. */
 .planning-review-actions button[data-action="accept"] {
-  border-color: rgba(var(--kr-accent-rgb), 0.35);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
+  border-color: var(--kr-accent-border);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent-ink);
 }
 
 .planning-review-actions button:disabled {
@@ -3910,9 +3903,11 @@ button.disc-contact-open {
   gap: var(--kr-sp-3);
 }
 
+/* KT-1899 — a banner's action is tinted in the banner's tone, like the
+   warning one: Send stays the discussion's one solid button. */
 .disc-cta-btn[data-variant="accent"] {
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent-ink);
 }
 
 .disc-cta-btn[data-variant="warning"] {
@@ -3921,8 +3916,8 @@ button.disc-contact-open {
 }
 
 .disc-cta-btn[data-variant="info"] {
-  background: var(--kr-info);
-  color: var(--kr-bg-base);
+  background: rgba(var(--kr-info-rgb), 0.15);
+  color: var(--kr-info);
 }
 
 /* ── Disabled agent banner ────────────────────────────── */
@@ -4001,9 +3996,10 @@ button.disc-contact-open {
   align-self: flex-end;
   padding: 6px 14px;
   border-radius: var(--kr-r-lg);
-  border: none;
-  background: var(--kr-info);
-  color: var(--kr-bg-base);
+  /* KT-1899 — tinted like the question card's send: Send stays the one solid. */
+  border: 1px solid var(--kr-accent-border);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent-ink);
   font-weight: 700;
   font-size: var(--kr-fs-sm);
   font-family: inherit;
@@ -4245,17 +4241,18 @@ button.disc-contact-open {
   background: var(--kr-bg-hover-strong);
 }
 
+/* KT-1899 — the recommended choice is tinted, not solid: Send stays the
+   composer's one solid button. */
 .disc-delegation-btn-primary {
   color: var(--kr-accent-ink);
-  background: var(--kr-accent);
-  border-color: var(--kr-accent);
+  background: var(--kr-accent-bg);
+  border-color: var(--kr-accent-border);
 }
 
 .disc-delegation-btn-primary:hover:not(:disabled),
 .disc-delegation-btn-primary:focus-visible {
   color: var(--kr-accent-ink);
-  background: var(--kr-accent);
-  filter: brightness(1.08);
+  background: var(--kr-accent-bg-hover);
 }
 
 .disc-delegation-btn:disabled {
@@ -4428,33 +4425,17 @@ button.disc-contact-open {
   align-items: center;
 }
 
-.disc-send-btn {
+/* The idle Send is an IconButton (primary). Queue-send, next to Stop while the
+   agent streams, stays tinted and dashed: it enqueues, it does not send now. */
+.disc-send-btn[data-variant="queue"] {
   border-radius: var(--kr-r-lg);
   padding: 6px 10px;
   display: flex;
   align-items: center;
-  transition: all 0.15s;
-}
-
-.disc-send-btn[data-active="true"] {
   background: rgba(var(--kr-accent-rgb), 0.15);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.25);
+  border: 1px dashed rgba(var(--kr-accent-rgb), 0.5);
   cursor: pointer;
   color: var(--kr-accent);
-}
-
-.disc-send-btn[data-active="false"] {
-  background: transparent;
-  border: 1px solid var(--kr-border-light);
-  cursor: default;
-  color: var(--kr-text-ghost);
-}
-
-/* Queue-send variant — shown next to Stop while the agent streams. Dashed to
-   echo the ghost "outbox" bubbles: this enqueues, it doesn't send now. */
-.disc-send-btn[data-variant="queue"] {
-  border-style: dashed;
-  border-color: rgba(var(--kr-accent-rgb), 0.5);
 }
 
 /* ── Context files (attach) ────────────────────────────── */
@@ -6442,20 +6423,9 @@ button.disc-contact-open {
 }
 
 /* ── Create button ────────────────────────────────────── */
+/* A primary Button (KT-1899): only its width is set here. */
 .disc-create-btn {
   width: min(100%, 340px);
-  padding: 11px 16px;
-  border-radius: var(--kr-r-lg);
-  border: none;
-  font-weight: 700;
-  font-size: var(--kr-fs-md);
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-4);
-  transition: all 0.15s;
 }
 
 .disc-new-footer {
@@ -6472,16 +6442,6 @@ button.disc-contact-open {
 .disc-new-footer-hint {
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-}
-
-.disc-create-btn[data-ready="true"] {
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-}
-
-.disc-create-btn[data-ready="false"] {
-  background: var(--kr-bg-hover-strong);
-  color: var(--kr-text-ghost);
 }
 
 .disc-create-shortcut {
@@ -6805,16 +6765,16 @@ button.disc-contact-open {
   align-items: center;
   gap: 4px;
   padding: 5px 12px;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  border: none;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-sm);
   font-weight: 600;
   font-size: var(--kr-fs-2xs);
   cursor: pointer;
   flex-shrink: 0;
 }
-.test-mode-banner-exit:hover:not(:disabled) { filter: brightness(1.1); }
+.test-mode-banner-exit:hover:not(:disabled) { background: var(--kr-bg-hover); }
 .test-mode-banner-exit:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -6952,19 +6912,6 @@ button.disc-contact-open {
   border: 1px solid var(--kr-border-medium);
   background: var(--kr-bg-hover);
   color: var(--kr-text-primary);
-}
-/* Primary variant MUST come before the generic hover rule, and its hover
-   MUST keep the accent background explicitly — otherwise the generic
-   `:hover` selector (higher specificity by pseudo-class count) overrides
-   it and leaves black text on faint white ≈ invisible. */
-.test-mode-modal-btn.primary {
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  border-color: var(--kr-accent);
-}
-.test-mode-modal-btn.primary:hover:not(:disabled) {
-  background: var(--kr-accent);
-  filter: brightness(1.1);
 }
 .test-mode-modal-btn.ghost {
   background: transparent;

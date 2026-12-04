@@ -68,6 +68,7 @@ import {
   Eye, EyeOff, StickyNote, Terminal, Workflow,
 } from 'lucide-react';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { IconButton } from './ui/IconButton';
 import { MarkdownEditor } from './MarkdownComposerTools';
 import {
   composerMentions,
@@ -2412,15 +2413,15 @@ export function ChatInput({
               {/* Chain picker while idle: launches the QP now (sends its
                   prompt into this discussion). Variable-free QPs only. */}
               {discussion && chainableQPs.length > 0 && qpChainPicker(qp => onSend(qp.prompt_template))}
-              <button
+              {/* KT-1899 — Send is the open discussion's one primary action. */}
+              <IconButton
+                variant="primary"
                 className="disc-send-btn"
-                data-active={chatInputHasText}
                 onClick={() => { void handleSendMessage(); }}
                 disabled={!chatInputHasText}
-                aria-label={t('disc.sendMessage')}
-              >
-                <Send size={16} />
-              </button>
+                label={t('disc.sendMessage')}
+                icon={<Send size={16} />}
+              />
             </>
           )}
         </div>

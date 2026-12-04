@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import { Dialog } from './ui/Dialog';
+import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
 import { citationCounts, placeLabel } from '../lib/exportReport';
 import type { CitedObject } from '../types/generated';
@@ -54,10 +55,9 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
 
   const footer = <>
     <button type="button" className="btn btn-ghost" onClick={onCancel}>{t('common.cancel')}</button>
-    <button type="button" className="btn btn-primary" data-testid="export-cited-download" disabled={busy}
-      onClick={onDownload}>
+    <Button variant="primary" data-testid="export-cited-download" disabled={busy} onClick={onDownload}>
       {t('exp.cited.download')}
-    </button>
+    </Button>
   </>;
 
   return (

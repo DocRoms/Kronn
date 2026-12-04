@@ -2635,6 +2635,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const automationProjectOrder = [...projects]
     .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base', numeric: true }))
     .map(project => project.id);
+  const openAutomationId = tab === 'workflows' && selectedId ? `workflows:${selectedId}`
+    : tab === 'quickApis' && selectedQuickApiId ? `quickApis:${selectedQuickApiId}`
+      : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
+        : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
+          : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null;
+  // KT-1899 — "Create or import" is the screen's one solid action until an
+  // item or an editor opens in the viewer, which then owns it.
+  const automationViewerBusy = openAutomationId !== null || showCreate || editingWorkflow !== null
+    || showCreateQP || editingQP !== null || showCreateQA || editingQA !== null
+    || showCreateQE || editingQE !== null || showCreateSkill || editingSkill !== null;
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
       <CollectionShell<AutomationResource>
@@ -2691,11 +2701,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             toastProp?.(t('automation.bulkDeleteDone', items.length), 'success');
           },
         }]}
-        selectedId={tab === 'workflows' && selectedId ? `workflows:${selectedId}`
-          : tab === 'quickApis' && selectedQuickApiId ? `quickApis:${selectedQuickApiId}`
-            : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
-              : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
-                : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null}
+        selectedId={openAutomationId}
         onSelect={id => {
           const resource = automationResources.find(item => item.id === id);
           if (resource) openAutomationResource(resource);
@@ -2719,17 +2725,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           selectedCount: count => t('automation.selectedCount', count),
         }}
         headerActions={<>
-          <button
-            type="button"
+          <IconButton
             className="disc-icon-btn disc-sidebar-new-btn collection-shell-primary-action"
+            variant={automationViewerBusy ? 'neutral' : 'primary'}
             data-tour-id="automation-actions"
             onClick={() => setShowAutomationActions(true)}
-            aria-label={t('tour.automationActions.title')}
-            title={t('tour.automationActions.title')}
-          >
-            <Plus size={16} />
-            <span className="disc-sidebar-visually-hidden">{t('tour.automationActions.title')}</span>
-          </button>
+            label={t('tour.automationActions.title')}
+            icon={<Plus size={16} />}
+          />
           <ContextHelp title={t('contextHelp.automation.title')}>
             <p>{t('contextHelp.automation.intro')}</p>
             <ul>
@@ -3549,6 +3552,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                       : launching && qp.variables.length === 0;
                     const launchTitle = compareOpen ? t('qp.compareAgents.tooltip', compareCount) : undefined;
                     const launchLabel = compareOpen ? t('qp.compareAgents.cta', compareCount) : t('qp.launch');
+                    // KT-1899 — an open launch or batch form holds the submit: the header steps back.
+                    const formHoldsSubmit = batchingQP?.id === qp.id
+                      || (launchingQP?.id === qp.id && qpLaunchMode === 'single' && qp.variables.length > 0);
                     const toggleCompare = () => {
                       setLaunchingQP(compareOpen ? null : qp);
                       setQpLaunchMode('compare');
@@ -3620,7 +3626,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           </>}
                           primaryAction={(
                             <Button
-                              variant="primary"
+                              variant={formHoldsSubmit ? 'neutral' : 'primary'}
                               icon={compareOpen ? undefined : <Play />}
                               data-testid={compareOpen ? 'qp-compare-agents-launch' : undefined}
                               onClick={launch}
@@ -3837,14 +3843,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             {t('qp.batch.worktree')}
                           </label>
                           <div className="flex-row gap-4">
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               onClick={() => handleBatchLaunch(qp)}
                               disabled={batchLaunching || !batchInputLines.trim()}
                             >
                               {batchLaunching ? <Loader2 size={14} className="spin" /> : <Layers size={14} />}
                               {batchLaunching ? '...' : t('qp.batch.launch')}
-                            </button>
+                            </Button>
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQP(null); setBatchInputLines(''); }}
@@ -3909,14 +3916,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           )}
                           {qpLaunchMode === 'single' && qp.variables.length > 0 && (
                             <div className="flex-row gap-3">
-                              <button
+                              <Button
+                                variant="primary"
                                 className="qp-launch-go-btn"
                                 onClick={() => handleLaunchQP(qp)}
                                 disabled={launching}
                               >
                                 {launching ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                                 {launching ? '...' : t('qp.launch')}
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </div>
@@ -4072,6 +4080,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         setLaunchQAResult(null);
                       }
                     };
+                    // KT-1899 — an open launch or batch form holds the submit: the header steps back.
+                    const qaFormHoldsSubmit = batchingQA?.id === qa.id || (launchingQA?.id === qa.id && qa.variables.length > 0);
                     const toggleBatchQa = () => {
                       setBatchingQA(batchingQA?.id === qa.id ? null : qa);
                       setBatchQAInput('');
@@ -4131,7 +4141,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             {endpoint}
                             {qa.variables.length > 0 && <span className="qp-card-vars">{t('qa.vars', qa.variables.length)}</span>}
                           </>}
-                          primaryAction={<Button variant="primary" icon={<Play />} onClick={launchQa}>{t('qa.launch')}</Button>}
+                          primaryAction={<Button variant={qaFormHoldsSubmit ? 'neutral' : 'primary'} icon={<Play />} onClick={launchQa}>{t('qa.launch')}</Button>}
                           menu={{
                             triggerTestId: 'qa-detail-menu',
                             items: [
@@ -4286,14 +4296,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             <span className="text-2xs text-ghost">{t('wiz.batchApiConcurrentLimitHint')}</span>
                           </div>
                           <div className="flex-row gap-4">
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               onClick={() => handleBatchLaunchQA(qa)}
                               disabled={batchQARunning || !batchQAInput.trim()}
                             >
                               {batchQARunning ? <Loader2 size={14} className="spin" /> : <Layers size={14} />}
                               {batchQARunning ? '...' : t('qa.batch.go')}
-                            </button>
+                            </Button>
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQA(null); setBatchQAInput(''); setBatchQAResult(null); }}
@@ -4446,14 +4457,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                               })}
                             />
                           )}
-                          <button
+                          <Button
+                            variant="primary"
                             className="qp-launch-go-btn"
                             onClick={() => handleLaunchQA(qa)}
                             disabled={launchingQARun || qa.variables.some(v => (v.source ?? 'user_input') === 'user_input' && (v.required ?? true) && !promptVariableEffectiveValue(v, launchVarsQA[v.name]).trim())}
                           >
                             {launchingQARun ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                             {launchingQARun ? '...' : t('qa.runGo')}
-                          </button>
+                          </Button>
                         </div>
                       )}
                       {launchingQA?.id === qa.id && (launchingQARun || launchQAResult) && (
@@ -4563,7 +4575,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           )}
                           idChip={<CopyIdPill id={quickExec.id} title={t('automation.copyId', quickExec.name)} />}
                           description={meta}
-                          primaryAction={<Button variant="primary" icon={<Play />} aria-expanded={isOpen} onClick={toggleRun}>{t('qe.run')}</Button>}
+                          primaryAction={<Button variant={isOpen && quickExec.variables.length > 0 ? 'neutral' : 'primary'} icon={<Play />} aria-expanded={isOpen} onClick={toggleRun}>{t('qe.run')}</Button>}
                           menu={{
                             triggerTestId: 'qe-detail-menu',
                             items: [{ id: 'export', label: t('qe.export'), icon: <Download />, onSelect: () => { void exportQe(); } }],
@@ -4668,14 +4680,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             />
                           )}
                           {quickExec.variables.length > 0 && (
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               disabled={runQEState.busy || quickExec.variables.some(variable => (variable.source ?? 'user_input') === 'user_input' && variable.required && !promptVariableEffectiveValue(variable, runVarsQE[variable.name]).trim())}
                               onClick={() => void handleRunQE(quickExec)}
                             >
                               {runQEState.busy ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                               {t('qe.run')}
-                            </button>
+                            </Button>
                           )}
                           {(runQEState.busy || runQEState.error || runQEState.data !== null) && (
                             <RunStatusCard

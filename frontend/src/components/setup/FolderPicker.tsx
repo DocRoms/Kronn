@@ -4,6 +4,7 @@ import type { BrowseListing } from '../../types/generated';
 import { useT } from '../../lib/I18nContext';
 import { isTauriRuntime, invokeTauri } from '../../lib/tauri';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { Button } from '../ui/Button';
 import { ChevronUp, Folder, GitBranch, Loader2, X } from 'lucide-react';
 import './FolderPicker.css';
 
@@ -172,14 +173,13 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t('setup.browseCancel')}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
+          <Button
+            variant="primary"
             disabled={picked.length === 0}
             onClick={() => onConfirm(picked)}
           >
             {t('setup.browseAdd')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

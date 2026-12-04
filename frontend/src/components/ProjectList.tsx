@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { MatrixText } from './MatrixText';
 import { DetectRepositoriesDialog } from './DetectRepositoriesDialog';
+import { IconButton } from './ui/IconButton';
 
 const isAiReady = (p: Project) => p.audit_status !== 'NoTemplate';
 type ProjectFilter = 'visible' | 'attention' | 'validated' | 'docker' | 'missing' | 'hidden' | 'all';
@@ -271,6 +272,8 @@ export function ProjectList({
     }
   }, [expandedId, isMobile, onSetExpandedId, selectedProject]);
 
+  const showsProject = !loading && selectedProject !== null;
+
   const selectProject = (projectId: string) => {
     onSetExpandedId(projectId);
     requestAnimationFrame(() => {
@@ -351,16 +354,15 @@ export function ProjectList({
             >
               <Search size={16} />
             </button>
-            <button
-              type="button"
+            {/* KT-1899 — the screen's one solid action while no project is open; an open project's detail takes it over. */}
+            <IconButton
+              variant={showsProject ? 'neutral' : 'primary'}
               className="collection-shell-icon collection-shell-primary-action"
               data-tour-id="new-project-btn"
               onClick={onAddProject}
-              aria-label={t('projects.bootstrap')}
-              title={t('projects.bootstrap')}
-            >
-              <Plus size={16} />
-            </button>
+              label={t('projects.bootstrap')}
+              icon={<Plus size={16} />}
+            />
           </>}
           actions={[{
             id: 'delete',

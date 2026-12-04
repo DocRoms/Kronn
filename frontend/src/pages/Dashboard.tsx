@@ -27,6 +27,7 @@ import { TourProvider } from '../components/tour/TourProvider';
 import { KronnMark } from '../components/KronnMark';
 import { TourOverlay } from '../components/tour/TourOverlay';
 import { TourHelpButton } from '../components/tour/TourHelpButton';
+import { Button } from '../components/ui/Button';
 import { fetchSttModelId } from '../lib/stt-models';
 import { readActiveDiscussionId, writeActiveDiscussionId } from '../lib/dashboard-navigation';
 import { DEFAULT_PAGE, PAGE_PATHS, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
@@ -1022,14 +1023,16 @@ export function Dashboard({ onReset }: DashboardProps) {
                   );
                 })()}
 
-                <button
+                <Button
+                  variant="primary"
+                  size="lg"
                   onClick={handleBootstrap}
                   disabled={bootstrapLoading || !bootstrapReady || !bootstrapName.trim() || !bootstrapDesc.trim()}
                   className="dash-submit-btn"
+                  icon={bootstrapLoading ? <Loader2 size={16} className="spin" /> : <Zap size={16} />}
                 >
-                  {bootstrapLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <Zap size={16} />}
                   {bootstrapLoading ? t('projects.bootstrap.creating') : t('projects.bootstrap.start')}
-                </button>
+                </Button>
               </div>
             )}
             {newProjectMode === 'clone' && (
@@ -1052,14 +1055,16 @@ export function Dashboard({ onReset }: DashboardProps) {
                   />
                 </label>
                 <div className="flex-row gap-4 mb-8">
-                  <button
+                  <Button
+                    variant="primary"
+                    size="lg"
                     onClick={handleClone}
                     disabled={cloneLoading || !cloneUrl.trim()}
                     className="dash-submit-btn flex-1"
+                    icon={cloneLoading ? <Loader2 size={16} className="spin" /> : <Folder size={16} />}
                   >
-                    {cloneLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <Folder size={16} />}
                     {cloneLoading ? t('projects.clone.cloning') : t('projects.clone.start')}
-                  </button>
+                  </Button>
                   <button
                     onClick={() => handleDiscoverRepos()}
                     disabled={discoverLoading}
@@ -1201,7 +1206,9 @@ export function Dashboard({ onReset }: DashboardProps) {
                     placeholder={t('projects.folder.namePlaceholder')}
                   />
                 </label>
-                <button
+                <Button
+                  variant="primary"
+                  size="lg"
                   onClick={async () => {
                     if (!folderPath.trim()) return;
                     setFolderLoading(true);
@@ -1220,10 +1227,10 @@ export function Dashboard({ onReset }: DashboardProps) {
                   }}
                   disabled={folderLoading || !folderPath.trim()}
                   className="dash-submit-btn"
+                  icon={folderLoading ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
                 >
-                  {folderLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <FolderOpen size={16} />}
                   {folderLoading ? '...' : t('projects.folder.add')}
-                </button>
+                </Button>
               </div>
             )}
           </div>

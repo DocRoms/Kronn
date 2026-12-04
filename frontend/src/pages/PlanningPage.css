@@ -293,32 +293,6 @@
   border-top: 1px solid var(--kr-border-light);
 }
 
-.planning-create-modal-submit {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-2);
-  padding: 0 var(--kr-sp-4);
-  border: 1px solid transparent;
-  border-radius: var(--kr-r-md);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.planning-create-modal-submit:hover:not(:disabled),
-.planning-create-modal-submit:focus-visible {
-  background: var(--kr-accent);
-}
-
-.planning-create-modal-submit:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .planning-shell {
   flex: 1;
   min-height: 0;

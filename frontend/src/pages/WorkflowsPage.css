@@ -269,23 +269,6 @@
   font-weight: 600;
 }
 
-.wf-create-ai-btn {
-  padding: var(--kr-sp-4) var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  border: 1px solid var(--kr-accent-border);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
-  font-weight: 700;
-  transition: opacity 0.15s;
-}
-.wf-create-ai-btn:hover { opacity: 0.85; }
-
 .automation-action-modal {
   width: min(620px, 100%);
   max-height: 90vh;
@@ -1855,21 +1838,21 @@
   font-size: var(--kr-fs-sm);
   color: var(--kr-text-secondary);
 }
+/* KT-1899 — a step test is not the screen's action: neutral, Launch stays solid. */
 .wf-test-run-btn {
   font-size: var(--kr-fs-sm);
-  font-weight: 700;
+  font-weight: 600;
   padding: var(--kr-sp-3) var(--kr-sp-6);
   border-radius: var(--kr-r-md);
-  border: none;
+  border: 1px solid var(--kr-border-medium);
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  transition: opacity 0.15s;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
 }
-.wf-test-run-btn:hover { opacity: 0.85; }
+.wf-test-run-btn:hover:not(:disabled) { background: var(--kr-bg-hover); }
 .wf-test-run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .wf-test-cancel-btn {
   font-size: var(--kr-fs-sm);
@@ -3136,23 +3119,21 @@
 }
 
 /* 0.7.0 Phase 5b — actionable CTA inside the "Exec disabled" warning.
-   Inverts the surrounding warning's tint so the button stands out as
-   the primary action, not part of the message. */
+   KT-1899 — a stronger warning tint, not a solid fill: one solid per screen. */
 .wf-allowlist-cta {
   padding: 4px 10px;
   font-size: var(--kr-fs-xs);
   font-weight: 600;
-  color: var(--kr-bg-base);
-  background: var(--kr-warning);
-  border: 1px solid var(--kr-warning);
+  color: var(--kr-text-primary);
+  background: rgba(var(--kr-warning-rgb), 0.14);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.55);
   border-radius: var(--kr-r-sm);
   cursor: pointer;
   white-space: nowrap;
-  transition: filter 0.15s ease;
 }
 
 .wf-allowlist-cta:hover {
-  filter: brightness(1.1);
+  background: rgba(var(--kr-warning-rgb), 0.22);
 }
 
 .wf-gate-form {
@@ -3458,16 +3439,16 @@
   padding: 1px 6px;
   font-size: var(--kr-fs-2xs, 10px);
   font-weight: 600;
-  color: var(--kr-bg-base);
-  background: var(--kr-warning);
-  border: 1px solid var(--kr-warning);
+  color: var(--kr-text-primary);
+  background: rgba(var(--kr-warning-rgb), 0.14);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.55);
   border-radius: var(--kr-r-sm);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .wf-undeclared-add-btn:hover {
-  filter: brightness(1.1);
+  background: rgba(var(--kr-warning-rgb), 0.22);
 }
 
 /* B6 (0.7.0 UX pass) — matrice "rollback fire conditions" inline.
@@ -5598,16 +5579,6 @@
   cursor: not-allowed;
 }
 
-.wf-gate-btn--approve {
-  border-color: rgba(var(--kr-success-rgb), 0.5);
-  color: var(--kr-success);
-  background: rgba(var(--kr-success-rgb), 0.08);
-}
-
-.wf-gate-btn--approve:hover:not(:disabled) {
-  background: rgba(var(--kr-success-rgb), 0.15);
-}
-
 .wf-gate-btn--changes {
   border-color: rgba(var(--kr-warning-rgb), 0.5);
   color: var(--kr-warning);
@@ -6097,26 +6068,6 @@
   margin-bottom: var(--kr-sp-5);
 }
 
-.wf-starter-template-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 20px;
-  border: 1px solid rgba(var(--kr-success-rgb), 0.35);
-  background: rgba(var(--kr-success-rgb), 0.08);
-  color: var(--kr-success);
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.wf-starter-template-btn:hover {
-  background: rgba(var(--kr-success-rgb), 0.16);
-  border-color: rgba(var(--kr-success-rgb), 0.55);
-}
-
 /* ── ApiCall step card (wizard) ──────────────────────────── */
 
 .wf-apicall-card {
@@ -6314,12 +6265,16 @@
   gap: 6px;
   padding: 6px 14px;
   border-radius: var(--kr-r-sm);
-  border: 1px solid var(--kr-accent);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   font-size: var(--kr-fs-sm);
   font-weight: 500;
   cursor: pointer;
+}
+
+.wf-apicall-test-btn:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .wf-apicall-test-btn:disabled {
@@ -7360,19 +7315,7 @@
 }
 .qp-launch-go-btn {
   align-self: flex-end;
-  font-size: var(--kr-fs-sm);
-  font-weight: 700;
-  padding: var(--kr-sp-3) var(--kr-sp-8);
-  border-radius: var(--kr-r-md);
-  border: none;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
-.qp-launch-go-btn:disabled { opacity: 0.5; }
 
 .qp-syntax-hint {
   font-size: var(--kr-fs-xs);
@@ -7720,19 +7663,19 @@
   display: flex;
   justify-content: flex-end;
 }
+/* KT-1899 — one Apply per row: neutral, none of them is the wizard's action. */
 .wf-quickstart-apply-btn {
   padding: var(--kr-sp-1) var(--kr-sp-3);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  border: none;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-radius-sm);
   font-size: var(--kr-fs-xs);
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease, filter 120ms ease;
 }
 .wf-quickstart-apply-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+  background: var(--kr-bg-hover);
 }
 .wf-quickstart-apply-btn:disabled {
   opacity: 0.4;

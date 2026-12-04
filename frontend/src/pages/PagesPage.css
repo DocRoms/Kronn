@@ -114,8 +114,9 @@
 .live-pages-restore-revision,
 .live-pages-create-revision { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--kr-border-medium); border-radius: var(--kr-r-sm); background: var(--kr-bg-surface); color: var(--kr-text-secondary); font-size: 11px; font-weight: 600; cursor: pointer; }
 .live-pages-restore-revision:hover { border-color: rgba(var(--kr-accent-rgb), .45); background: var(--kr-bg-hover); color: var(--kr-text-primary); }
-.live-pages-create-revision { border-color: var(--kr-accent); background: var(--kr-accent); color: var(--kr-text-on-accent); box-shadow: 0 4px 12px rgba(var(--kr-accent-rgb), .18); }
-.live-pages-create-revision:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
+/* KT-1899 — Save stays in the editor, neutral: Open keeps the viewer's one solid action. */
+.live-pages-create-revision { background: var(--kr-bg-elevated); color: var(--kr-text-primary); }
+.live-pages-create-revision:hover:not(:disabled) { background: var(--kr-bg-hover); }
 .live-pages-create-revision:disabled { cursor: not-allowed; opacity: .55; }
 .live-pages-archived-badge { display: inline-flex; align-items: center; gap: 4px; }
 .live-pages-dataset-trigger { display: inline-flex; white-space: nowrap; align-items: center; gap: 5px; padding: 2px 5px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }

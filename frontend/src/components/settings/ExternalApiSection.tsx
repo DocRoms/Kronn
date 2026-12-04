@@ -46,6 +46,7 @@ import {
   X,
 } from 'lucide-react';
 import { ToolsSwitch } from './ToolsSwitch';
+import { Button } from '../ui/Button';
 import '../../pages/SettingsPage.css';
 
 interface ExternalApiSectionProps {
@@ -607,15 +608,16 @@ function ConnectionForm({
       </div>
 
       <div className="set-ext-api-form-actions">
-        <button
-          type="button"
-          className="set-btn-primary"
+        <Button
+          variant="primary"
+          size="sm"
           disabled={!canSubmit}
           data-testid="ext-api-save"
           onClick={onSubmit}
+          icon={submitting ? <Loader2 className="spin" /> : <Save />}
         >
-          {submitting ? <Loader2 size={12} className="spin" /> : <Save size={12} />} {t('common.save')}
-        </button>
+          {t('common.save')}
+        </Button>
         <button type="button" className="set-btn-secondary" onClick={onCancel} data-testid="ext-api-cancel">
           <X size={12} /> {t('common.cancel')}
         </button>

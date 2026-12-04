@@ -188,13 +188,18 @@
   gap: var(--kr-sp-2);
   align-self: flex-start;
   padding: 5px 14px;
-  border: 1px solid var(--kr-accent);
+  /* KT-1899 — tinted, not solid: Send is the discussion's one solid button. */
+  border: 1px solid var(--kr-accent-border);
   border-radius: var(--kr-r-md);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent-ink);
   font-size: var(--kr-fs-xs);
   font-weight: 600;
   cursor: pointer;
+}
+
+.disc-question-send:hover:not(:disabled) {
+  background: var(--kr-accent-bg-hover);
 }
 
 .disc-question-send:disabled {

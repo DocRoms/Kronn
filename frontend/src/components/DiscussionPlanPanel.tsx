@@ -33,6 +33,7 @@ import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
 import { readPlanOrchestrationState, writePlanOrchestrationState, type PlanOrchestrationState } from '../lib/orch-panel-state';
 import { CopyIdPill } from './CopyIdPill';
+import { Button } from './ui/Button';
 import { PlanAllTasksView } from './PlanAllTasksView';
 import { PlanningProposalReview } from './PlanningProposalReview';
 import { TaskCampaignPanel } from './TaskCampaignPanel';
@@ -778,7 +779,8 @@ export function DiscussionPlanPanel({
     : null;
 
   return (
-    <aside className="disc-tool-panel plan-panel" aria-label={t('planning.discussionPlan')}>
+    // KT-1899 — the plan panel is a screen of its own beside the chat: one solid button in it.
+    <aside className="disc-tool-panel plan-panel" aria-label={t('planning.discussionPlan')} data-solid-scope="plan">
       <SidePanelHeaderSlot
         meta={plan ? <span className="plan-panel-meta">{planProgress}</span> : undefined}
         standalone={(
@@ -1056,13 +1058,9 @@ export function DiscussionPlanPanel({
             {!selectedExecutionLink && (
               <div className="plan-orch-launch">
                 {(selectedCandidate?.launchable || (!campaign && selectedRelation?.actionable)) && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setLaunchTaskReference(selectedTask.reference)}
-                  >
+                  <Button variant="primary" onClick={() => setLaunchTaskReference(selectedTask.reference)}>
                     {t('orch.launch')}
-                  </button>
+                  </Button>
                 )}
                 {selectedCandidate && !selectedCandidate.launchable && (
                   <ul className="orch-campaign-reasons" role="status">
@@ -1150,14 +1148,12 @@ export function DiscussionPlanPanel({
                 </div>
                 <div>
                   <button type="button" onClick={() => setApproveOpen(false)} disabled={Boolean(actionBusy)}>{t('common.cancel')}</button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
+                  <Button
                     disabled={Boolean(actionBusy) || !approvalReady}
                     onClick={() => reviewSelectedExecution('approve')}
                   >
                     {t('orch.exec.approve')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -1169,14 +1165,12 @@ export function DiscussionPlanPanel({
                 </label>
                 <div>
                   <button type="button" onClick={() => setRequestChangesOpen(false)} disabled={Boolean(actionBusy)}>{t('common.cancel')}</button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
+                  <Button
                     disabled={Boolean(actionBusy) || !reviewComment.trim()}
                     onClick={() => reviewSelectedExecution('request_changes')}
                   >
                     {t('orch.exec.requestChanges')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -1216,9 +1210,9 @@ export function DiscussionPlanPanel({
                 </div>
                 <div>
                   <button type="button" onClick={() => setReassignOpen(false)} disabled={Boolean(actionBusy)}>{t('common.cancel')}</button>
-                  <button type="button" className="btn btn-primary" disabled={Boolean(actionBusy)} onClick={reassignSelectedExecution}>
+                  <Button disabled={Boolean(actionBusy)} onClick={reassignSelectedExecution}>
                     {t('orch.exec.reassign')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}

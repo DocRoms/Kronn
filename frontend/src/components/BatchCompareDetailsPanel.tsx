@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { workflows as workflowsApi } from '../lib/api';
+import { Button } from './ui/Button';
 import { AGENT_LABELS, agentTextColor } from '../lib/constants';
 import type {
   AgentType, BatchCompareDetails, BatchCompareEvaluation, Discussion,
@@ -357,17 +358,18 @@ export function BatchCompareDetailsPanel({
                 disabled={judgeUnavailableReason != null}
                 compact
               />
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
+              {/* KT-1899 — the comparison's one primary: launching the judge. */}
+              <Button
+                variant="primary"
+                size="sm"
+                icon={startingJudge || judge?.status === 'Running'
+                  ? <Loader2 size={13} className="spin" />
+                  : <Sparkles size={13} />}
                 disabled={availableAgents.length === 0 || startingJudge || judge?.status === 'Running' || judgeUnavailableReason != null}
                 onClick={() => { void launchJudge(); }}
               >
-                {startingJudge || judge?.status === 'Running'
-                  ? <Loader2 size={13} className="spin" />
-                  : <Sparkles size={13} />}
                 {judge?.status === 'Running' ? t('disc.compare.judging') : t('disc.compare.launchJudge')}
-              </button>
+              </Button>
             </div>
             {judge && (
               <div className="disc-compare-judge-status" data-status={judge.status.toLowerCase()}>
@@ -426,15 +428,14 @@ export function BatchCompareDetailsPanel({
                 disabled={improvementUnavailableReason != null}
                 compact
               />
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
+              <Button
+                size="sm"
+                icon={startingImprovement ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
                 disabled={startingImprovement || availableAgents.length === 0 || improvementUnavailableReason != null}
                 onClick={() => { void launchImprovement(); }}
               >
-                {startingImprovement ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
                 {t('disc.compare.improvePrompt')}
-              </button>
+              </Button>
             </div>
             {improvementUnavailableReason && <small data-kind="warning">{improvementUnavailableReason}</small>}
           </section>

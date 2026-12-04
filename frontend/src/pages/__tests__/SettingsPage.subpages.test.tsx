@@ -13,6 +13,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { dictionaries } from '../../lib/i18n/testing';
 import { SETTINGS_SECTIONS, settingsSectionsOf, type SettingsSubPage } from '../../lib/routes';
 import { normalizeSettingsText } from '../../lib/settingsSearch';
+import { solidButtonsByScope } from '../../lib/solidButtons';
 import { countControls, renderSettings, settingsProps, type ControlCount } from './settingsTestKit';
 
 vi.mock('../../hooks/useWebSocket', () => ({ useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })) }));
@@ -204,6 +205,21 @@ describe('Settings sub-pages — the inventory against the single page of the ba
 
     },
   );
+});
+
+describe('Settings sub-pages — one solid action per section (KT-1899)', () => {
+  it.each(Object.keys(GROUPING) as SettingsSubPage[])('shows at most one solid button in each section of %s', async page => {
+    await renderSettings(<SettingsPage {...settingsProps} subPage={page} />);
+    await openFolds();
+    expect(visibleSubPage()).toHaveAttribute('data-solid-scope', 'children');
+    const bySection = solidButtonsByScope(document.body).map(group => ({
+      section: group[0].closest('.set-subpage > *')?.id,
+      solid: group.map(button => button.textContent),
+    }));
+    for (const row of bySection) expect(row.solid, row.section).toHaveLength(1);
+    // RTK is not installed in this fixture: its section's one action is solid.
+    if (page === 'agents') expect(bySection).toContainEqual({ section: 'settings-compression', solid: ['Installer RTK puis activer'] });
+  });
 });
 
 describe('Settings sub-pages — the search', () => {

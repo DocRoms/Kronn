@@ -1,4 +1,5 @@
 import { KeyRound, RefreshCw, SearchCheck, Star } from 'lucide-react';
+import { Button } from '../ui/Button';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
 import { accessHealth, isAvailableLocally, visibleToPluginProject } from './pluginHealth';
 import { PluginHealthBadge } from './PluginHealthBadge';
@@ -52,40 +53,35 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
         </div>
       </div>
       <div className="mcp-project-actions">
-        <button
-          type="button"
-          className="mcp-btn-action mcp-btn-action-primary"
+        {/* KT-1899 — the list's Add is this screen's one solid action: the bar is neutral. */}
+        <Button
+          icon={<SearchCheck />}
           disabled={isTesting || testTargets.length === 0}
           onClick={() => handleTestProject(selectedProjectId, testTargets)}
           data-testid="mcp-test-project"
         >
-          <SearchCheck size={13} />
           {t(isTesting
             ? 'mcp.testingProject'
             : selectedProjectId === '__all__' ? 'mcp.testAll' : 'mcp.testProject')}
-        </button>
+        </Button>
         {configs.some(config => config.token_probe) && (
-          <button
-            type="button"
-            className="mcp-btn-action"
+          <Button
+            icon={<KeyRound className={checkingAllTokens ? 'spin' : undefined} />}
             disabled={checkingAllTokens}
             onClick={() => void handleCheckAllTokens()}
             data-testid="mcp-check-tokens"
           >
-            <KeyRound size={13} className={checkingAllTokens ? 'spin' : undefined} />
             {t(checkingAllTokens ? 'mcp.tokenCheck.checking' : 'mcp.tokenCheck.checkAll')}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          className="mcp-btn-action"
+        <Button
+          icon={<RefreshCw className={syncing ? 'spin' : undefined} />}
           disabled={syncing}
           onClick={handlePreviewRescan}
           data-testid="mcp-rescan-preview-button"
         >
-          <RefreshCw size={13} className={syncing ? 'spin' : undefined} />
           {t('mcp.rescan')}
-        </button>
+        </Button>
       </div>
     </header>
 
@@ -98,8 +94,8 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
         <li>{t('mcp.rescanProjects', rescanPreview.projects_affected)}</li>
       </ul>
       <div className="mcp-rescan-preview-actions">
-        <button type="button" className="mcp-btn-action mcp-btn-action-primary" disabled={syncing} onClick={handleApplyRescan}>{t('mcp.rescanApply')}</button>
-        <button type="button" className="mcp-btn-action" disabled={syncing} onClick={() => setRescanPreview(null)}>{t('mcp.cancel')}</button>
+        <Button disabled={syncing} onClick={handleApplyRescan}>{t('mcp.rescanApply')}</Button>
+        <Button variant="ghost" disabled={syncing} onClick={() => setRescanPreview(null)}>{t('mcp.cancel')}</Button>
       </div>
     </div>}
 

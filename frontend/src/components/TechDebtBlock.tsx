@@ -5,6 +5,7 @@ import { projects as projectsApi } from '../lib/api';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { AgentDetection, ModelTiersConfig, Project, TdReviewList } from '../types/generated';
 import { TdProgressBar } from './TdProgressBar';
+import { Button } from './ui/Button';
 import './TechDebt.css';
 
 const TechDebtReview = lazy(() => import('./TechDebtReview').then(m => ({ default: m.TechDebtReview })));
@@ -117,9 +118,10 @@ function TechDebtReviewButton({
 
   return (
     <>
-      <button type="button" className="td-primary-btn" data-testid={testId} onClick={() => setOpen(true)}>
+      {/* KT-1899 — a secondary action: the screen's solid one is the next audit step. */}
+      <Button className="td-review-btn" data-testid={testId} onClick={() => setOpen(true)}>
         {remaining > 0 ? t('techDebt.open', remaining) : t('techDebt.openAll')}
-      </button>
+      </Button>
       {open && (
         <Suspense fallback={null}>
           <TechDebtReview

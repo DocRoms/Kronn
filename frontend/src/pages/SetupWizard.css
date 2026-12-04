@@ -322,22 +322,8 @@
 /* ── Buttons (setup-specific) ────────────────────────────── */
 .setup-btn-primary {
   width: 100%;
-  padding: var(--kr-sp-6) var(--kr-sp-9);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  border: none;
-  border-radius: var(--kr-r-lg);
-  font-size: var(--kr-fs-lg);
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-4);
   margin-top: var(--kr-sp-9);
-  font-family: inherit;
 }
-.setup-btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ── Repo list ───────────────────────────────────────────── */
 .setup-repo-list {

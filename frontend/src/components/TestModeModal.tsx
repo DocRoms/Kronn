@@ -5,6 +5,7 @@
 import { AlertTriangle, FlaskConical, FileEdit, Check, X, Archive } from 'lucide-react';
 import type { TestModeBlocker } from '../types/extensions';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { Button } from './ui/Button';
 
 export interface TestModeModalProps {
   /// The blocker returned by the last `testModeEnter` attempt — drives the
@@ -95,10 +96,9 @@ export function TestModeModal({ blocker, onRetry, onGoCommit, onCancel, busy, t 
               <button className="test-mode-modal-btn ghost" onClick={onCancel} disabled={busy}>
                 {t('testMode.modal.cancel')}
               </button>
-              <button className="test-mode-modal-btn primary" onClick={onGoCommit} disabled={busy}>
-                <FlaskConical size={12} />
+              <Button variant="primary" icon={<FlaskConical size={12} />} onClick={onGoCommit} disabled={busy}>
                 {t('testMode.modal.openGitPanel')}
-              </button>
+              </Button>
             </>
           )}
           {blocker.kind === 'MainDirty' && (
@@ -110,14 +110,14 @@ export function TestModeModal({ blocker, onRetry, onGoCommit, onCancel, busy, t 
                 <FlaskConical size={12} />
                 {t('testMode.modal.commitFirst')}
               </button>
-              <button
-                className="test-mode-modal-btn primary"
+              <Button
+                variant="primary"
+                icon={<Archive size={12} />}
                 onClick={() => onRetry({ stash_dirty: true })}
                 disabled={busy}
               >
-                <Archive size={12} />
                 {busy ? t('testMode.modal.stashing') : t('testMode.modal.stashAndProceed')}
-              </button>
+              </Button>
             </>
           )}
           {blocker.kind === 'Detached' && (
@@ -125,14 +125,14 @@ export function TestModeModal({ blocker, onRetry, onGoCommit, onCancel, busy, t 
               <button className="test-mode-modal-btn ghost" onClick={onCancel} disabled={busy}>
                 {t('testMode.modal.cancel')}
               </button>
-              <button
-                className="test-mode-modal-btn primary"
+              <Button
+                variant="primary"
+                icon={<Check size={12} />}
                 onClick={() => onRetry({ force: true })}
                 disabled={busy}
               >
-                <Check size={12} />
                 {t('testMode.modal.proceedAnyway')}
-              </button>
+              </Button>
             </>
           )}
           {blocker.kind !== 'WorktreeDirty' && blocker.kind !== 'MainDirty' && blocker.kind !== 'Detached' && (

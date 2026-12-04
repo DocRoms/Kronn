@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Plus, RefreshCw, Search, Trash2, X } from 'lucide-r
 import { modelCatalogApi } from '../../lib/api';
 import { useModelCatalogSnapshot } from '../../hooks/useModelCatalogSnapshot';
 import { useT } from '../../lib/I18nContext';
+import { Button } from '../ui/Button';
 import { catalogModelProvenance } from '../../lib/modelCatalogSelection';
 import { SearchableSelect, type SearchableSelectOption } from '../SearchableSelect';
 import type {
@@ -336,7 +337,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
                   : capability === 'decision' ? t('modelCatalog.decisionCapability') : capability}
               </label>
             ))}
-            <button type="button" className="set-btn-primary" disabled={busy} onClick={() => void save()}>{t('common.save')}</button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void save()}>{t('common.save')}</Button>
             <button type="button" className="set-icon-btn" onClick={() => setForm(null)} aria-label={t('common.cancel')}><X size={13} /></button>
           </div>
         </div>

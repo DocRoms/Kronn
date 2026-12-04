@@ -20,6 +20,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
+import { expectOnePrimary } from '../../../test/onePrimary';
 import { workflows as workflowsApi } from '../../../lib/api';
 
 const { cancelRun, resumeRun, decideRun, listBatchRunSummaries, getRun } = vi.hoisted(() => ({
@@ -342,6 +343,18 @@ describe('WorkflowDetail — header actions', () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  // KT-1899 — one solid button: Launch, or Stop in its place on a running execution (KT-1683).
+  it('shows Launch as the one solid button when no execution runs', () => {
+    renderDetail();
+    expectOnePrimary('wf.launch');
+  });
+
+  it('puts Stop in Launch\'s place, as the one solid button, on a running execution', () => {
+    renderDetail({ runs: [mkRun({ id: 'run-live', status: 'Running', finished_at: null })] });
+    expectOnePrimary('wf.cancelRun');
+    expect(screen.queryByText('wf.launch')).toBeNull();
+  });
+
   it('opens the access side panel from Details, and Escape leaves the detail only once it is closed', () => {
     const onClose = vi.fn();
     renderDetail({ onClose });
@@ -454,9 +467,8 @@ describe('WorkflowDetail — per-run actions', () => {
     const { props } = renderDetail({
       runs: [mkRun({ id: 'run-run', status: 'Running', finished_at: null })],
     });
-    // A Running run also synthesizes the live-mini-view, whose own cancel
-    // button comes FIRST in DOM. The RunDetail card's cancel (the one that
-    // calls onRefresh) is last — click that one.
+    // The RunDetail card's cancel (the one that calls onRefresh) is the
+    // last one titled wf.cancelRun — click that one.
     const cancelBtns = screen.getAllByTitle('wf.cancelRun');
     fireEvent.click(cancelBtns[cancelBtns.length - 1]);
     await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('wf-1', 'run-run'));
@@ -557,9 +569,8 @@ describe('WorkflowDetail — synthesized live run', () => {
       step_results: [mkStepResult({ step_name: 'analyze', status: 'Success', duration_ms: 1000 })],
     });
     renderDetail({ runs: [run], liveRun: null });
-    // Both the live-block cancel and the RunDetail cancel carry title
-    // wf.cancelRun; the live one is the first in DOM order.
-    fireEvent.click(screen.getAllByTitle('wf.cancelRun')[0]);
+    // KT-1683 — the header's Stop, in Launch's place, cancels the live run.
+    fireEvent.click(screen.getByTestId('wf-stop-run'));
     await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('wf-1', 'live-run'));
   });
 
@@ -572,7 +583,7 @@ describe('WorkflowDetail — synthesized live run', () => {
       step_results: [mkStepResult({ step_name: 'analyze', status: 'Success', duration_ms: 1000 })],
     });
     renderDetail({ runs: [run], liveRun: null });
-    fireEvent.click(screen.getAllByTitle('wf.cancelRun')[0]);
+    fireEvent.click(screen.getByTestId('wf-stop-run'));
     expect(cancelRun).not.toHaveBeenCalled();
   });
 

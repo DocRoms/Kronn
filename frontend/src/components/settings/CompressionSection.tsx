@@ -6,6 +6,7 @@ import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import type { ToastFn } from '../../hooks/useToast';
 import { RTK_APPLICABLE } from '../../lib/constants';
 import { ContextHelp } from '../ContextHelp';
+import { Button } from '../ui/Button';
 
 interface CompressionSectionProps {
   agents: AgentDetection[];
@@ -357,27 +358,27 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
         <div className="set-compression-actions">
           {!allConfigured && (activatable > 0 || !rtkBinaryAvailable) && (
             rtkBinaryAvailable ? (
-              <button
-                type="button"
-                className="set-compression-cta"
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={handleActivate}
                 disabled={activating}
+                icon={activating ? <Loader2 className="spin" /> : <Square style={{ fill: 'currentColor' }} />}
               >
-                {activating ? <Loader2 size={12} className="spin" /> : <Square size={10} style={{ fill: 'currentColor' }} />}
                 {activating
                   ? t('config.rtk.activating')
                   : configured + ignored === 0
                     ? t('config.rtk.activateAll')
                     : t('config.rtk.activateRemaining', activatable)}
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
-                className="set-compression-cta"
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={() => setShowInstallModal(true)}
               >
                 {t('config.rtk.installCta')}
-              </button>
+              </Button>
             )
           )}
           {/* Deactivate button — visible whenever at least one agent has

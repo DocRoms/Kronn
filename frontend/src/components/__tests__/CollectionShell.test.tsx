@@ -336,7 +336,8 @@ describe('CollectionShell', () => {
   it('keeps explicit accent focus indicators for the search and every shared button control', () => {
     expect(collectionShellCss).toMatch(/\.collection-shell\s*\{[^}]*position:\s*relative/);
     expect(collectionShellCss).toMatch(/\.collection-shell-titlebar \.collection-shell-icon\s*\{[^}]*border:\s*1px solid var\(--kr-border\)/);
-    expect(collectionShellCss).toMatch(/\.collection-shell-titlebar \.collection-shell-primary-action[^}]*\{[^}]*background:\s*var\(--kr-accent\)/);
+    // KT-1899 — the list's "+" takes its fill from Button's primary variant only.
+    expect(collectionShellCss).not.toMatch(/\.collection-shell-primary-action[^{]*\{[^}]*background/);
     expect(collectionShellCss).toMatch(/\.collection-shell-header\s*\{[^}]*padding:\s*10px 12px 8px[^}]*background:\s*var\(--kr-bg-surface\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-search\s*\{[^}]*min-height:\s*36px[^}]*border:\s*1px solid var\(--kr-border-light\)[^}]*background:\s*var\(--kr-bg-input\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-search:focus-within\s*\{[^}]*border-color:\s*var\(--kr-accent\)[^}]*box-shadow:\s*0 0 0 2px rgba\(var\(--kr-accent-rgb\), 0\.12\)/);

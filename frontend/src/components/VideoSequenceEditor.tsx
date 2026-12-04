@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import type { ContextFile } from '../types/generated';
 import { discussions as discussionsApi } from '../lib/api';
+import { Button } from './ui/Button';
 import {
   clipCostUsd, clipDurationMs, filmTotals, formatUsd, gapAt, moveClip, orderVideos, slotForGap,
   type Gap, type Slot, type Zone,
@@ -347,15 +348,16 @@ export function VideoSequenceEditor({
             </dd>
           </div>
         </dl>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
+        {/* KT-1899 — neutral: in a discussion, Send is the one solid button. */}
+        <Button
+          size="sm"
+          icon={<Play size={13} />}
           onClick={() => setPlaying(true)}
           disabled={zones.included.length === 0}
           data-testid="video-sequence-play"
         >
-          <Play size={13} aria-hidden="true" /> {t('disc.assets.playFinal')}
-        </button>
+          {t('disc.assets.playFinal')}
+        </Button>
       </div>
       {saveError && <p className="disc-sequence-error" role="alert">{t('disc.assets.orderNotSaved', saveError)}</p>}
 

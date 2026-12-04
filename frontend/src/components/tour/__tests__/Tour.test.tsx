@@ -5,6 +5,7 @@ import { TourOverlay } from '../TourOverlay';
 import { TOUR_STEPS } from '../tourSteps';
 import { loadTourProgress, TOUR_PROGRESS_KEYS } from '../tourProgress';
 import { discussions as discussionsApi } from '../../../lib/api';
+import { expectOnePrimary } from '../../../test/onePrimary';
 
 vi.mock('../../../lib/I18nContext', () => ({
   useT: () => ({ t: (key: string) => key }),
@@ -249,6 +250,12 @@ describe('Guided Tour', () => {
     expect(screen.getByText('tour.welcome.title')).toBeInTheDocument();
     expect(screen.getByText('tour.welcome.desc')).toBeInTheDocument();
     expect(screen.getByText(`1 / ${TOUR_STEPS.length}`)).toBeInTheDocument();
+  });
+
+  it('makes Next the one solid button of a step card (KT-1899)', () => {
+    renderTour();
+    fireEvent.click(screen.getByTestId('start'));
+    expectOnePrimary('tour.next', screen.getByRole('dialog'));
   });
 
   it('start calls setPage with the first step page', () => {

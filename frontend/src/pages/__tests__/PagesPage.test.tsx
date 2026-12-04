@@ -8,7 +8,8 @@ import es from '../../lib/i18n/locales/es';
 import fr from '../../lib/i18n/locales/fr';
 import zh from '../../lib/i18n/locales/zh';
 import { resolve } from 'node:path';
-import type { LivePage, LivePageAction, LivePageDetail, LivePagePublication, LivePageRevision, LivePageRevisionSummary } from '../../types/generated';
+import type { LivePage, LivePageAction, LivePageDetail, LivePagePublication, LivePageRevision, LivePageRevisionSummary, WorkflowSummary } from '../../types/generated';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 const page: LivePage = {
   id: 'page-1', project_id: null, title: 'Adobe Signals', slug: 'adobe-signals',
@@ -536,13 +537,39 @@ describe('PagesPage', () => {
     expect(screen.getByRole('complementary', { name: 'pages.title' })).toBeInTheDocument();
   });
 
-  it('uses refresh as the primary header action and reloads the Page list', async () => {
+  // KT-1899 — one solid button per screen: Import on the list, Open (or Sync) on an Artifact.
+  it('shows Import as the list\'s one solid button while no Artifact is open', async () => {
+    vi.mocked(pagesApi.get).mockReturnValue(new Promise(() => {}));
+    render(<PagesPage />);
+    await waitFor(() => expect(pagesApi.get).toHaveBeenCalled());
+    expectOnePrimary('pages.import.title');
+  });
+
+  it('shows Open as the viewer\'s one solid button for an Artifact refreshed on its own', async () => {
+    const workflows = [{ id: 'wf-1', trigger_type: 'cron' }] as WorkflowSummary[];
+    render(<PagesPage workflows={workflows} />);
+    await screen.findByTestId('live-page-frame');
+    await waitFor(() => expect(pagesApi.workflows).toHaveBeenCalled());
+    expectOnePrimary(`pages.openInNewTab:${page.title}`);
+    expect(screen.getByTestId('live-page-refresh-menu')).toHaveAttribute('data-variant', 'neutral');
+    expect(screen.getByRole('button', { name: 'pages.import.title' })).toHaveAttribute('data-variant', 'neutral');
+  });
+
+  it('puts Sync in Open\'s place for an Artifact whose workflows only run by hand', async () => {
+    const workflows = [{ id: 'wf-1', trigger_type: 'manual' }] as WorkflowSummary[];
+    render(<PagesPage workflows={workflows} />);
+    await screen.findByTestId('live-page-frame');
+    await waitFor(() => expect(screen.getByTestId('live-page-refresh-menu')).toHaveAttribute('data-variant', 'primary'));
+    expectOnePrimary('pages.syncAction');
+  });
+
+  it('keeps Refresh a neutral list action that reloads the Page list', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     vi.mocked(pagesApi.list).mockClear();
 
     const refreshButton = screen.getByRole('button', { name: 'pages.refresh' });
-    expect(refreshButton).toHaveClass('disc-icon-btn', 'collection-shell-primary-action');
+    expect(refreshButton).not.toHaveClass('collection-shell-primary-action');
     fireEvent.click(refreshButton);
 
     await waitFor(() => expect(pagesApi.list).toHaveBeenCalledOnce());

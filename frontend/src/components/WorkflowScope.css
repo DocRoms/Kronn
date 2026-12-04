@@ -217,10 +217,11 @@
   cursor: pointer;
 }
 .wfs-btn:hover:not(:disabled) { background: var(--kr-bg-input); }
-.wfs-btn[data-tone="primary"] { min-height: 40px; border-color: var(--kr-accent-fill); background: var(--kr-accent-fill); color: var(--kr-text-on-accent); font-weight: 600; }
-.wfs-btn[data-tone="primary"]:hover:not(:disabled) { filter: brightness(1.08); }
+/* KT-1899 — the side panel's commit stays neutral: the detail beside it owns the one solid action. */
+.wfs-btn[data-tone="primary"] { min-height: 40px; font-weight: 600; }
 .wfs-btn[data-tone="danger"] { border-color: rgba(var(--kr-error-rgb), 0.5); background: transparent; color: var(--kr-error); }
-.wfs-btn[data-tone="danger-fill"] { min-height: 40px; border-color: var(--kr-error); background: var(--kr-error); color: var(--kr-on-error); font-weight: 600; }
+/* An all-write commit is a danger, tinted like Button's danger variant, not a second solid. */
+.wfs-btn[data-tone="danger-fill"] { min-height: 40px; border-color: rgba(var(--kr-danger-rgb), 0.4); background: rgba(var(--kr-danger-rgb), 0.08); color: var(--kr-status-danger); font-weight: 600; }
 .wfs-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .wfs-btn:focus-visible { outline: 2px solid var(--kr-accent-ink); outline-offset: 2px; }
 

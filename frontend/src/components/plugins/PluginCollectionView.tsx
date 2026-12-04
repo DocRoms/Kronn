@@ -2,6 +2,7 @@ import { ChevronRight, Clock, Plus, Puzzle, Trash2, CheckSquare, Plug, Key } fro
 import { pluginPath } from '../../lib/routes';
 import type { McpConfigDisplay } from '../../types/generated';
 import { CollectionShell } from '../CollectionShell';
+import { IconButton } from '../ui/IconButton';
 import { CollectionFavoritesHeader } from '../CollectionFavoritesHeader';
 import { CollectionRowActions } from '../CollectionRowActions';
 import { CollectionSidebarFooter } from '../CollectionSidebarFooter';
@@ -36,7 +37,16 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       title={<><Puzzle size={17} /> <MatrixText text={t('mcp.title')} /></>}
       titleCount={totalConfigs}
       headerActions={<>
-        <button ref={addMcpTriggerRef} type="button" className="collection-shell-icon collection-shell-primary-action" data-tour-id="add-plugin-btn" onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }} aria-label={t('mcp.add')} title={t('mcp.addTitle')}><Plus size={16} /></button>
+        {/* KT-1899 — Add is the overview's one solid action; an open plugin's Test takes over. */}
+        <IconButton
+          ref={addMcpTriggerRef}
+          className="collection-shell-icon collection-shell-primary-action"
+          variant={selectedConfigId ? 'neutral' : 'primary'}
+          data-tour-id="add-plugin-btn"
+          onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }}
+          label={t('mcp.add')}
+          icon={<Plus size={16} />}
+        />
         <ContextHelp title={t('contextHelp.plugins.title')}>
           <p>{t('contextHelp.plugins.intro')}</p>
           <ul><li>{t('contextHelp.plugins.mcp')}</li><li>{t('contextHelp.plugins.api')}</li><li>{t('contextHelp.plugins.cli')}</li></ul>

@@ -8,6 +8,7 @@ import { pluginKind } from '../../lib/pluginKind';
 import { RegistryKindBadge } from './PluginKindBadge';
 import { pluginCredentialKeys, pluginCredentialKind } from '../../lib/pluginCredentials';
 import { CustomApiForm } from './CustomApiForm';
+import { Button } from '../ui/Button';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import type { McpPageState } from './useMcpPageState';
 
@@ -575,12 +576,9 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
           </div>
           {/* Actions */}
           <div className="flex-row gap-4">
-            <button
-              className="mcp-btn-action mcp-btn-action-primary"
-              onClick={handleAddMcpFromRegistry}
-            >
-              <Check size={14} /> {t('mcp.addBtn')}
-            </button>
+            <Button variant="primary" icon={<Check />} onClick={handleAddMcpFromRegistry}>
+              {t('mcp.addBtn')}
+            </Button>
             <button className="mcp-btn-action" onClick={() => setAddMcpSelected(null)}>
               {t('mcp.back')}
             </button>
