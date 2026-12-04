@@ -5,7 +5,10 @@
 //!
 //! Re-importing the same slug therefore always resolves — and, through
 //! `upsert`, updates — the same local row instead of accumulating an
-//! unrelated copy. This module also resolves the symbolic cross-resource
+//! unrelated copy. The one exception is the KT-2206 import-copy history
+//! (`import_copy:*` kinds, [`record_import_copy`]), which accumulates one row
+//! per copy and counts a row only while its copy is live. This module also
+//! resolves the symbolic cross-resource
 //! references the same slice introduces (`prompt:<slug>`, `workflow:<slug>`,
 //! `qe:<slug>`, `qa:<slug>`, `skill:<slug>`, `plugin:<server>`).
 use anyhow::Result;
@@ -74,6 +77,135 @@ pub fn upsert_at(
         rusqlite::params![project_key, kind, slug, target_id, updated_at],
     )?;
     Ok(())
+}
+
+/// KT-2206 — the kind of a local object an import may record as the copy of
+/// an object its file carried, and the table that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    Workflow,
+    QuickPrompt,
+    QuickApi,
+    QuickExec,
+    Page,
+}
+
+impl CopyKind {
+    pub const ALL: [CopyKind; 5] = [
+        CopyKind::Workflow,
+        CopyKind::QuickPrompt,
+        CopyKind::QuickApi,
+        CopyKind::QuickExec,
+        CopyKind::Page,
+    ];
+
+    /// The `kind` column of this kind's history rows.
+    fn row_kind(self) -> &'static str {
+        match self {
+            CopyKind::Workflow => "import_copy:workflow",
+            CopyKind::QuickPrompt => "import_copy:quick_prompt",
+            CopyKind::QuickApi => "import_copy:quick_api",
+            CopyKind::QuickExec => "import_copy:quick_exec",
+            CopyKind::Page => "import_copy:page",
+        }
+    }
+
+    /// The project of the live object `id`: `None` when it no longer exists,
+    /// `Some(None)` for a global one.
+    fn project_of(self, conn: &Connection, id: &str) -> Result<Option<Option<String>>> {
+        let sql = match self {
+            CopyKind::Workflow => "SELECT project_id FROM workflows WHERE id = ?1",
+            CopyKind::QuickPrompt => "SELECT project_id FROM quick_prompts WHERE id = ?1",
+            CopyKind::QuickApi => "SELECT project_id FROM quick_apis WHERE id = ?1",
+            CopyKind::QuickExec => "SELECT project_id FROM quick_execs WHERE id = ?1",
+            CopyKind::Page => "SELECT project_id FROM live_pages WHERE id = ?1",
+        };
+        conn.query_row(sql, [id], |row| row.get::<_, Option<String>>(0))
+            .optional()
+            .map_err(Into::into)
+    }
+}
+
+/// KT-2206 — whether `id` (of `kind`) still exists and belongs to
+/// `project_id` (`None` = global). A deleted project's objects fall back to
+/// the global scope (`ON DELETE SET NULL`), so a project recreated on the
+/// same repository — same scope key — never owns them.
+pub fn copy_is_live(
+    conn: &Connection,
+    kind: CopyKind,
+    id: &str,
+    project_id: Option<&str>,
+) -> Result<bool> {
+    Ok(kind
+        .project_of(conn, id)?
+        .is_some_and(|owner| owner.as_deref() == project_id))
+}
+
+/// KT-2206 — records, in the scope `project_key`, that an import made (or
+/// reused) the local `copy` of kind `kind` for the file's object `source`.
+/// One row per `(kind, source, copy)`, slug `"<source>><copy>"`, both
+/// lowercase, `target_id` the copy as it is stored (so the liveness lookup
+/// finds a mixed-case local id). The rows are a history, never
+/// overwritten: a text an earlier import wrote and a later one reused still
+/// names the copy it was wired to. They are never deleted either: a pair
+/// counts only while its copy is live ([`import_copies`]).
+pub fn record_import_copy(
+    conn: &Connection,
+    project_key: &str,
+    kind: CopyKind,
+    source: &str,
+    copy: &str,
+) -> Result<()> {
+    let slug = format!(
+        "{}>{}",
+        source.to_ascii_lowercase(),
+        copy.to_ascii_lowercase()
+    );
+    upsert(conn, project_key, kind.row_kind(), &slug, copy)
+}
+
+/// Every `(source, copy)` pair, both lowercase, an import into `project_key`
+/// recorded for one of `sources` whose copy still exists and belongs to
+/// `project_id` ([`copy_is_live`]). The slug must be exactly
+/// `"<source>>" + lower(copy)`, so a source id that itself holds `'>'` never reads
+/// another source's history.
+pub fn import_copies<'a>(
+    conn: &Connection,
+    project_key: &str,
+    project_id: Option<&str>,
+    sources: impl IntoIterator<Item = &'a str>,
+) -> Result<std::collections::HashSet<(String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT target_id FROM resource_identities
+          WHERE project_key = ?1 AND kind = ?2 AND slug >= ?3 AND slug < ?4
+            AND slug = ?3 || lower(target_id)",
+    )?;
+    let mut copies = std::collections::HashSet::new();
+    let sources: std::collections::BTreeSet<String> = sources
+        .into_iter()
+        .map(|source| source.to_ascii_lowercase())
+        .collect();
+    for source in &sources {
+        for kind in CopyKind::ALL {
+            // `'?'` follows `'>'`: the range is the slugs `"<source>>…"`.
+            let rows = statement.query_map(
+                rusqlite::params![
+                    project_key,
+                    kind.row_kind(),
+                    format!("{source}>"),
+                    format!("{source}?")
+                ],
+                |row| row.get::<_, String>(0),
+            )?;
+            for copy in rows {
+                let copy = copy?;
+                if copy_is_live(conn, kind, &copy, project_id)? {
+                    copies.insert((source.clone(), copy.to_ascii_lowercase()));
+                }
+            }
+        }
+    }
+    Ok(copies)
 }
 
 /// The local id `(project_key, kind, slug)` currently maps to, if any.
@@ -348,6 +480,69 @@ pub mod tests {
             rows, 1,
             "reimporting the same slug must not duplicate the row"
         );
+    }
+
+    fn copies(conn: &Connection, project: Option<&str>, source: &str) -> Vec<String> {
+        let mut found: Vec<String> = import_copies(conn, "key", project, [source])
+            .unwrap()
+            .into_iter()
+            .map(|(_, copy)| copy)
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn the_import_copy_history_keeps_every_live_copy_of_the_exact_source() {
+        let conn = conn();
+        seed_workflow(&conn, "c1", "Copy 1", None);
+        seed_workflow(&conn, "c2", "Copy 2", None);
+        seed_workflow(&conn, "c3", "Copy 3", None);
+        record_import_copy(&conn, "key", CopyKind::Workflow, "SRC", "c1").unwrap();
+        record_import_copy(&conn, "key", CopyKind::Workflow, "src", "c2").unwrap();
+        // A source id holding `'>'` never shows in another source's history.
+        record_import_copy(&conn, "key", CopyKind::Workflow, "src>x", "c3").unwrap();
+        // The kind is part of the key: no live Quick Prompt `c1` exists.
+        record_import_copy(&conn, "key", CopyKind::QuickPrompt, "src", "c1").unwrap();
+        assert_eq!(copies(&conn, None, "src"), vec!["c1", "c2"]);
+        assert_eq!(copies(&conn, None, "src>x"), vec!["c3"]);
+        assert!(copies(&conn, None, "sr").is_empty());
+        // Another scope key reads nothing.
+        assert!(import_copies(&conn, "other", None, ["src"])
+            .unwrap()
+            .is_empty());
+
+        // A deleted copy no longer counts.
+        conn.execute("DELETE FROM workflows WHERE id = 'c1'", [])
+            .unwrap();
+        assert_eq!(copies(&conn, None, "src"), vec!["c2"]);
+
+        // A local id stored in mixed case is still found live; the pair
+        // reads lowercase.
+        seed_workflow(&conn, "Mixed-C4", "Copy 4", None);
+        record_import_copy(&conn, "key", CopyKind::Workflow, "other", "Mixed-C4").unwrap();
+        assert_eq!(copies(&conn, None, "other"), vec!["mixed-c4"]);
+    }
+
+    #[test]
+    fn a_copy_counts_only_in_its_own_project() {
+        let conn = conn();
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, updated_at) VALUES ('proj-a','A','/nonexistent/a','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        seed_workflow(&conn, "c1", "Copy 1", Some("proj-a"));
+        record_import_copy(&conn, "key", CopyKind::Workflow, "src", "c1").unwrap();
+        assert_eq!(copies(&conn, Some("proj-a"), "src"), vec!["c1"]);
+        assert!(copies(&conn, None, "src").is_empty());
+        // A project recreated on the same repository (same scope key, new
+        // id) does not own the copies of the deleted one, which turned
+        // global.
+        conn.execute("UPDATE workflows SET project_id = NULL WHERE id = 'c1'", [])
+            .unwrap();
+        assert!(copies(&conn, Some("proj-new"), "src").is_empty());
+        assert!(!copy_is_live(&conn, CopyKind::Workflow, "c1", Some("proj-a")).unwrap());
     }
 
     #[test]

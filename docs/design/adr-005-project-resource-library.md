@@ -331,17 +331,17 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:4978-5005#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:5226-5253#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
-  already does [src: file: backend/src/api/artifact_portability/import.rs:389-428#remap_html].
+  already does [src: file: backend/src/api/artifact_portability/import.rs:401-440#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
   `prompt`, `skill`, `plugin`, `artifact`): the run's project first, then the
   global scope; in each scope the identity table, then the slug publication
   would give the resource's name (a page's own slug). `skill:` also finds a
   `SKILL.md` in the project repository (`repository:<project>:<slug>`). Two
   matches in one scope are refused as ambiguous
-  [src: file: backend/src/db/resource_identities.rs:146-200#resolve_symbolic_reference]
-  [src: file: backend/src/db/resource_identities.rs:228-323#match_by_slug].
+  [src: file: backend/src/db/resource_identities.rs:279-333#resolve_symbolic_reference]
+  [src: file: backend/src/db/resource_identities.rs:361-456#match_by_slug].
   - Templated step fields write `{{ref:<kind>:<slug>}}`. The run resolves
     every reference its steps, Quick Prompts and Quick APIs read before the
     first step; an unknown one fails its step before launch, naming it

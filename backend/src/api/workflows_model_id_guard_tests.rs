@@ -189,6 +189,7 @@ fn export_content(workflow: Workflow, prompts: Vec<QuickPrompt>) -> String {
         redacted_fields: vec![],
         not_carried: Vec::new(),
         connection_plugins: Default::default(),
+        cited: Vec::new(),
     })
     .unwrap()
 }
@@ -223,6 +224,7 @@ async fn model_id_guard_workflow_import_refuses_step_and_bundled_prompt_models()
                 None,
                 Json(ImportWorkflowRequest {
                     skill_choices: vec![],
+                    keep_pasted: None,
                     content,
                     project_id: None,
                     connection_choices: vec![],

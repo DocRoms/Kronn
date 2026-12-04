@@ -152,11 +152,6 @@
       "count": 8
     }
   },
-  "src/components/ExportNotCarriedDialog.tsx": {
-    "ui-guards/no-adhoc-dialog": {
-      "count": 1
-    }
-  },
   "src/components/GitPanel.tsx": {
     "ui-guards/control-has-name": {
       "count": 5

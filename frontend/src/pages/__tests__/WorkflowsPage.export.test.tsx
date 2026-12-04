@@ -5,7 +5,8 @@ import { WorkflowsPage } from '../WorkflowsPage';
 import { triggerDownload } from '../../lib/downloadBlob';
 import type { Workflow, WorkflowSummary } from '../../types/generated';
 
-// KT-1843 — an export that names what it does not hold says so before the file leaves.
+// KT-1843, KT-2206 — an export whose steps cite objects by id sums up what it
+// carries for them before the file leaves.
 
 const mockSkillsApi = vi.hoisted(() => ({
   list: vi.fn(),
@@ -85,9 +86,12 @@ const WORKFLOW = {
   workspace_config: null, concurrency_limit: null, enabled: true, pinned: false,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 } as Workflow;
-const NOT_CARRIED = [
-  { kind: 'skill', id: 'custom-gone', named_in: 'PR review › publish' },
-  { kind: 'directive', id: 'custom-tone', named_in: 'PR review › review' },
+const JIRA = '0ceb120c-0000-4000-8000-000000000001';
+const CITED = [
+  { kind: 'workflow', id: JIRA, name: 'autoCode — lecture Jira', project: 'demo_web', included: true, missing: false,
+    named_in: [{ workflow_id: 'wf-review', owner: 'PR review', step: 'publish' }] },
+  { kind: 'skill', id: 'custom-gone', name: '', included: false, missing: true,
+    named_in: [{ workflow_id: 'wf-review', owner: 'PR review', step: 'review' }] },
 ];
 const file = (envelope: object) => ({
   filename: 'pr-review.kronn-workflow.json',
@@ -125,32 +129,107 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
   it('downloads at once an export that carries everything it names', async () => {
     const toast = await openAndExport({});
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId('export-not-carried')).toBeNull();
+    expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('PR review'), 'success');
   });
 
-  it('lists what the file names and does not hold, and downloads only once confirmed', async () => {
-    const toast = await openAndExport({ not_carried: NOT_CARRIED });
-    const dialog = await screen.findByTestId('export-not-carried');
+  it('sums up what the file carries for its citations, and downloads it as built once confirmed', async () => {
+    const toast = await openAndExport({ cited: CITED });
+    const dialog = await screen.findByTestId('export-cited');
     expect(triggerDownload).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
-    const rows = within(dialog).getAllByTestId('export-not-carried-row');
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent('custom-gone');
-    expect(rows[0]).toHaveTextContent('PR review › publish');
+    const rows = within(dialog).getAllByTestId('export-cited-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('autoCode — lecture Jira');
+    expect(rows[0]).toHaveTextContent('cité dans 1 étape de 1 workflow');
+    expect(within(dialog).getByTestId('export-cited-missing-row')).toHaveTextContent('custom-gone');
 
-    await act(async () => { fireEvent.click(within(dialog).getByTestId('export-not-carried-download')); });
+    await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(1);
     expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('pr-review.kronn-workflow.json');
-    expect(screen.queryByTestId('export-not-carried')).toBeNull();
+    expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('PR review'), 'success');
   });
 
-  it('downloads nothing when the reader closes the list', async () => {
-    const toast = await openAndExport({ not_carried: NOT_CARRIED });
-    const dialog = await screen.findByTestId('export-not-carried');
+  it('builds the file again without a removed row, and with it once put back', async () => {
+    await openAndExport({ cited: CITED });
+    const dialog = await screen.findByTestId('export-cited');
+    const without = file({ cited: [{ ...CITED[0], included: false }] });
+    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(without);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
+    });
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA]);
+    expect(await within(dialog).findByTestId('export-cited-warning'))
+      .toHaveTextContent('Sur une autre instance, 1 étape appellera un objet absent.');
+
+    // Put back: the file is built again with it, the one that downloads.
+    const whole = file({ cited: CITED });
+    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(whole);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remettre autoCode — lecture Jira dans le fichier' }));
+    });
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, []);
+    await waitFor(() => expect(within(dialog).queryByTestId('export-cited-warning')).toBeNull());
+    await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(whole.blob);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers only the last of two quick exports: an older answer neither opens the summary nor downloads', async () => {
+    let first: (value: ReturnType<typeof file>) => void = () => {};
+    let second: (value: ReturnType<typeof file>) => void = () => {};
+    mockWorkflowsApi.exportWorkflow
+      .mockReturnValueOnce(new Promise(resolve => { first = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { second = resolve; }));
+    await openAndExport({ cited: CITED });
+    await act(async () => { fireEvent.click(screen.getByText('Exporter')); });
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(2);
+    const latest = file({});
+    await act(async () => { second(latest); });
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    await act(async () => { first(file({ cited: CITED })); });
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    expect(triggerDownload).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(latest.blob);
+  });
+
+  it('drops a rebuild that lands after Cancel: the summary stays closed', async () => {
+    await openAndExport({ cited: CITED });
+    const dialog = await screen.findByTestId('export-cited');
+    let land: (value: ReturnType<typeof file>) => void = () => {};
+    mockWorkflowsApi.exportWorkflow.mockReturnValueOnce(new Promise(resolve => { land = resolve; }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
+    });
+    // The rebuild is in flight: the summary says so.
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Mise à jour du fichier…');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' })); });
-    expect(screen.queryByTestId('export-not-carried')).toBeNull();
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    await act(async () => { land(file({ cited: [{ ...CITED[0], included: false }] })); });
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    expect(triggerDownload).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed rebuild inside the summary, which still describes the file before it', async () => {
+    const toast = await openAndExport({ cited: CITED });
+    const dialog = await screen.findByTestId('export-cited');
+    mockWorkflowsApi.exportWorkflow.mockRejectedValueOnce(new Error('Network down'));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
+    });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le fichier n’a pas pu être reconstruit');
+    expect(within(dialog).queryByTestId('export-cited-warning')).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('downloads nothing when the reader closes the summary', async () => {
+    const toast = await openAndExport({ cited: CITED });
+    const dialog = await screen.findByTestId('export-cited');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' })); });
+    expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(triggerDownload).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
   });

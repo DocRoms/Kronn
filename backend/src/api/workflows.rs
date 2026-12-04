@@ -4606,10 +4606,125 @@ pub fn workflow_dependency_ids<'a>(
     dependencies
 }
 
+/// One object the workflow export reads (KT-2206).
+enum ExportItem {
+    Workflow(Box<Workflow>),
+    QuickPrompt(QuickPrompt),
+    QuickApi(QuickApi),
+    QuickExec(QuickExec),
+    Page(WorkflowExportPage),
+    /// A custom skill, directive or profile: its name and text.
+    Text(String, String),
+}
+
+/// What `workflow` uses by type, for the export graph (KT-2206): its
+/// sub-workflows and workflow refs, the Pages and Quick objects its steps and
+/// refs name, its skills and its custom directives and profiles.
+pub fn workflow_export_edges(workflow: &Workflow) -> Vec<(&'static str, String)> {
+    let deps = workflow_dependency_ids([workflow]);
+    let mut edges: Vec<(&'static str, String)> = workflow_bundled_child_ids(workflow)
+        .into_iter()
+        .map(|id| ("workflow", id))
+        .collect();
+    for (kind, ids) in [
+        ("page", deps.pages),
+        ("quick_prompt", deps.quick_prompts),
+        ("quick_api", deps.quick_apis),
+        ("quick_exec", deps.quick_execs),
+        ("skill", deps.skills),
+        ("skill", deps.payload_skills),
+    ] {
+        edges.extend(ids.into_iter().map(|id| (kind, id)));
+    }
+    for step in workflow.steps.iter().chain(&workflow.on_failure) {
+        edges.extend(crate::core::export_report::binding_edges(
+            &step.profile_ids,
+            &step.directive_ids,
+        ));
+    }
+    edges
+}
+
+/// What a Quick Prompt uses by type, for the export graph (KT-2206).
+pub fn quick_prompt_export_edges(prompt: &QuickPrompt) -> Vec<(&'static str, String)> {
+    prompt
+        .skill_ids
+        .iter()
+        .map(|id| ("skill", id.clone()))
+        .chain(crate::core::export_report::binding_edges(
+            &prompt.profile_ids,
+            &prompt.directive_ids,
+        ))
+        .collect()
+}
+
+/// KT-2206 — `workflow` as an export writes it: a secret is masked, so an id
+/// it holds is cited by nothing.
+pub fn masked_workflow(workflow: &Workflow) -> anyhow::Result<Workflow> {
+    let mut masked = workflow.clone();
+    crate::core::export_secrets::redact_workflow(&mut masked, &mut Vec::new())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(masked)
+}
+
+/// [`masked_workflow`] for a Quick Prompt.
+pub fn masked_quick_prompt(prompt: &QuickPrompt) -> anyhow::Result<QuickPrompt> {
+    let mut masked = prompt.clone();
+    crate::core::export_secrets::redact_quick_prompt(&mut masked, &mut Vec::new())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(masked)
+}
+
+fn json_size(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+
+/// The most a workflow file may hold once it carries cited objects
+/// (KT-2206), as an Artifact file; what the workflow uses by type is not
+/// held to it, as before.
+pub const EXPORT_LIMITS: crate::core::export_graph::Limits = crate::core::export_graph::Limits {
+    items: 512,
+    bytes: 64 * 1024 * 1024,
+    items_error: "Workflow export exceeds 512 dependencies",
+    bytes_error: "Workflow export exceeds 64 MiB",
+    bound_roots: false,
+};
+
+/// KT-2206 — whether a bridge token (`scope`) would get `value` cut from a
+/// workflow file that carries it in `list`; never for a human.
+fn export_hidden<T: serde::Serialize>(
+    scope: Option<&crate::core::bridge_token::ReadScope>,
+    conn: &rusqlite::Connection,
+    list: &str,
+    value: &T,
+) -> anyhow::Result<bool> {
+    match scope {
+        Some(scope) => Ok(!scope.keeps_whole(conn, list, &serde_json::to_value(value)?)?),
+        None => Ok(false),
+    }
+}
+
 pub async fn export_workflow(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    scope: Option<axum::Extension<crate::core::bridge_token::ReadScope>>,
+    query: axum::extract::Query<crate::models::ExportQuery>,
 ) -> axum::response::Response {
+    export_workflow_within(State(state), Path(id), bridge, scope, query, EXPORT_LIMITS).await
+}
+
+/// [`export_workflow`] with the cited objects held to `limits` (a test sets
+/// low ones; the route always uses [`EXPORT_LIMITS`]).
+pub async fn export_workflow_within(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    scope: Option<axum::Extension<crate::core::bridge_token::ReadScope>>,
+    axum::extract::Query(query): axum::extract::Query<crate::models::ExportQuery>,
+    limits: crate::core::export_graph::Limits,
+) -> axum::response::Response {
+    let excluded = query.excluded();
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
 
@@ -4638,8 +4753,11 @@ pub async fn export_workflow(
 
     // #10 — bundle the transitive SubWorkflow children + every QP referenced
     // by a BatchQuickPrompt step across the whole graph, in ONE DB round-trip.
-    // Load all workflows once and BFS in memory (cheap; N_workflows is small).
+    // KT-2206 — then each saved object a carried text cites by id (but the
+    // excluded ones), with what it uses; one that cannot be read is left out
+    // with the reason.
     let root = wf.clone();
+    let follow_cited = query.follows_cited();
     let (
         referenced_workflows,
         referenced_quick_prompts,
@@ -4647,86 +4765,211 @@ pub async fn export_workflow(
         referenced_quick_execs,
         referenced_pages,
         skill_ids,
+        texts,
+        rows,
+        known,
     ) = match state
         .db
         .with_conn(move |conn| {
+            use crate::core::export_graph::{walk, Key, Loaded, Walk};
+            let known = crate::core::export_report::KnownIds::load(conn)?;
             let all = crate::db::workflows::list_workflows(conn)?;
             let by_id: std::collections::HashMap<String, Workflow> =
                 all.into_iter().map(|w| (w.id.clone(), w)).collect();
-
-            // BFS over sub_workflow_id refs, excluding the root (and dedup / cycle-safe).
-            let mut bundled: Vec<Workflow> = Vec::new();
-            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-            seen.insert(root.id.clone());
-            let mut queue: std::collections::VecDeque<String> =
-                workflow_bundled_child_ids(&root).into_iter().collect();
-            while let Some(cid) = queue.pop_front() {
-                if !seen.insert(cid.clone()) {
-                    continue;
-                }
-                if let Some(child) = by_id.get(&cid) {
-                    for gc in workflow_bundled_child_ids(child) {
-                        if !seen.contains(&gc) {
-                            queue.push_back(gc);
+            let root_id = root.id.clone();
+            let read_scope = scope.as_ref().map(|scope| &scope.0);
+            let mut load = |key: &Key| -> anyhow::Result<Option<Loaded<ExportItem>>> {
+                let (kind, id) = (key.0, key.1.as_str());
+                Ok(match kind {
+                    "workflow" => {
+                        let found = if id == root.id {
+                            Some(root.clone())
+                        } else {
+                            by_id.get(id).cloned()
+                        };
+                        let Some(mut workflow) = found else {
+                            return Ok(None);
+                        };
+                        canonicalize_exported_page_refs(conn, std::slice::from_mut(&mut workflow))?;
+                        let masked = masked_workflow(&workflow)?;
+                        Some(Loaded {
+                            ids: vec![workflow.id.clone()],
+                            typed: workflow_export_edges(&workflow),
+                            cited: known.cited_by(&masked),
+                            items: 1,
+                            bytes: json_size(&workflow),
+                            hidden: export_hidden(
+                                read_scope,
+                                conn,
+                                "referenced_workflows",
+                                &masked,
+                            )?,
+                            value: ExportItem::Workflow(Box::new(workflow)),
+                        })
+                    }
+                    "quick_prompt" => match crate::db::quick_prompts::get_quick_prompt(conn, id)? {
+                        Some(prompt) => {
+                            let masked = masked_quick_prompt(&prompt)?;
+                            Some(Loaded {
+                                ids: vec![prompt.id.clone()],
+                                typed: quick_prompt_export_edges(&prompt),
+                                cited: known.cited_in(&masked.prompt_template),
+                                items: 1,
+                                bytes: json_size(&prompt),
+                                hidden: export_hidden(
+                                    read_scope,
+                                    conn,
+                                    "referenced_quick_prompts",
+                                    &masked,
+                                )?,
+                                value: ExportItem::QuickPrompt(prompt),
+                            })
+                        }
+                        None => None,
+                    },
+                    "quick_api" => match crate::db::quick_apis::get_quick_api(conn, id)? {
+                        Some(api) => Some(Loaded {
+                            ids: vec![api.id.clone()],
+                            typed: crate::core::export_report::binding_edges(
+                                &api.profile_ids,
+                                &api.directive_ids,
+                            ),
+                            cited: Vec::new(),
+                            items: 1,
+                            bytes: json_size(&api),
+                            hidden: export_hidden(read_scope, conn, "referenced_quick_apis", &api)?,
+                            value: ExportItem::QuickApi(api),
+                        }),
+                        None => None,
+                    },
+                    "quick_exec" => match crate::db::quick_execs::get_quick_exec(conn, id)? {
+                        Some(exec) => Some(Loaded {
+                            ids: vec![exec.id.clone()],
+                            typed: Vec::new(),
+                            cited: Vec::new(),
+                            items: 1,
+                            bytes: json_size(&exec),
+                            hidden: export_hidden(
+                                read_scope,
+                                conn,
+                                "referenced_quick_execs",
+                                &exec,
+                            )?,
+                            value: ExportItem::QuickExec(exec),
+                        }),
+                        None => None,
+                    },
+                    "page" => match crate::db::live_pages::get_live_page(conn, id)? {
+                        Some(page) => {
+                            let ids = vec![page.page.id.clone(), page.page.slug.clone()];
+                            let bytes = page.revision.html.len()
+                                + page
+                                    .datasets
+                                    .iter()
+                                    .map(|view| json_size(&view.dataset.schema))
+                                    .sum::<usize>();
+                            let exported = WorkflowExportPage {
+                                id: page.page.id,
+                                slug: page.page.slug,
+                                title: page.page.title,
+                                html: page.revision.html,
+                                created_by_agent: page.revision.created_by_agent,
+                                datasets: page
+                                    .datasets
+                                    .into_iter()
+                                    .map(|view| WorkflowExportPageDataset {
+                                        name: view.dataset.name,
+                                        kind: view.dataset.kind,
+                                        schema: view.dataset.schema,
+                                        max_points: view.dataset.max_points,
+                                        max_age_days: view.dataset.max_age_days,
+                                    })
+                                    .collect(),
+                            };
+                            Some(Loaded {
+                                ids,
+                                typed: Vec::new(),
+                                cited: Vec::new(),
+                                items: 1,
+                                bytes,
+                                hidden: export_hidden(
+                                    read_scope,
+                                    conn,
+                                    "referenced_pages",
+                                    &exported,
+                                )?,
+                                value: ExportItem::Page(exported),
+                            })
+                        }
+                        None => None,
+                    },
+                    _ => crate::core::export_report::bound_text(kind, id).map(|(name, text)| {
+                        Loaded {
+                            ids: vec![id.to_string()],
+                            typed: if kind == "skill" {
+                                crate::core::export_report::skills_in_text(&text)
+                            } else {
+                                Vec::new()
+                            },
+                            cited: known.cited_in(&text),
+                            items: 0,
+                            bytes: name.len() + text.len(),
+                            // A skill's visibility is `admit`'s; a directive
+                            // or a profile is shared.
+                            hidden: false,
+                            value: ExportItem::Text(name, text),
+                        }
+                    }),
+                })
+            };
+            // KT-2206 — a bridge token carries only the cited objects it may see.
+            let mut admit = |key: &Key| match &scope {
+                Some(scope) => scope.sees(conn, key.0, &key.1),
+                None => Ok(true),
+            };
+            let graph = walk(
+                vec![("workflow", root_id.clone())],
+                Walk {
+                    excluded: &excluded,
+                    follow_cited,
+                    limits,
+                    admit: &mut admit,
+                },
+                &mut load,
+            )?;
+            let mut bundled = Vec::new();
+            let mut qps = Vec::new();
+            let mut qas = Vec::new();
+            let mut qes = Vec::new();
+            let mut pages = Vec::new();
+            let mut skills = std::collections::BTreeSet::new();
+            let mut texts = Vec::new();
+            for node in graph.nodes {
+                match node.value {
+                    ExportItem::Workflow(workflow) => {
+                        if workflow.id != root_id {
+                            bundled.push(*workflow);
                         }
                     }
-                    bundled.push(child.clone());
-                }
-            }
-            canonicalize_exported_page_refs(conn, &mut bundled)?;
-
-            let dependencies =
-                workflow_dependency_ids(std::iter::once(&root).chain(bundled.iter()));
-            let mut qps = Vec::with_capacity(dependencies.quick_prompts.len());
-            for id in &dependencies.quick_prompts {
-                if let Some(qp) = crate::db::quick_prompts::get_quick_prompt(conn, id)? {
-                    qps.push(qp);
-                }
-            }
-            let mut qas = Vec::with_capacity(dependencies.quick_apis.len());
-            for id in &dependencies.quick_apis {
-                if let Some(qa) = crate::db::quick_apis::get_quick_api(conn, id)? {
-                    qas.push(qa);
-                }
-            }
-            let mut qes = Vec::with_capacity(dependencies.quick_execs.len());
-            for id in &dependencies.quick_execs {
-                if let Some(qe) = crate::db::quick_execs::get_quick_exec(conn, id)? {
-                    qes.push(qe);
-                }
-            }
-            let mut pages: Vec<WorkflowExportPage> = Vec::with_capacity(dependencies.pages.len());
-            for id in &dependencies.pages {
-                if let Some(page) = crate::db::live_pages::get_live_page(conn, id)? {
-                    if pages.iter().any(|known| known.id == page.page.id) {
-                        continue;
+                    ExportItem::QuickPrompt(prompt) => qps.push(prompt),
+                    ExportItem::QuickApi(api) => qas.push(api),
+                    ExportItem::QuickExec(exec) => qes.push(exec),
+                    ExportItem::Page(page) => pages.push(page),
+                    ExportItem::Text(name, text) => {
+                        if node.kind == "skill" {
+                            skills.insert(node.id);
+                        }
+                        texts.push((name, text));
                     }
-                    pages.push(WorkflowExportPage {
-                        id: page.page.id,
-                        slug: page.page.slug,
-                        title: page.page.title,
-                        html: page.revision.html,
-                        created_by_agent: page.revision.created_by_agent,
-                        datasets: page
-                            .datasets
-                            .into_iter()
-                            .map(|view| WorkflowExportPageDataset {
-                                name: view.dataset.name,
-                                kind: view.dataset.kind,
-                                schema: view.dataset.schema,
-                                max_points: view.dataset.max_points,
-                                max_age_days: view.dataset.max_age_days,
-                            })
-                            .collect(),
-                    });
                 }
             }
-            let mut skills = dependencies.skills;
-            skills.extend(dependencies.payload_skills);
-            for qp in &qps {
-                skills.extend(qp.skill_ids.iter().cloned());
-            }
-            Ok((bundled, qps, qas, qes, pages, skills))
+            qps.sort_by(|a, b| a.id.cmp(&b.id));
+            qas.sort_by(|a, b| a.id.cmp(&b.id));
+            qes.sort_by(|a, b| a.id.cmp(&b.id));
+            pages.sort_by(|a, b| a.id.cmp(&b.id));
+            Ok((
+                bundled, qps, qas, qes, pages, skills, texts, graph.rows, known,
+            ))
         })
         .await
     {
@@ -4780,17 +5023,12 @@ pub async fn export_workflow(
         std::iter::once(&exported).chain(&referenced_workflows),
         &referenced_quick_apis,
     );
-    let known = match state
+    let connection_plugins = match state
         .db
-        .with_conn(move |conn| {
-            Ok((
-                crate::core::export_report::KnownIds::load(conn)?,
-                crate::core::connection_import::plugins_of(conn, config_ids)?,
-            ))
-        })
+        .with_conn(move |conn| crate::core::connection_import::plugins_of(conn, config_ids))
         .await
     {
-        Ok(known) => known,
+        Ok(plugins) => plugins,
         Err(e) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -4799,7 +5037,6 @@ pub async fn export_workflow(
                 .into_response()
         }
     };
-    let (known, connection_plugins) = known;
     let (referenced_directives, referenced_profiles) = crate::core::binding_bundle::bundle_for(
         &std::iter::once(&exported)
             .chain(&referenced_workflows)
@@ -4819,15 +5056,25 @@ pub async fn export_workflow(
             .chain(referenced_pages.iter().map(|p| p.id.clone()))
             .collect(),
     };
-    let not_carried = crate::core::export_report::not_carried(
-        &std::iter::once(&exported)
-            .chain(&referenced_workflows)
-            .collect::<Vec<_>>(),
-        &referenced_quick_prompts.iter().collect::<Vec<_>>(),
-        &referenced_quick_apis.iter().collect::<Vec<_>>(),
+    let report_workflows: Vec<&Workflow> = std::iter::once(&exported)
+        .chain(&referenced_workflows)
+        .collect();
+    let report_prompts: Vec<&QuickPrompt> = referenced_quick_prompts.iter().collect();
+    let report_apis: Vec<&QuickApi> = referenced_quick_apis.iter().collect();
+    let mut report = crate::core::export_report::report(
+        crate::core::export_report::Exported {
+            workflows: &report_workflows,
+            quick_prompts: &report_prompts,
+            quick_apis: &report_apis,
+            texts: &texts,
+        },
         &carried,
+        &rows,
         &known,
     );
+    if bridge.is_some() {
+        crate::core::export_report::hide_uncarried_names(&mut report.cited);
+    }
     let envelope = WorkflowExportEnvelope {
         kind: WORKFLOW_EXPORT_KIND.to_string(),
         version: EXPORT_VERSION,
@@ -4842,8 +5089,9 @@ pub async fn export_workflow(
         referenced_directives,
         referenced_profiles,
         redacted_fields,
-        not_carried,
+        not_carried: report.not_carried,
         connection_plugins,
+        cited: report.cited,
     };
 
     // Sanitised filename: `<workflow_name>.kronn-workflow.json`. Replace
@@ -5240,6 +5488,108 @@ fn missing_skills_notice(missing: &[String]) -> Option<String> {
     })
 }
 
+/// KT-2206 — rewrites, in the steps of `workflows` and the templates of
+/// `prompts`, every pasted id `replace` answers for; says how many it did.
+fn replace_pasted_bundle_ids(
+    workflows: &mut [Workflow],
+    prompts: &mut [QuickPrompt],
+    replace: crate::core::export_report::Replace<'_>,
+) -> anyhow::Result<usize> {
+    let mut count = 0;
+    for workflow in workflows {
+        for step in workflow
+            .steps
+            .iter_mut()
+            .chain(workflow.on_failure.iter_mut())
+        {
+            count += crate::core::export_report::replace_pasted_ids(step, replace)?;
+        }
+    }
+    for prompt in prompts {
+        count += crate::core::export_report::replace_pasted_ids_in_text(
+            &mut prompt.prompt_template,
+            replace,
+        );
+    }
+    Ok(count)
+}
+
+/// The lowercase ids of the objects `envelope` carries (KT-2206).
+fn envelope_ids(envelope: &WorkflowExportEnvelope) -> std::collections::HashSet<String> {
+    std::iter::once(&envelope.workflow)
+        .chain(&envelope.referenced_workflows)
+        .map(|w| &w.id)
+        .chain(envelope.referenced_quick_prompts.iter().map(|q| &q.id))
+        .chain(envelope.referenced_quick_apis.iter().map(|q| &q.id))
+        .chain(envelope.referenced_quick_execs.iter().map(|q| &q.id))
+        .chain(envelope.referenced_pages.iter().map(|p| &p.id))
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
+/// KT-2206 — every `(source, copy)` pair, both lowercase, an earlier import
+/// into `project_id` recorded for an object `envelope` carries, whose copy
+/// still exists in `project_id`
+/// ([`crate::db::resource_identities::import_copies`]).
+async fn earlier_copies_of(
+    state: &AppState,
+    envelope: &WorkflowExportEnvelope,
+    project_id: Option<String>,
+) -> Result<std::collections::HashSet<(String, String)>, String> {
+    let ids = envelope_ids(envelope);
+    state
+        .db
+        .with_conn(move |conn| {
+            let key = crate::db::resource_identities::project_key(conn, project_id.as_deref())?;
+            crate::db::resource_identities::import_copies(
+                conn,
+                &key,
+                project_id.as_deref(),
+                ids.iter().map(String::as_str),
+            )
+        })
+        .await
+        .map_err(|error| format!("DB error: {error}"))
+}
+
+/// Whether an earlier import made `local` of `file` (both lowercase).
+fn copied(copies: &std::collections::HashSet<(String, String)>, file: &str, local: &str) -> bool {
+    copies.contains(&(file.to_owned(), local.to_owned()))
+}
+
+/// How many ids of the objects `envelope` carries its steps, Quick Prompts
+/// and the skills, directives and profiles the import creates paste in their
+/// texts: the import rewrites each one to the copy.
+fn pasted_bundle_ids(
+    envelope: &WorkflowExportEnvelope,
+    skills: &[crate::models::SkillImportDecision],
+    bindings: &[crate::models::BindingImportDecision],
+) -> usize {
+    let bundled = envelope_ids(envelope);
+    let mut workflows: Vec<Workflow> = std::iter::once(&envelope.workflow)
+        .chain(&envelope.referenced_workflows)
+        .cloned()
+        .collect();
+    // What the import writes: a field foreign to its step is dropped first.
+    for workflow in &mut workflows {
+        drop_foreign_fields(&mut workflow.steps);
+        drop_foreign_fields(&mut workflow.on_failure);
+    }
+    let mut prompts = envelope.referenced_quick_prompts.clone();
+    let replace = |id: &str| bundled.contains(id).then(String::new);
+    replace_pasted_bundle_ids(&mut workflows, &mut prompts, &replace).unwrap_or(0)
+        + crate::core::export_report::replace_pasted_ids_in_files(
+            crate::core::export_report::BundledFiles {
+                skills: &mut envelope.referenced_skills.clone(),
+                skill_decisions: skills,
+                directives: &mut envelope.referenced_directives.clone(),
+                profiles: &mut envelope.referenced_profiles.clone(),
+                binding_decisions: bindings,
+            },
+            &replace,
+        )
+}
+
 fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String> {
     let envelope: WorkflowExportEnvelope =
         serde_json::from_str(content).map_err(|e| format!("JSON invalide : {}", e))?;
@@ -5273,10 +5623,18 @@ pub async fn import_workflow_preview(
         Ok(envelope) => envelope,
         Err(error) => return Json(ApiResponse::err(error)),
     };
-    let skills = match crate::core::skill_bundle::plan(
+    // KT-2206 — a skill, directive or profile an earlier import of this file
+    // wrote names, where the file pastes an object's id, that import's copy.
+    let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
+        Ok(copies) => copies,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let copy_of = |file: &str, local: &str| copied(&copies, file, local);
+    let skills = match crate::core::skill_bundle::plan_pasted(
         &envelope.referenced_skills,
         &req.skill_choices,
         req.project_id.as_deref(),
+        &copy_of,
     ) {
         Ok(skills) => skills,
         Err(error) => return Json(ApiResponse::err(error)),
@@ -5315,18 +5673,25 @@ pub async fn import_workflow_preview(
     };
     let (repository, connections, envelope) = repository;
     missing_skills.extend(repository.missing);
-    let bindings = match crate::core::binding_bundle::plan(
+    let bindings = match crate::core::binding_bundle::plan_pasted(
         &envelope.referenced_directives,
         &envelope.referenced_profiles,
+        &copy_of,
     ) {
         Ok(bindings) => bindings,
         Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let pasted_ids_replaced = if req.keep_pasted == Some(true) {
+        0
+    } else {
+        u32::try_from(pasted_bundle_ids(&envelope, &skills, &bindings)).unwrap_or(u32::MAX)
     };
     Json(ApiResponse::ok(WorkflowImportPreview {
         skills,
         bindings,
         missing_skills,
         connections,
+        pasted_ids_replaced,
     }))
 }
 
@@ -5379,13 +5744,20 @@ async fn import_workflow_written(
         Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
     };
     let connection_plugins = envelope.connection_plugins.clone();
+    // KT-2206 — what an earlier import of this file wrote names its copies.
+    let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
+        Ok(copies) => copies,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let copy_of = |file: &str, local: &str| copied(&copies, file, local);
     // KT-1446 — each bundled custom skill is reused, created or settled as
     // the importer chose; written only once every check below has passed.
-    let bundled_skills = envelope.referenced_skills;
-    let skill_decisions = match crate::core::skill_bundle::plan(
+    let mut bundled_skills = envelope.referenced_skills;
+    let skill_decisions = match crate::core::skill_bundle::plan_pasted(
         &bundled_skills,
         &req.skill_choices,
         req.project_id.as_deref(),
+        &copy_of,
     ) {
         Ok(decisions) => decisions,
         Err(error) => return Json(ApiResponse::err(error)),
@@ -5396,11 +5768,16 @@ async fn import_workflow_written(
         .collect();
     // KT-1843 — bundled directives and profiles are checked now and written
     // with the skills, once every check below has passed.
-    let (bundled_directives, bundled_profiles) =
+    let (mut bundled_directives, mut bundled_profiles) =
         (envelope.referenced_directives, envelope.referenced_profiles);
-    if let Err(error) = crate::core::binding_bundle::plan(&bundled_directives, &bundled_profiles) {
-        return Json(ApiResponse::err(error));
-    }
+    let binding_decisions = match crate::core::binding_bundle::plan_pasted(
+        &bundled_directives,
+        &bundled_profiles,
+        &copy_of,
+    ) {
+        Ok(decisions) => decisions,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
 
     // #10 — the import BUNDLE = the root workflow + its (transitive) sub-workflow
     // children (`referenced_workflows`, empty on legacy single-workflow exports).
@@ -5510,14 +5887,17 @@ async fn import_workflow_written(
     }
 
     let mut page_id_remap: std::collections::HashMap<String, String> = Default::default();
+    // The ids, not the slugs, `page_id_remap` also maps.
+    let mut page_source_ids = Vec::with_capacity(envelope.referenced_pages.len());
     let mut pages_to_insert = Vec::with_capacity(envelope.referenced_pages.len());
     for exported_page in envelope.referenced_pages {
         let old_id = exported_page.id.clone();
         let old_slug = exported_page.slug.clone();
         let page_id = Uuid::new_v4().to_string();
         let revision_id = Uuid::new_v4().to_string();
-        page_id_remap.insert(old_id, page_id.clone());
+        page_id_remap.insert(old_id.clone(), page_id.clone());
         page_id_remap.insert(old_slug.clone(), page_id.clone());
+        page_source_ids.push(old_id);
         let datasets = exported_page
             .datasets
             .into_iter()
@@ -5624,6 +6004,34 @@ async fn import_workflow_written(
         w.enabled = false;
         prepared.push(w);
     }
+    // KT-2206 — an id a script, a prompt or a skill it creates pastes names
+    // the copy too; a clone keeps calling the originals.
+    let pasted: std::collections::HashMap<String, String> = if req.keep_pasted == Some(true) {
+        Default::default()
+    } else {
+        wf_id_remap
+            .iter()
+            .chain(&qp_id_remap)
+            .chain(&qa_id_remap)
+            .chain(&qe_id_remap)
+            .chain(&page_id_remap)
+            .map(|(source, target)| (source.to_ascii_lowercase(), target.clone()))
+            .collect()
+    };
+    let replace = |id: &str| pasted.get(id).cloned();
+    if let Err(error) = replace_pasted_bundle_ids(&mut prepared, &mut qps_to_insert, &replace) {
+        return Json(ApiResponse::err(error.to_string()));
+    }
+    crate::core::export_report::replace_pasted_ids_in_files(
+        crate::core::export_report::BundledFiles {
+            skills: &mut bundled_skills,
+            skill_decisions: &skill_decisions,
+            directives: &mut bundled_directives,
+            profiles: &mut bundled_profiles,
+            binding_decisions: &binding_decisions,
+        },
+        &replace,
+    );
 
     // A Quick Exec the bundle does not carry is an existing one: the same
     // project and allowlist rule as on create applies to it.
@@ -5720,11 +6128,14 @@ async fn import_workflow_written(
         Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
     };
     skill_ids.extend(repository_skills.ids);
-    let binding_ids =
-        match crate::core::binding_bundle::apply(&bundled_directives, &bundled_profiles) {
-            Ok(ids) => ids,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let binding_ids = match crate::core::binding_bundle::apply_decided(
+        &bundled_directives,
+        &bundled_profiles,
+        &binding_decisions,
+    ) {
+        Ok(ids) => ids,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     for w in &mut prepared {
         for step in w.steps.iter_mut().chain(w.on_failure.iter_mut()) {
             crate::core::skill_bundle::remap_ids(&mut step.skill_ids, &skill_ids);
@@ -5760,11 +6171,47 @@ async fn import_workflow_written(
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
     let root_id_for_return = root_new_id;
+    // KT-2206 — the next imports of this file know every copy this one made
+    // (none for a clone, which keeps calling the originals). A page is
+    // recorded by its id, never by the slug `page_id_remap` also maps.
+    use crate::db::resource_identities::CopyKind;
+    let made_copies: Vec<(CopyKind, String, String)> = if req.keep_pasted == Some(true) {
+        Vec::new()
+    } else {
+        let of = |kind: CopyKind, remap: &std::collections::HashMap<String, String>| {
+            remap
+                .iter()
+                .map(|(source, copy)| (kind, source.clone(), copy.clone()))
+                .collect::<Vec<_>>()
+        };
+        of(CopyKind::Workflow, &wf_id_remap)
+            .into_iter()
+            .chain(of(CopyKind::QuickPrompt, &qp_id_remap))
+            .chain(of(CopyKind::QuickApi, &qa_id_remap))
+            .chain(of(CopyKind::QuickExec, &qe_id_remap))
+            .chain(page_source_ids.iter().filter_map(|id| {
+                page_id_remap
+                    .get(id)
+                    .map(|copy| (CopyKind::Page, id.clone(), copy.clone()))
+            }))
+            .collect()
+    };
     match state
         .db
         .with_conn(move |connection| {
             let tx = connection.unchecked_transaction()?;
             let conn = &tx;
+            let copy_scope =
+                crate::db::resource_identities::project_key(conn, rebind_project.as_deref())?;
+            for (kind, source, copy) in &made_copies {
+                crate::db::resource_identities::record_import_copy(
+                    conn,
+                    &copy_scope,
+                    *kind,
+                    source,
+                    copy,
+                )?;
+            }
             for (mut page, revision, datasets) in imported_pages {
                 if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
                     page.slug = format!("{}-{}", page.slug, &page.id[..8]);
@@ -11343,6 +11790,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         let parsed: WorkflowExportEnvelope = serde_json::from_str(&json).unwrap();
@@ -11369,6 +11817,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(
@@ -11395,6 +11844,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(json.contains("\"kind\":\"kronn.workflow\""));
@@ -11426,6 +11876,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(
@@ -12063,6 +12514,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap();
         let Json(imported) = import_workflow(
@@ -12071,6 +12523,7 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 skill_choices: vec![],
+                keep_pasted: None,
                 content,
                 project_id: None,
                 connection_choices: vec![],
@@ -12192,6 +12645,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: [("src-jira".to_owned(), "mcp-atlassian".to_owned())].into(),
+            cited: Vec::new(),
         })
         .unwrap();
         let request = |target: Option<&str>| ImportWorkflowRequest {
@@ -12210,6 +12664,7 @@ mod tests {
                     target_id: target.map(|_| "dst-or".to_owned()),
                 },
             ],
+            keep_pasted: None,
         };
         let Json(preview) =
             import_workflow_preview(State(state.clone()), Json(request(None))).await;
@@ -12432,6 +12887,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap()
     }
@@ -12445,6 +12901,7 @@ mod tests {
             content: content.to_owned(),
             project_id: None,
             connection_choices: choices,
+            keep_pasted: None,
         }
     }
 
@@ -13207,6 +13664,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap();
         let imported = import_workflow(
@@ -13215,6 +13673,7 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 skill_choices: vec![],
+                keep_pasted: None,
                 content,
                 project_id: None,
                 connection_choices: vec![],
@@ -13282,6 +13741,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let import = |wf: Workflow, by_agent: bool| {
             let state = state.clone();
@@ -13305,6 +13765,7 @@ mod tests {
                     None,
                     Json(ImportWorkflowRequest {
                         skill_choices: vec![],
+                        keep_pasted: None,
                         content,
                         project_id: None,
                         connection_choices: vec![],
@@ -13411,6 +13872,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap();
         let import = |by_agent: bool| {
@@ -13438,6 +13900,7 @@ mod tests {
                         content,
                         project_id: None,
                         connection_choices: vec![],
+                        keep_pasted: None,
                     }),
                 )
                 .await
@@ -13490,6 +13953,7 @@ mod tests {
             redacted_fields: vec![],
             not_carried: Vec::new(),
             connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         let parsed: WorkflowExportEnvelope = serde_json::from_str(&json).unwrap();

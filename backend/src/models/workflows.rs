@@ -3279,6 +3279,11 @@ pub struct ImportWorkflowRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<super::ConnectionImportChoice>>")]
     pub connection_choices: Vec<super::ConnectionImportChoice>,
+    /// KT-2206 — leaves the ids pasted in scripts and prompts as they are:
+    /// a clone keeps calling the originals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_pasted: Option<bool>,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
@@ -3296,6 +3301,10 @@ pub struct WorkflowImportPreview {
     /// lacks, to bind to a local one (KT-2203).
     #[serde(default)]
     pub connections: Vec<super::ConnectionImportNeed>,
+    /// KT-2206 — ids of bundled objects pasted in a step's text (a script,
+    /// a prompt, a JsonData payload) that the import rewrites to the copies.
+    #[serde(default)]
+    pub pasted_ids_replaced: u32,
 }
 
 /// 0.6.0 UX pass — optional payload for `POST /api/workflows/:id/trigger`.
@@ -3412,6 +3421,11 @@ pub struct WorkflowExportEnvelope {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
     pub connection_plugins: std::collections::BTreeMap<String, String>,
+    /// KT-2206 — what the steps cite by id outside the typed fields and the
+    /// declared refs, one row per object, and the missing bound objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::models::CitedObject>>")]
+    pub cited: Vec<crate::models::CitedObject>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

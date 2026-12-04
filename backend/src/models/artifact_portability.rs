@@ -93,6 +93,11 @@ pub struct ArtifactBundle {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
     pub connection_plugins: std::collections::BTreeMap<String, String>,
+    /// KT-2206 — what the steps cite by id outside the typed fields and the
+    /// declared refs, one row per object, and the missing bound objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<CitedObject>>")]
+    pub cited: Vec<CitedObject>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -211,6 +216,9 @@ pub struct ArtifactImportPreview {
     /// The plugin and model connections the created resources name that this
     /// Kronn lacks, to bind to a local one (KT-2203).
     pub connections: Vec<ConnectionImportNeed>,
+    /// KT-2206 — ids of bundled objects pasted in a step's text (a script,
+    /// a prompt, a JsonData payload) that the import rewrites to the copies.
+    pub pasted_ids_replaced: u32,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -378,4 +386,97 @@ pub struct NotCarried {
     pub id: String,
     /// Where it is named, e.g. `Review › write_ctx` (workflow, then step).
     pub named_in: String,
+}
+
+/// KT-2206 — one object the exported steps name outside the typed fields and
+/// the declared refs, or that they bind and that no longer exists here. One
+/// per object, with every place that names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CitedObject {
+    /// `workflow`, `page`, `quick_prompt`, `quick_api`, `quick_exec`, or, for
+    /// a missing one, `skill`, `directive`, `profile`.
+    pub kind: String,
+    pub id: String,
+    /// Its name on this instance; empty when it no longer exists.
+    pub name: String,
+    /// The name of its project; `None` for a global object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<String>,
+    /// The file carries it (with what it uses) because a step cites its id.
+    pub included: bool,
+    /// It no longer exists on this instance: nothing can carry it.
+    pub missing: bool,
+    /// Why the file could not carry it although it exists, or why it is in
+    /// the file although it was removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<CitedReason>,
+    /// With [`CitedReason::BroughtBack`]: the row whose object uses it by
+    /// type, so the file carries it with that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub brought_by: Option<String>,
+    pub named_in: Vec<CitedPlace>,
+}
+
+/// KT-2206 — why a cited object is not in the file, or is in it although
+/// removed. The interface words it; the server's own error stays in its log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CitedReason {
+    /// It, or something it uses, cannot be read here.
+    Unreadable,
+    /// The file would hold more objects than it may.
+    TooMany,
+    /// The file would be larger than it may.
+    TooLarge,
+    /// It, or something it uses, is outside the calling agent's reach.
+    OutOfScope,
+    /// Removed, but another cited object uses it by type: it stays with it.
+    BroughtBack,
+}
+
+/// A step that names a [`CitedObject`], or a Quick object that binds it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CitedPlace {
+    /// The citing workflow; `None` for a Quick Prompt or a Quick API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow_id: Option<String>,
+    /// The workflow's name, or the Quick object's.
+    pub owner: String,
+    /// The step's name; `None` when the owner itself names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<String>,
+}
+
+/// KT-2206 — the export of an Artifact or a workflow without some of the
+/// objects its steps cite: `exclude` lists their ids, comma-separated.
+/// `follow_cited=false` follows no citation at all (a clone keeps calling
+/// the originals).
+#[derive(Debug, Default, Deserialize)]
+pub struct ExportQuery {
+    #[serde(default)]
+    pub exclude: String,
+    #[serde(default)]
+    pub follow_cited: Option<bool>,
+}
+
+impl ExportQuery {
+    pub fn follows_cited(&self) -> bool {
+        self.follow_cited.unwrap_or(true)
+    }
+
+    pub fn excluded(&self) -> std::collections::BTreeSet<String> {
+        self.exclude
+            .split(',')
+            .map(|id| id.trim().to_ascii_lowercase())
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
 }

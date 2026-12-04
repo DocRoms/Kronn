@@ -17,7 +17,10 @@ vi.mock('../../lib/api', () => ({
   config: { getEmbedOrigins: mocks.origins, changeEmbedOrigins: mocks.changeOrigins },
 }));
 vi.mock('../../hooks/useWebSocket', () => ({ useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })) }));
-vi.mock('../../lib/I18nContext', () => ({ useT: () => ({ t: (key: string, ...args: unknown[]) => args.length ? `${key}:${args.join(',')}` : key }) }));
+vi.mock('../../lib/I18nContext', () => ({ useT: () => ({
+  t: (key: string, ...args: unknown[]) => args.length ? `${key}:${args.join(',')}` : key,
+  tp: (key: string, count: number) => `${key}:${count}`,
+}) }));
 
 const preview: ArtifactImportPreview = {
   title: 'Équipe 🦀', entries: [
@@ -25,6 +28,7 @@ const preview: ArtifactImportPreview = {
     { kind: 'quick_api', source_id: 'qa', name: 'Metrics', disposition: 'reuse', existing_id: 'qa', reason: 'identical' },
   ], issues: [], warnings: [], digest: 'digest-1', can_import: true, embed_origins: [], skills: [], bindings: [],
   connections: [],
+  pasted_ids_replaced: 0,
 };
 const result: ArtifactImportResult = { artifact: {
   id: 'new-a', title: 'Équipe 🦀', slug: 'new-a', project_id: null, current_revision_id: 'new-r', data_revision: 0,
@@ -171,6 +175,22 @@ describe('ArtifactImportDialog', () => {
     expect(note).toHaveTextContent('imp.redactedTitle');
     expect(note).toHaveTextContent('imp.redactedKind.quick_exec « Collector » : args.1');
     expect(mocks.commit).not.toHaveBeenCalled();
+  });
+
+  it('counts the pasted ids the import replaces, and says nothing when there is none (KT-2206)', async () => {
+    mocks.preview.mockResolvedValue({ ...preview, pasted_ids_replaced: 22 });
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    await chooseFile();
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+    expect(await screen.findByTestId('import-pasted-ids')).toHaveTextContent('imp.pastedIds:22');
+    cleanup();
+
+    mocks.preview.mockResolvedValue(preview);
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    await chooseFile();
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+    await screen.findAllByText('Équipe 🦀');
+    expect(screen.queryByTestId('import-pasted-ids')).toBeNull();
   });
 
   it('shows exact commands and requests approval for every new Quick Exec before importing', async () => {

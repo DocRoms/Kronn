@@ -170,21 +170,69 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
     })
 }
 
+#[cfg(all(test, feature = "full-tests"))]
 fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
-    let artifact = export_bare_page(conn, id)?;
-    let root_id = artifact.id.clone();
-    let root_slug = artifact.slug.clone();
-    let mut pages = BTreeMap::new();
-    let mut workflows = BTreeMap::new();
-    let mut quick_prompts = BTreeMap::new();
-    let mut quick_apis = BTreeMap::new();
-    let mut quick_execs = BTreeMap::new();
-    let mut skill_ids = BTreeSet::new();
-    let mut queue: VecDeque<_> = action_dependencies(&artifact.html)?.into();
-    let mut seen = BTreeSet::from([
-        (ResourceKind::Artifact, root_id.clone()),
-        (ResourceKind::Artifact, root_slug.clone()),
-    ]);
+    export_bundle_without(conn, id, &BTreeSet::new(), true)
+}
+
+/// One object the Artifact export reads (KT-2206).
+enum Item {
+    Page(ArtifactBundlePage),
+    Workflow(Box<Workflow>),
+    QuickPrompt(QuickPrompt),
+    QuickApi(QuickApi),
+    QuickExec(QuickExec),
+    /// A custom skill, directive or profile: its name and text.
+    Text(String, String),
+}
+
+fn graph_kind(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Artifact => "page",
+        ResourceKind::Workflow => "workflow",
+        ResourceKind::QuickPrompt => "quick_prompt",
+        ResourceKind::QuickApi => "quick_api",
+        ResourceKind::QuickExec => "quick_exec",
+    }
+}
+
+/// The most an Artifact file holds, cited objects included (KT-2206).
+pub const ARTIFACT_LIMITS: crate::core::export_graph::Limits = crate::core::export_graph::Limits {
+    items: MAX_BUNDLE_ITEMS,
+    bytes: MAX_BUNDLE_BYTES,
+    items_error: "Artifact bundle exceeds 512 dependencies",
+    bytes_error: "Artifact bundle exceeds 64 MiB",
+    bound_roots: true,
+};
+
+/// KT-2206 — the bundle follows its typed dependencies first, then, when
+/// `follow_cited`, every saved object a bundled text cites by id (but those
+/// `excluded`), with what each one uses, transitively. A cited object that
+/// cannot be read or would break a limit is left out with the reason.
+fn export_bundle_without(
+    conn: &Connection,
+    id: &str,
+    excluded: &BTreeSet<String>,
+    follow_cited: bool,
+) -> Result<ArtifactBundle> {
+    export_bundle_within(conn, id, excluded, follow_cited, ARTIFACT_LIMITS)
+}
+
+/// [`export_bundle_without`] with the cited objects held to `limits` (a test
+/// sets low ones; the route always uses [`ARTIFACT_LIMITS`]).
+pub fn export_bundle_within(
+    conn: &Connection,
+    id: &str,
+    excluded: &BTreeSet<String>,
+    follow_cited: bool,
+    limits: crate::core::export_graph::Limits,
+) -> Result<ArtifactBundle> {
+    use crate::core::export_graph::{admit_all, walk, Key, Loaded, Walk};
+    use crate::core::export_report as report;
+    let known = report::KnownIds::load(conn)?;
+    let root_id = crate::db::live_pages::resolve_live_page_id(conn, id)?
+        .ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
+    let mut roots = vec![("page", root_id.clone())];
     // Include all saved publishers of the exported root, including on_failure.
     // Referenced secondary Artifacts do not pull in unrelated incoming workflows.
     for workflow in crate::db::workflows::list_workflows(conn)? {
@@ -205,93 +253,151 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
             }
         }
         if publishes_root {
-            queue.push_back((ResourceKind::Workflow, workflow.id));
+            roots.push(("workflow", workflow.id));
         }
     }
-    let mut bytes = serde_json::to_vec(&artifact)?.len();
-    while let Some((kind, id)) = queue.pop_front() {
-        if !seen.insert((kind, id.clone())) {
-            continue;
-        }
-        let size = match kind {
-            ResourceKind::Artifact => {
-                let page = export_bare_page(conn, &id)?;
-                if pages.contains_key(&page.id) || page.id == root_id {
-                    continue;
-                }
-                seen.insert((ResourceKind::Artifact, page.id.clone()));
-                seen.insert((ResourceKind::Artifact, page.slug.clone()));
-                queue.extend(action_dependencies(&page.html)?);
+    let mut load = |key: &Key| -> Result<Option<Loaded<Item>>> {
+        let (kind, id) = (key.0, key.1.as_str());
+        let loaded =
+            |value: Item, id: String, typed: Vec<Key>, cited: Vec<Key>, size: usize| Loaded {
+                value,
+                ids: vec![id],
+                typed,
+                cited,
+                items: 1,
+                bytes: size,
+                hidden: false,
+            };
+        Ok(Some(match kind {
+            "page" => {
+                let page = export_bare_page(conn, id)?;
+                let typed = action_dependencies(&page.html)?
+                    .into_iter()
+                    .map(|(kind, id)| (graph_kind(kind), id))
+                    .collect();
                 let size = serde_json::to_vec(&page)?.len();
-                pages.insert(page.id.clone(), page);
-                size
+                let mut node = loaded(Item::Page(page.clone()), page.id, typed, Vec::new(), size);
+                node.ids.push(page.slug);
+                node
             }
-            ResourceKind::Workflow => {
-                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?
+            "workflow" => {
+                let mut workflow = crate::db::workflows::get_workflow(conn, id)?
                     .ok_or_else(|| anyhow!("Missing workflow dependency: {id}"))?;
                 super::workflows::canonicalize_exported_page_refs(
                     conn,
                     std::slice::from_mut(&mut workflow),
                 )?;
-                queue.extend(
-                    super::workflows::workflow_bundled_child_ids(&workflow)
-                        .into_iter()
-                        .map(|id| (ResourceKind::Workflow, id)),
-                );
-                let deps = super::workflows::workflow_dependency_ids([&workflow]);
-                skill_ids.extend(deps.skills);
-                skill_ids.extend(deps.payload_skills);
-                for (kind, ids) in [
-                    (ResourceKind::Artifact, deps.pages),
-                    (ResourceKind::QuickPrompt, deps.quick_prompts),
-                    (ResourceKind::QuickApi, deps.quick_apis),
-                    (ResourceKind::QuickExec, deps.quick_execs),
-                ] {
-                    queue.extend(ids.into_iter().map(|id| (kind, id)));
-                }
                 let size = serde_json::to_vec(&workflow)?.len();
-                workflows.insert(id, workflow);
-                size
+                let cited = known.cited_by(&super::workflows::masked_workflow(&workflow)?);
+                loaded(
+                    Item::Workflow(Box::new(workflow.clone())),
+                    workflow.id.clone(),
+                    super::workflows::workflow_export_edges(&workflow),
+                    cited,
+                    size,
+                )
             }
-            ResourceKind::QuickPrompt => {
-                let value = crate::db::quick_prompts::get_quick_prompt(conn, &id)?
+            "quick_prompt" => {
+                let value = crate::db::quick_prompts::get_quick_prompt(conn, id)?
                     .ok_or_else(|| anyhow!("Missing Quick Prompt dependency: {id}"))?;
-                skill_ids.extend(value.skill_ids.iter().cloned());
                 let size = serde_json::to_vec(&value)?.len();
-                quick_prompts.insert(id, value);
-                size
+                let typed = super::workflows::quick_prompt_export_edges(&value);
+                let cited =
+                    known.cited_in(&super::workflows::masked_quick_prompt(&value)?.prompt_template);
+                loaded(Item::QuickPrompt(value), id.to_string(), typed, cited, size)
             }
-            ResourceKind::QuickApi => {
-                let value = crate::db::quick_apis::get_quick_api(conn, &id)?
+            "quick_api" => {
+                let value = crate::db::quick_apis::get_quick_api(conn, id)?
                     .ok_or_else(|| anyhow!("Missing Quick API dependency: {id}"))?;
                 let size = serde_json::to_vec(&value)?.len();
-                quick_apis.insert(id, value);
-                size
+                let typed = report::binding_edges(&value.profile_ids, &value.directive_ids);
+                loaded(
+                    Item::QuickApi(value),
+                    id.to_string(),
+                    typed,
+                    Vec::new(),
+                    size,
+                )
             }
-            ResourceKind::QuickExec => {
-                let value = crate::db::quick_execs::get_quick_exec(conn, &id)?
+            "quick_exec" => {
+                let value = crate::db::quick_execs::get_quick_exec(conn, id)?
                     .ok_or_else(|| anyhow!("Missing Quick Exec dependency: {id}"))?;
                 let size = serde_json::to_vec(&value)?.len();
-                quick_execs.insert(id, value);
-                size
+                loaded(
+                    Item::QuickExec(value),
+                    id.to_string(),
+                    Vec::new(),
+                    Vec::new(),
+                    size,
+                )
             }
-        };
-        if 1 + pages.len()
-            + workflows.len()
-            + quick_prompts.len()
-            + quick_apis.len()
-            + quick_execs.len()
-            > MAX_BUNDLE_ITEMS
-        {
-            bail!("Artifact bundle exceeds 512 dependencies");
-        }
-        bytes = bytes
-            .checked_add(size)
-            .ok_or_else(|| anyhow!("Artifact bundle size overflow"))?;
-        if bytes > MAX_BUNDLE_BYTES {
-            bail!("Artifact bundle exceeds 64 MiB");
+            _ => {
+                let Some((name, text)) = report::bound_text(kind, id) else {
+                    return Ok(None);
+                };
+                let typed = if kind == "skill" {
+                    report::skills_in_text(&text)
+                } else {
+                    Vec::new()
+                };
+                let cited = known.cited_in(&text);
+                Loaded {
+                    bytes: name.len() + text.len(),
+                    value: Item::Text(name, text),
+                    ids: vec![id.to_string()],
+                    typed,
+                    cited,
+                    items: 0,
+                    hidden: false,
+                }
+            }
+        }))
+    };
+    let graph = walk(
+        roots,
+        Walk {
+            excluded,
+            follow_cited,
+            limits,
+            admit: &mut admit_all,
+        },
+        &mut load,
+    )?;
+    let mut artifact = None;
+    let mut pages = BTreeMap::new();
+    let mut workflows = BTreeMap::new();
+    let mut quick_prompts = BTreeMap::new();
+    let mut quick_apis = BTreeMap::new();
+    let mut quick_execs = BTreeMap::new();
+    let mut skill_ids = BTreeSet::new();
+    let mut texts = Vec::new();
+    for node in graph.nodes {
+        match node.value {
+            Item::Page(page) if page.id == root_id => artifact = Some(page),
+            Item::Page(page) => {
+                pages.insert(page.id.clone(), page);
+            }
+            Item::Workflow(workflow) => {
+                workflows.insert(workflow.id.clone(), *workflow);
+            }
+            Item::QuickPrompt(value) => {
+                quick_prompts.insert(value.id.clone(), value);
+            }
+            Item::QuickApi(value) => {
+                quick_apis.insert(value.id.clone(), value);
+            }
+            Item::QuickExec(value) => {
+                quick_execs.insert(value.id.clone(), value);
+            }
+            Item::Text(name, text) => {
+                if node.kind == "skill" {
+                    skill_ids.insert(node.id);
+                }
+                texts.push((name, text));
+            }
         }
     }
+    let artifact = artifact.ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
     let mut redacted_fields = Vec::new();
     let mut workflows: Vec<_> = workflows.into_values().collect();
     let mut quick_apis: Vec<_> = quick_apis.into_values().collect();
@@ -328,12 +434,16 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
             .chain(quick_execs.iter().map(|q| q.id.clone()))
             .collect(),
     };
-    let not_carried = crate::core::export_report::not_carried(
-        &workflows.iter().collect::<Vec<_>>(),
-        &quick_prompts.iter().collect::<Vec<_>>(),
-        &quick_apis.iter().collect::<Vec<_>>(),
+    let report = report::report(
+        report::Exported {
+            workflows: &workflows.iter().collect::<Vec<_>>(),
+            quick_prompts: &quick_prompts.iter().collect::<Vec<_>>(),
+            quick_apis: &quick_apis.iter().collect::<Vec<_>>(),
+            texts: &texts,
+        },
         &carried,
-        &crate::core::export_report::KnownIds::load(conn)?,
+        &graph.rows,
+        &known,
     );
     // KT-2203 — the plugin of each config the steps name travels with them.
     let connection_plugins =
@@ -352,8 +462,9 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
         referenced_directives,
         referenced_profiles,
         redacted_fields,
-        not_carried,
+        not_carried: report.not_carried,
         connection_plugins,
+        cited: report.cited,
     };
     if serde_json::to_vec(&bundle)?.len() > MAX_BUNDLE_BYTES {
         bail!("Artifact bundle exceeds 64 MiB");
@@ -364,12 +475,15 @@ fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
 pub async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<ExportQuery>,
 ) -> Json<ApiResponse<ArtifactBundle>> {
+    let excluded = query.excluded();
+    let follow_cited = query.follows_cited();
     match state
         .db
         .with_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            export_bundle(&tx, &id)
+            export_bundle_without(&tx, &id, &excluded, follow_cited)
         })
         .await
     {

@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of nine crates: a base crate, four layers,
-three feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of ten crates: a base crate, four layers,
+four feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -16,10 +16,11 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-l1` | `backend/src/layer1.rs` | `kronn-l0` |
 | `kronn-lanes` (feature: the warm worker lane) | `backend/src/lanes.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-audit` (feature: the project audit) | `backend/src/audit.rs` | `kronn-l0`, `kronn-l1` |
-| `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit` |
-| `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit` |
-| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-plugins` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all eight |
+| `kronn-portability` (feature: what an export carries) | `backend/src/portability.rs` | `kronn-l0`, `kronn-l1` |
+| `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability` |
+| `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability` |
+| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-plugins` |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all nine |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -70,6 +71,15 @@ portability of a plugin selection (`api::plugin_portability`) and the checks
 of connection tokens (`core::token_checks`). `kronn-l3` re-exports its `api`
 and `core` (kronn-l2's and the plugin modules) in place of kronn-l2's; the
 agent tools in kronn-l3 use them.
+
+`kronn-portability` is the fourth (KT-2206), between kronn-l1 and kronn-l2:
+what an export carries (`core::export_report`), the objects its scripts cite
+by id, followed transitively (`core::export_graph`), and the skill and binding
+bundles it writes (`core::binding_bundle`). It took kronn-l2 back under the
+size limit without moving a file. They use kronn-l1's `core::skill_bundle`,
+`core::directives`, `core::profiles` and `db`; nothing in kronn-l1 uses them.
+`kronn-l2` re-exports the three modules in `core`, so the workflow export
+(kronn-l2) and the Artifact export (kronn-l3) keep their paths.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:
@@ -146,7 +156,7 @@ provider; a test fails when a declared hook is missing from that list.
   `backend/crates/<name>` in a layer or feature crate.
 
 Every crate is a default member of the workspace, so a bare `cargo clippy` or
-`cargo test --lib <filter>` in `backend/` covers the eight of them; CI and the
+`cargo test --lib <filter>` in `backend/` covers the ten of them; CI and the
 Makefile still say `--workspace`. The server is built with `-p kronn`, which
 resolves the features of the server and nothing else. Commands: `cargo nextest run
 --workspace`, `cargo clippy --workspace --all-targets`, and `make typegen`

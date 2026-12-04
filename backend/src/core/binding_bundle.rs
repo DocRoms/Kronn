@@ -1,5 +1,6 @@
 //! KT-1843 — custom directives and profiles travel with an export, and an
 //! import reuses the local one that says the same thing instead of copying it.
+use super::skill_bundle::{no_copies, same_but_pasted, Pasted};
 use std::collections::{BTreeSet, HashMap};
 
 use crate::models::{
@@ -66,14 +67,26 @@ pub fn bundle_for(
 
 /// Two directives that tell an agent the same thing, whatever they are called.
 fn same_directive(a: &Directive, b: &Directive) -> bool {
-    a.category == b.category && a.content.trim() == b.content.trim()
+    same_directive_pasted(a, b, &no_copies)
+}
+
+/// [`same_directive`] between a local `a` and a bundled `b`, which may also
+/// differ by the ids of objects the file carries (`pasted`, KT-2206).
+fn same_directive_pasted(a: &Directive, b: &Directive, pasted: Pasted<'_>) -> bool {
+    a.category == b.category && same_but_pasted(b.content.trim(), a.content.trim(), pasted)
 }
 
 /// Two profiles that give an agent the same persona, whatever they are called.
 fn same_profile(a: &AgentProfile, b: &AgentProfile) -> bool {
+    same_profile_pasted(a, b, &no_copies)
+}
+
+/// [`same_profile`] between a local `a` and a bundled `b`, which may also
+/// differ by the ids of objects the file carries (`pasted`, KT-2206).
+fn same_profile_pasted(a: &AgentProfile, b: &AgentProfile, pasted: Pasted<'_>) -> bool {
     a.category == b.category
         && a.role.trim() == b.role.trim()
-        && a.persona_prompt.trim() == b.persona_prompt.trim()
+        && same_but_pasted(b.persona_prompt.trim(), a.persona_prompt.trim(), pasted)
         && a.default_engine == b.default_engine
 }
 
@@ -195,6 +208,18 @@ pub fn plan(
     bundled_directives: &[Directive],
     bundled_profiles: &[AgentProfile],
 ) -> Result<Vec<BindingImportDecision>, String> {
+    plan_pasted(bundled_directives, bundled_profiles, &no_copies)
+}
+
+/// [`plan`], where a local directive or profile also says the same thing as
+/// a bundled one when their texts differ only by the ids of objects the file
+/// carries and the local text writes a live copy an earlier import made of
+/// that very object (`pasted`, KT-2206).
+pub fn plan_pasted(
+    bundled_directives: &[Directive],
+    bundled_profiles: &[AgentProfile],
+    pasted: Pasted<'_>,
+) -> Result<Vec<BindingImportDecision>, String> {
     check(bundled_directives, bundled_profiles)?;
     let local_directives = custom_directives();
     let local_profiles = custom_profiles();
@@ -220,7 +245,7 @@ pub fn plan(
             &local_directives,
             &directive.id,
             |d| &d.id,
-            |d| same_directive(d, directive),
+            |d| same_directive_pasted(d, directive, pasted),
         );
         let mut entry = decision(
             BindingKind::Directive,
@@ -241,7 +266,7 @@ pub fn plan(
             &local_profiles,
             &profile.id,
             |p| &p.id,
-            |p| same_profile(p, profile),
+            |p| same_profile_pasted(p, profile, pasted),
         );
         let mut entry = decision(BindingKind::Profile, &profile.id, &profile.name, existing);
         if existing.is_none() && earlier.is_some() {
@@ -310,6 +335,84 @@ pub fn apply(
     bundled_directives: &[Directive],
     bundled_profiles: &[AgentProfile],
 ) -> Result<BindingIds, String> {
+    apply_by(
+        bundled_directives,
+        bundled_profiles,
+        &|local, directive| {
+            local_match(
+                local,
+                &directive.id,
+                |d| &d.id,
+                |d| same_directive(d, directive),
+            )
+            .cloned()
+        },
+        &|local, profile| {
+            local_match(local, &profile.id, |p| &p.id, |p| same_profile(p, profile)).cloned()
+        },
+    )
+}
+
+/// KT-2206 — [`apply`] as `decisions` ([`plan_pasted`]) say, never matched
+/// again: the texts the import creates name its copies, and a rewritten id
+/// may equal a source one (an import into the exporter's instance), so a
+/// second match could decide otherwise than the preview did. An entry the
+/// file holds twice reuses the copy made of the first; an entry reused but
+/// gone since the plan is created.
+pub fn apply_decided(
+    bundled_directives: &[Directive],
+    bundled_profiles: &[AgentProfile],
+    decisions: &[BindingImportDecision],
+) -> Result<BindingIds, String> {
+    let decided = |kind: BindingKind, id: &str| {
+        decisions
+            .iter()
+            .find(|decision| decision.kind == kind && decision.source_id == id)
+            .filter(|decision| decision.action == SkillImportAction::Reuse)
+    };
+    apply_by(
+        bundled_directives,
+        bundled_profiles,
+        &|local, directive| {
+            let decision = decided(BindingKind::Directive, &directive.id)?;
+            match &decision.existing_id {
+                Some(existing) => local
+                    .iter()
+                    .any(|d| &d.id == existing)
+                    .then(|| existing.clone()),
+                None => local_match(
+                    local,
+                    &directive.id,
+                    |d| &d.id,
+                    |d| same_directive(d, directive),
+                )
+                .cloned(),
+            }
+        },
+        &|local, profile| {
+            let decision = decided(BindingKind::Profile, &profile.id)?;
+            match &decision.existing_id {
+                Some(existing) => local
+                    .iter()
+                    .any(|p| &p.id == existing)
+                    .then(|| existing.clone()),
+                None => local_match(local, &profile.id, |p| &p.id, |p| same_profile(p, profile))
+                    .cloned(),
+            }
+        },
+    )
+}
+
+type Reuse<'a, T> = &'a dyn Fn(&[T], &T) -> Option<String>;
+
+/// Reuse the local custom entry `reuse_directive` / `reuse_profile` name,
+/// else create the bundled one.
+fn apply_by(
+    bundled_directives: &[Directive],
+    bundled_profiles: &[AgentProfile],
+    reuse_directive: Reuse<'_, Directive>,
+    reuse_profile: Reuse<'_, AgentProfile>,
+) -> Result<BindingIds, String> {
     check(bundled_directives, bundled_profiles)?;
     let mut ids = BindingIds::default();
     let mut created = Vec::new();
@@ -317,14 +420,8 @@ pub fn apply(
         // Read again each time: the entry just created counts.
         let all = directives::list_all_directives();
         let local: Vec<Directive> = all.iter().filter(|d| !d.is_builtin).cloned().collect();
-        let existing = local_match(
-            &local,
-            &directive.id,
-            |d| &d.id,
-            |d| same_directive(d, directive),
-        );
-        let target = match existing {
-            Some(existing) => existing.clone(),
+        let target = match reuse_directive(&local, directive) {
+            Some(existing) => existing,
             None => {
                 let taken = all.iter().map(|d| d.name.trim().to_lowercase()).collect();
                 let builtin_conflicts: Vec<String> = directive
@@ -382,9 +479,8 @@ pub fn apply(
     for profile in bundled_profiles {
         let all = profiles::list_all_profiles();
         let local: Vec<AgentProfile> = all.iter().filter(|p| !p.is_builtin).cloned().collect();
-        let existing = local_match(&local, &profile.id, |p| &p.id, |p| same_profile(p, profile));
-        let target = match existing {
-            Some(existing) => existing.clone(),
+        let target = match reuse_profile(&local, profile) {
+            Some(existing) => existing,
             None => {
                 let taken = all.iter().map(|p| p.name.trim().to_lowercase()).collect();
                 profiles::save_custom_profile(&profiles::CustomProfileData {
@@ -572,6 +668,51 @@ mod tests {
         // Each import of that file lands on the copies it made.
         assert_eq!(apply(&other, &[]).unwrap(), ids);
         assert_eq!(local_directives().len(), 3);
+    }
+
+    /// KT-2206 — what the import writes is the file with its pasted ids
+    /// rewritten; into the exporter's instance, a rewritten id can be the id
+    /// of an object that is already here, so the written text can equal a
+    /// local entry the plan did not reuse. The plan's Create stands.
+    #[test]
+    #[serial]
+    fn a_written_entry_follows_the_plan_even_when_its_rewritten_text_matches_a_local_one() {
+        let _scratch = Scratch::new();
+        let x = "11111111-1111-4111-8111-111111111111";
+        let y = "22222222-2222-4222-8222-222222222222";
+        let local = apply(
+            &[directive("custom-local", "Relay", &format!("Trigger {y}."))],
+            &[profile("custom-local", "Relay", &format!("Trigger {y}."))],
+        )
+        .unwrap();
+        let file_directives = [directive("custom-relay", "Relay", &format!("Trigger {x}."))];
+        let file_profiles = [profile("custom-relay", "Relay", &format!("Trigger {x}."))];
+        let decisions = plan(&file_directives, &file_profiles).unwrap();
+        assert_eq!(
+            actions(&decisions),
+            [
+                (SkillImportAction::Create, None),
+                (SkillImportAction::Create, None)
+            ]
+        );
+        // The import rewrites x to its copy, which is y.
+        let written_directives = [directive("custom-relay", "Relay", &format!("Trigger {y}."))];
+        let written_profiles = [profile("custom-relay", "Relay", &format!("Trigger {y}."))];
+        let ids = apply_decided(&written_directives, &written_profiles, &decisions).unwrap();
+        assert_ne!(
+            ids.directives["custom-relay"],
+            local.directives["custom-local"]
+        );
+        assert_ne!(ids.profiles["custom-relay"], local.profiles["custom-local"]);
+        assert_eq!(local_directives().len(), 2);
+        assert_eq!(custom_profiles().len(), 2);
+        // Matched again, as `apply` does, the written text would be reused.
+        assert_eq!(
+            apply(&written_directives, &written_profiles)
+                .unwrap()
+                .directives["custom-relay"],
+            local.directives["custom-local"]
+        );
     }
 
     #[test]

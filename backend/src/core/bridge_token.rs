@@ -1750,6 +1750,64 @@ impl GrantedProjects {
     }
 }
 
+/// KT-2206 — what an admitted bridge request may read, for a handler that
+/// picks what to return itself (an export leaves out a cited object the token
+/// may not see instead of being refused whole).
+#[derive(Debug, Clone)]
+pub struct ReadScope {
+    pub grant: std::sync::Arc<BridgeGrant>,
+    pub reach: Reach,
+}
+
+impl ReadScope {
+    /// Whether the token may see the export graph's `(kind, id)` (`page`,
+    /// `workflow`, `quick_prompt`, `quick_api`, `quick_exec`, `skill`), as
+    /// the response scoping would; a directive or a profile is shared.
+    pub fn sees(&self, conn: &rusqlite::Connection, kind: &str, id: &str) -> anyhow::Result<bool> {
+        let kind = match kind {
+            "page" => Kind::Page,
+            "workflow" => Kind::Workflow,
+            "quick_prompt" => Kind::QuickPrompt,
+            "quick_api" => Kind::QuickApi,
+            "quick_exec" => Kind::QuickExec,
+            "skill" => Kind::Skill,
+            _ => return Ok(true),
+        };
+        let Some((as_kind, as_id)) = canonical(conn, kind, id)? else {
+            return Ok(false);
+        };
+        Ok(residence(conn, as_kind, &as_id)?.is_some_and(|place| {
+            visible_for_read_in(&self.grant, as_kind, &as_id, &place, &self.reach)
+        }))
+    }
+
+    /// Whether a workflow export carrying `value` in its `list` (for example
+    /// `referenced_workflows`) keeps it whole for this token. The response
+    /// scoping cuts an object that names anything the token may not see (a
+    /// config, a room…), not only one it may not see, and a workflow export
+    /// cut anywhere is refused whole ([`scoped_whole_or_refused`]).
+    pub fn keeps_whole(
+        &self,
+        conn: &rusqlite::Connection,
+        list: &str,
+        value: &serde_json::Value,
+    ) -> anyhow::Result<bool> {
+        let Some(route) = route_for("GET", "/api/workflows/{id}/export") else {
+            return Ok(false);
+        };
+        let mut data = serde_json::Value::Object(serde_json::Map::from_iter([(
+            list.to_owned(),
+            serde_json::Value::Array(vec![value.clone()]),
+        )]));
+        let whole = data.clone();
+        let residences = resolve_residences(conn, response_ids(route, &data))?;
+        Ok(
+            scope_response_in(route, &mut data, &self.grant, &self.reach, &residences).is_ok()
+                && data == whole,
+        )
+    }
+}
+
 /// What a token reaches (KT-1270): its frozen project, plus the projects a
 /// human granted to its rooms. Grants never reach credentials, never run a
 /// shared resource elsewhere, and a project-less token reaches none of them.

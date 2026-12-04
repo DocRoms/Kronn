@@ -1587,6 +1587,7 @@ dependencies = [
  "kronn-l3",
  "kronn-lanes",
  "kronn-plugins",
+ "kronn-portability",
  "libc",
  "open",
  "pdf-extract",
@@ -1813,6 +1814,7 @@ dependencies = [
  "kronn-l0",
  "kronn-l1",
  "kronn-lanes",
+ "kronn-portability",
  "libc",
  "open",
  "pdf-extract",
@@ -1886,6 +1888,7 @@ dependencies = [
  "kronn-l2",
  "kronn-lanes",
  "kronn-plugins",
+ "kronn-portability",
  "libc",
  "open",
  "pdf-extract",
@@ -1956,6 +1959,7 @@ dependencies = [
  "kronn-l1",
  "kronn-l2",
  "kronn-lanes",
+ "kronn-portability",
  "regex-lite",
  "reqwest",
  "rusqlite",
@@ -1970,6 +1974,22 @@ dependencies = [
  "ts-rs",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "kronn-portability"
+version = "0.15.3"
+dependencies = [
+ "anyhow",
+ "inventory",
+ "kronn-l0",
+ "kronn-l1",
+ "rusqlite",
+ "serde_json",
+ "serial_test",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -37,7 +37,7 @@ and is told to hand the blocker to its principal. The card is also named in the
 `disc_append` description, the `disc_join` next steps, the native discussion
 prompt and the project `docs/AGENTS.md` template. The Python test
 `test_decision_card_survives_the_2048_char_client_cut` pins the cut.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10180-10187#HUMAN_DECISION_CARD_BULLET]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10188-10195#HUMAN_DECISION_CARD_BULLET]`
 
 The stable `key` is unique within the room. Repeating it preserves one immutable
 card, not a second card or a silent change behind an already-open human form.
@@ -760,12 +760,12 @@ A running audit does not defer the reload: it runs detached on the
 backend and the bridge only subscribes to its SSE. Retry the refused mutation once with the same idempotency
 key. If preflight, handoff or reexec fails, the bridge stops automatic attempts and
 reports one precise manual reconnect/recovery action instead.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11084-11093#_require_fresh_bridge]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11910-11967#_bridge_stale_result]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11694-11759#_schedule_bridge_reload]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11762-11881#_perform_scheduled_bridge_reload]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11090-11099#_require_fresh_bridge]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11916-11973#_bridge_stale_result]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11700-11765#_schedule_bridge_reload]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11768-11887#_perform_scheduled_bridge_reload]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:2903-2975#_restore_reload_handoff]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11884-11907#_close_inherited_reload_artifact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11890-11913#_close_inherited_reload_artifact]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12533-12546#list_changed]`
 `[src: file: backend/scripts/test_disc_introspection_mcp.py:9229-9245#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
@@ -775,8 +775,8 @@ identical contents is not stale. `task_exec_status` remains available for
 recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py:4121-4207#_attempt_resume]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11122-11133#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11092-11103#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11076-11087#_bridge_freshness]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11094-11105#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -1131,7 +1131,7 @@ backend refuses, before creating the run, an unknown or non-Agent step, an
 agent that is not installed and enabled, and tools or a budget the agent cannot
 apply. A bridge token passes the field through; the workflow it names is still
 scope-checked. Details: `tool_manual({tool: "workflow_trigger"})`.
-[src: file: backend/scripts/disc-introspection-mcp.py:9287-9290#step_agents]
+[src: file: backend/scripts/disc-introspection-mcp.py:9289-9292#step_agents]
 [src: file: backend/src/workflows/step_agents.rs:58-181#validate]
 
 ## Transport size contract
@@ -1340,7 +1340,7 @@ The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
 This is a source instruction contract, not a guarantee that a running host has
 loaded or follows it. See [the diagnosis and qualification](../../gotchas/joined-cli-work-loop.md).
-[src: file: backend/scripts/disc-introspection-mcp.py:10180-10203#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:10188-10211#ROOM_WORK_PROTOCOL]
 [src: file: backend/scripts/disc-introspection-mcp.py:10949-10955#TOOL_MANUALS]
 
 The bridge auto-derives your `agent_type` from the MCP `clientInfo.name` handshake (Claude Code → ClaudeCode, Codex → Codex, OpenCode → OpenCode, …), then from the parent command line, so no env-var prep is needed. An unidentified CLI joins as `Unknown`: it can read and post, but no implicit turn is routed to it. Set `KRONN_AGENT_TYPE` to name it explicitly.
