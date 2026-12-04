@@ -439,10 +439,15 @@ pub async fn reconcile_at_boot_with_agents(
         // Classification is durably journaled first. Applying it through the
         // same guarded surface as an explicit resume then either continues safe
         // work or parks a human-only boundary. A prior boot's pending decision
-        // takes this exact path too.
-        let response = resume_execution(State(state.clone()), Path(id.clone()))
-            .await
-            .0;
+        // takes this exact path too. Awaited to its end (KT-2225): these decisions
+        // must be applied before the dispatcher starts, not in the background.
+        let response = match ResumeSlot::claim(&state.execution_resumes, &id) {
+            Some(_slot) => resume_claimed_execution(state.clone(), id.clone()).await.0,
+            None => ApiResponse::err_coded(
+                ApiErrorCode::Conflict,
+                "a resume of this execution is already running",
+            ),
+        };
         if response.success {
             report.resumed_or_parked += 1;
         } else {
@@ -2048,6 +2053,125 @@ async fn rearm_stranded_interruption(state: &AppState, exec_id: &str) -> Result<
         classify_interrupted_execution(db, exec_id, &available_agents).await?;
     }
     Ok(())
+}
+
+/// The journal reason of an integration interrupted because nothing drove it (KT-2225).
+pub const UNDRIVEN_INTEGRATION_REASON: &str = "integration_driver_gone";
+
+/// The statuses only a running integration saga moves an execution out of.
+fn is_integration_in_flight(status: TaskExecutionStatus) -> bool {
+    matches!(
+        status,
+        TaskExecutionStatus::Integrating
+            | TaskExecutionStatus::Validating
+            | TaskExecutionStatus::Applying
+    )
+}
+
+/// KT-2225 — whether `execution` sits in an integration status while no saga of
+/// this process drives it: its request was dropped, or its task ended or failed
+/// without moving it on. Such a row only waits; nothing will ever move it.
+pub fn integration_is_stranded(execution: &TaskExecution) -> bool {
+    is_integration_in_flight(execution.status)
+        && !crate::core::integration_drivers::is_driven(&execution.id)
+}
+
+/// KT-2225 — interrupt `exec_id` when its integration is stranded (see
+/// [`integration_is_stranded`]) and give it a recovery decision from the real
+/// Git target, as a restart would: it becomes resumable without one. `Ok(false)`
+/// when a saga drives it or it is in no integration status.
+pub async fn interrupt_undriven_integration(db: &Database, exec_id: &str) -> Result<bool> {
+    if crate::core::integration_drivers::is_driven(exec_id) {
+        return Ok(false);
+    }
+    let id = exec_id.to_string();
+    let from = db
+        .with_conn(move |conn| {
+            let Some(execution) = crate::db::orchestration::get_task_execution(conn, &id)? else {
+                return Ok(None);
+            };
+            // Read again with the row: a saga that started meanwhile keeps it.
+            if !integration_is_stranded(&execution) {
+                return Ok(None);
+            }
+            let moved = crate::db::orchestration::transition_execution(
+                conn,
+                &id,
+                TaskExecutionStatus::Interrupted,
+                &backend_actor(),
+                serde_json::json!({
+                    "reason": UNDRIVEN_INTEGRATION_REASON,
+                    "from": execution.status.as_str(),
+                }),
+            )?;
+            Ok(moved.then_some(execution.status))
+        })
+        .await?;
+    let Some(from) = from else {
+        return Ok(false);
+    };
+    tracing::warn!(
+        execution_id = exec_id,
+        from = from.as_str(),
+        "integration no task drives was interrupted: it is resumable"
+    );
+    refresh_integration_recovery(db, exec_id).await?;
+    Ok(true)
+}
+
+/// How often [`start_undriven_integration_sweep`] looks for stranded integrations.
+const UNDRIVEN_INTEGRATION_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// KT-2225 — runtime counterpart of the boot reconcile for integrations: one
+/// whose driving task is gone is interrupted and given its recovery decision
+/// within a minute, not at the next restart.
+pub fn start_undriven_integration_sweep(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(UNDRIVEN_INTEGRATION_SWEEP_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let interrupted = sweep_undriven_integrations(&state.db).await;
+            if !interrupted.is_empty() {
+                tracing::info!(?interrupted, "stranded integrations made resumable");
+            }
+        }
+    });
+}
+
+/// Interrupt every stranded integration; the ids that moved.
+pub async fn sweep_undriven_integrations(db: &Database) -> Vec<String> {
+    let ids = db
+        .with_read_conn(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT id FROM task_executions \
+                 WHERE status IN ('Integrating', 'Validating', 'Applying') \
+                 ORDER BY created_at, id",
+            )?;
+            let rows = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(rows)
+        })
+        .await;
+    let ids = match ids {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, "stranded integration sweep could not list executions");
+            return Vec::new();
+        }
+    };
+    let mut interrupted = Vec::new();
+    for id in ids {
+        match interrupt_undriven_integration(db, &id).await {
+            Ok(true) => interrupted.push(id),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(execution_id = %id, %error, "stranded integration not interrupted")
+            }
+        }
+    }
+    interrupted
 }
 
 pub async fn classify_interrupted_execution(
@@ -4528,6 +4652,8 @@ where
     K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
     R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
 {
+    // KT-2225 — held for the whole saga: a row it leaves in flight is stranded.
+    let _driver = crate::core::integration_drivers::drive(exec_id);
     if let Some(held) = hold_for_worker_processes(db, exec_id, true, kill, reap).await {
         return held;
     }
@@ -5536,6 +5662,8 @@ where
     K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
     R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
 {
+    // KT-2225 — held for the whole saga: a row it leaves in flight is stranded.
+    let _driver = crate::core::integration_drivers::drive(exec_id);
     // KT-2118 — a resume that builds, validates or applies the candidate passes the
     // same worker-process gate as an approval; a close of a landed apply moves nothing.
     if matches!(
@@ -16813,6 +16941,8 @@ pub async fn resume_blocked_apply(
     db: &Database,
     exec_id: &str,
 ) -> Result<IntegrationOutcome, ProvisionError> {
+    // KT-2225 — it claims `Applying` before the saga it calls takes its own guard.
+    let _driver = crate::core::integration_drivers::drive(exec_id);
     let internal = |error: String| ProvisionError::Internal(error);
     let (execution, run, workspace, project_path) = {
         let id = exec_id.to_string();
@@ -17041,17 +17171,85 @@ async fn revalidate_sent_back_execution(
     run_integration(db, exec_id).await
 }
 
+/// How long `/resume` waits for its resume before it answers that the resume
+/// was accepted and goes on in the background (KT-2225). A refusal is decided
+/// from the database within it; an integration (minutes of validations) is not.
+/// The tests keep the whole resume inside the request, to read its outcome.
+#[cfg(not(test))]
+pub const RESUME_ANSWER_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(test)]
+pub const RESUME_ANSWER_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What a resume still running past [`RESUME_ANSWER_WINDOW`] answers.
+pub const RESUME_ACCEPTED_OUTCOME: &str =
+    "accepted: the resume goes on in the background; follow it with task_exec_status";
+
 pub async fn resume_execution(
     State(state): State<AppState>,
     Path(exec_id): Path<String>,
 ) -> Json<ApiResponse<ExecutionRecoveryView>> {
-    let Some(_slot) = ResumeSlot::claim(&state.execution_resumes, &exec_id) else {
+    resume_execution_answering_within(state, exec_id, RESUME_ANSWER_WINDOW).await
+}
+
+/// KT-2225 — `/resume` on a task the request does not own: a resume can run every
+/// validation (tens of minutes), and a client that gives up (the MCP bridge's
+/// 120 s timeout) dropped the handler, and the saga with it, half-way. The task
+/// holds the [`ResumeSlot`] until it ends; the request waits `window` for its
+/// answer, then answers [`RESUME_ACCEPTED_OUTCOME`].
+pub async fn resume_execution_answering_within(
+    state: AppState,
+    exec_id: String,
+    window: std::time::Duration,
+) -> Json<ApiResponse<ExecutionRecoveryView>> {
+    let Some(slot) = ResumeSlot::claim(&state.execution_resumes, &exec_id) else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Conflict,
             "a resume of this execution is already running",
         ));
     };
-    resume_claimed_execution(state, exec_id).await
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    {
+        let (state, exec_id) = (state.clone(), exec_id.clone());
+        tokio::spawn(async move {
+            let _slot = slot;
+            let Json(response) = resume_claimed_execution(state, exec_id.clone()).await;
+            if let Err(response) = answer.send(Json(response)) {
+                // The request already answered that the resume was accepted.
+                let Json(response) = response;
+                if response.success {
+                    let outcome = response.data.and_then(|view| view.outcome);
+                    tracing::info!(execution_id = %exec_id, ?outcome, "background resume completed");
+                } else {
+                    tracing::warn!(execution_id = %exec_id, error = ?response.error, "background resume failed");
+                }
+            }
+        });
+    }
+    match tokio::time::timeout(window, answered).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(_)) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            "the resume task ended without an answer",
+        )),
+        Err(_) => {
+            let id = exec_id.clone();
+            match state
+                .db
+                .with_conn(move |conn| {
+                    let mut view = recovery_view(conn, &id)?;
+                    view.outcome = Some(RESUME_ACCEPTED_OUTCOME.to_string());
+                    Ok(view)
+                })
+                .await
+            {
+                Ok(view) => Json(ApiResponse::ok(view)),
+                Err(error) => Json(ApiResponse::err_coded(
+                    ApiErrorCode::Internal,
+                    error.to_string(),
+                )),
+            }
+        }
+    }
 }
 
 /// `/resume` for a caller that holds the execution's [`ResumeSlot`].
@@ -17064,6 +17262,14 @@ pub async fn resume_claimed_execution(
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Conflict,
             error.to_string(),
+        ));
+    }
+    // KT-2225 — an integration nothing drives any more is interrupted first, with
+    // its decision from the real Git target: this resume then applies it.
+    if let Err(error) = interrupt_undriven_integration(&state.db, &exec_id).await {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            format!("stranded integration could not be interrupted: {error}"),
         ));
     }
     let snapshot = {
@@ -20178,7 +20384,7 @@ pub struct ExecutionWaitOutcome {
 
 /// Hold until the execution is in one of `wait_for`, becomes terminal or the
 /// bounded timeout expires. A state already reached returns at once.
-async fn wait_for_execution_status(
+pub(crate) async fn wait_for_execution_status(
     db: &Database,
     exec_id: &str,
     wait_for: &[TaskExecutionStatus],
@@ -20204,7 +20410,10 @@ async fn wait_for_execution_status(
             .await?;
         let elapsed = started.elapsed();
         let matched = wait_for.contains(&status);
-        if matched || status.is_terminal() || elapsed >= budget {
+        // KT-2225 — an integration nothing drives will not move: stop waiting.
+        let stranded = is_integration_in_flight(status)
+            && !crate::core::integration_drivers::is_driven(exec_id);
+        if matched || status.is_terminal() || stranded || elapsed >= budget {
             return Ok(ExecutionWaitOutcome {
                 matched,
                 timed_out: !matched && !status.is_terminal(),
@@ -20390,6 +20599,13 @@ pub fn compact_next_action(
         return Some(CompactNextAction {
             tool: None,
             reason: "the worker's dispatch has ended without a delivery (see last_error): if it stays so, task_exec_reassign or task_exec_cancel",
+        });
+    }
+    // KT-2225 — an integration no task drives makes no progress: never « in progress ».
+    if integration_is_stranded(execution) {
+        return Some(CompactNextAction {
+            tool: Some("task_exec_resume"),
+            reason: "no integration runs for it any more (its task ended): resume it to run the integration again",
         });
     }
     let (tool, reason) = match execution.status {
@@ -20735,6 +20951,11 @@ pub async fn task_exec_status(
             }
         }
     };
+    // KT-2225 — an integration nothing drives is made resumable before it is
+    // reported, so the status never shows it as in progress.
+    if let Err(error) = interrupt_undriven_integration(&state.db, &execution_id).await {
+        tracing::warn!(execution_id = %execution_id, %error, "stranded integration not interrupted");
+    }
     let detail = state
         .db
         .with_conn(move |conn| execution_detail(conn, &execution_id))
