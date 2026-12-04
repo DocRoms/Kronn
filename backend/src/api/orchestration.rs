@@ -163,7 +163,7 @@ pub fn validate_new_validation_specs_under(
     let listed = crate::core::task_worker_lane_settings::all_validation_executables();
     for spec in validations {
         if let Some(path) = cargo_target_dir_override(&spec.command) {
-            if std::path::Path::new(path).is_absolute() {
+            if cargo_target_dir_escapes_lane(path) {
                 return Err(format!(
                     "validation `{}` selects Cargo target directory `{path}` outside the lane's write roots; the gate already builds in the lane's target, so drop `--target-dir` or the `CARGO_TARGET_DIR=` override",
                     spec.command
@@ -182,9 +182,19 @@ pub fn validate_new_validation_specs_under(
     Ok(())
 }
 
+/// KT-2224 — a Cargo target the lane sandbox can never open: an absolute path,
+/// or a relative one that climbs out of the lane through `..`.
+fn cargo_target_dir_escapes_lane(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    path.is_absolute()
+        || path
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+}
+
 /// Extract an explicit Cargo target directory from the literal command form
-/// accepted by validation runners. Absolute overrides cannot be assumed to be
-/// inside the private target of the lane being launched.
+/// accepted by validation runners. An override that escapes the lane cannot be
+/// assumed to be inside the private target of the lane being launched.
 fn cargo_target_dir_override(command: &str) -> Option<&str> {
     let words: Vec<&str> = command.split_whitespace().collect();
     for (index, word) in words.iter().enumerate() {
@@ -5052,11 +5062,7 @@ async fn validate_and_apply(
             // The command never reached the worker's code: the worker cannot fix
             // it, so the delivery stays approved and a human gets the fix.
             if let Some(cause) = reach.environment_cause(&failure) {
-                let reason = format!(
-                    "validation environment: `{}` could not run ({})",
-                    failure.command,
-                    first_error_line(&failure.output)
-                );
+                let reason = validation_environment_hold_reason(&failure);
                 let outcome = hold_integration(db, exec_id, generic, reason, &cause.fix).await;
                 if cause.docker_elevation && outcome.is_ok() {
                     post_docker_elevation(db, exec_id).await;
@@ -8743,7 +8749,7 @@ fn lane_environment_cause(
         .iter()
         .any(|line| line.contains("failed to open:") && line.contains(".cargo-build-lock"));
     let fix = if cargo_target_refusal {
-        "Cargo tried to write its target directory outside the lane's write roots. Drop `--target-dir` (or the `CARGO_TARGET_DIR=` override): the gate already builds in the lane's target, then resume integration."
+        "Cargo a voulu écrire son dossier de build hors des racines d'écriture de la lane. Retirez `--target-dir` (ou `CARGO_TARGET_DIR=`) : la validation compile déjà dans le dossier de build de la lane, puis reprenez l'intégration."
     } else if missing_tool {
         "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration."
     } else if any(SANDBOX_REFUSALS) {
@@ -8788,32 +8794,31 @@ fn first_line(text: &str) -> String {
     line.chars().take(240).collect()
 }
 
-/// Prefer the diagnostic when a runner prefixes captured output with a
-/// one-word process status such as `Failed`.
-fn first_error_line(text: &str) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| {
-            !line.is_empty()
-                && !matches!(
-                    line.to_ascii_lowercase().as_str(),
-                    "failed" | "passed" | "success"
-                )
-        })
-        .unwrap_or("");
-    line.chars().take(240).collect()
+/// KT-2224 — the first line that says why, bounded: a runner that prefixes
+/// the captured output with a one-word status (`Failed`) does not hide the
+/// diagnostic behind it. An output made of the banner alone keeps the banner.
+pub fn first_error_line(text: &str) -> String {
+    let diagnostic = text.lines().map(str::trim).find(|line| {
+        !line.is_empty()
+            && !matches!(
+                line.to_ascii_lowercase().as_str(),
+                "failed" | "passed" | "success"
+            )
+    });
+    match diagnostic {
+        Some(line) => line.chars().take(240).collect(),
+        None => first_line(text),
+    }
 }
 
-#[cfg(test)]
-mod first_error_line_tests {
-    use super::first_error_line;
-
-    #[test]
-    fn skips_a_status_banner_before_the_diagnostic() {
-        let output = "Failed\nerror: failed to open: /repo/target/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
-        assert!(first_error_line(output).starts_with("error: failed to open:"));
-    }
+/// KT-2224 — the hold reason of a validation that never reached the worker's
+/// code: the command and the first line of its output that says why.
+pub fn validation_environment_hold_reason(failure: &ValidationFailure) -> String {
+    format!(
+        "validation environment: `{}` could not run ({})",
+        failure.command,
+        first_error_line(&failure.output)
+    )
 }
 
 /// The validation that went red on a candidate, as the worker and the principal
