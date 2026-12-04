@@ -19,7 +19,7 @@ interface Props {
  * names and cannot identify server or container scan roots.
  */
 export function FolderPicker({ selected, onConfirm, onClose }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [listing, setListing] = useState<BrowseListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -167,7 +167,7 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
             </button>
           )}
           <span className="folder-picker-count">
-            {t('setup.browseSelected', picked.length, picked.length > 1 ? 's' : '')}
+            {tp('setup.browseSelected', picked.length)}
           </span>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t('setup.browseCancel')}

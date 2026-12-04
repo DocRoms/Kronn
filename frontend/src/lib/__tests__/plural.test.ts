@@ -109,3 +109,40 @@ describe('tPlural', () => {
     expect(t('fr', 'demo.left.one', 1, 'Kronn')).toBe('1 projet restant dans Kronn');
   });
 });
+
+// KT-1869 — the labels whose caller used to pass a French 's' as {1}.
+describe('labels read through tPlural instead of a hand-made "s"', () => {
+  const KEYS = [
+    'disc.introspectionPillTooltip', 'setup.browseSelected', 'debate.instructions',
+    'workflows.runningTooltip', 'disc.unseenMessagesTooltip', 'audit.runningTooltip',
+    'setup.agentsDetected', 'setup.reposFound', 'setup.hiddenRepos', 'setup.hiddenReposToggle',
+    'setup.summaryAgents', 'setup.summaryRepos',
+  ];
+
+  it('renders 0, 1 and 2 in each locale', async () => {
+    for (const { code } of UI_LOCALES) await loadLocale(code);
+    const unread = (locale: 'en' | 'fr' | 'es' | 'zh') => [0, 1, 2].map(n => tPlural(locale, 'disc.unseenMessagesTooltip', n));
+    expect(unread('en')).toEqual(['0 unread messages', '1 unread message', '2 unread messages']);
+    expect(unread('fr')).toEqual(['0 message non lu', '1 message non lu', '2 messages non lus']);
+    expect(unread('es')).toEqual(['0 mensajes sin leer', '1 mensaje sin leer', '2 mensajes sin leer']);
+    expect(unread('zh')).toEqual(['0 条未读消息', '1 条未读消息', '2 条未读消息']);
+    expect([0, 1, 2].map(n => tPlural('en', 'workflows.runningTooltip', n)))
+      .toEqual(['0 workflows currently running', '1 workflow currently running', '2 workflows currently running']);
+    expect(tPlural('fr', 'setup.hiddenReposToggle', 2, 'Voir')).toBe('Voir les 2 dépôts cachés');
+    expect(t('en', 'setup.summary', tPlural('en', 'setup.summaryAgents', 1), tPlural('en', 'setup.summaryRepos', 2)))
+      .toBe('Detected: 1 agent, 2 repositories.');
+  });
+
+  it('declares both forms everywhere and leaves no placeholder or Latin "s" behind', async () => {
+    for (const { code } of UI_LOCALES) await loadLocale(code);
+    for (const { code } of UI_LOCALES) {
+      for (const key of KEYS) {
+        for (const n of [0, 1, 2]) {
+          const text = tPlural(code, key, n, 'X');
+          expect(text, `${code} ${key} ${n}`).not.toMatch(/\{\d\}|\.(one|other)$/);
+          if (code === 'zh') expect(text, `${key} ${n}`).not.toMatch(/[一-鿿]s/);
+        }
+      }
+    }
+  });
+});

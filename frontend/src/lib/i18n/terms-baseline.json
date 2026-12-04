@@ -56,7 +56,7 @@
         "repos?": 10
       },
       "run": {
-        "exécutions?": 71,
+        "exécutions?": 70,
         "lancements?": 50
       },
       "settings": {
@@ -1206,8 +1206,7 @@
       "wiz.watchSourceQuickApi": ["d5c7f136","term:quick-action:Quick APIs?"],
       "wiz.wfVariablesHint": ["be961058","term:run:lancements?","term:step:steps?"],
       "wiz.wfVariablesTitle": ["2412449e","term:run:lancements?"],
-      "wiz.worktreeHint": ["99c8cbb5","term:step:steps?"],
-      "workflows.runningTooltip": ["f05a90ab","term:run:exécutions?"]
+      "wiz.worktreeHint": ["99c8cbb5","term:step:steps?"]
     },
     "es": {
       "activity.filter.automations": ["c1ff0da7","term:workflow:automatizaci(?:ón|ones)"],

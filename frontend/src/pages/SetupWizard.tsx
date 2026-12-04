@@ -23,7 +23,7 @@ interface Props {
 }
 
 export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
 
   const STEPS = [
     { id: 'agents', label: t('setup.step.agents'), icon: Cpu },
@@ -266,7 +266,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 <>
               <p className="setup-desc">
                 {installedCount > 0
-                  ? t('setup.agentsDetected', installedCount, installedCount > 1 ? 's' : '', installedCount > 1 ? 's' : '')
+                  ? tp('setup.agentsDetected', installedCount)
                   : t('setup.noAgentDetected')}
               </p>
 
@@ -444,9 +444,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
               ) : displayRepos.length > 0 ? (
                 <>
                   <p className="setup-desc">
-                    {t('setup.reposFound', visibleRepos.length, visibleRepos.length > 1 ? 's' : '', visibleRepos.length > 1 ? 's' : '')}
+                    {tp('setup.reposFound', visibleRepos.length)}
                     {hiddenRepos.length > 0 && !showHidden && (
-                      <span className="text-faint"> {t('setup.hiddenRepos', hiddenRepos.length, hiddenRepos.length > 1 ? 's' : '')}</span>
+                      <span className="text-faint"> {tp('setup.hiddenRepos', hiddenRepos.length)}</span>
                     )}
                   </p>
                   <div className="setup-repo-list">
@@ -473,7 +473,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <div className="flex-row gap-6 mt-4">
                     {hiddenRepos.length > 0 && (
                       <button className="btn btn-ghost btn-sm" onClick={() => setShowHidden(!showHidden)}>
-                        <Eye size={12} /> {t('setup.hiddenReposToggle', showHidden ? t('setup.hide') : t('setup.show'), hiddenRepos.length, hiddenRepos.length > 1 ? 's' : '', hiddenRepos.length > 1 ? 's' : '')}
+                        <Eye size={12} /> {tp('setup.hiddenReposToggle', hiddenRepos.length, showHidden ? t('setup.hide') : t('setup.show'))}
                       </button>
                     )}
                     {!showManualPath && (
@@ -563,7 +563,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <div className="setup-done-icon">&#x2713;</div>
                   <h2 className="setup-h2">{t('setup.configDone')}</h2>
                   <p className="setup-desc">
-                    {t('setup.summary', installedCount, installedCount > 1 ? 's' : '', repos.length, repos.length > 1 ? 's' : '', repos.length > 1 ? 's' : '')}
+                    {t('setup.summary', tp('setup.summaryAgents', installedCount), tp('setup.summaryRepos', repos.length))}
                   </p>
                   <button className="setup-btn-primary" onClick={handleComplete}>
                     {t('setup.goToDashboard')} <ChevronRight size={16} />
