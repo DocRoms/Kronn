@@ -89,7 +89,7 @@ Release notes for 0.9.3 and earlier are available in the
   step editor). Only a human grants it: an agent that gives it to a step, or
   changes a browser step's prompt, agent, Quick Prompt, skills, profiles,
   directives, MCPs, declared tools, read-only repositories or room, is refused,
-  and so is one that changes any step, variable or the trigger of a workflow that
+  and so is one that changes any step, variable, the trigger, project or workspace of a workflow that
   holds a browser step, since its prompt can cite them.
   The run must be at the Full trust level, one such step runs at a time, a
   fallback never moves it off Claude Code, and it is refused under Docker. See
