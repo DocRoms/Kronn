@@ -458,7 +458,8 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
         >
           <Check size={14} /> {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
         </button>
-        <button className="mcp-btn-action" onClick={() => { setAddMcpSelected(null); resetAddMcp(); }}>
+        {/* Adding: back to the catalogue, as from a registry plugin's step. Editing: leave the edit. */}
+        <button className="mcp-btn-action" onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
           {t('mcp.back')}
         </button>
         {/* AI helper bubble: pre-fills the form from a curl, a docs link
