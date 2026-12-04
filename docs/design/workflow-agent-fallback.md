@@ -191,7 +191,7 @@ the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
 restart-safe. [src: file: backend/src/workflows/runner.rs:500-522#uncertain_side_effect_type]
-[src: file: backend/src/workflows/runner.rs:5191-5200#retry_uncertain_effect]
+[src: file: backend/src/workflows/runner.rs:5195-5204#retry_uncertain_effect]
 
 Additional workflow invariants:
 

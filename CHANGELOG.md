@@ -97,6 +97,36 @@ Release notes for 0.9.3 and earlier are available in the
   missed push left; a waiting run with no named step is refused. An Artifact
   without the tag receives nothing.
 
+- KT-2135: the warm worker lane becomes its own crate, `kronn-lanes`, between
+  `kronn-l1` and `kronn-l2`, so `kronn-l1` stays under the 200 000-line size
+  gate; the Exec-step code analysis moves to `kronn-l2` for the same reason.
+  No source path changes for the code above.
+- KT-1887, KT-2016: ESLint design-system guards on a frozen baseline, and an
+  axe scan that opens one dialog and one form per page.
+- KT-2036: the autoCode loopback dry runs skip, with a message, under the macOS
+  validation sandbox, which refuses every loopback connection.
+- KT-2002: the per-crate ts-rs bindings folders are git-ignored.
+- Backend: the project audit and plugin clusters become their own crates,
+  `kronn-audit` and `kronn-plugins`, for the same size gate (KT-2135).
+- Tests: the Codex fixture reads `resume` only as an argument of its own, so a
+  bridge path holding the word keeps a fresh session (KT-2160); the launch
+  policy test reads every `allowed-tools` argument; the iframe tests wait for
+  the frame's own load before spying on its posts (KT-2147), and the routing
+  e2e spec waits for the Settings redirect (KT-2145).
+- Backend: the redaction of secrets becomes its own crate, `kronn-redact`,
+  below `kronn-l0`, which re-exports it; no path changes for the code above.
+- Tests: the integration binary reads a per-process scratch data directory,
+  never the developer's own (KT-2178), so an authenticator enrolled on the
+  machine no longer fails a quick-exec test locally only. The trust judge
+  property run is split in three tests of 500 cases, and the export linearity
+  check fails only when three measurements in a row cross its bound (#782).
+  The agent fallback tests announce a quota reset a few hours after their own
+  clock instead of a fixed « resets 11:59pm (UTC) », which made them fail on
+  a run started shortly before midnight UTC (KT-2218).
+- Site: the workflows screenshot shows an AI decision and three shadows, and
+  three gallery cards follow one run where four agents write the same game:
+  the side-by-side comparison, the run's Artifacts folder and the mosaic. The
+  demo seed script creates what the captures need.
 - Live Pages: a Page can dress its own action card with a `kronn-action-skin`
   JSON block of validated tokens (colours, radius, border width, one of three
   local fonts), one set per host theme (`light`, `dark`). Kronn drops any
@@ -149,6 +179,34 @@ Release notes for 0.9.3 and earlier are available in the
   assume-unchanged, untracked or ignored (`.env.local`), it is scanned, and
   outside a Git repository every sensitive file is.
 
+- Workflows: a TaskBoard step in a workflow with a project works in its run's
+  project (KT-2210). `add` creates the task there and `discuss` opens its
+  discussion there, so an Agent step joins it by `room_id` and that agent can
+  update the task. The board reads and changes only the tasks of the run's
+  project and of the projects the workflow's access lets it plan in. A workflow
+  without a project, « Ma Todo » included, stays the personal list wherever it
+  is launched from. An agent that copies a board row's tags into a task update
+  no longer takes the task off its board: an agent's tag update keeps the tag
+  of each board the open task is a card of, and its answer says so
+  (`kept_board_tags`, with a note in the `task_update` receipt). Any other tag
+  is removed as asked. The task leaves the board when it is done, or when a
+  human removes the tag. Deleting a board's workflow keeps its stored card
+  order, which is per tag and shared by every board of that tag. On update,
+  migration `313` moves the tasks a project workflow's board created without a
+  project into that workflow's project, unless a human changed them since or
+  a discussion of another project holds them. The discussions that board
+  opened for them, without a project, move into that project too (no worktree
+  is made), so an Agent step can join them; a discussion moves only when every
+  task linked to it moves to that same project, so no other task gains a
+  project. A moved discussion then reaches that project's checkout and
+  credentials: the history of each moved task names the discussions that
+  moved with it (`moved_rooms`).
+  Limits: the creating run is not recorded on the task, so a task is kept
+  personal only when a kept run of the workflow without that project was
+  running when it was created; otherwise the workflow's current home project
+  is taken. A templated tag or a TaskBoard nested in another step is not
+  recognised. A Page keeps the rows its board last published until the board
+  runs again, so moved tasks stay on « Ma Todo » until then.
 - Workflows: launching by hand a workflow whose steps use `{{refs.page}}` no
   longer asks for `refs.page`, then fails on « Le nom de variable `refs.page`
   est réservé à Kronn » (KT-2204, #804). The launch form skips every name Kronn

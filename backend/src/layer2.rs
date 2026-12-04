@@ -124,8 +124,6 @@ mod uptests {
     mod api__discover__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod api__git_ops__tests;
-    #[cfg(test)]
-    mod core__lane_git__lane_git_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__agent_dispatch__tests;
     #[cfg(all(test, feature = "full-tests"))]

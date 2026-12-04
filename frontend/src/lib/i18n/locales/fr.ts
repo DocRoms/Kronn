@@ -6796,7 +6796,7 @@ suggestion KRONN:APPLY ; cela écraserait la vraie valeur par un placeholder
   'wiz.stepTypeSubWorkflowHint': 'Lance un AUTRE workflow comme run enfant imbriqué (avec ses propres boucles/conditions). Idéal pour réutiliser un pipeline (implémente→revue→tests) en brique.',
   'wiz.stepTypeTriggerWorkflow': 'Déclencher un workflow',
   'wiz.stepTypeTaskBoard': 'Tableau de tâches',
-  'wiz.stepTypeTaskBoardHint': 'Lit ou modifie les tâches du planning qui portent ce tag, en tableau (à faire, en cours, fait). Sans agent ni réseau.',
+  'wiz.stepTypeTaskBoardHint': 'Lit ou modifie les tâches qui portent ce tag, en tableau (à faire, en cours, fait). Dans un workflow lié à un projet, il agit dans le projet du run : ajouter y crée la tâche, discuter y ouvre sa discussion, et il ne voit que les tâches de ce projet et des projets où son accès lui permet de planifier. Sans projet, il agit sur vos tâches personnelles seulement. Sans agent ni réseau.',
   'wiz.stepTypeDecide': 'Décision (IA)',
   'wiz.stepTypeDecideHint': 'Un modèle de décision répond à des questions fermées (oui/non, choix, score) et oriente la suite. Sans agent.',
   'wiz.stepTypeDecideUnavailable': 'Choisissez d’abord un modèle de décision dans Config › Agents › Ollama (ligne « Décision »).',

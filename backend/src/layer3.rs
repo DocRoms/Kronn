@@ -78,6 +78,8 @@ mod uptests {
     mod core__api_access__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__kronn_state__tests;
+    #[cfg(test)]
+    mod core__lane_git__lane_git_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__scanner__tests;
     #[cfg(test)]

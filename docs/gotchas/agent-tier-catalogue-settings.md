@@ -129,9 +129,9 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/ChatHeader.tsx:360#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3455-3456#currentModel]
+[src: file: frontend/src/components/ChatHeader.tsx:365#customModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1810-1841#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3481-3482#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -288,15 +288,15 @@ same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:337-366#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1283-1315#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1309-1341#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1810-1841#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model
 and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1370-1412#StepAgentSwitcher]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1375-1417#StepAgentSwitcher]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:780-830#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 

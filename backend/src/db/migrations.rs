@@ -1158,6 +1158,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "312_trust_audit_facts",
         include_str!("sql/312_trust_audit_facts.sql"),
     ),
+    (
+        "313_task_board_tasks_join_their_project",
+        include_str!("sql/313_task_board_tasks_join_their_project.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

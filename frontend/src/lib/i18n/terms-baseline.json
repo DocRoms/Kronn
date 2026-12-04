@@ -25,7 +25,7 @@
         "configurations?": 50
       },
       "task": {
-        "planning": 14
+        "planning": 13
       },
       "workflow": {
         "automations?": 19
@@ -561,7 +561,6 @@
       "wiz.stepTypeAgentHint": ["fa443733","term:plugin:MCPs?"],
       "wiz.stepTypeCollectApiDataHint": ["b356fdad","term:quick-action:Quick APIs?"],
       "wiz.stepTypeDecideUnavailable": ["d0c13e9c","term:settings:configs?"],
-      "wiz.stepTypeTaskBoardHint": ["86352054","term:task:planning"],
       "wiz.testBatchInfo": ["bff37519","term:worktree:workspaces?"],
       "wiz.testBatchOk": ["d98c05c7","term:settings:configurations?"],
       "wiz.testBatchWorkspace": ["27419f56","term:worktree:workspaces?"],

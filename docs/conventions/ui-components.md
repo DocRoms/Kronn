@@ -790,7 +790,7 @@ replies of the previous connection read as the new one's.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1131#renderRecent]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1665#isMain]`
 `[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
-`[src: file: frontend/src/components/ChatHeader.tsx:138#droppedExact]`
+`[src: file: frontend/src/components/ChatHeader.tsx:143#droppedExact]`
 `[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 

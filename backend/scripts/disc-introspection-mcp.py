@@ -4924,6 +4924,10 @@ _TASK_ACK_FIELDS = (
     "id", "reference", "title", "status", "priority",
     "parent_reference", "blocker_count", "assignees",
 )
+_KEPT_BOARD_TAGS_NOTE = (
+    "board tag kept: the task leaves the board when it is done, "
+    "or when a human removes the tag"
+)
 
 
 def _task_ack(task, dod_id=None):
@@ -4951,6 +4955,12 @@ def _task_ack(task, dod_id=None):
                     "completed": touched.get("completed"),
                     "sentence": touched.get("sentence"),
                 }
+    # KT-2210 — a board tag the agent left out but the update kept is said,
+    # in the backend's words (`KEPT_BOARD_TAGS_NOTE`).
+    kept = task.get("kept_board_tags")
+    if kept:
+        ack["kept_board_tags"] = kept
+        ack["kept_board_tags_note"] = _KEPT_BOARD_TAGS_NOTE
     # Named explicitly: silence about a dropped field reads as "there was none".
     ack["omitted"] = "description, full definition_of_done, events — call task_get for them"
     return ack
@@ -10877,6 +10887,13 @@ TOOL_MANUALS["task_create"] = (
     "`project_ids` names a project the room holds a plan or code grant on (`room_scope`); "
     "a workflow step names another project only when its workflow's scope, set by a "
     "human, opens it in write."
+)
+TOOL_MANUALS["task_update"] = (
+    "`tags` replaces the task's tags, with one exception: a tag of a task board the "
+    "open task is a card of stays, so a board row's tags written back never take it "
+    "off its board. The receipt then names it in `kept_board_tags` with a note. The "
+    "task leaves the board when it is done, or when a human removes the tag. The "
+    "50-tag cap counts the kept tags."
 )
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "

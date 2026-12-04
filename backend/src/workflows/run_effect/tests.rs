@@ -487,6 +487,8 @@ async fn task_board_result(operation: crate::models::TaskBoardOperation) -> Step
     let mut outcome = crate::workflows::task_board_step::execute_task_board_step(
         &step,
         "wf",
+        "run",
+        None,
         &state,
         &TemplateContext::new(),
     )

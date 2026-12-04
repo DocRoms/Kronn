@@ -13970,6 +13970,18 @@ class TaskAckTests(unittest.TestCase):
         # An error body must never be silently reshaped into a fake receipt.
         self.assertEqual(self.mod._task_ack("boom"), "boom")
 
+    def test_a_kept_board_tag_is_named(self):
+        # KT-2210 — the update succeeded but kept a tag the agent left out.
+        ack = self.mod._task_ack(dict(self.task, kept_board_tags=["todo"]))
+        self.assertEqual(ack["kept_board_tags"], ["todo"])
+        self.assertIn("board tag kept", ack["kept_board_tags_note"])
+        self.assertIn("human removes the tag", ack["kept_board_tags_note"])
+
+    def test_no_kept_board_tag_says_nothing(self):
+        ack = self.mod._task_ack(self.task)
+        self.assertNotIn("kept_board_tags", ack)
+        self.assertNotIn("kept_board_tags_note", ack)
+
     def test_every_narrow_write_returns_a_receipt(self):
         # The failure this guards: adding a sixth narrow write and forgetting to
         # wrap it, so one call keeps paying the full price unnoticed.

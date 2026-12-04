@@ -9,7 +9,7 @@ exists on the MCP bridge only; native discussion agents do not get it. See
 objects, not an HTML preview.
 [src: file: backend/src/api/agent_tools.rs:2003-2005#execute_page_tool]
 [src: file: backend/src/api/agent_page_tools.rs:171-384#execute_page_tool]
-[src: file: backend/scripts/disc-introspection-mcp.py:8135-8141#call_page_delete_dataset]
+[src: file: backend/scripts/disc-introspection-mcp.py:8145-8151#call_page_delete_dataset]
 
 Native and bridge access are two policies, not one:
 
@@ -59,11 +59,11 @@ persisting an action block never launches its automation.
 [src: file: backend/src/api/agent_tools.rs:2725-2734#declarations_for_family]
 [src: file: backend/src/api/agent_tools.rs:1591-1618#workflow_tool_catalogue]
 [src: file: backend/src/api/agent_tools.rs:2003-2005#execute_page_tool]
-[src: file: backend/src/api/agent_tools.rs:6072-6130#workflow_catalogue_is_bounded_and_contains_no_planning_mutation]
+[src: file: backend/src/api/agent_tools.rs:6126-6184#workflow_catalogue_is_bounded_and_contains_no_planning_mutation]
 [src: file: backend/src/api/agent_page_tests.rs:300-343#native_page_html_uses_shared_inert_action_ingestion]
 [src: file: backend/src/api/agent_page_tests.rs:407-538#native_workflow_page_tools_inherit_run_scope_and_execute_all_operations]
 [src: file: backend/src/api/agent_page_bench.rs:83-132#native_page_pipeline_publishes_through_the_real_workflow_runner]
-[src: file: frontend/src/lib/__tests__/live-page-sandbox.test.ts:40-46#LIVE_PAGE_CSP]
+[src: file: frontend/src/lib/__tests__/live-page-sandbox.test.ts:46-52#LIVE_PAGE_CSP]
 [src: user: 2026-09-27: KT-705 review 2 relays Romu's decision to allow workflow Agent Page creation and modification]
 
 ## Reproducible validation

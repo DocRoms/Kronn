@@ -313,7 +313,7 @@ reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
 `[src: file: backend/src/workflows/run_pins.rs:777-791#DefaultBranch]`
-`[src: file: backend/src/core/repository_skills.rs:339-372#default_branch_commit]`
+`[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
 `[src: file: backend/src/api/projects/used_skills.rs:25-41#resolve_repository_skills]`
 
 ## Identity

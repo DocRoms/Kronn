@@ -27,17 +27,38 @@ pub struct BoardTask {
 
 /// The non-archived tasks carrying `tag` (case-insensitive), oldest first.
 pub fn load_tasks(conn: &Connection, tag: &str) -> Result<Vec<BoardTask>> {
+    load_tasks_in_projects(conn, tag, None)
+}
+
+/// The board's tasks one scope sees. `Some(projects)`: the tasks every project
+/// of which is in `projects` (as an agent token writes a task only when it may
+/// write every project the task serves); an empty set selects the project-less
+/// tasks, the personal list. `None`: every task carrying the tag.
+pub fn load_tasks_in_projects(
+    conn: &Connection,
+    tag: &str,
+    projects: Option<&[String]>,
+) -> Result<Vec<BoardTask>> {
     let mut statement = conn.prepare(
         "SELECT t.id, t.task_number, t.title, t.description, t.status, t.priority, t.created_at, t.updated_at
            FROM planning_tasks t
           WHERE t.status <> 'archived'
             AND EXISTS (SELECT 1 FROM planning_task_tags tt
                          WHERE tt.task_id = t.id AND tt.tag = ?1 COLLATE NOCASE)
+            AND (?3 IS NULL OR
+                 (json_array_length(?3) = 0 AND NOT EXISTS (
+                    SELECT 1 FROM planning_task_projects p WHERE p.task_id = t.id)) OR
+                 (json_array_length(?3) > 0 AND EXISTS (
+                    SELECT 1 FROM planning_task_projects p WHERE p.task_id = t.id
+                      AND p.project_id IN (SELECT value FROM json_each(?3))) AND NOT EXISTS (
+                    SELECT 1 FROM planning_task_projects p WHERE p.task_id = t.id
+                      AND p.project_id NOT IN (SELECT value FROM json_each(?3)))))
           ORDER BY t.created_at, t.task_number
           LIMIT ?2",
     )?;
+    let project_json = projects.map(serde_json::to_string).transpose()?;
     let rows = statement
-        .query_map(params![tag, MAX_BOARD_TASKS as i64], |row| {
+        .query_map(params![tag, MAX_BOARD_TASKS as i64, project_json], |row| {
             Ok(BoardTask {
                 id: row.get(0)?,
                 reference: format!("KT-{}", row.get::<_, i64>(1)?),
@@ -69,6 +90,22 @@ pub fn load_tasks(conn: &Connection, tag: &str) -> Result<Vec<BoardTask>> {
             .optional()?;
     }
     Ok(tasks)
+}
+
+/// The ids of every open task carrying `tag`, whatever its projects: what a
+/// board's shared stored order may hold. Unbounded (ids only), so no scope's
+/// cards drop out of the order however many tasks the tag gathers.
+pub fn open_task_ids(conn: &Connection, tag: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT t.id FROM planning_tasks t
+          WHERE t.status NOT IN ('done', 'archived')
+            AND EXISTS (SELECT 1 FROM planning_task_tags tt
+                         WHERE tt.task_id = t.id AND tt.tag = ?1 COLLATE NOCASE)",
+    )?;
+    let ids = statement
+        .query_map([tag], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
 }
 
 /// The stored order of a board's open cards; empty when never saved or unreadable.
