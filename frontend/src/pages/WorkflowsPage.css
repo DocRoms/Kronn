@@ -1768,6 +1768,10 @@
   color: rgba(var(--kr-warning-rgb), 0.95);
 }
 
+.wf-task-board-tag-reason {
+  margin-top: var(--kr-sp-2);
+}
+
 .wf-select {
   padding: 9px var(--kr-sp-6);
   background: var(--kr-bg-input);

@@ -913,6 +913,9 @@ describe('WorkflowWizard — save handler', () => {
       delegate_subtasks: { parent_task: 'KT-1' },
     });
     renderWizard({ editWorkflow: mkWorkflow({ steps: [delegate] }) });
+    // A one-step non-Agent workflow opens advanced (KT-2222): Infos → Trigger → Steps → Config → Summary.
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
     const saveBtn = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
