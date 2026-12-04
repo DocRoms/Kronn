@@ -1440,6 +1440,31 @@ describe('McpPage', () => {
     });
   });
 
+  it('Custom API « Retour » goes back to the catalogue on its tile, and Escape still closes the dialog (KT-1876)', () => {
+    const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
+    const customApi: McpDefinition = {
+      id: 'api-custom', name: 'Custom API', description: 'Define your own API.', transport: 'ApiOnly',
+      env_keys: [], tags: ['custom', 'api'], token_url: null, token_help: null, publisher: 'You', official: false,
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[customApi]} refetchMcps={noop} />);
+    const trigger = getAddPluginButton();
+    fireEvent.click(trigger);
+    const tile = () => document.querySelector<HTMLElement>('[data-tour-id="custom-api-tile"]')!;
+    fireEvent.click(tile());
+    fireEvent.change(screen.getByPlaceholderText(/Salesforce Sales API/), { target: { value: 'MyAPI' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(document.querySelector('.mcp-registry-grid')).not.toBeNull();
+    expect(tile()).toHaveFocus();
+
+    fireEvent.click(tile());
+    expect(screen.getByPlaceholderText(/Salesforce Sales API/)).toHaveValue('MyAPI');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
   it('names the installed state of a registry card with a word, part of the card name (KT-2006 review)', () => {
     const overview: McpOverview = {
       servers: [makeServer('test-mcp', 'Test MCP')],
