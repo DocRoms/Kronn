@@ -23,37 +23,9 @@
   justify-content: flex-end;
 }
 
-.mcp-collection-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-2) var(--kr-sp-3);
-  border-bottom: 1px solid var(--kr-border-light);
-}
-
-.mcp-collection-toolbar .mcp-meta { margin: 0; font-size: var(--kr-fs-2xs); }
-.mcp-collection-toolbar-actions { display: flex; align-items: center; gap: var(--kr-sp-1); }
-
 .mcp-page .collection-shell-search-options {
   min-width: 0;
   overflow-x: clip;
-}
-
-.mcp-page .collection-shell-search-options .list-controls {
-  min-width: 0;
-}
-
-.mcp-page .collection-shell-search-options .list-control {
-  flex: 1;
-  min-width: 0;
-}
-
-.mcp-page .collection-shell-search-options .list-control select {
-  box-sizing: border-box;
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
 }
 
 /* ── Incomplete-config warning banner ───────────────────── */
@@ -586,46 +558,6 @@
   overflow: hidden;
 }
 
-.mcp-sidebar-plugin-icon {
-  display: inline-grid;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  place-items: center;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-muted);
-}
-
-.mcp-sidebar-plugin-icon[data-kind='mcp'] { color: var(--kr-purple); }
-.mcp-sidebar-plugin-icon[data-kind='api'] { color: var(--kr-cyan); }
-.mcp-sidebar-plugin-icon[data-kind='cli'] { color: var(--kr-warning); }
-.mcp-sidebar-plugin-icon[data-kind='hybrid'] { color: var(--kr-accent); }
-
-.mcp-sidebar-plugin-row .disc-item-meta {
-  overflow: hidden;
-}
-
-.mcp-sidebar-plugin-row .mcp-scope-badge,
-.mcp-sidebar-plugin-row .mcp-kind-badge,
-.mcp-sidebar-plugin-row .badge {
-  flex: 0 0 auto;
-  padding: 1px 4px;
-  font-size: 9px;
-}
-
-.mcp-health-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: var(--kr-text-ghost);
-}
-.mcp-health-dot[data-state='ok'] { background: var(--kr-success); }
-.mcp-health-dot[data-state='warning'] { background: var(--kr-warning); }
-.mcp-health-dot[data-state='error'] { background: var(--kr-error); }
-
 /* Plugins filter panel (KT-907): Type / Project / Health / Local sync stack in
    one full-width column, so the panel never scrolls sideways at 400px. */
 .mcp-filter-stack {
@@ -678,7 +610,7 @@
   border-color: var(--kr-accent-border);
   color: var(--kr-text-primary);
 }
-.disc-empty .mcp-filter-clear { display: flex; margin: var(--kr-sp-3) auto 0; }
+.mcp-filter-empty .mcp-filter-clear { display: flex; margin: var(--kr-sp-3) auto 0; }
 
 .mcp-filter-empty {
   grid-column: 1 / -1;
@@ -849,15 +781,6 @@
   font-weight: 600;
 }
 
-.mcp-scope-badge {
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  padding: 2px var(--kr-sp-3);
-  border: 1px solid transparent;
-  border-radius: var(--kr-radius-pill);
-  white-space: nowrap;
-}
-
 .mcp-scope-global {
   background: rgba(var(--kr-accent-rgb), 0.12);
   color: var(--kr-accent);
@@ -903,29 +826,6 @@
 .mcp-scope-orphan-warning small { color: var(--kr-text-secondary); }
 .mcp-scope-orphan-warning button { flex: 0 0 auto; padding: 5px 8px; border: 1px solid currentColor; border-radius: var(--kr-r-sm); background: transparent; color: inherit; cursor: pointer; }
 .mcp-scope-orphan-warning button:hover { background: rgba(var(--kr-warning-rgb), 0.12); }
-
-.mcp-installed-keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px var(--kr-sp-3);
-  border: 1px solid var(--kr-border-ghost);
-  border-radius: var(--kr-radius-pill);
-  font-size: var(--kr-fs-2xs);
-  color: var(--kr-text-faint);
-}
-
-.mcp-scope-broken {
-  color: var(--kr-warning);
-  border-color: rgba(var(--kr-warning-rgb), 0.3);
-  background: rgba(var(--kr-warning-rgb), 0.08);
-}
-
-.mcp-scope-drift {
-  color: var(--kr-error);
-  border-color: rgba(var(--kr-error-rgb), 0.32);
-  background: rgba(var(--kr-error-rgb), 0.08);
-}
 
 /* KT-1524 — the provider refuses this connection's token. */
 .mcp-token-refused {
@@ -1010,30 +910,6 @@
 
 .mcp-kind-badge {
   font-size: var(--kr-fs-2xs);
-}
-
-.mcp-kind-badge[data-kind="mcp"] {
-  color: var(--kr-purple);
-  border-color: rgba(var(--kr-purple-rgb), 0.22);
-  background: rgba(var(--kr-purple-rgb), 0.08);
-}
-
-.mcp-kind-badge[data-kind="api"] {
-  color: var(--kr-cyan);
-  border-color: rgba(var(--kr-cyan-rgb), 0.22);
-  background: rgba(var(--kr-cyan-rgb), 0.08);
-}
-
-.mcp-kind-badge[data-kind="cli"] {
-  color: var(--kr-warning);
-  border-color: rgba(var(--kr-warning-rgb), 0.22);
-  background: rgba(var(--kr-warning-rgb), 0.08);
-}
-
-.mcp-kind-badge[data-kind="hybrid"] {
-  color: var(--kr-accent);
-  border-color: var(--kr-accent-border);
-  background: var(--kr-accent-bg);
 }
 
 .mcp-installed-card-selected {

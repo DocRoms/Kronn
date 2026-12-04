@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { newTabClickProps, type NewTabClickProps } from '../lib/newTabNavigation';
-import { ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
 import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
 import { IconButton } from './ui/IconButton';
@@ -50,6 +50,12 @@ export interface CollectionMenuAction {
   hint?: string;
   /** A count shown after the label (unread messages). */
   count?: number;
+  /** KT-1893 — a setting of the list, not an action: the entries of one
+   *  `group` are drawn under its heading, before "select" ("Sort by"). */
+  group?: string;
+  /** A setting's state: a `menuitemradio`, or a `menuitemcheckbox` with `toggle`. */
+  checked?: boolean;
+  toggle?: boolean;
 }
 
 /** KT-1892 — the filter button beside the search field. */
@@ -212,6 +218,10 @@ export interface CollectionShellProps<TItem> {
   sections?: (context: CollectionSectionsContext<TItem>) => CollectionSection<TItem>[];
   /** KT-1892 — the bar's `+`, right of the page action. */
   createAction?: CollectionCreateAction;
+  /** KT-1893 — the `+` button, for a dialog that gives focus back to it on
+   *  close. A prop of its own: a ref inside `createAction` would make every
+   *  read of that object a ref access during render. */
+  createActionRef?: React.Ref<HTMLButtonElement>;
   /** KT-1892 — page entries of the bar's "…" menu, after "select". */
   menuActions?: CollectionMenuAction[];
   /** KT-1892 — the filter button beside the search field. */
@@ -219,6 +229,9 @@ export interface CollectionShellProps<TItem> {
   /** KT-1892 — a search the page runs itself (Discussions' message search):
    *  while set, it takes the place of the search field, the list and the footer. */
   searchPanel?: React.ReactNode;
+  /** KT-1893 — the panel the filter button opens, drawn under the search
+   *  field until KT-1894 gives the shell its own filters. */
+  filterPanel?: React.ReactNode;
   isMobile?: boolean;
   /** For surfaces whose detail pane is already composed by the caller. */
   sidebarOnly?: boolean;
@@ -317,7 +330,7 @@ export function CollectionSidebarRail({
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = [], itemFilter, filterQuery = true,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, menuActions = [], filterAction, searchPanel, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, showSearchClear = false, shortcutsEnabled = true, showControls = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, createActionRef, menuActions = [], filterAction, searchPanel, filterPanel, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, showSearchClear = false, shortcutsEnabled = true, showControls = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
   const searchInputId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -523,6 +536,8 @@ export function CollectionShell<TItem>({
 
   const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    // The sidebar walks its rows with the same keys: not from inside the menu.
+    event.stopPropagation();
     const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]'))
       .filter(item => !item.disabled);
     if (items.length === 0) return;
@@ -556,6 +571,31 @@ export function CollectionShell<TItem>({
     onChange: persistence.onQueryChange,
     onSubmit: onSearchSubmit,
     clear: () => persistence.onQueryChange(''),
+  };
+
+  // Settings (grouped choices) first, then "select", then the page's actions.
+  const plainMenuActions = menuActions.filter(action => action.group == null);
+  const groupedMenuActions = new Map<string, CollectionMenuAction[]>();
+  for (const action of menuActions) {
+    if (action.group != null) groupedMenuActions.set(action.group, [...(groupedMenuActions.get(action.group) ?? []), action]);
+  }
+  const menuGroups = [...groupedMenuActions];
+  const renderMenuAction = (action: CollectionMenuAction) => {
+    const setting = action.checked !== undefined;
+    return <button
+      key={action.id}
+      type="button"
+      role={!setting ? 'menuitem' : action.toggle ? 'menuitemcheckbox' : 'menuitemradio'}
+      aria-checked={setting ? action.checked : undefined}
+      disabled={action.disabled}
+      title={action.hint}
+      aria-label={action.count != null ? action.label : undefined}
+      onClick={action.onSelect}
+    >
+      {setting ? <span className="collection-shell-menu-check" aria-hidden="true">{action.checked && <Check size={12} />}</span> : action.icon}
+      <span>{action.label}</span>
+      {action.count != null && <strong className="collection-shell-menu-count" aria-hidden="true">{action.count}</strong>}
+    </button>;
   };
 
   const sidebar = (
@@ -598,27 +638,20 @@ export function CollectionShell<TItem>({
               variant={createAction.primary ? 'primary' : 'neutral'}
               className="collection-shell-create"
               data-tour-id={createAction.tourId}
+              ref={createActionRef}
               onClick={createAction.onSelect}
             />}
             {((canMultiSelect && !hideSelectMultipleMenu) || menuActions.length > 0) && <div className="collection-shell-title-menu" ref={menuRef}>
               <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
               {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
+                {menuGroups.map(([group, entries]) => <div key={group} role="group" aria-label={group} className="collection-shell-menu-group">
+                  <span className="collection-shell-menu-group-title" aria-hidden="true">{group}</span>
+                  {entries.map(renderMenuAction)}
+                </div>)}
                 {slots.moreActionsMenuExtra?.()}
                 {canMultiSelect && !hideSelectMultipleMenu && <button type="button" role="menuitem" onClick={() => setSelectionMode(true)}><ListChecks size={14} />{labels.selectMultiple ?? labels.selectItem}</button>}
-                {menuActions.length > 0 && canMultiSelect && !hideSelectMultipleMenu && <div role="separator" className="collection-shell-menu-separator" />}
-                {menuActions.map(action => <button
-                  key={action.id}
-                  type="button"
-                  role="menuitem"
-                  disabled={action.disabled}
-                  title={action.hint}
-                  aria-label={action.count != null ? action.label : undefined}
-                  onClick={action.onSelect}
-                >
-                  {action.icon}
-                  <span>{action.label}</span>
-                  {action.count != null && <strong className="collection-shell-menu-count" aria-hidden="true">{action.count}</strong>}
-                </button>)}
+                {plainMenuActions.length > 0 && canMultiSelect && !hideSelectMultipleMenu && <div role="separator" className="collection-shell-menu-separator" />}
+                {plainMenuActions.map(renderMenuAction)}
               </div>}
             </div>}
             {onSidebarOpenChange && <CollectionSidebarCollapseButton
@@ -654,6 +687,7 @@ export function CollectionShell<TItem>({
           {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
         </div>}
       </header>)}
+      {searchPanel == null && filterPanel}
       {searchPanel == null && slots.afterSidebarHeader}
       {searchPanel == null && showControls && <div className="collection-shell-controls">
         {isFavorite && <button type="button" className="collection-shell-filter" data-active={persistence.favoritesOnly} aria-pressed={persistence.favoritesOnly} onClick={() => persistence.onFavoritesOnlyChange(!persistence.favoritesOnly)}><Star size={14} />{labels.favorites}</button>}

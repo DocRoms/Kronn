@@ -5505,6 +5505,8 @@ const es: TranslationDict = {
   'mcp.allPlugins': 'Todos los plugins',
   'mcp.allProjects': 'todos los proyectos',
   'mcp.recentlyTested': 'Probados recientemente',
+  'mcp.row.keys.one': '{0} clave',
+  'mcp.row.keys.other': '{0} claves',
   'mcp.projectOverviewTitle': 'Lo que reciben los agentes de {0}',
   'mcp.projectSummary': 'Resumen de salud de plugins',
   'mcp.summary.plugins': ' plugins',

@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
 
@@ -5,6 +6,12 @@ import { DashboardPage } from '../pages/DashboardPage';
 const suffix = String(Date.now()).replace(/\d/g, digit => 'abcdefghij'[Number(digit)]);
 const label = `Portable Context7 PW ${suffix}`;
 const createdConfigIds = new Set<string>();
+
+async function openPluginMenuEntry(page: Page, name: string) {
+  const list = page.getByRole('complementary', { name: 'Plugins' });
+  await list.getByRole('button', { name: 'Plus d’actions', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
 
 test.afterAll(async ({ request }) => {
   for (const id of createdConfigIds) {
@@ -32,7 +39,8 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   const dashboard = new DashboardPage(page);
   await dashboard.goto();
   await dashboard.navMcps.click();
-  await page.getByRole('button', { name: 'Exporter', exact: true }).click();
+  // Export and Import are entries of the list's "…" menu (KT-1893).
+  await openPluginMenuEntry(page, 'Exporter des plugins');
 
   const exportDialog = page.getByRole('dialog', { name: 'Exporter des plugins' });
   const pluginRow = exportDialog.locator('label').filter({ hasText: label });
@@ -50,7 +58,7 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   createdConfigIds.delete(sourceConfigId);
   await page.reload();
   await dashboard.navMcps.click();
-  await page.getByRole('button', { name: 'Importer', exact: true }).click();
+  await openPluginMenuEntry(page, 'Importer des plugins');
 
   const importDialog = page.getByRole('dialog', { name: 'Importer des plugins' });
   await importDialog.locator('input[type="file"]').setInputFiles(bundlePath!);

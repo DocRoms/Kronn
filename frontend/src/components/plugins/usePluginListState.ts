@@ -59,7 +59,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   const [mcpKindFilter, setMcpKindFilter] = useState<'all' | 'mcp' | 'api' | 'cli'>('all');
   const [mcpHealthFilter, setMcpHealthFilter] = useState<'all' | PluginHealthState>('all');
   const [mcpSyncFilter, setMcpSyncFilter] = useState<'all' | 'local' | 'none'>('all');
-  const [mcpSearchPanel, setMcpSearchPanel] = useState<'filters' | 'sort' | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:plugins:sidebarCollapsed', isMobile);
   const [collapsedMcpGroups, setCollapsedMcpGroups] = useState<Set<string>>(readCollapsedMcpGroups);
   const [selectedConfigIds, setSelectedConfigIds] = useState<Set<string>>(new Set());
@@ -576,7 +576,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
 
     mcpSearch, setMcpSearch, mcpSort, setMcpSort, mcpSortReversed, setMcpSortReversed,
     mcpKindFilter, setMcpKindFilter, mcpHealthFilter, setMcpHealthFilter, mcpSyncFilter, setMcpSyncFilter,
-    activeFilterCount, clearPluginFilters, mcpSearchPanel, setMcpSearchPanel,
+    activeFilterCount, clearPluginFilters, filtersOpen, setFiltersOpen,
     sidebarOpen, setSidebarOpen, collapsedMcpGroups, setCollapsedMcpGroups,
     selectedConfigIds, setSelectedConfigIds, favoriteConfigIds, toggleConfigFavorite,
     selectedConfigId, setSelectedConfigId, selectedProjectId, setSelectedProjectId,
