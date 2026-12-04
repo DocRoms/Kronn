@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2487-2499#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:13697-13728#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:13704-13735#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1093,8 +1093,8 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2547-2555#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:548-550#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:13573-13577#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:13861-13864#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:13580-13584#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:13868-13871#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8413#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
