@@ -2338,7 +2338,7 @@ export function ChatInput({
 
           {/* Right: shortcut hint + primary action */}
           <span className="disc-composer-hint">
-            {sending ? (chatInputHasText ? t('disc.queueHint') : '') : 'Enter'}
+            {sending ? (chatInputHasText ? t('disc.queueHint') : '') : t('disc.composerKeyHint')}
           </span>
 
           {sending ? (
@@ -2417,7 +2417,7 @@ export function ChatInput({
                 data-active={chatInputHasText}
                 onClick={() => { void handleSendMessage(); }}
                 disabled={!chatInputHasText}
-                aria-label="Send message"
+                aria-label={t('disc.sendMessage')}
               >
                 <Send size={16} />
               </button>

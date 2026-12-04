@@ -56,7 +56,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'a persisted note' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0][1].channel).toBe('note');
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -75,7 +75,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'a persisted note' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -94,7 +94,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'sent note A' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     fireEvent.change(input(), { target: { value: 'new unsent draft A' } });
     await act(async () => { view.rerender(<DiscussionMosaicComposer {...props('b')} />); });
@@ -117,7 +117,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(input().value).toBe('');
     fireEvent.change(input(), { target: { value: 'ok' } });
@@ -134,7 +134,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     expect(loadDraft('a')).toMatchObject({ text: 'ok', submitted: true });
     fireEvent.change(input(), { target: { value: 'ok' } });
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -154,7 +154,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     fireEvent.change(input(), { target: { value: 'ok' } });
     await act(async () => { view.rerender(<DiscussionMosaicComposer {...props('b')} />); });
     await waitFor(() => expect(input().value).toBe(''));
@@ -173,7 +173,7 @@ describe('mosaic with its real ChatInput', () => {
     await screen.findByRole('textbox');
     fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
     fireEvent.change(input(), { target: { value: 'the sent note' } });
-    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
     fireEvent.change(input(), { target: { value: 'a newer draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
     await act(async () => { acknowledge(); });

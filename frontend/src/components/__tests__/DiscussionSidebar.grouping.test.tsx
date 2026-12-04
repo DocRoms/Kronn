@@ -179,7 +179,7 @@ describe('DiscussionSidebar — grouping', () => {
 
   it('keeps the shared-shell and discussion sizing classes on the sidebar', () => {
     render(<DiscussionSidebar {...baseProps} />);
-    expect(screen.getByRole('complementary', { name: 'Discussions' }))
+    expect(screen.getByRole('complementary', { name: 'nav.discussions' }))
       .toHaveClass('collection-shell-sidebar', 'disc-sidebar');
   });
 
@@ -594,7 +594,7 @@ describe('DiscussionSidebar — global search entry point', () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const sidebar = screen.getByRole('complementary', { name: 'Discussions' });
+    const sidebar = screen.getByRole('complementary', { name: 'nav.discussions' });
     const rows = Array.from(sidebar.querySelectorAll<HTMLButtonElement>('.collection-shell-row-button'));
     fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
     expect(rows).toContain(document.activeElement);

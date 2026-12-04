@@ -305,8 +305,8 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                         </div>
                       ) : agent.runtime_available ? (
                         <div className="setup-agent-meta">
-                          <span style={{ color: 'var(--kr-success)' }}>runtime OK</span>
-                          <span className="text-ghost text-xs"> — via npx</span>
+                          <span style={{ color: 'var(--kr-success)' }}>{t('setup.runtimeOk')}</span>
+                          <span className="text-ghost text-xs"> — {t('setup.viaNpx')}</span>
                         </div>
                       ) : (
                         <div className="setup-agent-meta">
@@ -462,7 +462,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                             <span>{repo.branch}</span>
                             {repo.ai_configs.length > 0 && (
                               <span className="setup-badge-ai-config">
-                                {repo.ai_configs.length} config{repo.ai_configs.length > 1 ? 's' : ''} AI
+                                {tp('setup.aiConfigCount', repo.ai_configs.length)}
                               </span>
                             )}
                           </div>

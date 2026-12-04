@@ -1178,7 +1178,7 @@ export function DiscussionSidebar({
 
   return (
     <CollectionShell<Discussion>
-      ariaLabel="Discussions"
+      ariaLabel={t('nav.discussions')}
       items={discussions}
       getId={disc => disc.id}
       getLabel={disc => disc.title}
@@ -1200,7 +1200,7 @@ export function DiscussionSidebar({
       shortcutsEnabled={!globalSearchOpen && !openBatchMenuRunId}
       showControls={false}
       onSearchSubmit={onOpenGlobalSearch}
-      title="Discussions"
+      title={t('nav.discussions')}
       titleCount={discussions.length}
       headerActions={<>
         {onImportDiscussion && (
