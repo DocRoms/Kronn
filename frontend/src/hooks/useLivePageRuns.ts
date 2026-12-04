@@ -62,6 +62,7 @@ export function useLivePageRuns(
   const projectId = detail?.project_id ?? null;
   const runsRef = useRef(new Map<string, LivePageRun>());
   const workflowsRef = useRef(new Map<string, KnownWorkflow>());
+  const childRunsRef = useRef(new Set<string>());
   const readSeq = useRef(0);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -87,9 +88,11 @@ export function useLivePageRuns(
     for (const run of active) {
       workflowsRef.current.set(run.workflow_id, { name: run.workflow_name, projectId: run.project_id });
     }
+    // Like the bell: a sub-workflow child shows through its parent, so a Gate shows once.
+    childRunsRef.current = new Set(active.filter(run => run.parent_run_id).map(run => run.run_id));
     const previous = runsRef.current;
     runsRef.current = new Map(active
-      .filter(run => inScope(run.project_id))
+      .filter(run => inScope(run.project_id) && !run.parent_run_id)
       .map(run => {
         const fresh = liveRunFromSummary(run);
         const known = previous.get(run.run_id);
@@ -123,14 +126,18 @@ export function useLivePageRuns(
 
   const onMessage = useCallback((message: WsMessage) => {
     if (message.type !== 'workflow_run_updated') return;
+    if (childRunsRef.current.has(message.run_id)) return;
+    const status = message.status as RunStatus;
+    const previous = runsRef.current.get(message.run_id);
     const workflow = workflowsRef.current.get(message.workflow_id);
-    if (!workflow) {
-      scheduleRefresh();
+    // A run not listed yet may be a sub-workflow child, which the list tells
+    // from the frame; the list also names a workflow not seen yet. A finished
+    // run unknown to the list has nothing to show: it costs no read.
+    if (!previous || !workflow) {
+      if (!isFinishedRunStatus(status)) scheduleRefresh();
       return;
     }
     if (!inScope(workflow.projectId)) return;
-    const status = message.status as RunStatus;
-    const previous = runsRef.current.get(message.run_id);
     // The Gate's own push names no step: keep the name the step's start gave.
     const currentStep = message.current_step
       ?? (previous && previous.step_index === message.step_index ? previous.current_step : null);

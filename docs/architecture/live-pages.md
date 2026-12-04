@@ -458,7 +458,8 @@ confirmation the host calls
 the Artifact showed, so a decision never lands on a later Gate. A waiting run
 read from `active-runs` takes that step from the list's `waiting_step`, on a
 first read as on a reconnection; a waiting run with no named step is refused
-rather than decided unpinned. The returned
+rather than decided unpinned. The run list leaves out a sub-workflow
+child, as the bell does: its Gate shows through its parent. The returned
 Promise resolves with `{ ok, run_id, status, error }` once the host answers
 with `kronn:page-gate-result`. Without `content="decide"`, every request is
 refused.

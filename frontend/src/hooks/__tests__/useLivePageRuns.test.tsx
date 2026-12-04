@@ -100,6 +100,41 @@ describe('useLivePageRuns', () => {
     expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads);
   });
 
+  it('leaves a sub-workflow child out, as the bell does, and ignores its pushes', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([
+      summary({ run_id: 'run-parent', status: 'WaitingApproval' }),
+      summary({ run_id: 'run-child', workflow_id: 'wf-child', status: 'WaitingApproval', parent_run_id: 'run-parent' }),
+    ]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    expect(posted().at(-1).runs.map((run: { run_id: string }) => run.run_id)).toEqual(['run-parent']);
+    const count = posted().length;
+    act(() => wsMessage!(runUpdate({ run_id: 'run-child', workflow_id: 'wf-child', status: 'WaitingApproval' })));
+    expect(posted()).toHaveLength(count);
+  });
+
+  it('reads the list, not a frame, for a run it has not listed: it may be a child', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([summary({})]);
+    const { posted } = setup(page(OPTED_IN));
+    await flushRefresh();
+    const count = posted().length;
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => wsMessage!(runUpdate({ run_id: 'run-new' })));
+    expect(posted()).toHaveLength(count);
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads + 1);
+  });
+
+  it('costs no read for a finished run of a workflow it never listed', async () => {
+    vi.mocked(workflows.activeRuns).mockResolvedValue([]);
+    setup(page(OPTED_IN));
+    await flushRefresh();
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
+    act(() => wsMessage!(runUpdate({ workflow_id: 'wf-idle', run_id: 'run-9', status: 'Success' })));
+    await flushRefresh();
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads);
+  });
+
   it('ignores a run of another project', async () => {
     vi.mocked(workflows.activeRuns).mockResolvedValue([summary({ workflow_id: 'wf-b', project_id: 'proj-b' })]);
     const { posted } = setup(page(OPTED_IN));
