@@ -29,7 +29,7 @@ import {
   Clock, GitBranch, Zap, Eye, Layers, X, Square,
   ToggleLeft, ToggleRight, Star, Trash2,
   Upload, Download, AlertTriangle, Workflow as WorkflowIcon,
-  PlugZap, MessageSquareText, TerminalSquare, Sparkles,
+  PlugZap, MessageSquareText, TerminalSquare, Sparkles, History,
 } from 'lucide-react';
 import { WatchStatusLine } from '../components/workflows/WatchStatusLine';
 import { QuotaPauseNotice } from '../components/workflows/QuotaPauseControls';
@@ -53,7 +53,9 @@ import { PromptVariableInput } from '../components/workflows/PromptVariableInput
 import { promptVariableEffectiveValue } from '../lib/promptVariableControl';
 import { RunStatusCard } from '../components/RunStatusCard';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
-import QPHistoryDrawer from '../components/QPHistoryDrawer';
+import { QPVersionHistory } from '../components/QPVersionHistory';
+import { DetailSidePanel } from '../components/detailPanels';
+import { useDetailPanel } from '../components/useDetailPanel';
 import QPCardMetricsChip from '../components/QPCardMetricsChip';
 import { parseBatchQAItems } from '../components/workflows/parseBatchQAItems';
 import { ImportDropzone } from '../components/workflows/ImportDropzone';
@@ -533,6 +535,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         ? initialAutomationNavigation.resourceId
         : null),
   );
+  // KT-1900 — the Quick Prompt detail's side panel; it closes when another QP opens.
+  const qpSidePanel = useDetailPanel('quickPrompt', 'versions', 'qp-details-btn');
+  const [qpPanelFor, setQpPanelFor] = useState(selectedQuickPromptId);
+  if (qpPanelFor !== selectedQuickPromptId) {
+    setQpPanelFor(selectedQuickPromptId);
+    qpSidePanel.close();
+  }
+  const openQuickPromptVersions = (id: string) => {
+    setSelectedQuickPromptId(id);
+    setQpPanelFor(id);
+    qpSidePanel.open('versions');
+  };
   const [selectedQuickApiId, setSelectedQuickApiId] = useState<string | null>(
     initialAutomationNavigation.tab === 'quickApis'
       ? initialAutomationNavigation.resourceId
@@ -1082,6 +1096,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       { pinnedFirst: !automationRecentFilter },
     );
   }, [automationLastOpened, automationRecentFilter, automationSort, automationSortReversed, quickApiList, quickExecList, quickPromptList, skillEntries, skillFavorites, t, workflows]);
+  const selectedQuickPrompt = selectedQuickPromptId
+    ? quickPromptList?.find(item => item.id === selectedQuickPromptId) ?? null
+    : null;
   const visibleQuickPrompts = selectedQuickPromptId
     ? (quickPromptList ?? []).filter(item => item.id === selectedQuickPromptId)
     : sortedQuickPrompts;
@@ -3498,6 +3515,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         : 'automation.sort.reverseDirection')}
                     />
                   </div>}
+                  <div className="wf-detail-layout">
                   <div className="qp-list">
                   {visibleQuickPrompts.length === 0 && (
                     <div className="automation-filter-empty">{t('automation.filter.empty')}</div>
@@ -3623,8 +3641,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             >
                               {t('qp.compareAgents.short')}
                             </Button>,
-                            <QPHistoryDrawer key="history" qpId={qp.id} qpName={qp.name} />,
                           ]}
+                          details={qpSidePanel.details}
                           menu={{
                             triggerTestId: 'qp-detail-menu',
                             items: [
@@ -3715,8 +3733,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           >
                             ✨
                           </button>
-                          {/* 0.8.5 — version history + metrics drawer. */}
-                          <QPHistoryDrawer qpId={qp.id} qpName={qp.name} />
+                          {/* KT-1900 — the history lives in the detail's Versions panel. */}
+                          <button
+                            type="button"
+                            className="wf-icon-btn qp-card-tool-btn"
+                            data-testid="qp-history-toggle"
+                            onClick={() => openQuickPromptVersions(qp.id)}
+                            title={t('qp.history.openTitle', qp.name)}
+                            aria-label={t('qp.history.openTitle', qp.name)}
+                          >
+                            <History size={12} />
+                          </button>
 
                           {/* 0.7.0 UX pass — export QP as JSON file. */}
                           <button
@@ -3913,6 +3940,27 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     </Fragment>
                     );
                   })}
+                  </div>
+                  {selectedQuickPrompt && qpSidePanel.active && (
+                    <DetailSidePanel
+                      kind="quickPrompt"
+                      title={selectedQuickPrompt.name}
+                      railLabel={t('qp.panel.group')}
+                      activeId={qpSidePanel.active}
+                      onSelect={qpSidePanel.open}
+                      onClose={qpSidePanel.close}
+                      closeLabel={t('qp.panel.close')}
+                      returnFocusRef={qpSidePanel.buttonRef}
+                      panels={{
+                        versions: {
+                          label: t('qp.panel.versions'),
+                          description: t('qp.history.openTitle', selectedQuickPrompt.name),
+                          icon: <History size={18} />,
+                          render: () => <QPVersionHistory key={selectedQuickPrompt.id} qpId={selectedQuickPrompt.id} />,
+                        },
+                      }}
+                    />
+                  )}
                   </div>
                 </>
               )}

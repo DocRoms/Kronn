@@ -30,7 +30,7 @@ fails if a component lacks one of the three.
 | `SearchField` | `type="search"` with a required `label` (hidden unless `showLabel`) and a clear button. | Escape clears a non-empty field and stops there |
 | `Tooltip` | Wraps one focusable element; `describe` wires it as `aria-describedby`. | opens on hover and keyboard focus, hoverable (WCAG 1.4.13); every open tooltip hides on Escape. A tooltip the user put there (pointer, or a focus the user moved with Tab or the arrows) with no layer above it takes that Escape: a Dialog, a Drawer or an anchored layer around it stays open until the next one. A tooltip shown by a focus a layer placed (initial focus, focus given back on close) still shows, hides on the Escape and lets it through to the layer. Activating the anchor (Enter, Space, a press) hides it |
 | `Dialog` | Modal layer, centred. `title` (its name, an `h2`), optional `description`, `footer` for the actions, `size` sm / md / lg (480 / 640 / 960 px), `role` dialog / alertdialog. | focus on the first control of the body (or `initialFocus`), Tab kept inside, Escape / the cross / the scrim close it, focus back to the opener |
-| `Drawer` | The same props and keyboard as `Dialog`, as a side panel the full height of the window at its end edge. | as `Dialog` |
+| `Drawer` | The same props and keyboard as `Dialog`, as a side panel the full height of the window at its end edge; `header` draws a `DrawerHeader`, `modal={false}` puts it beside the page (no scrim, not `aria-modal`), the detail side panel's form ([header-kinds.md](header-kinds.md)). | as `Dialog` |
 | `ConfirmDialog` | In place of `window.confirm`: an alertdialog, `title` is the question, `message` what happens, `confirmLabel` the verb and the object ("Delete 3 projects", never "OK"), `tone` danger (default) or primary, `children` what the answer needs besides the question (KT-2103: the authenticator code of a level raise), in the body. `useConfirm()` gives it as a promise. | focus on Cancel (Enter at once answers no); Escape, the cross and the scrim cancel |
 | `Field` | One form field: `label` above the control and bound to it, `required` (an asterisk) or `optional` (the word), `help` and `error` lines under the control, `disabled`. Wraps one control element, or a render function `control => …` for a control it cannot clone. | the control's own |
 | `Select` | The native `<select>`, one look: `options` (an entry or a group), `value`, `onChange(value)`, `placeholder`, `size` sm / md. No label of its own: a `Field` names it, or an `aria-label`. | native |
@@ -125,7 +125,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   First screens moved (KT-1456): the promotion of a shadow version
   (`LivePageResources`), the restore of a skill version
   (`SkillHistoryDrawer`), the deletion of a Quick Prompt version
-  (`QPHistoryDrawer`).
+  (`QPVersionHistory`).
 
 ## Form components (KT-1882)
 

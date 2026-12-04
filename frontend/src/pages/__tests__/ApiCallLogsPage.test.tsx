@@ -188,8 +188,8 @@ describe('ApiCallLogsPage', () => {
     wrap(<ApiCallLogsPage />);
     await waitFor(() => expect(screen.queryByTestId('api-call-logs-table')).not.toBeNull());
     fireEvent.click(screen.getByTestId('api-call-logs-row-log-1'));
-    await waitFor(() => screen.getByTestId('api-call-logs-drawer'));
-    fireEvent.click(screen.getByTestId('api-call-logs-drawer-close'));
+    const drawer = await waitFor(() => screen.getByTestId('api-call-logs-drawer'));
+    fireEvent.click(drawer.querySelector('.ui-overlay-close')!);
     expect(screen.queryByTestId('api-call-logs-drawer')).toBeNull();
   });
 
@@ -235,9 +235,11 @@ describe('ApiCallLogsPage', () => {
       const row = await screen.findByTestId('api-call-logs-row-log-2');
       row.focus();
       await userEvent.keyboard('{Enter}');
-      const dialog = screen.getByRole('dialog');
+      // KT-1900 — the shared Drawer: modal, named by the call, its cross first.
+      const dialog = screen.getByRole('dialog', { name: /GET|POST|PUT|DELETE|PATCH/ });
       expect(dialog).toHaveAttribute('aria-modal', 'true');
-      expect(screen.getByTestId('api-call-logs-drawer-close')).toHaveFocus();
+      expect(dialog).toHaveClass('ui-drawer');
+      expect(dialog.querySelector('.ui-overlay-close')).toHaveFocus();
       await expectFocusKeptIn(dialog, 3);
       await userEvent.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).toBeNull();

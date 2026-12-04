@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { detailPanelDomId } from './useDetailPanel';
+import { useState, useEffect, useMemo, useRef, type Ref } from 'react';
 import '../pages/DiscussionsPage.css';
 import { discussions as discussionsApi } from '../lib/api';
 import type {
@@ -44,12 +45,13 @@ export interface ChatHeaderProps {
   externalConnections?: ExternalApiConnectionView[];
   isMobile: boolean;
   sending: boolean;
-  /** "Details" opens the side panel on its settings tab: the cost, the project
-   *  and the worktree state live there, not in a third header row. The id stays
-   *  next to the title. */
+  /** "Details" opens the side panel on its settings tab (the cost, the project
+   *  and the worktree state live there), or closes whichever tab shows. */
   onOpenDetails: () => void;
-  /** Whether that panel is showing, for the button's `aria-expanded`. */
-  settingsPanelOpen?: boolean;
+  /** Whether the side panel is showing, for the button's `aria-expanded`. */
+  detailsOpen?: boolean;
+  /** The Details button, where the focus goes back when the panel closes. */
+  detailsButtonRef?: Ref<HTMLButtonElement>;
   /** The access chip opens the panel on its « Accès » view. */
   onOpenAccess?: () => void;
   accessPanelOpen?: boolean;
@@ -79,7 +81,8 @@ export function ChatHeader({
   isMobile,
   sending,
   onOpenDetails,
-  settingsPanelOpen = false,
+  detailsOpen = false,
+  detailsButtonRef,
   onOpenAccess,
   accessPanelOpen = false,
   onToggleSidebar,
@@ -425,8 +428,9 @@ export function ChatHeader({
         ]}
         details={{
           onToggle: onOpenDetails,
-          expanded: settingsPanelOpen,
-          controls: 'disc-settings-panel',
+          expanded: detailsOpen,
+          controls: detailPanelDomId('discussion'),
+          buttonRef: detailsButtonRef,
           testId: 'disc-header-details-btn',
         }}
         menu={{

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { ClipboardList, X, ChevronRight, ChevronDown } from 'lucide-react';
+import { ClipboardList, ChevronRight, ChevronDown } from 'lucide-react';
 import { AGENT_LABELS } from '../lib/constants';
 import type { AuditRunCost as AuditRunCostData, AuditTokenBreakdown } from '../types/generated';
 import AuditRunCost from './AuditRunCost';
 import { tokenBreakdownTitle } from '../lib/audit-cost';
 import { auditStepOutcome } from '../lib/audit-step-outcome';
-import { useDialogFocus } from '../hooks/useDialogFocus';
+import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import './AuditRecapPanel.css';
 
 type Step = {
@@ -49,6 +49,8 @@ interface Props {
   refreshTrigger?: number;
   /** Audit run explicitly selected by a project-card outcome link. */
   selectedRunId?: string | null;
+  /** KT-1900 — opens the past runs in the project's side panel; no button without it. */
+  onOpenHistory?: () => void;
 }
 
 interface HistoryResult {
@@ -142,61 +144,149 @@ function kindIcon(kind: string): string {
   }
 }
 
-/**
- * 0.8.4 (#332 + #333) — themed lateral drawer for audit history.
- *
- * Pre-fix #333: the drawer used hardcoded inline `rgba()` + hex
- * values, which broke every non-dark theme (light, sakura, matrix,
- * batman). All styling now lives in `AuditRecapPanel.css` and uses
- * `--kr-*` tokens so the panel adapts to whichever theme the user
- * picked.
- */
-export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRunId }: Props) {
-  const { t, locale } = useT();
-  // Same breakdown as the audit timeline.
-  const tokensTitle = (b?: AuditTokenBreakdown | null) => tokenBreakdownTitle(b, t, locale) || undefined;
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [historyResult, setHistoryResult] = useState<HistoryResult | null>(null);
-  const [latestStepsResult, setLatestStepsResult] = useState<StepsResult | null>(null);
-  const [latestCost, setLatestCost] = useState<{ runId: string; cost: AuditRunCostData | null } | null>(null);
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
-  const [stepsResult, setStepsResult] = useState<StepsResult | null>(null);
-  const [sortKey, setSortKey] = useState<SortKey>('step_index');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [kindFilter, setKindFilter] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
-  // Bumped by "Réessayer" after a failed read (KT-1169).
-  const [reload, setReload] = useState(0);
+type T = ReturnType<typeof useT>['t'];
 
-  // Fetch history on mount + every refreshTrigger bump.
+function kindLabel(kind: string, t: T): string {
+  if (kind === 'Partial') return t('projects.docAi.auditRecap.partialKind');
+  return kind === 'Full' ? t('audit.kind.Full') : kind;
+}
+
+function statusLabel(status: string, t: T): string {
+  if (status === 'Completed') return t('projects.docAi.auditRecap.status.completed');
+  if (status === 'Interrupted') return t('projects.docAi.auditRecap.status.interrupted');
+  if (status === 'Running') return t('projects.docAi.auditRecap.status.running');
+  if (status === 'Failed') return t('projects.docAi.auditRecap.status.failed');
+  if (status === 'Cancelled') return t('projects.docAi.auditRecap.status.cancelled');
+  return status;
+}
+
+/** A project's audit runs, newest first, read again on each trigger or retry. */
+function useAuditHistory(projectId: string, refreshTrigger: number | undefined, reload: number) {
+  const [result, setResult] = useState<HistoryResult | null>(null);
+  const key = `${projectId}:${refreshTrigger ?? 0}:${reload}`;
   useEffect(() => {
     let cancelled = false;
-    const key = `${projectId}:${refreshTrigger ?? 0}:${reload}`;
     (async () => {
       try {
         const rows = await projectsApi.auditHistory(projectId);
-        if (cancelled) return;
-        setHistoryResult({ key, rows: rows ?? [], error: null });
+        if (!cancelled) setResult({ key, rows: rows ?? [], error: null });
       } catch (e) {
-        if (!cancelled) {
-          setHistoryResult({ key, rows: [], error: String((e as Error).message ?? e) });
-        }
+        if (!cancelled) setResult({ key, rows: [], error: String((e as Error).message ?? e) });
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, refreshTrigger, reload]);
+  }, [projectId, key]);
+  const current = result?.key === key;
+  return {
+    history: current ? result.rows : EMPTY_AUDIT_RUNS,
+    loading: !current,
+    error: current ? result.error : null,
+  };
+}
 
-  const historyKey = `${projectId}:${refreshTrigger ?? 0}:${reload}`;
-  const historyIsCurrent = historyResult?.key === historyKey;
-  const history = historyIsCurrent ? historyResult.rows : EMPTY_AUDIT_RUNS;
-  const loadingHistory = !historyIsCurrent;
+function ErrorBlock({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const { t } = useT();
+  return (
+    <div className="arp-error" role="alert" data-testid="audit-recap-error">
+      <p>{error}</p>
+      <button type="button" className="arp-retry" onClick={onRetry} data-testid="audit-recap-retry">
+        {t('projects.docAi.auditRecap.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** One run's steps, sortable by index, duration and tokens. */
+function StepsTable({ steps, testId, rowTestId }: { steps: Step[]; testId: string; rowTestId: string }) {
+  const { t, locale } = useT();
+  const [sortKey, setSortKey] = useState<SortKey>('step_index');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const tokensTitle = (b?: AuditTokenBreakdown | null) => tokenBreakdownTitle(b, t, locale) || undefined;
+  const sorted = useMemo(() => [...steps].sort((a, b) => {
+    const cmp = ((a[sortKey] ?? 0) as number) - ((b[sortKey] ?? 0) as number);
+    return sortDir === 'asc' ? cmp : -cmp;
+  }), [steps, sortKey, sortDir]);
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir(sortDir === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir(key === 'step_index' ? 'asc' : 'desc'); }
+  };
+  const sortMark = (key: SortKey) => sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '';
+  const sortableTh = (key: SortKey, label: string, tooltip: string) => (
+    <th
+      className="arp-num"
+      data-sortable="true"
+      aria-sort={sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      title={tooltip}
+      onClick={() => toggleSort(key)}
+    >
+      {/* No handler of its own: its click, keyboard included, bubbles to the whole-cell target. */}
+      <button type="button" className="arp-sort-btn">
+        {label}{sortMark(key)}
+      </button>
+    </th>
+  );
+  return (
+    <table className="arp-steps-table" data-testid={testId}>
+      <thead>
+        <tr>
+          {sortableTh('step_index', '#', t('projects.docAi.auditRecap.colStepTooltip'))}
+          <th title={t('projects.docAi.auditRecap.colFileTooltip')}>
+            {t('projects.docAi.auditRecap.colFile')}
+          </th>
+          {sortableTh('duration_ms', t('projects.docAi.auditRecap.colDuration'), t('projects.docAi.auditRecap.colDurationTooltip'))}
+          {sortableTh('step_tokens', t('projects.docAi.auditRecap.colTokens'), t('projects.docAi.auditRecap.colTokensTooltip'))}
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map(step => {
+          const outcome = auditStepOutcome(step);
+          return (
+            <tr
+              key={step.step_index}
+              data-failed={outcome === 'failed' ? 'true' : 'false'}
+              data-outcome={outcome}
+              data-testid={`${rowTestId}-${step.step_index}`}
+              title={step.step_warning ?? undefined}
+            >
+              <td className="arp-num">{step.step_index}</td>
+              <td>
+                {step.file_label}
+                {(outcome === 'unchanged' || outcome === 'accepted') && (
+                  <span className="arp-outcome" title={step.accepted_reason ?? undefined}>
+                    {t(`projects.docAi.auditRecap.outcome.${outcome}`)}
+                  </span>
+                )}
+                {step.step_repaired_from_template && (
+                  <span className="arp-repair-icon" title={t('projects.docAi.auditRecap.repairedHint')}>🔧</span>
+                )}
+              </td>
+              <td className="arp-num">{fmtDuration(step.duration_ms)}</td>
+              <td className="arp-num" title={tokensTitle(step.breakdown)}>{fmtTokens(step.step_tokens)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * The latest audit run of the project, in its Audit tab: status, agent,
+ * duration, tokens, cost per phase and per-step table. The older runs live in
+ * the project's side panel (`AuditRunHistory`, KT-1900).
+ */
+export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRunId, onOpenHistory }: Props) {
+  const { t, locale } = useT();
+  const [latestStepsResult, setLatestStepsResult] = useState<StepsResult | null>(null);
+  const [latestCost, setLatestCost] = useState<{ runId: string; cost: AuditRunCostData | null } | null>(null);
+  // Bumped by "Réessayer" after a failed read (KT-1169).
+  const [reload, setReload] = useState(0);
+  const { history, loading: loadingHistory, error: historyError } = useAuditHistory(projectId, refreshTrigger, reload);
   // A project-card outcome can refer to a terminal row that is no longer the
   // first history item (for example, after a newer run has started). Keep the
   // direct Audit view anchored to that exact durable run when it is available.
   const latestRun = history.find(run => run.id === selectedRunId) ?? history[0] ?? null;
 
-  // The dedicated Audit tab shows the latest known run directly, so its
-  // per-step details are fetched without waiting for a history drawer click.
   useEffect(() => {
     if (!latestRun) return;
     let cancelled = false;
@@ -231,80 +321,10 @@ export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRun
     return () => { cancelled = true; };
   }, [latestRun, refreshTrigger]);
 
-  // Load steps for an older run expanded in the history drawer. The latest
-  // run reuses the direct-detail request above instead of fetching twice.
-  useEffect(() => {
-    if (!expandedRunId || expandedRunId === latestRun?.id) return;
-    let cancelled = false;
-    const runId = expandedRunId;
-    (async () => {
-      try {
-        const rows = await projectsApi.auditRunSteps(runId);
-        if (!cancelled) setStepsResult({ runId, rows: rows ?? [], error: null });
-      } catch (e) {
-        if (!cancelled) {
-          setStepsResult({ runId, rows: [], error: String((e as Error).message ?? e) });
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [expandedRunId, latestRun?.id, reload]);
-
   const latestStepsAreCurrent = latestRun !== null && latestStepsResult?.runId === latestRun.id;
   const latestSteps = latestStepsAreCurrent ? latestStepsResult.rows : EMPTY_AUDIT_STEPS;
   const loadingLatestSteps = latestRun !== null && !latestStepsAreCurrent;
-  const expandedRunIsLatest = expandedRunId !== null && expandedRunId === latestRun?.id;
-  const drawerStepsAreCurrent = expandedRunId !== null && stepsResult?.runId === expandedRunId;
-  const stepsAreCurrent = expandedRunIsLatest ? latestStepsAreCurrent : drawerStepsAreCurrent;
-  const steps = expandedRunIsLatest
-    ? latestSteps
-    : (drawerStepsAreCurrent ? stepsResult?.rows ?? EMPTY_AUDIT_STEPS : EMPTY_AUDIT_STEPS);
-  const loadingSteps = expandedRunId !== null && !stepsAreCurrent;
-  const error = (historyIsCurrent ? historyResult.error : null)
-    ?? (latestStepsAreCurrent ? latestStepsResult.error : null)
-    ?? (drawerStepsAreCurrent ? stepsResult?.error ?? null : null);
-
-  const drawerRef = useDialogFocus<HTMLElement>({ active: drawerOpen, onEscape: () => setDrawerOpen(false) });
-
-  const kindsInStrip = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const r of history) {
-      if (!seen.has(r.kind)) { seen.add(r.kind); out.push(r.kind); }
-    }
-    return out;
-  }, [history]);
-
-  const filteredHistory = useMemo(() => (
-    kindFilter ? history.filter(r => r.kind === kindFilter) : history
-  ), [history, kindFilter]);
-
-  const visibleRuns = useMemo(() => (
-    showAll ? filteredHistory : filteredHistory.slice(0, 10)
-  ), [filteredHistory, showAll]);
-  const hiddenCount = filteredHistory.length - visibleRuns.length;
-
-  const sortedSteps = useMemo(() => {
-    const copy = [...steps];
-    copy.sort((a, b) => {
-      const av = (a[sortKey] ?? 0) as number;
-      const bv = (b[sortKey] ?? 0) as number;
-      const cmp = av - bv;
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-    return copy;
-  }, [steps, sortKey, sortDir]);
-
-  const sortedLatestSteps = useMemo(() => {
-    const copy = [...latestSteps];
-    copy.sort((a, b) => {
-      const av = (a[sortKey] ?? 0) as number;
-      const bv = (b[sortKey] ?? 0) as number;
-      const cmp = av - bv;
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-    return copy;
-  }, [latestSteps, sortKey, sortDir]);
+  const error = historyError ?? (latestStepsAreCurrent ? latestStepsResult.error : null);
 
   const latestTotalTokens = useMemo(() => {
     const cumulative = latestSteps
@@ -317,63 +337,11 @@ export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRun
     return perStep.length > 0 ? perStep.reduce((sum, value) => sum + value, 0) : null;
   }, [latestSteps]);
 
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortDir(sortDir === 'asc' ? 'desc' : 'asc');
-    else { setSortKey(key); setSortDir(key === 'step_index' ? 'asc' : 'desc'); }
-  };
-  const sortMark = (key: SortKey) => sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '';
-  const sortableTh = (key: SortKey, label: string, tooltip: string) => (
-    <th
-      className="arp-num"
-      data-sortable="true"
-      aria-sort={sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
-      title={tooltip}
-      onClick={() => toggleSort(key)}
-    >
-      {/* No handler of its own: its click, keyboard included, bubbles to the whole-cell target. */}
-      <button type="button" className="arp-sort-btn">
-        {label}{sortMark(key)}
-      </button>
-    </th>
-  );
-  const stepsHead = (
-    <thead>
-      <tr>
-        {sortableTh('step_index', '#', t('projects.docAi.auditRecap.colStepTooltip'))}
-        <th title={t('projects.docAi.auditRecap.colFileTooltip')}>
-          {t('projects.docAi.auditRecap.colFile')}
-        </th>
-        {sortableTh('duration_ms', t('projects.docAi.auditRecap.colDuration'), t('projects.docAi.auditRecap.colDurationTooltip'))}
-        {sortableTh('step_tokens', t('projects.docAi.auditRecap.colTokens'), t('projects.docAi.auditRecap.colTokensTooltip'))}
-      </tr>
-    </thead>
-  );
-  const kindLabel = (kind: string) => kind === 'Partial'
-    ? t('projects.docAi.auditRecap.partialKind')
-    : kind === 'Full' ? t('audit.kind.Full') : kind;
-  const statusLabel = (status: string) => {
-    if (status === 'Completed') return t('projects.docAi.auditRecap.status.completed');
-    if (status === 'Interrupted') return t('projects.docAi.auditRecap.status.interrupted');
-    if (status === 'Running') return t('projects.docAi.auditRecap.status.running');
-    if (status === 'Failed') return t('projects.docAi.auditRecap.status.failed');
-    if (status === 'Cancelled') return t('projects.docAi.auditRecap.status.cancelled');
-    return status;
-  };
-
-  const errorBlock = error && (
-    <div className="arp-error" role="alert" data-testid="audit-recap-error">
-      <p>{error}</p>
-      <button type="button" className="arp-retry" onClick={() => setReload(n => n + 1)} data-testid="audit-recap-retry">
-        {t('projects.docAi.auditRecap.retry')}
-      </button>
-    </div>
-  );
-
   if (history.length === 0 && !loadingHistory && !error) return null;
 
   return (
     <>
-      {!drawerOpen && errorBlock}
+      {error && <ErrorBlock error={error} onRetry={() => setReload(n => n + 1)} />}
       {loadingHistory && (
         <section className="arp-latest" data-testid="audit-recap-loading">
           <p>{t('common.loading')}</p>
@@ -393,14 +361,14 @@ export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRun
                 : t('projects.docAi.auditRecap.title')}</h3>
               <div className="arp-run-card-title">
                 <span aria-hidden>{kindIcon(latestRun.kind)}</span>
-                <span>{kindLabel(latestRun.kind)}</span>
+                <span>{kindLabel(latestRun.kind, t)}</span>
                 <span className="arp-run-card-time">
                   · {fmtRelativeDate(latestRun.started_at, locale)}
                 </span>
               </div>
             </div>
             <span className="arp-latest-status" data-failed={latestRun.status !== 'Completed' ? 'true' : 'false'}>
-              {statusLabel(latestRun.status)}
+              {statusLabel(latestRun.status, t)}
             </span>
           </header>
 
@@ -438,249 +406,197 @@ export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRun
               </p>
             )}
             {!loadingLatestSteps && latestSteps.length > 0 && (
-              <table className="arp-steps-table" data-testid="audit-recap-latest-table">
-                {stepsHead}
-                <tbody>
-                  {sortedLatestSteps.map(step => {
-                    const outcome = auditStepOutcome(step);
-                    return (
-                      <tr
-                        key={step.step_index}
-                        data-failed={outcome === 'failed' ? 'true' : 'false'}
-                        data-outcome={outcome}
-                        data-testid={`audit-recap-latest-row-${step.step_index}`}
-                        title={step.step_warning ?? undefined}
-                      >
-                        <td className="arp-num">{step.step_index}</td>
-                        <td>
-                          {step.file_label}
-                          {(outcome === 'unchanged' || outcome === 'accepted') && (
-                            <span className="arp-outcome" title={step.accepted_reason ?? undefined}>
-                              {t(`projects.docAi.auditRecap.outcome.${outcome}`)}
-                            </span>
-                          )}
-                          {step.step_repaired_from_template && (
-                            <span className="arp-repair-icon" title={t('projects.docAi.auditRecap.repairedHint')}>🔧</span>
-                          )}
-                        </td>
-                        <td className="arp-num">{fmtDuration(step.duration_ms)}</td>
-                        <td className="arp-num" title={tokensTitle(step.breakdown)}>{fmtTokens(step.step_tokens)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <StepsTable steps={latestSteps} testId="audit-recap-latest-table" rowTestId="audit-recap-latest-row" />
             )}
           </div>
         </section>
       )}
 
-      {history.length > 0 && (
+      {history.length > 0 && onOpenHistory && (
         <button
           type="button"
           className="arp-cta"
           data-testid="audit-recap-toggle"
-          onClick={() => setDrawerOpen(true)}
+          onClick={onOpenHistory}
         >
           <ClipboardList size={12} />
           {t('projects.docAi.auditRecap.openDrawer', history.length)}
         </button>
       )}
+    </>
+  );
+}
 
-      {drawerOpen && (
-        <>
-          <div
-            className="arp-overlay"
-            data-testid="audit-recap-overlay"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside
-            ref={drawerRef}
-            className="arp-drawer"
-            data-testid="audit-recap-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('projects.docAi.auditRecap.drawerTitle')}
+/**
+ * KT-1900 — the project's past audit runs, in its side panel: a filter per
+ * kind, one card per run (newest first, ten at a time) that opens its steps.
+ */
+export function AuditRunHistory({ projectId, refreshTrigger }: { projectId: string; refreshTrigger?: number }) {
+  const { t, locale } = useT();
+  const [reload, setReload] = useState(0);
+  const { history, loading, error: historyError } = useAuditHistory(projectId, refreshTrigger, reload);
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [stepsResult, setStepsResult] = useState<StepsResult | null>(null);
+  const [kindFilter, setKindFilter] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    if (!expandedRunId) return;
+    let cancelled = false;
+    const runId = expandedRunId;
+    (async () => {
+      try {
+        const rows = await projectsApi.auditRunSteps(runId);
+        if (!cancelled) setStepsResult({ runId, rows: rows ?? [], error: null });
+      } catch (e) {
+        if (!cancelled) {
+          setStepsResult({ runId, rows: [], error: String((e as Error).message ?? e) });
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [expandedRunId, reload]);
+
+  const stepsAreCurrent = expandedRunId !== null && stepsResult?.runId === expandedRunId;
+  const steps = stepsAreCurrent ? stepsResult.rows : EMPTY_AUDIT_STEPS;
+  const loadingSteps = expandedRunId !== null && !stepsAreCurrent;
+  const error = historyError ?? (stepsAreCurrent ? stepsResult.error : null);
+
+  const kinds = useMemo(() => [...new Set(history.map(run => run.kind))], [history]);
+  const filteredHistory = useMemo(() => (
+    kindFilter ? history.filter(r => r.kind === kindFilter) : history
+  ), [history, kindFilter]);
+  const visibleRuns = showAll ? filteredHistory : filteredHistory.slice(0, 10);
+  const hiddenCount = filteredHistory.length - visibleRuns.length;
+
+  return (
+    <section className="arp-history" data-testid="audit-recap-history">
+      <SidePanelHeaderSlot
+        meta={loading ? undefined : <span data-testid="audit-recap-history-count">{history.length}</span>}
+        standalone={null}
+      />
+      {loading && <p>{t('common.loading')}</p>}
+      {error && <ErrorBlock error={error} onRetry={() => setReload(n => n + 1)} />}
+      {!loading && !error && history.length === 0 && (
+        <p data-testid="audit-recap-history-empty">{t('projects.panel.auditsEmpty')}</p>
+      )}
+
+      {kinds.length > 1 && (
+        <div className="arp-filter-row" data-testid="audit-recap-kind-filter">
+          <button
+            type="button"
+            className="arp-filter-pill"
+            data-active={kindFilter === null ? 'true' : 'false'}
+            data-testid="audit-recap-filter-all"
+            onClick={() => setKindFilter(null)}
           >
-            <header className="arp-drawer-header">
-              <h2 className="arp-drawer-title">
-                {t('projects.docAi.auditRecap.drawerTitle')}
-                <span className="arp-drawer-title-count">({history.length})</span>
-              </h2>
+            {t('projects.docAi.auditRecap.filterAll')}
+          </button>
+          {kinds.map(kind => {
+            const count = history.filter(r => r.kind === kind).length;
+            const isActive = kindFilter === kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                className="arp-filter-pill"
+                data-active={isActive ? 'true' : 'false'}
+                data-testid={`audit-recap-filter-${kind}`}
+                onClick={() => setKindFilter(isActive ? null : kind)}
+              >
+                {kindIcon(kind)} {kindLabel(kind, t)} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="arp-runs">
+        {visibleRuns.map(run => {
+          const isExpanded = expandedRunId === run.id;
+          const failed = run.status !== 'Completed';
+          return (
+            <div
+              key={run.id}
+              className="arp-run-card"
+              data-active={isExpanded ? 'true' : 'false'}
+              data-failed={failed ? 'true' : 'false'}
+            >
               <button
                 type="button"
-                className="arp-drawer-close"
-                onClick={() => setDrawerOpen(false)}
-                aria-label={t('common.close')}
-                data-testid="audit-recap-drawer-close"
+                className="arp-run-card-btn"
+                data-testid={`audit-recap-chip-${run.id}`}
+                aria-expanded={isExpanded}
+                onClick={() => setExpandedRunId(isExpanded ? null : run.id)}
               >
-                <X size={16} />
+                <div className="arp-run-card-info">
+                  <div className="arp-run-card-title">
+                    <span aria-hidden>{kindIcon(run.kind)}</span>
+                    <span>{kindLabel(run.kind, t)}</span>
+                    <span className="arp-run-card-time">
+                      · {fmtRelativeDate(run.started_at, locale)}
+                    </span>
+                  </div>
+                  <div className="arp-run-meta">
+                    <span title={t('projects.docAi.auditRecap.metaDurationTooltip')}>
+                      ⏱ {fmtDuration(run.duration_ms)}
+                    </span>
+                    {run.td_total > 0 && (
+                      <span title={t('projects.docAi.auditRecap.metaTdTooltip')}>
+                        🐛 {run.td_total} TD
+                      </span>
+                    )}
+                    {run.health_score != null && (
+                      <span title={t('projects.docAi.auditRecap.metaHealthTooltip')}>
+                        ❤ {run.health_score}/100
+                      </span>
+                    )}
+                    {failed && <span className="arp-run-status-failed">· {statusLabel(run.status, t)}</span>}
+                  </div>
+                </div>
+                {isExpanded
+                  ? <ChevronDown size={14} className="arp-run-chevron" />
+                  : <ChevronRight size={14} className="arp-run-chevron" />}
               </button>
-            </header>
 
-            <div className="arp-drawer-body">
-              {loadingHistory && <p>{t('common.loading')}</p>}
-              {errorBlock}
-
-              {history.length > 0 && kindsInStrip.length > 1 && (
-                <div
-                  className="arp-filter-row"
-                  data-testid="audit-recap-kind-filter"
-                >
-                  <button
-                    type="button"
-                    className="arp-filter-pill"
-                    data-active={kindFilter === null ? 'true' : 'false'}
-                    data-testid="audit-recap-filter-all"
-                    onClick={() => setKindFilter(null)}
-                  >
-                    {t('projects.docAi.auditRecap.filterAll')}
-                  </button>
-                  {kindsInStrip.map(kind => {
-                    const count = history.filter(r => r.kind === kind).length;
-                    const isActive = kindFilter === kind;
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        className="arp-filter-pill"
-                        data-active={isActive ? 'true' : 'false'}
-                        data-testid={`audit-recap-filter-${kind}`}
-                        onClick={() => setKindFilter(isActive ? null : kind)}
-                      >
-                        {kindIcon(kind)} {kindLabel(kind)} ({count})
-                      </button>
-                    );
-                  })}
+              {isExpanded && (
+                <div className="arp-run-steps">
+                  {loadingSteps && <p>{t('common.loading')}</p>}
+                  {!loadingSteps && steps.length === 0 && (
+                    <p data-testid="audit-recap-empty">
+                      {t('projects.docAi.auditRecap.empty')}
+                    </p>
+                  )}
+                  {!loadingSteps && steps.length > 0 && (
+                    <StepsTable steps={steps} testId="audit-recap-table" rowTestId="audit-recap-row" />
+                  )}
                 </div>
               )}
-
-              <div className="arp-runs">
-                {visibleRuns.map(run => {
-                  const isExpanded = expandedRunId === run.id;
-                  const failed = run.status !== 'Completed';
-                  return (
-                    <div
-                      key={run.id}
-                      className="arp-run-card"
-                      data-active={isExpanded ? 'true' : 'false'}
-                      data-failed={failed ? 'true' : 'false'}
-                    >
-                      <button
-                        type="button"
-                        className="arp-run-card-btn"
-                        data-testid={`audit-recap-chip-${run.id}`}
-                        onClick={() => setExpandedRunId(isExpanded ? null : run.id)}
-                      >
-                        <div className="arp-run-card-info">
-                          <div className="arp-run-card-title">
-                            <span aria-hidden>{kindIcon(run.kind)}</span>
-                            <span>{kindLabel(run.kind)}</span>
-                            <span className="arp-run-card-time">
-                              · {fmtRelativeDate(run.started_at, locale)}
-                            </span>
-                          </div>
-                          <div className="arp-run-meta">
-                            <span title={t('projects.docAi.auditRecap.metaDurationTooltip')}>
-                              ⏱ {fmtDuration(run.duration_ms)}
-                            </span>
-                            {run.td_total > 0 && (
-                              <span title={t('projects.docAi.auditRecap.metaTdTooltip')}>
-                                🐛 {run.td_total} TD
-                              </span>
-                            )}
-                            {run.health_score != null && (
-                              <span title={t('projects.docAi.auditRecap.metaHealthTooltip')}>
-                                ❤ {run.health_score}/100
-                              </span>
-                            )}
-                            {failed && <span className="arp-run-status-failed">· {statusLabel(run.status)}</span>}
-                          </div>
-                        </div>
-                        {isExpanded
-                          ? <ChevronDown size={14} className="arp-run-chevron" />
-                          : <ChevronRight size={14} className="arp-run-chevron" />}
-                      </button>
-
-                      {isExpanded && (
-                        <div className="arp-run-steps">
-                          {loadingSteps && <p>{t('common.loading')}</p>}
-                          {!loadingSteps && steps.length === 0 && (
-                            <p data-testid="audit-recap-empty">
-                              {t('projects.docAi.auditRecap.empty')}
-                            </p>
-                          )}
-                          {!loadingSteps && steps.length > 0 && (
-                            <table
-                              className="arp-steps-table"
-                              data-testid="audit-recap-table"
-                            >
-                              {stepsHead}
-                              <tbody>
-                                {sortedSteps.map(s => {
-                                  const outcome = auditStepOutcome(s);
-                                  return (
-                                    <tr
-                                      key={s.step_index}
-                                      data-failed={outcome === 'failed' ? 'true' : 'false'}
-                                      data-outcome={outcome}
-                                      data-testid={`audit-recap-row-${s.step_index}`}
-                                      title={s.step_warning ?? undefined}
-                                    >
-                                      <td className="arp-num">{s.step_index}</td>
-                                      <td>
-                                        {s.file_label}
-                                        {(outcome === 'unchanged' || outcome === 'accepted') && (
-                                          <span className="arp-outcome" title={s.accepted_reason ?? undefined}>
-                                            {t(`projects.docAi.auditRecap.outcome.${outcome}`)}
-                                          </span>
-                                        )}
-                                        {s.step_repaired_from_template && (
-                                          <span
-                                            className="arp-repair-icon"
-                                            title={t('projects.docAi.auditRecap.repairedHint')}
-                                          >🔧</span>
-                                        )}
-                                      </td>
-                                      <td className="arp-num">{fmtDuration(s.duration_ms)}</td>
-                                      <td className="arp-num" title={tokensTitle(s.breakdown)}>{fmtTokens(s.step_tokens)}</td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {hiddenCount > 0 && !showAll && (
-                <button
-                  type="button"
-                  className="arp-show-more"
-                  data-testid="audit-recap-chips-show-more"
-                  onClick={() => setShowAll(true)}
-                >
-                  {t('projects.docAi.auditRecap.showMoreChips', hiddenCount)}
-                </button>
-              )}
-              {showAll && filteredHistory.length > 10 && (
-                <button
-                  type="button"
-                  className="arp-show-more"
-                  data-testid="audit-recap-chips-show-less"
-                  onClick={() => setShowAll(false)}
-                >
-                  {t('projects.docAi.auditRecap.showLessChips')}
-                </button>
-              )}
             </div>
-          </aside>
-        </>
+          );
+        })}
+      </div>
+
+      {hiddenCount > 0 && !showAll && (
+        <button
+          type="button"
+          className="arp-show-more"
+          data-testid="audit-recap-chips-show-more"
+          onClick={() => setShowAll(true)}
+        >
+          {t('projects.docAi.auditRecap.showMoreChips', hiddenCount)}
+        </button>
       )}
-    </>
+      {showAll && filteredHistory.length > 10 && (
+        <button
+          type="button"
+          className="arp-show-more"
+          data-testid="audit-recap-chips-show-less"
+          onClick={() => setShowAll(false)}
+        >
+          {t('projects.docAi.auditRecap.showLessChips')}
+        </button>
+      )}
+    </section>
   );
 }

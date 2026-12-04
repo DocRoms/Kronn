@@ -124,7 +124,8 @@ describe('QPHistoryDrawer (0.8.5)', () => {
     });
   });
 
-  it('CTA opens the drawer, X closes it', async () => {
+  // KT-1900 — the shared Drawer (modal, named, its own cross), not a hand-made one.
+  it('CTA opens the shared Drawer, its cross closes it', async () => {
     (quickPromptsApi.history as ReturnType<typeof vi.fn>).mockResolvedValue([
       mkVersion(1, 'body v1'),
     ]);
@@ -132,8 +133,13 @@ describe('QPHistoryDrawer (0.8.5)', () => {
     wrap(<QPHistoryDrawer qpId="qp-1" qpName="QP One" />);
     const cta = await screen.findByTestId('qp-history-toggle');
     fireEvent.click(cta);
-    expect(await screen.findByTestId('qp-history-drawer')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('qp-history-drawer-close'));
+    const drawer = await screen.findByTestId('qp-history-drawer');
+    expect(drawer).toHaveAttribute('role', 'dialog');
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    expect(drawer).toHaveClass('ui-drawer');
+    expect(within(drawer).getByRole('heading', { level: 2 })).toHaveTextContent('QP One');
+    expect(await within(drawer).findByTestId('qp-history-version-1')).toBeInTheDocument();
+    fireEvent.click(drawer.querySelector('.ui-overlay-close')!);
     await waitFor(() => {
       expect(screen.queryByTestId('qp-history-drawer')).toBeNull();
     });

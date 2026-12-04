@@ -719,7 +719,8 @@
   min-width: 0;
 }
 
-.wf-detail-layout > .wf-detail-panel {
+.wf-detail-layout > .wf-detail-panel,
+.wf-detail-layout > .qp-list {
   flex: 1;
   min-width: 0;
 }
@@ -4732,7 +4733,9 @@
 
 .wf-steps-overview {
   display: grid;
-  grid-template-columns: minmax(280px, 0.85fr) minmax(340px, 1.15fr);
+  /* Two columns while they fit, else one: beside an open side panel the
+     detail narrows, and a fixed minimum would run under the panel. */
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: stretch;
   gap: var(--kr-sp-4);
   min-width: 0;
@@ -7262,7 +7265,6 @@
   background: rgba(var(--kr-error-rgb), 0.07);
 }
 
-.qp-card-tools .qph-cta,
 .qp-card-secondary-btn {
   display: inline-flex;
   align-items: center;
@@ -7280,7 +7282,6 @@
   cursor: pointer;
 }
 
-.qp-card-tools .qph-cta:hover,
 .qp-card-secondary-btn:hover:not(:disabled) {
   color: var(--kr-text-primary);
   border-color: var(--kr-border-strong);

@@ -108,9 +108,8 @@ describe('GitPanel — expand view', () => {
   });
 
   it('inside the side panel, hands its actions and the open path to the one header (KT-1884)', async () => {
-    const { container } = wrap(
+    wrap(
       <SidePanelShell
-        ariaLabel="Panels"
         title="My discussion"
         railLabel="Panels"
         items={[{ id: 'git', label: 'Git', icon: null }]}
@@ -123,24 +122,23 @@ describe('GitPanel — expand view', () => {
       </SidePanelShell>,
     );
     await screen.findByTestId('git-commit-history');
-    const header = container.querySelector('.ui-drawer-header') as HTMLElement;
-    expect(container.querySelector('.git-header')).toBeNull();
+    const header = document.body.querySelector('.ui-drawer-header') as HTMLElement;
+    expect(document.body.querySelector('.git-header')).toBeNull();
     expect(within(header).getByTestId('git-expand-toggle')).toBeInTheDocument();
     expect(header.querySelector('.git-icon-btn')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('backend/src/api/orchestration.rs'));
     await waitFor(() => expect(header.querySelector('.git-back-btn')).toBeInTheDocument());
     expect(header.querySelector('.side-panel-shell-meta')).toHaveTextContent('backend/src/api/orchestration.rs');
-    expect(container.querySelectorAll('.git-back-btn')).toHaveLength(1);
+    expect(document.body.querySelectorAll('.git-back-btn')).toHaveLength(1);
     fireEvent.click(header.querySelector('.git-back-btn')!);
     await waitFor(() => expect(header.querySelector('.git-back-btn')).toBeNull());
     expect(header.querySelector('.git-icon-btn')).toBeInTheDocument();
   });
 
   it('inside the side panel, puts the way back of the diff on the left: first control of the header (KT-1884)', async () => {
-    const { container } = wrap(
+    wrap(
       <SidePanelShell
-        ariaLabel="Panels"
         title="My discussion"
         railLabel="Panels"
         items={[{ id: 'git', label: 'Git', icon: null }]}
@@ -155,7 +153,7 @@ describe('GitPanel — expand view', () => {
       </SidePanelShell>,
     );
     await screen.findByTestId('git-commit-history');
-    const header = container.querySelector('.ui-drawer-header') as HTMLElement;
+    const header = document.body.querySelector('.ui-drawer-header') as HTMLElement;
     // The list view has no way back: the leading zone holds nothing.
     expect(header.querySelector('.side-panel-shell-view-leading')).toBeEmptyDOMElement();
 

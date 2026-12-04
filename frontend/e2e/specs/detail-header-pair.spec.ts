@@ -51,12 +51,24 @@ async function expectPair(primary: Locator, details: Locator) {
 }
 
 /**
+ * KT-1900 — the side panel is a Drawer that slides in from the end edge: its
+ * box is read once that entrance animation has run, not halfway through it.
+ */
+async function slidIn(panel: Locator) {
+  await expect(panel).toBeVisible();
+  await panel.evaluate(node => Promise.all(node.getAnimations()
+    .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
+    .map(animation => animation.finished)));
+}
+
+/**
  * The shared side panel: from the top of the window to its bottom edge, flush
  * right, about 490px wide on a desktop window, a vertical rail, ONE close
  * button, and no tab label wrapped onto a second line.
  */
 async function expectSharedPanel(page: Page, panel: Locator, closeName: string, maxWidth = 520) {
   const viewport = page.viewportSize();
+  await slidIn(panel);
   const box = await panel.boundingBox();
   if (!viewport || !box) throw new Error('the side panel must be on screen');
   expect(box.y, 'the panel starts at the top of the window, over the menu').toBe(0);
@@ -240,6 +252,7 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
 
     const panel = page.getByTestId('panel-switcher');
     await expect(panel).toBeVisible();
+    await slidIn(panel);
     expect(await panel.boundingBox()).toMatchObject({ x: 0, y: 0, width: 400, height: 760 });
     await expectPanelOnTop(panel);
     await expect(panel.getByRole('button', { name: /ferm/i })).toHaveCount(1);
@@ -269,6 +282,7 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     await details.click();
     const panel = page.locator('#live-page-side-panel');
     await expect(panel).toBeVisible();
+    await slidIn(panel);
     expect(await panel.boundingBox()).toMatchObject({ x: 0, y: 0, width: 400, height: 760 });
     await expectPanelOnTop(panel);
     await expect(panel.getByRole('button', { name: /ferm/i })).toHaveCount(1);

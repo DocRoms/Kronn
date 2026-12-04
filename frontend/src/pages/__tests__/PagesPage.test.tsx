@@ -1795,8 +1795,10 @@ describe('PagesPage', () => {
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
 
     const panel = screen.getByTestId('live-page-recent-refreshes');
-    expect(panel.tagName).toBe('ASIDE');
-    expect(panel).toHaveClass('side-panel-shell');
+    // KT-1900 — the shared Drawer, beside the page: a dialog, not modal.
+    expect(panel).toHaveAttribute('role', 'dialog');
+    expect(panel).not.toHaveAttribute('aria-modal');
+    expect(panel).toHaveClass('side-panel-shell', 'ui-drawer');
     expect(within(panel).getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
     expect(container.querySelector('.live-pages-refresh-popover')).toBeNull();
     const workflows = within(panel).getByTestId('live-page-sync-workflows');
@@ -2263,14 +2265,16 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     expect(screen.getByTestId('live-page-export-menu')).not.toHaveAttribute('open');
   });
 
-  it('clicking outside the Sync panel closes it', async () => {
+  // KT-1900 — the side panel sits beside the page, as on every detail: a
+  // click in the page does not close it; Escape and its cross do.
+  it('clicking outside the Sync panel leaves it open', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     fireEvent.click(screen.getByTestId('live-page-refresh-menu'));
     expect(screen.getByTestId('live-page-recent-refreshes')).toBeInTheDocument();
 
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByTestId('live-page-recent-refreshes')).not.toBeInTheDocument();
+    expect(screen.getByTestId('live-page-recent-refreshes')).toBeInTheDocument();
   });
 
   it('a click on a button inside the Export popover does not close it prematurely, and still exports', async () => {
@@ -2296,7 +2300,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     expect(onNavigateWorkflow).toHaveBeenCalledWith('wf-1');
   });
 
-  it('clicking inside the open Export popover leaves it open while the Sync panel is also open and gets closed', async () => {
+  it('clicking inside the open Export popover leaves it open, and the Sync panel too', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     fireEvent.click(screen.getByText('pages.export'));
@@ -2307,7 +2311,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     // Outside the Sync panel, but inside the Export popover.
     fireEvent.mouseDown(screen.getByRole('button', { name: 'PDF' }));
     expect(screen.getByTestId('live-page-export-menu')).toHaveAttribute('open');
-    expect(screen.queryByTestId('live-page-recent-refreshes')).not.toBeInTheDocument();
+    expect(screen.getByTestId('live-page-recent-refreshes')).toBeInTheDocument();
   });
 
   it('Escape closes the Export popover and returns focus to its summary', async () => {

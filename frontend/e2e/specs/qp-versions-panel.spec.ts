@@ -1,7 +1,8 @@
 /**
- * 0.8.5 — QP history drawer E2E.
+ * 0.8.5 — QP version history E2E. KT-1900: the history is the Versions
+ * panel of the Quick Prompt's side panel; a list card's button opens it.
  *
- * Validates the user-facing wiring of the version-history drawer on a
+ * Validates the user-facing wiring of the version history on a
  * real (live) backend. We stub `GET /api/quick-prompts/:id/history`
  * and `/metrics` so the test is hermetic — the goal is to verify the
  * frontend renders the response correctly, not the SQL aggregator
@@ -17,9 +18,9 @@ import { test, expect } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
 import { WorkflowsPage } from '../pages/WorkflowsPage';
 
-test.describe('0.8.5 — QP history drawer', () => {
-  test('🕒 button opens drawer; cards render with metrics + diff toggle', async ({ page }) => {
-    // Stub the two endpoints. The drawer auto-loads them on open.
+test.describe('0.8.5 — QP version history', () => {
+  test('the history button opens the Versions panel; cards render with metrics + diff toggle', async ({ page }) => {
+    // Stub the two endpoints. The panel loads them on open.
     await page.route('**/api/quick-prompts/*/history', async (route, req) => {
       if (req.method() !== 'GET') return route.fallback();
       await route.fulfill({
@@ -73,11 +74,11 @@ test.describe('0.8.5 — QP history drawer', () => {
 
     const toggles = page.locator('[data-testid="qp-history-toggle"]');
     const count = await toggles.count();
-    test.skip(count === 0, 'No QPs in dev DB — skipping QP history drawer E2E');
+    test.skip(count === 0, 'No QPs in dev DB — skipping QP version history E2E');
 
-    // Open the drawer on the first QP card.
+    // The first card's button opens its detail on the Versions panel.
     await toggles.first().click();
-    await expect(page.locator('[data-testid="qp-history-drawer"]')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('[data-testid="detail-panel-quickPrompt"]')).toBeVisible({ timeout: 5_000 });
 
     // Both version cards rendered.
     await expect(page.locator('[data-testid="qp-history-version-2"]')).toBeVisible();
@@ -96,6 +97,6 @@ test.describe('0.8.5 — QP history drawer', () => {
 
     // Close with Escape.
     await page.keyboard.press('Escape');
-    await expect(page.locator('[data-testid="qp-history-drawer"]')).toBeHidden();
+    await expect(page.locator('[data-testid="detail-panel-quickPrompt"]')).toBeHidden();
   });
 });

@@ -12,6 +12,7 @@ import { accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type { Project, ScopeAccess, WorkflowScope as WorkflowScopeData } from '../types/generated';
 import { StatusBadge } from './ui/StatusBadge';
+import { detailPanelDomId } from './useDetailPanel';
 import './WorkflowScope.css';
 import './AccessLevel.css';
 import './ui/visuallyHidden.css';
@@ -78,7 +79,7 @@ export function WorkflowAccessChip({ workflowId, open, onOpen }: { workflowId: s
       data-level={level}
       data-wide={wide}
       aria-expanded={open}
-      aria-controls="wf-access-panel"
+      aria-controls={detailPanelDomId('workflow')}
       onClick={onOpen}
       data-testid="wf-access-chip"
     >

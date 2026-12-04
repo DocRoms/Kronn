@@ -1097,6 +1097,77 @@ describe('PlanningPage', () => {
     expect(onSelectedTaskChange).toHaveBeenLastCalledWith(null);
   });
 
+  // KT-1900 — the task's activity left the form for the shared side panel.
+  it('opens the side panel from Details on the activity, which the centre no longer shows', async () => {
+    const task = detail(summary());
+    task.events = [
+      { id: 'ev-1', action: 'status', actor_kind: 'agent', actor_id: 'claude', actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-26T00:00:00Z' },
+      { id: 'ev-2', action: 'created', actor_kind: 'human', actor_id: null, actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-25T00:00:00Z' },
+    ];
+    mocks.get.mockResolvedValue(task);
+    const onSelectedTaskChange = vi.fn();
+    render(
+      <PlanningPage
+        selectedTaskId="task-1"
+        onSelectedTaskChange={onSelectedTaskChange}
+        projects={[]}
+        discussions={[]}
+        toast={vi.fn()}
+        onNavigateDiscussion={vi.fn()}
+      />,
+    );
+    const details = await screen.findByTestId('task-details-btn');
+    expect(screen.queryByText('planning.event.status')).toBeNull();
+    expect(details).toHaveAttribute('aria-controls', 'detail-panel-task');
+
+    fireEvent.click(details);
+    const panel = screen.getByTestId('detail-panel-task');
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toHaveAttribute('id', 'detail-panel-task');
+    expect(within(panel).getByRole('heading', { level: 2, name: 'Upgrade PHP' })).toBeInTheDocument();
+    const rows = within(within(panel).getByTestId('task-activity')).getAllByRole('listitem');
+    expect(rows.map(row => row.querySelector('.planning-detail-event-label')?.textContent))
+      .toEqual(['planning.event.status', 'planning.event.created']);
+    expect(rows[0].querySelector('.planning-detail-event-meta')).toHaveTextContent(/^claude · /);
+    // One panel: no rail, its name is the header's.
+    expect(within(panel).queryByRole('tablist')).toBeNull();
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('planning.activity');
+
+    // Escape closes the panel first, then leaves the task.
+    fireEvent.keyDown(within(panel).getByTestId('task-activity'), { key: 'Escape' });
+    expect(screen.queryByTestId('detail-panel-task')).toBeNull();
+    expect(details).toHaveFocus();
+    expect(onSelectedTaskChange).not.toHaveBeenCalledWith(null);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelectedTaskChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('names each activity event in words: a known action, an imported one, and one it does not know', async () => {
+    const task = detail(summary());
+    const event = (id: string, action: string) => ({
+      id, action, actor_kind: 'human' as const, actor_id: null, actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-25T00:00:00Z',
+    });
+    task.events = [
+      event('ev-1', 'discussion_linked'),
+      event('ev-2', 'imported_source:updated'),
+      event('ev-3', 'archived_by_sweep'),
+    ];
+    mocks.get.mockResolvedValue(task);
+    render(
+      <PlanningPage
+        selectedTaskId="task-1"
+        onSelectedTaskChange={vi.fn()}
+        projects={[]}
+        discussions={[]}
+        toast={vi.fn()}
+        onNavigateDiscussion={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('task-details-btn'));
+    const labels = [...screen.getByTestId('task-activity').querySelectorAll('.planning-detail-event-label')].map(el => el.textContent);
+    expect(labels).toEqual(['planning.event.discussion_linked', 'planning.event.imported:planning.event.updated', 'Archived by sweep']);
+  });
+
   it('shows the task the address names, never the previous one while it loads', async () => {
     const first = detail(summary());
     const second = detail(summary({ id: 'task-2', reference: 'KT-2', title: 'Second' }));

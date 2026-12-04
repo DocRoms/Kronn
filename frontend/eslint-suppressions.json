@@ -25,11 +25,6 @@
       "count": 1
     }
   },
-  "src/components/AuditRecapPanel.tsx": {
-    "ui-guards/no-adhoc-dialog": {
-      "count": 1
-    }
-  },
   "src/components/BriefingForm.tsx": {
     "ui-guards/no-literal-ui-string": {
       "count": 1
@@ -294,11 +289,6 @@
     }
   },
   "src/components/RevalidateAudit.tsx": {
-    "ui-guards/no-adhoc-dialog": {
-      "count": 1
-    }
-  },
-  "src/components/SkillHistoryDrawer.tsx": {
     "ui-guards/no-adhoc-dialog": {
       "count": 1
     }
@@ -692,11 +682,6 @@
     },
     "ui-guards/no-off-scale-style": {
       "count": 7
-    }
-  },
-  "src/pages/ApiCallLogsPage.tsx": {
-    "ui-guards/no-adhoc-dialog": {
-      "count": 1
     }
   },
   "src/pages/Dashboard.tsx": {

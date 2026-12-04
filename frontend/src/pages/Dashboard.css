@@ -1,10 +1,18 @@
 /* Dashboard — page-specific styles */
 
 /* ── App shell ─────────────────────────────────────────── */
+/* The width of a side panel open beside the page; SidePanelShell sets it on <html>. */
+:root {
+  --side-panel-docked-w: 0px;
+}
+
 .dash-app {
   min-height: 100vh;
   overflow-x: clip;
   background: var(--kr-bg-base);
+  /* KT-1900 — an open side panel beside the page takes its own column: the
+     whole app, navigation included, ends where the panel starts. */
+  padding-inline-end: var(--side-panel-docked-w, 0);
 }
 
 /* ── Nav bar ───────────────────────────────────────────── */
@@ -2698,20 +2706,20 @@ button.dash-badge-tech-debt {
   flex-direction: column;
 }
 
-/* KT-1898 — the header itself is DetailHeader; only the path and the strip
-   « Details » opens are the project's own. */
+/* KT-1898 — the header itself is DetailHeader; only the path is the project's own. */
 .project-detail-path {
   overflow-wrap: anywhere;
   font-family: var(--kr-font-mono);
   font-size: var(--kr-type-sm);
 }
 
-.project-detail-extra {
-  padding: var(--kr-space-2) var(--kr-space-4);
-  border-bottom: 1px solid var(--kr-border);
+/* KT-1900 — the project's state, in its side panel (Details). */
+.project-detail-properties {
+  overflow-y: auto;
+  padding: var(--kr-space-3);
 }
 
-.project-detail-extra .project-audit-details-content {
+.project-detail-properties .project-audit-details-content {
   justify-content: flex-start;
   padding-top: 0;
 }

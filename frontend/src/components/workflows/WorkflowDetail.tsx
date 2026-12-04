@@ -10,7 +10,8 @@ import { useT } from '../../lib/I18nContext';
 import { UnsafeStepsPanel } from './UnsafeStepsPanel';
 import { WorkflowAccessChip } from '../WorkflowScope';
 import { AccessPanel } from '../AccessPanel';
-import { SidePanelShell } from '../SidePanelShell';
+import { DetailSidePanel } from '../detailPanels';
+import { useDetailPanel } from '../useDetailPanel';
 import type { ToastFn } from '../../hooks/toastTypes';
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
@@ -1698,16 +1699,9 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
   const { t } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
-  // KT-2185 — the access sits in a side panel opened from the header chip.
-  const [accessOpen, setAccessOpen] = useState(false);
-  useEffect(() => {
-    if (!accessOpen) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setAccessOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [accessOpen]);
+  // KT-2185 — the access sits in the side panel, opened from Details or the header chip.
+  const sidePanel = useDetailPanel('workflow', 'access', 'wf-details-btn');
+  const accessOpen = sidePanel.active === 'access';
   const panelToast: ToastFn = (message, type) => toast?.(message, type === 'warning' ? 'info' : type);
   const workflowIdResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -1989,7 +1983,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         )}
         status={!workflow.enabled && <StatusBadge tone="neutral">{t('wf.disabledChip')}</StatusBadge>}
         description={<>
-          <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={() => setAccessOpen(open => !open)} />
+          <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={sidePanel.details.onToggle} />
           <ShadowStatusButton steps={workflow.steps} projects={projects} onOpen={() => onEdit('shadow')} t={t} />
         </>}
         primaryAction={(
@@ -2012,7 +2006,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             </Button>
           ),
         ]}
-        details={{ onToggle: () => setAccessOpen(open => !open), expanded: accessOpen, controls: 'wf-access-panel', testId: 'wf-details-btn' }}
+        details={sidePanel.details}
         menu={{
           triggerTestId: 'wf-detail-menu',
           items: [
@@ -2024,8 +2018,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
           },
         }}
         onBack={onBack}
-        // The access panel owns Escape while it is open.
-        onClose={accessOpen ? undefined : onClose}
+        // The open side panel takes Escape first (it is a layer above the page).
+        onClose={onClose}
       />
 
       <SafetyWarnings request={{
@@ -2833,25 +2827,31 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         );
       })()}
     </div>
-    {accessOpen && (
-      <SidePanelShell
-        id="wf-access-panel"
-        testId="wf-access-panel"
-        ariaLabel={t('wf.panel.group')}
-        railLabel={t('wf.panel.group')}
+    {sidePanel.active && (
+      <DetailSidePanel
+        kind="workflow"
         title={workflow.name}
-        items={[{ id: 'access', label: t('access.title'), description: t('access.panel.description'), icon: <ShieldCheck size={18} /> }]}
-        activeId="access"
-        onSelect={() => {}}
-        onClose={() => setAccessOpen(false)}
+        railLabel={t('wf.panel.group')}
+        activeId={sidePanel.active}
+        onSelect={sidePanel.open}
+        onClose={sidePanel.close}
         closeLabel={t('wf.panel.close')}
-      >
-        <AccessPanel
-          subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
-          projects={projects}
-          toast={panelToast}
-        />
-      </SidePanelShell>
+        returnFocusRef={sidePanel.buttonRef}
+        panels={{
+          access: {
+            label: t('access.title'),
+            description: t('access.panel.description'),
+            icon: <ShieldCheck size={18} />,
+            render: () => (
+              <AccessPanel
+                subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
+                projects={projects}
+                toast={panelToast}
+              />
+            ),
+          },
+        }}
+      />
     )}
     </div>
   );

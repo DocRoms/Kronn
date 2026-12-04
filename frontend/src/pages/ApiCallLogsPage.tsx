@@ -12,8 +12,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useT } from '../lib/I18nContext';
 import { apiCallLogs, type ApiCallLogRow, type ApiCallLogsFilter } from '../lib/api';
-import { RefreshCw, X, Filter, Activity } from 'lucide-react';
-import { useDialogFocus } from '../hooks/useDialogFocus';
+import { RefreshCw, Filter, Activity } from 'lucide-react';
+import { Drawer } from '../components/ui/Drawer';
 import { onActivationKey } from '../lib/keyboardActivation';
 import './ApiCallLogsPage.css';
 
@@ -32,7 +32,6 @@ export function ApiCallLogsPage() {
   const [pluginFilter, setPluginFilter] = useState<string>('');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [drawerRow, setDrawerRow] = useState<ApiCallLogRow | null>(null);
-  const drawerRef = useDialogFocus<HTMLDivElement>({ active: drawerRow !== null, onEscape: () => setDrawerRow(null) });
   const refresh = useCallback(async () => {
     const filter: ApiCallLogsFilter = {
       ...(sourceFilter !== 'all' ? { source: sourceFilter } : {}),
@@ -226,33 +225,16 @@ export function ApiCallLogsPage() {
         )}
       </div>
 
-      {/* Detail drawer */}
-      {drawerRow && (
-        <div
-          className="api-call-logs-drawer-backdrop"
-          onClick={() => setDrawerRow(null)}
-          data-testid="api-call-logs-drawer"
-        >
-          <div
-            ref={drawerRef}
-            className="api-call-logs-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${drawerRow.method} ${drawerRow.endpoint_path}`}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="api-call-logs-drawer-header">
-              <h2>{drawerRow.method} {drawerRow.endpoint_path}</h2>
-              <button
-                type="button"
-                className="api-call-logs-drawer-close"
-                onClick={() => setDrawerRow(null)}
-                aria-label={t('common.close')}
-                data-testid="api-call-logs-drawer-close"
-              >
-                <X size={14} />
-              </button>
-            </div>
+      {/* KT-1900 — a row inspector on a list, not an object detail: the shared Drawer. */}
+      <Drawer
+        open={drawerRow !== null}
+        onClose={() => setDrawerRow(null)}
+        title={drawerRow ? `${drawerRow.method} ${drawerRow.endpoint_path}` : ''}
+        size="md"
+        data-testid="api-call-logs-drawer"
+      >
+        {drawerRow && (
+          <>
             <dl className="api-call-logs-drawer-meta">
               <dt>{t('apiCallLogs.col.source')}</dt><dd>{drawerRow.source}</dd>
               <dt>{t('apiCallLogs.col.plugin')}</dt><dd>{drawerRow.plugin_slug}</dd>
@@ -285,9 +267,9 @@ export function ApiCallLogsPage() {
               </>
             )}
             <p className="api-call-logs-drawer-redaction-hint">{t('apiCallLogs.drawer.redactionHint')}</p>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Drawer>
     </div>
   );
 }

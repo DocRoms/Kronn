@@ -950,6 +950,35 @@ describe('DiscussionsPage', () => {
     await waitFor(() => expect(screen.queryByTestId('git-panel')).toBeNull());
   });
 
+  // KT-1900 — Notes closes on Escape like the other panels; its unsent draft
+  // waits for the next opening, and the focus goes back to Details.
+  it('Escape closes Notes, the focus returns to Details, and the draft is there on reopen', async () => {
+    const discussion = makeListDiscussion('d-notes-draft', 0);
+    vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    await wrap(
+      <DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[discussion]} configLanguage="fr"
+        agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-notes-draft"
+        {...liftedProps()}
+      />,
+    );
+    await openPanel(/^Notes$/);
+    const details = screen.getByTestId('disc-header-details-btn');
+    const draft = await screen.findByTestId('disc-note-draft');
+    fireEvent.change(draft, { target: { value: 'Check the TTL' } });
+    fireEvent.keyDown(draft, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('disc-notes-panel')).toBeNull());
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    expect(details).toHaveFocus();
+
+    await openPanel(/^Notes$/);
+    expect(await screen.findByTestId('disc-note-draft')).toHaveValue('Check the TTL');
+    // Details closes whichever tab shows.
+    fireEvent.click(details);
+    await waitFor(() => expect(screen.queryByTestId('panel-switcher')).toBeNull());
+  });
+
   it('shows a single close button on every panel: the shell\'s own', async () => {
     const discussion = makeListDiscussion('d-one-close', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);

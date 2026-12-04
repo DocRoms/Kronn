@@ -231,3 +231,39 @@ describe('DiscussionNotesPanel', () => {
     expect(screen.getByTestId('disc-note-edit-n-1')).toBeInTheDocument();
   });
 });
+
+// KT-1900 — Escape now closes Notes like every other panel: the unsent draft
+// must outlive the panel, and stay with its own discussion.
+describe('DiscussionNotesPanel — the unsent draft', () => {
+  it('is still there when the panel opens again', async () => {
+    const { unmount } = renderPanel('d-draft-a');
+    fireEvent.change(await screen.findByTestId('disc-note-draft'), { target: { value: 'Check the TTL' } });
+    unmount();
+    renderPanel('d-draft-a');
+    expect(await screen.findByTestId('disc-note-draft')).toHaveValue('Check the TTL');
+  });
+
+  it('belongs to its discussion: another one has its own', async () => {
+    const { rerender } = renderPanel('d-draft-b');
+    fireEvent.change(await screen.findByTestId('disc-note-draft'), { target: { value: 'For B' } });
+    const panel = (id: string) => <DiscussionNotesPanel discussionId={id} toast={vi.fn()} t={t} />;
+    rerender(panel('d-draft-c'));
+    expect(screen.getByTestId('disc-note-draft')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('disc-note-draft'), { target: { value: 'For C' } });
+    rerender(panel('d-draft-b'));
+    expect(screen.getByTestId('disc-note-draft')).toHaveValue('For B');
+    rerender(panel('d-draft-c'));
+    expect(screen.getByTestId('disc-note-draft')).toHaveValue('For C');
+  });
+
+  it('is gone once the note is added', async () => {
+    const { unmount } = renderPanel('d-draft-d');
+    fireEvent.change(await screen.findByTestId('disc-note-draft'), { target: { value: 'Sent' } });
+    fireEvent.click(screen.getByTestId('disc-note-add'));
+    await waitFor(() => expect(sendNoteMock).toHaveBeenCalledWith('d-draft-d', 'Sent'));
+    await waitFor(() => expect(screen.getByTestId('disc-note-draft')).toHaveValue(''));
+    unmount();
+    renderPanel('d-draft-d');
+    expect(await screen.findByTestId('disc-note-draft')).toHaveValue('');
+  });
+});

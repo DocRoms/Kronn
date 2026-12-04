@@ -204,11 +204,11 @@ describe('ProjectCard — repository overview', () => {
 
     const first = renderCard(PROJECT);
     expect(document.querySelector('.project-detail-header')).toHaveClass('collection-detail-header');
-    // KT-1898 — the audit chips sit behind « Details », under the header.
+    // KT-1900 — the audit chips sit behind « Details », in the side panel.
     expect(screen.queryByText('projects.master.dockerUp')).toBeNull();
     fireEvent.click(screen.getByTestId('project-details-toggle'));
     expect(screen.getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('projects.master.dockerUp')).toBeInTheDocument();
+    expect(within(screen.getByTestId('detail-panel-project')).getByText('projects.master.dockerUp')).toBeInTheDocument();
     const auditTab = screen.getByRole('button', { name: 'projects.master.tab.audit' });
     const docsTab = screen.getByRole('button', { name: 'projects.master.tab.docs' });
     const detailBody = document.querySelector('.dash-card-body');
@@ -938,5 +938,79 @@ describe('ProjectCard — repository overview', () => {
     fireEvent.click(items[0]);
     expect(onSetDiscPrefill).toHaveBeenCalledWith({ projectId: PROJECT.id, title: '', prompt: '' });
     expect(onNavigate).toHaveBeenCalledWith('discussions');
+  });
+  describe('KT-1900 — the side panel « Details » opens', () => {
+    const pastRun = {
+      id: 'run-old', project_id: PROJECT.id, kind: 'Full', agent_type: 'ClaudeCode',
+      started_at: '2026-05-15T10:00:00Z', ended_at: '2026-05-15T10:20:00Z',
+      duration_ms: 1_200_000, status: 'Completed', td_total: 3, health_score: 80,
+    };
+    const renderDetail = () => render(
+      <ProjectCard
+        project={PROJECT}
+        dockerRunning
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={noop}
+        onSetDiscPrefill={noop}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+      />,
+    );
+
+    it('holds the former strip and the former audit drawer; Escape closes it and the focus returns to Details', async () => {
+      vi.mocked(projectsApi.auditHistory).mockResolvedValue([pastRun] as never);
+      renderDetail();
+      const details = screen.getByTestId('project-details-toggle');
+      expect(details).toHaveAttribute('aria-controls', 'detail-panel-project');
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+
+      fireEvent.click(details);
+      expect(details).toHaveAttribute('aria-expanded', 'true');
+      const panel = screen.getByTestId('detail-panel-project');
+      expect(panel.id).toBe('detail-panel-project');
+      expect(panel).toHaveAttribute('role', 'dialog');
+      expect(panel).not.toHaveAttribute('aria-modal');
+      expect(within(panel).getAllByRole('heading')).toHaveLength(1);
+      expect(within(panel).getByRole('heading', { level: 2 })).toHaveTextContent(PROJECT.name);
+      // The state the header has no room for: the former KT-1898 strip.
+      expect(within(panel).getByRole('tab', { name: 'projects.panel.properties' })).toHaveAttribute('aria-selected', 'true');
+      expect(within(panel).getByText('projects.master.dockerUp')).toBeInTheDocument();
+
+      // The past runs the audit drawer listed.
+      fireEvent.click(within(panel).getByRole('tab', { name: 'projects.panel.audits' }));
+      fireEvent.click(await within(panel).findByTestId('audit-recap-chip-run-old'));
+      expect(within(panel).getByTestId('audit-recap-history-count')).toHaveTextContent('1');
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+      expect(details).toHaveAttribute('aria-expanded', 'false');
+      expect(details).toHaveFocus();
+    });
+
+    it('opens on the past audits from the Audit tab\'s « previous audits » button', async () => {
+      vi.mocked(projectsApi.auditHistory).mockResolvedValue([pastRun] as never);
+      renderDetail();
+      fireEvent.click(screen.getByRole('button', { name: 'projects.master.tab.audit' }));
+      fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+      const panel = screen.getByTestId('detail-panel-project');
+      expect(within(panel).getByRole('tab', { name: 'projects.panel.audits' })).toHaveAttribute('aria-selected', 'true');
+      expect(await within(panel).findByTestId('audit-recap-chip-run-old')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'projects.panel.close' }));
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+    });
   });
 });

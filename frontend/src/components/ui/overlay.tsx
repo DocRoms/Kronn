@@ -1,7 +1,7 @@
-import { useId, useMemo, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { useDialogFocus, focusableIn } from '../../hooks/useDialogFocus';
+import { useDialogFocus, focusableIn, layerAbove } from '../../hooks/useDialogFocus';
 import { useT } from '../../lib/I18nContext';
 import { IconButton } from './IconButton';
 import './overlay.css';
@@ -40,6 +40,20 @@ export interface OverlayProps {
   'data-testid'?: string;
 }
 
+/** KT-1900 — what only the frame's side-panel use takes (Drawer). */
+export interface OverlayFrameExtras {
+  /** False: a panel beside the page, no scrim, no aria-modal, Tab not kept
+   *  inside; Escape pressed in the page closes it too (default true). */
+  modal?: boolean;
+  /** Draws this header (it names the layer by `titleId`) in place of the
+   *  title row, and the children without the padded body. */
+  renderHeader?: (titleId: string) => ReactNode;
+  id?: string;
+  panelRef?: MutableRefObject<HTMLElement | null>;
+  /** Focus target on close when the opener left the DOM. */
+  returnFocus?: RefObject<HTMLElement | null>;
+}
+
 /** KT-1881 — the frame Dialog and Drawer share: rendered in <body>, a scrim,
  *  a panel with role, aria-modal, a name from its heading and one cross at the
  *  top end. useDialogFocus gives the initial focus, keeps Tab inside, closes
@@ -47,7 +61,8 @@ export interface OverlayProps {
 export function OverlayFrame({
   kind, open, onClose, title, description, children, footer, size = 'md', role = 'dialog',
   initialFocus, closeOnScrim = true, layer, className, 'data-testid': testId,
-}: OverlayProps & { kind: 'dialog' | 'drawer' }) {
+  modal = true, renderHeader, id, panelRef, returnFocus,
+}: OverlayProps & OverlayFrameExtras & { kind: 'dialog' | 'drawer' }) {
   const { t } = useT();
   const base = useId();
   const titleId = `${base}-title`;
@@ -69,30 +84,60 @@ export function OverlayFrame({
     set current(_value) { /* read-only: computed on open */ },
   }), [initialFocus, titleId]);
 
-  const panelRef = useDialogFocus<HTMLElement>({ active: open, onEscape: onClose, initialFocus: firstFocus });
+  const focusRef = useDialogFocus<HTMLElement>({
+    active: open, onEscape: onClose, initialFocus: firstFocus, trap: modal, returnFocus,
+  });
+  const setPanel = useCallback((node: HTMLElement | null) => {
+    focusRef.current = node;
+    if (panelRef) panelRef.current = node;
+  }, [focusRef, panelRef]);
+
+  // A panel beside the page: an Escape pressed in the page closes it too,
+  // unless a layer opened above it (a menu, a dialog) takes that Escape.
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; });
+  useEffect(() => {
+    if (!open || modal) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const node = focusRef.current;
+      if (!node || layerAbove(node)) return;
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, modal, focusRef]);
 
   if (!open) return null;
   const panelClass = ['ui-overlay-panel', `ui-${kind}`, className].filter(Boolean).join(' ');
   return createPortal(
-    <div className="ui-overlay" data-kind={kind} data-layer={layer ?? (kind === 'drawer' ? 'drawer' : 'modal')}>
-      <div className="ui-overlay-scrim" aria-hidden="true" onClick={closeOnScrim ? onClose : undefined} />
+    <div
+      className="ui-overlay"
+      data-kind={kind}
+      data-modal={modal}
+      data-layer={layer ?? (kind === 'drawer' ? 'drawer' : 'modal')}
+    >
+      {modal && <div className="ui-overlay-scrim" aria-hidden="true" onClick={closeOnScrim ? onClose : undefined} />}
       <section
-        ref={panelRef}
+        ref={setPanel}
+        id={id}
         className={panelClass}
         role={role}
-        aria-modal="true"
+        aria-modal={modal || undefined}
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         data-size={size}
         data-testid={testId}
         tabIndex={-1}
       >
-        <header className="ui-overlay-header">
-          <h2 id={titleId} className="ui-overlay-title">{title}</h2>
-          <IconButton className="ui-overlay-close" label={t('ui.overlay.close')} icon={<X />} onClick={onClose} />
-        </header>
+        {renderHeader ? renderHeader(titleId) : (
+          <header className="ui-overlay-header">
+            <h2 id={titleId} className="ui-overlay-title">{title}</h2>
+            <IconButton className="ui-overlay-close" label={t('ui.overlay.close')} icon={<X />} onClick={onClose} />
+          </header>
+        )}
         {description && <p id={descriptionId} className="ui-overlay-description">{description}</p>}
-        <div className="ui-overlay-body">{children}</div>
+        {renderHeader ? children : <div className="ui-overlay-body">{children}</div>}
         {footer && <footer className="ui-overlay-footer">{footer}</footer>}
       </section>
     </div>,
