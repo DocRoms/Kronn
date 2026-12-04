@@ -38709,18 +38709,33 @@ fn validation_specs_above_the_ceiling_are_refused_naming_the_setting() {
 }
 
 #[test]
-fn absolute_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
-    for command in [
-        "cargo test --target-dir /Users/build/target/gate-portability",
-        "rtk cargo clippy --target-dir=/tmp/gate-target",
-        "CARGO_TARGET_DIR=/tmp/gate-target cargo test",
+fn escaping_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
+    for (command, path) in [
+        (
+            "cargo test --target-dir /Users/build/target/gate-portability",
+            "/Users/build/target/gate-portability",
+        ),
+        (
+            "rtk cargo clippy --target-dir=/tmp/gate-target",
+            "/tmp/gate-target",
+        ),
+        (
+            "CARGO_TARGET_DIR=/tmp/gate-target cargo test",
+            "/tmp/gate-target",
+        ),
+        (
+            "cargo clippy --target-dir ../../target/gate",
+            "../../target/gate",
+        ),
+        ("cargo clippy --target-dir=../x", "../x"),
     ] {
         let refusal = validations_refusal(&[ValidationSpec {
             command: command.into(),
             quick_exec_id: None,
             timeout_secs: None,
         }])
-        .expect("absolute target override must be rejected");
+        .expect("a target override outside the lane must be rejected");
+        assert!(refusal.detail.contains(&format!("`{path}`")), "{refusal:?}");
         assert!(
             refusal.detail.contains("outside the lane's write roots"),
             "{refusal:?}"
@@ -38739,18 +38754,38 @@ fn absolute_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
         timeout_secs: None,
     }])
     .is_none());
+    assert!(validations_refusal(&[ValidationSpec {
+        command: "cargo test --target-dir backend/target/x".into(),
+        quick_exec_id: None,
+        timeout_secs: None,
+    }])
+    .is_none());
 }
 
 #[test]
 fn environment_hold_uses_diagnostic_and_names_dropping_cargo_target_dir() {
     let output = "Failed\nerror: failed to open: /repo/target/gate-portability/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
-    let cause = environment_cause(
-        crate::models::ValidationsAccess::Sandbox,
-        None,
-        &failure(Some(101), output),
-    )
-    .expect("sandbox denial is an environment hold");
-    assert!(cause.fix.contains("Drop `--target-dir`"), "{}", cause.fix);
+    let failed = failure(Some(101), output);
+    let cause = environment_cause(crate::models::ValidationsAccess::Sandbox, None, &failed)
+        .expect("sandbox denial is an environment hold");
+    assert!(
+        cause.fix.contains("Retirez `--target-dir`"),
+        "{}",
+        cause.fix
+    );
+    let reason = validation_environment_hold_reason(&failed);
+    assert!(
+        reason.contains("could not run (error: failed to open:"),
+        "{reason}"
+    );
+    assert!(!reason.contains("(Failed)"), "{reason}");
+}
+
+#[test]
+fn first_error_line_skips_a_status_banner_before_the_diagnostic() {
+    let output = "Failed\nerror: failed to open: /repo/target/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
+    assert!(first_error_line(output).starts_with("error: failed to open:"));
+    assert_eq!(first_error_line("Failed\n"), "Failed");
 }
 
 /// KT-2129 — a validation the limit stopped says so: seconds, ceiling, setting,
