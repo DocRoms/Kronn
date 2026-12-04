@@ -151,7 +151,7 @@ the same job.
   nor the worker permission scope. `task_worker_route_policy` decides this for
   worker preparation and for every launch route; an exact joined CLI session
   of the same agent stays eligible.
-  [src: file: backend/src/agents/runner.rs:4086-4104#task_worker_route_policy]
+  [src: file: backend/src/agents/runner.rs:4107-4125#task_worker_route_policy]
   The direct Copilot worker preflight keeps a four-second deadline and awaits
   process collection on timeout. Its [timeout regression](../gotchas/copilot-preflight-timeout.md)
   uses controlled time and an owned child, not a startup PID-file race.
@@ -189,8 +189,8 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:235-236#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:920-932#SearchableSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:249-250#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:936-948#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-194#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs:420-430#discover_inner]

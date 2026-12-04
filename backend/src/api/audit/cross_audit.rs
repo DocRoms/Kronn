@@ -55,6 +55,8 @@ pub struct LauncherRunner {
     pub tier: ModelTier,
     pub project_path: PathBuf,
     pub project_path_str: String,
+    /// The audited project: its own personal-settings value applies.
+    pub project_id: String,
     pub tokens: TokensConfig,
     pub step_target: String,
 }
@@ -69,6 +71,7 @@ impl CrossAgentRunner for LauncherRunner {
             let launcher =
                 super::agent_launch::AuditAgentLauncher::for_request(&self.state, agent, None)
                     .await?;
+            launcher.bind_project(&self.project_id);
             let cancel = launcher
                 .stops_with_token()
                 .then(tokio_util::sync::CancellationToken::new);

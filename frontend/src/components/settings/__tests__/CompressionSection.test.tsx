@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
+import { RTK_HOOK_IGNORED_AGENTS } from '../../../lib/agentUserConfig';
 import type { AgentDetection, AgentType } from '../../../types/generated';
 
 const { activateMock, savingsMock, versionMock, versionCheckMock } = vi.hoisted(() => ({
@@ -130,6 +131,28 @@ describe('CompressionSection', () => {
     expect(screen.getByText('config.rtk.stateAll')).toBeInTheDocument();
     // No activation CTA when all configured — prevents noise.
     expect(screen.queryByRole('button', { name: /config\.rtk\.activate/ })).not.toBeInTheDocument();
+  });
+
+  it('does not count a hook that the personal-settings switch keeps from running', () => {
+    render(
+      <CompressionSection
+        agents={[
+          mkAgent({ agent_type: 'ClaudeCode', rtk_hook_configured: true }),
+          mkAgent({ agent_type: 'Codex', rtk_hook_configured: true }),
+          mkAgent({ agent_type: 'GeminiCli', rtk_hook_configured: true }),
+        ]}
+        ignoredAgents={RTK_HOOK_IGNORED_AGENTS}
+        t={t}
+      />,
+    );
+    // Codex keeps reading ~/.codex/AGENTS.md, its hook included: only Claude's is out, 2 of 3.
+    expect(screen.getByText('config.rtk.statePartial:2,3')).toBeInTheDocument();
+    expect(screen.queryByText('config.rtk.stateAll')).not.toBeInTheDocument();
+    // The hooks are written already: enabling again would change nothing.
+    expect(screen.queryByRole('button', { name: /config\.rtk\.activate/ })).not.toBeInTheDocument();
+    expect(screen.getByText('config.rtk.badgeIgnoredHint')).toBeInTheDocument();
+    // Disabling removes every hook written, Claude's ignored one included: 3, not 2.
+    expect(screen.getByRole('button', { name: 'config.rtk.deactivate:3' })).toBeInTheDocument();
   });
 
   it('excludes API-only and hookless agents from the count', () => {

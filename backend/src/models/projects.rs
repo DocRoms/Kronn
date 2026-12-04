@@ -37,6 +37,12 @@ pub struct ProjectWorkspace {
     /// (KT-1745). Only a human sets it; absent means [`WorkerCommitHooks::Off`].
     #[serde(default, skip_serializing_if = "WorkerCommitHooks::is_default")]
     pub worker_commit_hooks: WorkerCommitHooks,
+    /// Whether the agents launched for this project read the machine's personal
+    /// configuration (`~/.claude`, `~/.codex`). Unset: follows Settings >
+    /// Workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agents_read_user_config: Option<bool>,
 }
 
 impl ProjectWorkspace {
@@ -48,6 +54,7 @@ impl ProjectWorkspace {
             && self.managed_worktree_roots.is_empty()
             && self.lane_warm.is_empty()
             && self.commit.is_default()
+            && self.agents_read_user_config.is_none()
     }
 }
 

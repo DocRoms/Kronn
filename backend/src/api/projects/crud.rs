@@ -800,6 +800,10 @@ pub async fn set_project_workspace(
     };
     let stored = payload.filter(|workspace| !workspace.is_empty());
     let lane_warm = stored.as_ref().map(|workspace| workspace.lane_warm.clone());
+    let id_for_agents = id.clone();
+    let reads_user_config = stored
+        .as_ref()
+        .and_then(|workspace| workspace.agents_read_user_config);
     let registered = stored
         .as_ref()
         .map(|workspace| workspace.commit.clone())
@@ -821,6 +825,7 @@ pub async fn set_project_workspace(
                     std::path::Path::new(&path),
                     lane_warm.as_ref(),
                 );
+                crate::core::agent_user_config::set_project(&id_for_agents, reads_user_config);
                 // The merge and worker-commit code reads the setting without a database.
                 crate::core::commit_policy::register_project(
                     &crate::core::scanner::resolve_host_path(&path),

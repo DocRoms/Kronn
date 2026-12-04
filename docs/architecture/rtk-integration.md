@@ -37,9 +37,9 @@ RTK (Rust Token Killer, `github.com/rtk-docs/rtk`) is a Rust shell-output compre
 
 - **`docker-compose.yml`** — bind mounts `~/.config/rtk` and `~/.local/share/rtk` rw. Without these the `rtk gain` call inside the container reads an empty SQLite while the user's real stats live on the host.
 
-- **Frontend** (`frontend/src/components/settings/CompressionSection.tsx`) — single card at the top of AgentsSection. States by `configured/applicable` count (0/N amber, partial neutral, N/N green). Savings counter shows only when RTK reports `available: true` with `total > 0`. Details expand renders 3 stat cards. Install modal (when `!rtk_available`) shows the curl command + GitHub link for the user to pass to their tech colleague. Attribution always visible: "Propulsé par RTK (open source)".
+- **Frontend** (`frontend/src/components/settings/CompressionSection.tsx`) — single card at the top of AgentsSection. States by `configured/applicable` count (0/N amber, partial neutral, N/N green); a hook written for an agent that Settings > Workers keeps out of its personal configuration (`ignoredAgents`) is not counted, and a note says why. Savings counter shows only when RTK reports `available: true` with `total > 0`. Details expand renders 3 stat cards. Install modal (when `!rtk_available`) shows the curl command + GitHub link for the user to pass to their tech colleague. Attribution always visible: "Propulsé par RTK (open source)".
 
-- **Per-agent badge** (`frontend/src/components/settings/AgentsSection.tsx`) — rendered inline next to each agent version. 3 states for RTK-applicable agents, italic "Non pris en charge par RTK" for the rest.
+- **Per-agent badge** (`frontend/src/components/settings/AgentsSection.tsx`) — rendered inline next to each agent version. 4 states for RTK-applicable agents (active, missing, not installed, and hook ignored when the personal settings are kept out of the agent's launches; Claude Code only, since Codex's hook is in `~/.codex/AGENTS.md`, which `--ignore-user-config` still loads), italic "Non pris en charge par RTK" for the rest.
 
 - **Sobriety tooltip** — (?) button next to the "Mode économique" title reveals a paragraph: *"L'usage le plus sobre reste de ne pas utiliser d'IA. Si vous en utilisez, RTK compresse..."*. Acknowledges the eco-mode wording could oversell.
 

@@ -1,0 +1,327 @@
+// An audit follows the personal-settings value of the project it audits: the
+// launcher hands its project id to every agent it starts (`bind_project` in
+// `full.rs`, `drift.rs`; `user_config_project_id` in `agent_launch.rs`), and a
+// project saved as "ignore" gets `--setting-sources project,local` in the argv of a
+// Claude step while the global value still reads the machine's settings.
+//
+// The agent is a scripted `claude` put first on PATH, started by Kronn's own
+// adapter spawn, that records the arguments it was started with: what the CLI is
+// handed, not a flag the test assembled. No socket.
+use super::*;
+use crate::api::other_projects_fixture::{fresh_state, project_among_others, PROJECT_ID};
+use axum::response::IntoResponse;
+
+const IGNORED: &str = "--setting-sources project,local";
+
+/// Puts the project's own value back to "follow the global one" and the global one
+/// back to what it was, whatever the test did.
+/// Every test that writes the switch carries the `agent_user_config` serial key.
+///
+/// It also holds the lane snapshot's shared guard while the value is set: a snapshot
+/// owner's rebuild replaces every project value (`set_projects`), and an audit lasts
+/// long enough (about 90 s for the full one) for one to land in the middle of it. The
+/// guard is released after the values are put back.
+struct UserConfigValues {
+    global_before: bool,
+    _snapshot: tokio::sync::RwLockReadGuard<'static, ()>,
+}
+impl UserConfigValues {
+    async fn set(project: Option<bool>) -> Self {
+        let _snapshot = crate::core::task_worker_lane_settings::test_guard::shared_async().await;
+        let global_before = crate::core::agent_user_config::global_reads();
+        crate::core::agent_user_config::set_global(true);
+        crate::core::agent_user_config::set_project(PROJECT_ID, project);
+        Self {
+            global_before,
+            _snapshot,
+        }
+    }
+}
+impl Drop for UserConfigValues {
+    fn drop(&mut self) {
+        crate::core::agent_user_config::set_project(PROJECT_ID, None);
+        crate::core::agent_user_config::set_global(self.global_before);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn the_values_guard_puts_the_global_value_back() {
+    crate::core::agent_user_config::set_global(false);
+    {
+        let _values = UserConfigValues::set(Some(false)).await;
+        assert!(crate::core::agent_user_config::global_reads());
+    }
+    let restored = crate::core::agent_user_config::global_reads();
+    crate::core::agent_user_config::set_global(true);
+    assert!(!restored, "the guard left the global value it set");
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn a_snapshot_rebuild_waits_while_a_test_holds_a_project_value() {
+    use crate::core::task_worker_lane_settings::test_guard;
+    let values = UserConfigValues::set(Some(false)).await;
+    // `rebuild` only runs for a test that owns the snapshot: while the value is held,
+    // no one can.
+    let owner = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        test_guard::exclusive_async(),
+    )
+    .await;
+    assert!(owner.is_err(), "a rebuild could replace the value held");
+    drop(values);
+    let owner = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        test_guard::exclusive_async(),
+    )
+    .await;
+    assert!(owner.is_ok(), "the guard was not released with the values");
+}
+
+/// A scripted `claude` first on `PATH`, logging the arguments of every start;
+/// puts the environment back afterwards, even when the test fails.
+struct ScriptedClaudeOnPath {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    log: std::path::PathBuf,
+    _bin: tempfile::TempDir,
+}
+
+impl ScriptedClaudeOnPath {
+    fn install() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("argv.log");
+        let script = bin.path().join("claude");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}",
+                log.display(),
+                crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let saved: Vec<_> = ["PATH", "KRONN_ACP_ADAPTER_CLAUDE", "KRONN_TEMPLATES_DIR"]
+            .into_iter()
+            .map(|name| (name, crate::core::child_env::var_os(name)))
+            .collect();
+        let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+            std::env::split_paths(&crate::core::child_env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        crate::core::child_env::set_var("PATH", path);
+        crate::core::child_env::remove_var("KRONN_ACP_ADAPTER_CLAUDE");
+        crate::core::child_env::set_var(
+            "KRONN_TEMPLATES_DIR",
+            Path::new(crate::BACKEND_DIR).join("../templates"),
+        );
+        Self {
+            saved,
+            log,
+            _bin: bin,
+        }
+    }
+
+    /// The arguments of every step the scripted `claude` was started for.
+    fn step_arguments(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("--session-id"))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Drop for ScriptedClaudeOnPath {
+    fn drop(&mut self) {
+        for (name, value) in &self.saved {
+            match value {
+                Some(value) => crate::core::child_env::set_var(name, value),
+                None => crate::core::child_env::remove_var(name),
+            }
+        }
+    }
+}
+
+/// One step started by the launcher itself, `bind` giving it the audited project.
+async fn launcher_step_arguments(project_value: Option<bool>, bind: bool) -> Vec<String> {
+    let claude = ScriptedClaudeOnPath::install();
+    let state = fresh_state();
+    let project = tempfile::tempdir().unwrap();
+    project_among_others(&state, project.path(), false).await;
+    let _values = UserConfigValues::set(project_value).await;
+
+    let launcher = AuditAgentLauncher::with_route(
+        &state,
+        &AgentType::ClaudeCode,
+        crate::acp::AcpProductionRoute::AdaptedAcp,
+    )
+    .await;
+    if bind {
+        launcher.bind_project(PROJECT_ID);
+    }
+    let tokens = state.config.read().await.tokens.clone();
+    let mut process = launcher
+        .start(
+            &AgentType::ClaudeCode,
+            ModelTier::Default,
+            project.path(),
+            &project.path().to_string_lossy(),
+            "step",
+            &tokens,
+            None,
+            "docs/AGENTS.md",
+            None,
+        )
+        .await
+        .expect("the audit agent starts");
+    while process.next_line().await.is_some() {}
+    claude.step_arguments()
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn an_audit_step_of_a_project_set_to_ignore_gets_no_user_settings_source() {
+    let ignoring = launcher_step_arguments(Some(false), true).await;
+    assert_eq!(ignoring.len(), 1, "{ignoring:?}");
+    assert!(ignoring[0].contains(IGNORED), "{ignoring:?}");
+
+    // Not bound to its project, the launcher knows only the global value (on).
+    let unbound = launcher_step_arguments(Some(false), false).await;
+    assert_eq!(unbound.len(), 1, "{unbound:?}");
+    assert!(!unbound[0].contains(IGNORED), "{unbound:?}");
+
+    // Bound, a project that follows the global value reads the settings as before.
+    let following = launcher_step_arguments(None, true).await;
+    assert_eq!(following.len(), 1, "{following:?}");
+    assert!(!following[0].contains(IGNORED), "{following:?}");
+}
+
+/// The step arguments of one real pipeline run on a project set to ignore.
+async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
+    let claude = ScriptedClaudeOnPath::install();
+    let state = fresh_state();
+    let project = tempfile::tempdir().unwrap();
+    project_among_others(&state, project.path(), false).await;
+    let _values = UserConfigValues::set(Some(false)).await;
+
+    let response = if pipeline == "full" {
+        crate::api::audit::full::full_audit(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(PROJECT_ID.to_string()),
+            axum::Json(crate::models::LaunchAuditRequest {
+                agent: AgentType::ClaudeCode,
+                connection_id: None,
+                tier: None,
+                kind: None,
+                custom_prompt: None,
+                resume_run_id: None,
+                retry_steps: None,
+                redo_steps: None,
+                accept_unverified_agents: None,
+                fresh: None,
+            }),
+        )
+        .await
+        .into_response()
+    } else {
+        let first = (1..)
+            .find(|step| {
+                crate::api::audit::assemble_chained_steps(crate::models::AuditKind::Full)
+                    .get(step - 1)
+                    .is_some_and(|candidate| {
+                        crate::api::audit::partial_selectable(
+                            candidate,
+                            &crate::core::docs_location::DocsRoot::default(),
+                        )
+                    })
+            })
+            .expect("a section a partial audit may refresh");
+        crate::api::audit::drift::partial_audit(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(PROJECT_ID.to_string()),
+            axum::Json(crate::models::PartialAuditRequest {
+                agent: AgentType::ClaudeCode,
+                connection_id: None,
+                tier: None,
+                steps: vec![first],
+                accept_unverified_agents: None,
+            }),
+        )
+        .await
+        .into_response()
+    };
+    let body = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        axum::body::to_bytes(response.into_body(), 1 << 22),
+    )
+    .await
+    .expect("the audit stream ends")
+    .unwrap();
+    let stream = String::from_utf8_lossy(&body);
+    assert!(
+        !stream.contains("event: error"),
+        "the {pipeline} audit must start: {stream}"
+    );
+    claude.step_arguments()
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn the_full_audit_binds_its_project_to_every_step() {
+    let lines = pipeline_arguments("full").await;
+    assert!(!lines.is_empty(), "the full audit started no agent");
+    for line in &lines {
+        assert!(line.contains(IGNORED), "{line}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn the_partial_audit_binds_its_project_to_every_step() {
+    let lines = pipeline_arguments("partial").await;
+    assert!(!lines.is_empty(), "the partial audit started no agent");
+    for line in &lines {
+        assert!(line.contains(IGNORED), "{line}");
+    }
+}
+
+/// One cross-audit call, through the production runner, for a project set to ignore.
+async fn cross_audit_step_arguments(bind_project_id: &str) -> Vec<String> {
+    use crate::api::audit::cross_audit::{CrossAgentRunner, LauncherRunner};
+    let claude = ScriptedClaudeOnPath::install();
+    let state = fresh_state();
+    let project = tempfile::tempdir().unwrap();
+    project_among_others(&state, project.path(), false).await;
+    let _values = UserConfigValues::set(Some(false)).await;
+    let runner = LauncherRunner {
+        tokens: state.config.read().await.tokens.clone(),
+        state: state.clone(),
+        tier: ModelTier::Default,
+        project_path: project.path().to_path_buf(),
+        project_path_str: project.path().to_string_lossy().into_owned(),
+        project_id: bind_project_id.to_string(),
+        step_target: "docs/AGENTS.md".into(),
+    };
+    runner
+        .run(&AgentType::ClaudeCode, "prompt".into())
+        .await
+        .expect("the cross-audit agent answers");
+    claude.step_arguments()
+}
+
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+async fn a_cross_audit_agent_follows_the_value_of_the_project_it_audits() {
+    let audited = cross_audit_step_arguments(PROJECT_ID).await;
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    assert!(audited[0].contains(IGNORED), "{audited:?}");
+
+    // A project the runner is not bound to keeps the global value (on).
+    let other = cross_audit_step_arguments("another-project").await;
+    assert_eq!(other.len(), 1, "{other:?}");
+    assert!(!other[0].contains(IGNORED), "{other:?}");
+}

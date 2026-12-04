@@ -15,6 +15,10 @@ interface CompressionSectionProps {
   /** Optional — when provided, activation errors surface as a toast
    *  instead of a silent console.warn. */
   toast?: ToastFn;
+  /** Agents whose launches keep the machine's personal configuration out
+   *  (Settings > Workers): their hook is written but does not run, so it does
+   *  not count as configured. */
+  ignoredAgents?: ReadonlySet<string>;
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
@@ -30,7 +34,7 @@ function formatTokens(n: number): string {
   return `${n}`;
 }
 
-export function CompressionSection({ agents, onActivated, toast, t }: CompressionSectionProps) {
+export function CompressionSection({ agents, onActivated, toast, ignoredAgents, t }: CompressionSectionProps) {
   const [activating, setActivating] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -56,17 +60,21 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
   // row may have `rtk_available: false` simply because detection skipped.
   const rtkBinaryAvailable = agents.some(a => a.rtk_available);
 
-  const { applicable, configured } = useMemo(() => {
+  const { applicable, configured, ignored } = useMemo(() => {
     const app = agents.filter(a =>
       RTK_APPLICABLE.has(a.agent_type) && (a.installed || a.runtime_available),
     );
-    const cfg = app.filter(a => a.rtk_hook_configured).length;
-    return { applicable: app.length, configured: cfg };
-  }, [agents]);
+    const hooked = app.filter(a => a.rtk_hook_configured);
+    // A hook the launches ignore is written but does not run: not configured.
+    const ign = hooked.filter(a => ignoredAgents?.has(a.agent_type)).length;
+    return { applicable: app.length, configured: hooked.length - ign, ignored: ign };
+  }, [agents, ignoredAgents]);
 
   const remaining = applicable - configured;
   const allConfigured = applicable > 0 && remaining === 0;
   const noneConfigured = configured === 0;
+  // What "enable" can still change: an ignored hook is already written.
+  const activatable = remaining - ignored;
 
   // Fetch savings once; only refresh on explicit activation so we don't
   // poll `rtk gain` on every re-render of a large agent list.
@@ -332,6 +340,13 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
           </div>
         )}
 
+        {ignored > 0 && (
+          <div className="set-compression-warning">
+            <Info size={12} />
+            <span>{t('config.rtk.badgeIgnoredHint')}</span>
+          </div>
+        )}
+
         {!rtkBinaryAvailable && (
           <div className="set-compression-warning">
             <Info size={12} />
@@ -340,7 +355,7 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
         )}
 
         <div className="set-compression-actions">
-          {!allConfigured && (
+          {!allConfigured && (activatable > 0 || !rtkBinaryAvailable) && (
             rtkBinaryAvailable ? (
               <button
                 type="button"
@@ -351,9 +366,9 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
                 {activating ? <Loader2 size={12} className="spin" /> : <Square size={10} style={{ fill: 'currentColor' }} />}
                 {activating
                   ? t('config.rtk.activating')
-                  : noneConfigured
+                  : configured + ignored === 0
                     ? t('config.rtk.activateAll')
-                    : t('config.rtk.activateRemaining', remaining)}
+                    : t('config.rtk.activateRemaining', activatable)}
               </button>
             ) : (
               <button
@@ -368,7 +383,7 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
           {/* Deactivate button — visible whenever at least one agent has
               an RTK hook wired. Lets the user back out without manually
               editing settings.json / AGENTS.md / shell rc. */}
-          {rtkBinaryAvailable && configured > 0 && (
+          {rtkBinaryAvailable && configured + ignored > 0 && (
             <button
               type="button"
               className="set-compression-uninstall"
@@ -376,7 +391,7 @@ export function CompressionSection({ agents, onActivated, toast, t }: Compressio
               disabled={activating}
               title={t('config.rtk.deactivateHint')}
             >
-              {t('config.rtk.deactivate', configured)}
+              {t('config.rtk.deactivate', configured + ignored)}
             </button>
           )}
 
