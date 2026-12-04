@@ -79,6 +79,26 @@ describe('DiscussionSidebar — bulk selection', () => {
     expect(props.onCollapse).toHaveBeenCalledOnce();
   });
 
+  it('orders the list bar as new, more actions, then collapse, like the other pages (KT-1866)', () => {
+    for (const isMobile of [false, true]) {
+      const view = render(<DiscussionSidebar {...makeProps()} isMobile={isMobile} onCollapse={vi.fn()} />);
+      const bar = view.container.querySelector('.collection-shell-title-actions') as HTMLElement;
+      const labels = Array.from(bar.querySelectorAll('button'), button => button.getAttribute('aria-label'));
+      expect(labels).toEqual(['disc.new', 'disc.sidebar.moreActions', 'disc.closeSidebar']);
+      view.unmount();
+    }
+  });
+
+  it('closes the mobile sidebar with Escape, but not while the message search owns it', () => {
+    const onClose = vi.fn();
+    const view = render(<DiscussionSidebar {...makeProps()} isMobile onClose={onClose} globalSearchOpen />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    view.rerender(<DiscussionSidebar {...makeProps()} isMobile onClose={onClose} globalSearchOpen={false} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('covers the narrow sidebar rail, empty list, selection, and open actions on the real sidebar', () => {
     const onClose = vi.fn();
     const props = { ...makeProps(), isMobile: true, onClose };

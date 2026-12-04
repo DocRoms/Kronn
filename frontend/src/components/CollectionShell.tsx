@@ -363,15 +363,14 @@ export function CollectionShell<TItem>({
   }, [focusSearch, globalSearchShortcut, shortcutsEnabled]);
 
   useEffect(() => {
-    if (!isMobile || !sidebarOpen) return;
+    // A menu or an alternate sidebar mode owns Escape while it is open.
+    if (!isMobile || !sidebarOpen || !shortcutsEnabled) return;
     const closeMobileSidebar = (event: KeyboardEvent) => {
-      // A menu owns Escape while it is open so it can restore focus to its
-      // trigger before the sidebar itself is dismissed.
       if (event.key === 'Escape' && !menuOpen) collapseSidebar();
     };
     window.addEventListener('keydown', closeMobileSidebar);
     return () => window.removeEventListener('keydown', closeMobileSidebar);
-  }, [collapseSidebar, isMobile, menuOpen, sidebarOpen]);
+  }, [collapseSidebar, isMobile, menuOpen, shortcutsEnabled, sidebarOpen]);
 
   const selectItem = (item: TItem) => {
     onSelect(getId(item));

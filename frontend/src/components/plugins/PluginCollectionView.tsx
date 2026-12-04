@@ -36,12 +36,12 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       title={<><Puzzle size={17} /> <MatrixText text={t('mcp.title')} /></>}
       titleCount={totalConfigs}
       headerActions={<>
+        <button ref={addMcpTriggerRef} type="button" className="collection-shell-icon collection-shell-primary-action" data-tour-id="add-plugin-btn" onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }} aria-label={t('mcp.add')} title={t('mcp.addTitle')}><Plus size={16} /></button>
         <ContextHelp title={t('contextHelp.plugins.title')}>
           <p>{t('contextHelp.plugins.intro')}</p>
           <ul><li>{t('contextHelp.plugins.mcp')}</li><li>{t('contextHelp.plugins.api')}</li><li>{t('contextHelp.plugins.cli')}</li></ul>
           <p className="kr-context-help-agent-note">{t('contextHelp.plugins.agents')}</p>
         </ContextHelp>
-        <button ref={addMcpTriggerRef} type="button" className="collection-shell-icon collection-shell-primary-action" data-tour-id="add-plugin-btn" onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }} aria-label={t('mcp.add')} title={t('mcp.addTitle')}><Plus size={16} /></button>
       </>}
       items={visibleConfigs}
       getId={config => config.id}

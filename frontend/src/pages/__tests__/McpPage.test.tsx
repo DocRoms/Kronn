@@ -389,6 +389,21 @@ describe('McpPage', () => {
     expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-sidebar-rail');
   });
 
+  it('orders the list bar as add, help, more actions, then collapse (KT-1866)', () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    const bar = container.querySelector('.collection-shell-title-actions') as HTMLElement;
+    const order = Array.from(bar.querySelectorAll('button')).map(button =>
+      button.dataset.tourId === 'add-plugin-btn' ? '+'
+        : button.classList.contains('kr-context-help-trigger') ? '?'
+          : button.classList.contains('collection-shell-collapse-button') ? '‹'
+            : button.getAttribute('aria-label'));
+    expect(order).toEqual(['+', '?', 'Plus d’actions', '‹']);
+  });
+
   it('keeps restored favorites while the plugin overview is still loading', () => {
     localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['c1']));
     const emptyOverview: McpOverview = {
