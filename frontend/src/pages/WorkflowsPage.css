@@ -3884,6 +3884,13 @@
   font-weight: 600;
 }
 
+/* Same disabled look as `.btn:disabled` (styles/components.css); the button has
+   no hover/active rule, so nothing can light up while it is disabled. */
+.wf-next-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* ── Checkbox label ────────────────────────────────────── */
 .wf-checkbox-label {
   display: flex;
