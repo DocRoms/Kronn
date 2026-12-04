@@ -223,10 +223,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:14276#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:14316-14340#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:11985-12009#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:23693-23803#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:14404#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:14444-14468#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:12113-12137#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:24003-24113#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -692,7 +692,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:17980#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:18186#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the
