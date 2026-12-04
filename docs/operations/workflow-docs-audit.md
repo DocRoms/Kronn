@@ -2,7 +2,7 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:735-757#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2831-2842#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:996-1027#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2849-2878#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
 remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:920-994#document_paths]
@@ -44,7 +44,7 @@ The blob is read raw (no filters) through the bounded, driver-free
 `agent_git_output`, so a skip-worktree, assume-unchanged or git-crypt file,
 whose real content is not in `HEAD`, is scanned. Edited in place, untracked or
 ignored, it is scanned as before; outside a Git repository, or when git fails,
-every sensitive file is. [src: file: backend/src/core/docs_write_filter.rs:869-878#matches_head] [src: file: backend/src/core/docs_write_filter.rs:510-535#scan_sensitive_files]
+every sensitive file is. [src: file: backend/src/core/docs_write_filter.rs:1206-1215#matches_head] [src: file: backend/src/core/docs_write_filter.rs:510-535#scan_sensitive_files]
 Any other run fails nothing: the step stands, and the run records, per step,
 the documents and the lines that hold one (50 documents and 5 lines each at
 most, then a count; never the content). A rejected document still lists its
@@ -79,7 +79,7 @@ The remote is fetched only when the snapshot holds a document, and once per run.
 A key body added under a PEM header the document already held is still
 rejected, and so is a value added under a keyword line the document already
 held (`password:` then `"hunter2-prod"`): the patterns that span a newline run
-on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:606-617#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:759-762#lines_at_commit]
+on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:612-623#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:763-766#lines_at_commit]
 A document's size alone is not a leak signal. Fingerprinting uses a streaming
 hash; the post-step check retains at most 16 MiB per file and inspects the same
 bytes that were hashed. An unchanged larger file is allowed; a changed larger
@@ -92,7 +92,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:17-26#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2868-2875#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:17-26#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2886-2893#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an

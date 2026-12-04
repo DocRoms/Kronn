@@ -128,7 +128,7 @@ the same job.
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
   [src: file: backend/src/acp.rs:1545-1579#usage_from_prompt_result]
-  [src: file: backend/src/acp/claude_adapter.rs:510-527#Cost]
+  [src: file: backend/src/acp/claude_adapter.rs:550-567#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
   tokens separately. A mixed total is partial; an existing recorded amount is
@@ -171,8 +171,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:6694-6704#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:17150-17431#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:6761-6771#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:17221-17502#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
