@@ -183,7 +183,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
               {!allCollapsed && others.map(config => row(config, 'all'))}
             </div>}
             {visibleItems.length === 0 && <div className="disc-empty">
-              {t('mcp.filter.empty')}
+              {t(totalConfigs > 0 ? 'mcp.filter.empty' : 'mcp.emptyList')}
               {activeFilterCount > 0 && <button type="button" className="mcp-filter-clear" onClick={clearPluginFilters}>{t('collection.clearFilters')}</button>}
             </div>}
           </div>;
@@ -193,7 +193,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
           <PluginProjectOverview state={state} />
           {config && <PluginDetailPanel key={config.id} cfg={config} state={state} />}
         </div>,
-        renderEmpty: () => <div className="mcp-filter-empty">{t('mcp.filter.empty')}</div>,
+        renderEmpty: () => <div className="mcp-filter-empty">{t(totalConfigs > 0 ? 'mcp.filter.empty' : 'mcp.emptyList')}</div>,
       }}
     />
     {showBuiltinFallback && <article className="mcp-installed-card mcp-installed-card-static" data-kind="mcp" data-testid="mcp-kronn-internal-card" title={t('mcp.builtin.tooltip')}>

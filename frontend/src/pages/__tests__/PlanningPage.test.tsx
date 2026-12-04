@@ -246,6 +246,23 @@ describe('PlanningPage', () => {
     expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
   });
 
+  // KT-1868 — "no result" only once a search or a filter narrows the list.
+  it('says "nothing yet" with no filter and "no result" under a search or a filter', async () => {
+    mocks.list.mockResolvedValue(listPage([]));
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'nothing' } });
+    expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
+    expect(screen.queryByText('planning.emptyBacklog')).toBeNull();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'planning.filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.allStatuses' }), { target: { value: 'blocked' } });
+    expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
+  });
+
   it('covers the narrow rail, empty backlog, selection, and open menu on the real Planning page', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     mocks.list.mockResolvedValueOnce(listPage([]));

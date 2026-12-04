@@ -99,6 +99,13 @@ describe('ProjectList — missing-path banner', () => {
     expect(screen.getByText('projects.emptyHint')).toBeInTheDocument();
   });
 
+  // KT-1868 — projects exist but the default filter hides them: not "no project yet".
+  it('says "no match" rather than "no project yet" when a filter hides every project', () => {
+    renderList([proj('p1', 'Hidden', '/repos/.hidden', true)]);
+    expect(screen.getByText('projects.emptySearch')).toBeInTheDocument();
+    expect(screen.queryByText('projects.emptyHint')).toBeNull();
+  });
+
   it('keeps the loading state inside the mounted master/detail shell', () => {
     const { container } = renderList([], true);
 

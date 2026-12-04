@@ -142,9 +142,22 @@ describe('McpPage', () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     expect(screen.getByTestId('mcp-kronn-internal-card')).toHaveTextContent('Intégré');
-    // The sidebar's own empty-filter message (KT-855: Plugins now has its own
-    // "mcp.filter.empty" copy, distinct from Automation's) is expected here —
-    // the static built-in card below the shell stays the one thing to check.
+    // KT-1868 — no plugin and no filter: the "nothing yet" text, not a filter miss.
+    expect(screen.getByText('Aucun plugin ajouté pour le moment. Ajoutez-en un avec le bouton + en haut.')).toBeInTheDocument();
+    expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
+  });
+
+  it('says "no result" only when a search hides the plugins there are (KT-1868)', () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')],
+      configs: [makeConfig('github-config', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
+    expect(screen.getByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
+    expect(screen.queryByText(/Aucun plugin ajouté/)).toBeNull();
   });
 
   it('flags an endpoint that keeps failing, and says which kind of fault it is', async () => {
@@ -585,7 +598,7 @@ describe('McpPage', () => {
     expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent('1 en erreur');
     setFilter('Synchro locale', 'local');
     expect(ids()).toEqual([]);
-    expect(screen.getByText('Aucun plugin ne correspond à ce filtre.')).toBeInTheDocument();
+    expect(screen.getByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
 
     // The filter icon stays active while the panel is closed.
     fireEvent.click(trigger);

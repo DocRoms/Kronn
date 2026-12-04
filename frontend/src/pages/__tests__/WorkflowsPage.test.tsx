@@ -279,6 +279,10 @@ describe('WorkflowsPage', () => {
   it('renders the automation empty state through the real page adapter', async () => {
     await wrap(<WorkflowsPage projects={[]} />);
     expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    // KT-1868 — nothing yet: the texts name the + button the list draws, not a filter.
+    expect(screen.getByText('Créez-en un avec le bouton + en haut de la liste.')).toBeInTheDocument();
+    expect(screen.getByText('Rien pour le moment. Créez ou importez avec le bouton + en haut.')).toBeInTheDocument();
+    expect(screen.queryByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeNull();
   });
 
   it('covers the narrow rail, empty list, selection, and open menu on the real Automations page', async () => {
@@ -726,7 +730,7 @@ describe('WorkflowsPage', () => {
       // + search that matches nothing of it.
       fireEvent.change(search, { target: { value: 'gamma' } });
       expect(rows(sidebar)).toEqual([]);
-      expect(within(sidebar).getByText('Aucune automatisation ne correspond à ces filtres.')).toBeInTheDocument();
+      expect(within(sidebar).getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
       // The empty list offers the way out as well.
       expect(within(sidebar.querySelector('.disc-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
