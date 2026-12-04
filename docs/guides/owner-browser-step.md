@@ -24,7 +24,14 @@ Chrome extension. It is a human decision, held by several gates.
   tools, read-only repositories or room, it is refused too: the grant is to the
   step as you saw it. Dropping the tools declaration counts as a change: it would
   give the step every tool and the whole Kronn catalogue.
-  `[src: file: backend/src/api/workflows.rs:3075]`
+  `[src: file: backend/src/api/workflows.rs:3076]`
+- **An agent changing the rest of the workflow.** A browser step's prompt can
+  cite other steps (`{{previous_step.output}}`, `{{steps.X.*}}`) and the
+  workflow's variables. In a workflow that holds one, an agent that adds,
+  removes, reorders or edits any step, `on_failure` included, or changes the
+  variables or the trigger is refused, through the whole-workflow update as
+  through the one-step update. Renaming it is allowed.
+  `[src: file: backend/src/api/workflows.rs:3093]`
 - **A run below Full.** The run preflight refuses the whole run before its
   first step, and each step checks again when it starts, since the level can
   be lowered after the save.

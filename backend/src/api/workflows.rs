@@ -3064,8 +3064,9 @@ pub async fn promote_shadow(
 
 pub const AGENT_OWNER_BROWSER_REFUSAL: &str = "Driving the owner's browser is a human \
      decision: it opens every session the owner has logged in. An agent cannot give it to \
-     a step, nor change what a browser step says or does (its prompt, agent, Quick Prompt, skills, \
-     profiles, directives, MCPs, tools, read-only repositories or room): it only sends it back unchanged. Ask the user to set it in Kronn \
+     a step, nor change what a workflow that holds a browser step runs (any step, added, removed, \
+     reordered or edited, its on_failure steps, variables or trigger), since a browser step's \
+     prompt can cite them: it only sends them back unchanged. Ask the user to set it in Kronn \
      (workflow editor, the step's \"Owner's browser\").";
 
 /// Whether `steps` give the owner's browser to a step that `stored` (the steps
@@ -3088,6 +3089,14 @@ pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> 
 /// Prompt that fills an empty prompt (and its version and variables), and what
 /// it can reach (skills, profiles, directives, MCPs, tools, read-only
 /// repositories, room).
+/// Whether a step of the workflow, or of its `on_failure`, drives the owner's browser.
+fn holds_owner_browser(wf: &Workflow) -> bool {
+    wf.steps
+        .iter()
+        .chain(&wf.on_failure)
+        .any(|step| crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref()))
+}
+
 fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
     known.agent == step.agent
         && known.prompt_template == step.prompt_template
@@ -3926,6 +3935,12 @@ async fn update_written(
     // the human's earlier activation: compared below, it disables the workflow.
     let agent_guard = (writer == WorkflowWriter::Agent && existing.enabled)
         .then(|| execution_fingerprint(&existing));
+    // A browser step's prompt can cite other steps (`{{previous_step.output}}`,
+    // `{{steps.X.*}}`) and the workflow's variables: in a workflow that holds
+    // one, an agent changes nothing that runs, or it would write the browser's
+    // instructions through them.
+    let browser_guard = (writer == WorkflowWriter::Agent && holds_owner_browser(&existing))
+        .then(|| execution_fingerprint(&existing));
     if let Some(steps) = req.steps.as_mut() {
         drop_foreign_fields(steps);
     }
@@ -4182,6 +4197,9 @@ async fn update_written(
         created_at: existing.created_at,
         updated_at: Utc::now(),
     };
+    if browser_guard.is_some_and(|before| before != execution_fingerprint(&updated)) {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+    }
     let was_enabled = agent_guard.is_some();
     let mut auto_disable_summary = None;
     if let Some(before) = agent_guard {
