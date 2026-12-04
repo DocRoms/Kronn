@@ -647,7 +647,9 @@ stops at 120 s) no longer drops the saga mid-validation.
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
-cause (`background_resume_failed`).
+cause (`background_resume_failed`). The error is redacted once, before it is
+journalled, so all four read the same redacted text (a git error can carry a
+remote URL with its token).
 [src: file: backend/src/api/orchestration.rs:2269#report_background_resume]
 [src: file: backend/src/api/orchestration.rs:2174#last_background_resume]
 Every integration saga registers as the driver of its execution while it runs.
