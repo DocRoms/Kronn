@@ -27,6 +27,8 @@ import type {
   AgentType,
   DiscussionWorkspace,
 } from '../types/generated';
+// Its styles live with the plan panel; the task detail opens it too (KT-1901).
+import './DiscussionPlanPanel.css';
 
 interface Props {
   open: boolean;
