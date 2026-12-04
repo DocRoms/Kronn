@@ -162,6 +162,14 @@ pub fn validate_new_validation_specs_under(
     // against the project it runs in (that check is the authoritative one).
     let listed = crate::core::task_worker_lane_settings::all_validation_executables();
     for spec in validations {
+        if let Some(path) = cargo_target_dir_override(&spec.command) {
+            if std::path::Path::new(path).is_absolute() {
+                return Err(format!(
+                    "validation `{}` selects Cargo target directory `{path}` outside the lane's write roots; the gate already builds in the lane's target, so drop `--target-dir` or the `CARGO_TARGET_DIR=` override",
+                    spec.command
+                ));
+            }
+        }
         if let Err(rejection) =
             crate::core::quick_exec::check_command_line_with(&spec.command, &listed)
         {
@@ -172,6 +180,25 @@ pub fn validate_new_validation_specs_under(
         }
     }
     Ok(())
+}
+
+/// Extract an explicit Cargo target directory from the literal command form
+/// accepted by validation runners. Absolute overrides cannot be assumed to be
+/// inside the private target of the lane being launched.
+fn cargo_target_dir_override(command: &str) -> Option<&str> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    for (index, word) in words.iter().enumerate() {
+        if let Some(value) = word.strip_prefix("CARGO_TARGET_DIR=") {
+            return Some(value);
+        }
+        if *word == "--target-dir" {
+            return words.get(index + 1).copied();
+        }
+        if let Some(value) = word.strip_prefix("--target-dir=") {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// A backend/system actor — every provisioning write is attributed to it.
@@ -5154,7 +5181,7 @@ async fn validate_and_apply(
                 let reason = format!(
                     "validation environment: `{}` could not run ({})",
                     failure.command,
-                    first_line(&failure.output)
+                    first_error_line(&failure.output)
                 );
                 let outcome = hold_integration(db, exec_id, generic, reason, &cause.fix).await;
                 if cause.docker_elevation && outcome.is_ok() {
@@ -8840,7 +8867,12 @@ fn lane_environment_cause(
         || tail
             .iter()
             .any(|line| shell_reported_not_found(line) || make_reported_127(line));
-    let fix = if missing_tool {
+    let cargo_target_refusal = tail
+        .iter()
+        .any(|line| line.contains("failed to open:") && line.contains(".cargo-build-lock"));
+    let fix = if cargo_target_refusal {
+        "Cargo tried to write its target directory outside the lane's write roots. Drop `--target-dir` (or the `CARGO_TARGET_DIR=` override): the gate already builds in the lane's target, then resume integration."
+    } else if missing_tool {
         "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration."
     } else if any(SANDBOX_REFUSALS) {
         "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvrez ce chemin au profil du projet ou lancez la validation sur l'hôte, puis reprenez l'intégration."
@@ -8882,6 +8914,34 @@ fn first_line(text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or("");
     line.chars().take(240).collect()
+}
+
+/// Prefer the diagnostic when a runner prefixes captured output with a
+/// one-word process status such as `Failed`.
+fn first_error_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            !line.is_empty()
+                && !matches!(
+                    line.to_ascii_lowercase().as_str(),
+                    "failed" | "passed" | "success"
+                )
+        })
+        .unwrap_or("");
+    line.chars().take(240).collect()
+}
+
+#[cfg(test)]
+mod first_error_line_tests {
+    use super::first_error_line;
+
+    #[test]
+    fn skips_a_status_banner_before_the_diagnostic() {
+        let output = "Failed\nerror: failed to open: /repo/target/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
+        assert!(first_error_line(output).starts_with("error: failed to open:"));
+    }
 }
 
 /// The validation that went red on a candidate, as the worker and the principal
