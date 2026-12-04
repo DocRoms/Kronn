@@ -78,6 +78,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Dependencies: `calamine` 0.39 for RUSTSEC-2026-0628: 0.38 panics or
   allocates without bound on a crafted `.xls`, `.xlsb` or `.ods` file. The
   spreadsheet reader is unchanged.
+- Dependencies: `dompurify` 3.5.0, pulled in by mermaid, for GHSA-hrxw-jjj6-2g2j
+  (high) and GHSA-qm7q-q8h9-jg8q (moderate): two ways around
+  `SAFE_FOR_TEMPLATES`, where a template expression reassembles when the
+  sanitized output is parsed again.
 ### Added
 
 - Artifacts: an Artifact that declares `<meta name="kronn-runs">` follows the
