@@ -84,6 +84,21 @@ Release notes for 0.9.3 and earlier are available in the
   sanitized output is parsed again.
 ### Added
 
+- Workflows: a Claude Code Agent step can drive the owner's Chrome through
+  Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
+  step editor). Only a human grants it: an agent that gives it to a step, or
+  changes a browser step's prompt, agent, Quick Prompt, skills, profiles,
+  directives, MCPs, declared tools, read-only repositories or room, is refused.
+  The run must be at the Full trust level, one such step runs at a time, a
+  fallback never moves it off Claude Code, and it is refused under Docker. See
+  `docs/guides/owner-browser-step.md`.
+- Settings: "Agents read this machine's personal settings"
+  (`workers.agents_read_user_config`, Settings > Workers), on by default as
+  before, with a per-project override (follow, read, ignore). Off, Claude Code
+  starts with `--setting-sources project,local` and Codex with
+  `--ignore-user-config`, so a personal hook, skill or `CLAUDE.md` no longer
+  shapes a run. The direct Codex route (`KRONN_ACP_ADAPTER_CODEX=0`), Gemini CLI
+  and OpenCode keep reading them.
 - Artifacts: an Artifact that declares `<meta name="kronn-runs">` follows the
   unfinished workflow runs of its project live, Gates included. The host reads
   them once from `GET /api/workflows/active-runs`, then forwards each
@@ -142,6 +157,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Workflows: a BatchApiCall item keeps its JSON type when it is the lone
+  placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
+  sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a
+  saved QuickApi batch that fed a number field as text now sends a number (Jira
+  answered 400 on it). A placeholder inside text still renders flat, and a
+  single QuickApi run still sends text. `batch.item.<k>`, `item.<k>` and `<k>`
+  are typed alike; a null field stays `""`.
 - Orchestration: a lane whose validations start no build is no longer warmed
   (KT-1980). When a launch declares at least one validation and none of them
   can start a build (`cargo`, `make` or the project's declared first-build
@@ -176,6 +198,12 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Docs audit: the post-step audit inspects only the lines the step added. A
+  line already in the document, or one the remote's tips hold (read from
+  Kronn's private upstream mirror, never from a ref of the checkout), no longer
+  fails `develop` or `relecture` when it overlaps a sensitive value.
+- Artifacts: a sub-workflow child stays out of an Artifact's run feed, as in
+  the bell: its Gate shows through its parent.
 - Docs audit: a committed `.env*` file no longer counts as a secret. Its
   public defaults (`URLS_BASE=local.euronews.com`) made the post-step audit
   reject any document citing them. A `.env*` file is skipped only when it is
