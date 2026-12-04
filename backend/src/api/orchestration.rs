@@ -17234,10 +17234,11 @@ async fn revalidate_sent_back_execution(
 /// How long `/resume` waits for its resume before it answers that the resume
 /// was accepted and goes on in the background (KT-2225). A refusal is decided
 /// from the database within it; an integration (minutes of validations) is not.
-/// The tests keep the whole resume inside the request, to read its outcome.
-#[cfg(not(test))]
+/// The tests keep the whole resume inside the request, to read its outcome; this
+/// file is compiled in `kronn-l2`, whose tests come through `test-support`.
+#[cfg(not(any(test, feature = "test-support")))]
 pub const RESUME_ANSWER_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const RESUME_ANSWER_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// What a resume still running past [`RESUME_ANSWER_WINDOW`] answers.
@@ -20444,7 +20445,7 @@ pub struct ExecutionWaitOutcome {
 
 /// Hold until the execution is in one of `wait_for`, becomes terminal or the
 /// bounded timeout expires. A state already reached returns at once.
-pub(crate) async fn wait_for_execution_status(
+pub async fn wait_for_execution_status(
     db: &Database,
     exec_id: &str,
     wait_for: &[TaskExecutionStatus],
@@ -20476,7 +20477,7 @@ pub(crate) async fn wait_for_execution_status(
         if matched || status.is_terminal() || stranded || elapsed >= budget {
             return Ok(ExecutionWaitOutcome {
                 matched,
-                timed_out: !matched && !status.is_terminal(),
+                timed_out: !matched && !status.is_terminal() && !stranded,
                 waited_ms: elapsed.as_millis() as u64,
             });
         }
