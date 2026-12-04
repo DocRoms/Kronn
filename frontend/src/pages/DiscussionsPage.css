@@ -1596,9 +1596,8 @@
   flex-shrink: 0;
 }
 
-/* KT-595 — a decision this room is waiting on. Red rather than accent, and
-   deliberately not the unread pill: unread means "there is something to read",
-   this means "nothing moves until you answer". */
+/* KT-595 — a decision this room is waiting on: not the unread pill, since
+   nothing moves until you answer. Attention colour, red is kept for failures (KT-1867). */
 .disc-question-badge {
   display: inline-flex;
   align-items: center;
@@ -1607,8 +1606,8 @@
   min-width: 14px;
   padding: 1px 5px;
   border-radius: 6px;
-  background: var(--kr-error);
-  color: var(--kr-text-on-dark);
+  background: var(--kr-warning);
+  color: var(--kr-text-on-accent);
   font-size: 8px;
   font-weight: 800;
 }

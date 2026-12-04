@@ -1,16 +1,15 @@
-/* KT-595 — a decision the room is waiting on. Red while it waits, because it
-   is the one thing in the thread that stops other people working; quiet once
-   it is settled, because a resolved decision is history, not an alarm. */
+/* KT-1867 — a waiting decision takes the attention colour, not red: nothing
+   failed. Red is kept for a card that could not be recorded. */
 .disc-question-card {
   display: flex;
   flex-direction: column;
   gap: var(--kr-sp-3);
   margin: var(--kr-sp-3) 0;
   padding: var(--kr-sp-4);
-  border: 1px solid var(--kr-error);
+  border: 1px solid var(--kr-warning);
   border-left-width: 3px;
   border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-error-rgb), 0.06);
+  background: rgba(var(--kr-warning-rgb), 0.06);
 }
 
 .disc-question-card[data-state='answered'] {
@@ -34,7 +33,7 @@
   display: flex;
   align-items: center;
   gap: var(--kr-sp-2);
-  color: var(--kr-error);
+  color: var(--kr-warning);
   font-size: var(--kr-fs-2xs);
   font-weight: 600;
   text-transform: uppercase;
@@ -189,10 +188,10 @@
   gap: var(--kr-sp-2);
   align-self: flex-start;
   padding: 5px 14px;
-  border: 1px solid var(--kr-error);
+  border: 1px solid var(--kr-accent);
   border-radius: var(--kr-r-md);
-  background: var(--kr-error);
-  color: var(--kr-text-on-dark);
+  background: var(--kr-accent);
+  color: var(--kr-text-on-accent);
   font-size: var(--kr-fs-xs);
   font-weight: 600;
   cursor: pointer;
@@ -247,17 +246,16 @@
   font-size: var(--kr-fs-2xs);
 }
 
-/* KT-607 — the notation was refused, so there is nothing to decide here. Amber
-   rather than red: red is "the room is waiting on you", this is "an agent made
-   a mistake". */
+/* KT-607 — the notation was refused, so there is nothing to decide here: the
+   one failed state, hence the only red one (KT-1867). */
 .disc-question-card[data-state='invalid'] {
-  border-color: var(--kr-warning);
-  border-left-color: var(--kr-warning);
+  border-color: var(--kr-error);
+  border-left-color: var(--kr-error);
   background: var(--kr-bg-subtle);
 }
 
 .disc-question-card[data-state='invalid'] .disc-question-head {
-  color: var(--kr-warning);
+  color: var(--kr-error);
 }
 
 /* Two actions now sit side by side: answering and refusing. Refusing is
