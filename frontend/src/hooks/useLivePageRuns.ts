@@ -130,6 +130,8 @@ export function useLivePageRuns(
     const status = message.status as RunStatus;
     const previous = runsRef.current.get(message.run_id);
     const workflow = workflowsRef.current.get(message.workflow_id);
+    // Another project's run never enters the list: it costs no read.
+    if (workflow && !inScope(workflow.projectId)) return;
     // A run not listed yet may be a sub-workflow child, which the list tells
     // from the frame; the list also names a workflow not seen yet. A finished
     // run unknown to the list has nothing to show: it costs no read.
@@ -137,7 +139,6 @@ export function useLivePageRuns(
       if (!isFinishedRunStatus(status)) scheduleRefresh();
       return;
     }
-    if (!inScope(workflow.projectId)) return;
     // The Gate's own push names no step: keep the name the step's start gave.
     const currentStep = message.current_step
       ?? (previous && previous.step_index === message.step_index ? previous.current_step : null);

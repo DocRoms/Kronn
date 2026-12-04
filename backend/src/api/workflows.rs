@@ -3065,13 +3065,13 @@ pub async fn promote_shadow(
 pub const AGENT_OWNER_BROWSER_REFUSAL: &str = "Driving the owner's browser is a human \
      decision: it opens every session the owner has logged in. An agent cannot give it to \
      a step, nor change what a browser step says or does (its prompt, agent, Quick Prompt, skills, \
-     profiles, directives, MCPs or room): it only sends it back unchanged. Ask the user to set it in Kronn \
+     profiles, directives, MCPs, tools, read-only repositories or room): it only sends it back unchanged. Ask the user to set it in Kronn \
      (workflow editor, the step's \"Owner's browser\").";
 
 /// Whether `steps` give the owner's browser to a step that `stored` (the steps
 /// as saved, by name) did not already have it on, or keep it on a step whose
-/// prompt, agent, Quick Prompt, skills, profiles, directives, MCPs or room
-/// changed since a human granted it: what an agent may not do. The grant is to a step as the human saw it.
+/// prompt, agent, Quick Prompt, skills, profiles, directives, MCPs, tools,
+/// read-only repositories or room changed since a human granted it: what an agent may not do. The grant is to a step as the human saw it.
 pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> bool {
     let wants = |step: &WorkflowStep| {
         crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref())
@@ -3086,7 +3086,8 @@ pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> 
 
 /// What a human granted the browser to: the step's words, its agent, the Quick
 /// Prompt that fills an empty prompt (and its version and variables), and what
-/// it can reach (skills, profiles, directives, MCPs, room).
+/// it can reach (skills, profiles, directives, MCPs, tools, read-only
+/// repositories, room).
 fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
     known.agent == step.agent
         && known.prompt_template == step.prompt_template
@@ -3098,6 +3099,12 @@ fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
         && known.directive_ids == step.directive_ids
         && known.mcp_config_ids == step.mcp_config_ids
         && known.room_id == step.room_id
+        && known.read_only_repos == step.read_only_repos
+        && step_tools(known) == step_tools(step)
+}
+
+fn step_tools(step: &WorkflowStep) -> Option<&crate::models::StepTools> {
+    step.agent_settings.as_ref().and_then(|s| s.tools.as_ref())
 }
 
 pub const AGENT_SHADOW_REFUSAL: &str = "A step shadow runs the step once more beside \
@@ -9345,6 +9352,15 @@ mod tests {
             directive_ids: vec!["d".into()],
             mcp_config_ids: vec!["m".into()],
             room_id: Some("room-1".into()),
+            read_only_repos: vec!["repo-1".into()],
+            agent_settings: Some(crate::models::AgentSettings {
+                owner_browser: Some(true),
+                tools: Some(crate::models::StepTools {
+                    cli: vec!["Read".into()],
+                    kronn_internal: vec![],
+                }),
+                ..Default::default()
+            }),
             quick_prompt_id: Some("qp-1".into()),
             quick_prompt_version: Some(1),
             quick_prompt_variables: [("k".to_string(), "v".to_string())].into(),
@@ -9371,6 +9387,26 @@ mod tests {
             ("directives", Box::new(|s| s.directive_ids.clear())),
             ("mcps", Box::new(|s| s.mcp_config_ids.push("evil".into()))),
             ("room", Box::new(|s| s.room_id = Some("room-2".into()))),
+            (
+                "tools dropped",
+                Box::new(|s| {
+                    if let Some(settings) = s.agent_settings.as_mut() {
+                        settings.tools = None;
+                    }
+                }),
+            ),
+            (
+                "tools widened",
+                Box::new(|s| {
+                    if let Some(tools) = s.agent_settings.as_mut().and_then(|a| a.tools.as_mut()) {
+                        tools.cli.push("Bash".into());
+                    }
+                }),
+            ),
+            (
+                "read-only repos",
+                Box::new(|s| s.read_only_repos.push("repo-2".into())),
+            ),
             (
                 "quick prompt",
                 Box::new(|s| s.quick_prompt_id = Some("qp-2".into())),
@@ -13356,6 +13392,7 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
         })
         .unwrap();
         let import = |by_agent: bool| {
@@ -13382,6 +13419,7 @@ mod tests {
                         skill_choices: vec![],
                         content,
                         project_id: None,
+                        connection_choices: vec![],
                     }),
                 )
                 .await

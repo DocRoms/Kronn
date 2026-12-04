@@ -268,7 +268,7 @@ async fn a_refusal_after_a_failed_attempt_keeps_that_attempt() {
 /// not. With `chrome: false` there the step would also skip the `init` check and
 /// end green without a browser.
 #[tokio::test]
-#[serial_test::serial(owner_browser_lock, acp_adapter_env_toggle)]
+#[serial_test::serial(owner_browser_lock, acp_adapter_env_toggle, kronn_templates_env)]
 async fn a_browser_step_is_started_with_chrome_by_the_real_launch() {
     if crate::core::env::is_docker() {
         return;
