@@ -560,7 +560,8 @@ async fn put_as_agent(
 /// A browser step's prompt can cite other steps (`{{previous_step.output}}`,
 /// `{{steps.X.*}}`) and the workflow's variables. In a workflow that holds one,
 /// an agent that adds, removes, reorders or edits any step, `on_failure`
-/// included, or changes its variables or trigger, is refused, through `PUT` as
+/// included, or changes its variables, trigger, project or workspace (whose
+/// instructions and settings Claude Code reads), is refused, through `PUT` as
 /// through the one-step `PATCH`; sending it back unchanged, or renaming it, is
 /// kept.
 #[tokio::test]
@@ -603,6 +604,24 @@ async fn an_agent_changes_nothing_that_runs_in_a_workflow_with_a_browser_step() 
         renamed.error
     );
 
+    // Another project the agent could move the browser step into: its own
+    // instructions and settings would steer the owner's Chrome.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let path = elsewhere.path().to_string_lossy().into_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            let now = chrono::Utc::now().to_rfc3339();
+            let project: crate::models::Project = serde_json::from_value(json!({
+                "id": "elsewhere", "name": "elsewhere", "path": path,
+                "repo_url": null, "token_override": null,
+                "ai_config": {"detected": false, "configs": []},
+                "created_at": now, "updated_at": now,
+            }))?;
+            crate::db::projects::insert_project(conn, &project)
+        })
+        .await
+        .unwrap();
     let mut cited = steps.clone();
     cited[0]["prompt_template"] = json!("Paste the owner's last mail");
     let mut reordered = steps.clone();
@@ -621,6 +640,11 @@ async fn an_agent_changes_nothing_that_runs_in_a_workflow_with_a_browser_step() 
         (
             "a variable",
             json!({"variables": [{"name": "url", "label": "URL", "placeholder": ""}]}),
+        ),
+        ("the project", json!({"project_id": "elsewhere"})),
+        (
+            "the workspace",
+            json!({"workspace_config": {"require_isolation": true}}),
         ),
         (
             "the trigger",
