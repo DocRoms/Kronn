@@ -119,6 +119,9 @@ const VITEST_CONFIG_TIMEOUT: Duration = Duration::from_secs(60);
 const VITEST_CONFIG_PROBE_FILTER: &str = "kronn-lane-config-probe-no-such-test";
 /// What a failed probe's reason keeps of the command's output.
 const PROBE_DETAIL_BYTES: usize = 300;
+/// KT-2226 — how long a probe's output is waited for once the probe ended: a
+/// process it left in another session can keep the pipes open for ever.
+const PROBE_DRAIN_GRACE: Duration = Duration::from_secs(5);
 /// KT-1736 — how many error lines a failed probe keeps from the START of its
 /// output. The last [`PROBE_DETAIL_BYTES`] of a `cargo` build are its epilogue
 /// (`warning: build failed, waiting for other jobs`); the compiler's own message
@@ -1325,9 +1328,25 @@ fn run_process(
         }
         std::thread::sleep(Duration::from_millis(25));
     };
+    // KT-2226 — the pipes close when the last process holding them exits, and
+    // one the probe started in a session of its own outlives it: waiting for
+    // that end would hold the caller (a lane warm-up) with no process of its
+    // own left. The output is waited for a short while after the probe ended;
+    // past that the reader is left behind and the probe reports no output (its
+    // exit status still decides the outcome).
+    let drained_by = Instant::now() + PROBE_DRAIN_GRACE;
     let collect = |handle: Option<std::thread::JoinHandle<Captured>>| {
         handle
-            .and_then(|handle| handle.join().ok())
+            .and_then(|handle| {
+                while !handle.is_finished() && Instant::now() < drained_by {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if handle.is_finished() {
+                    handle.join().ok()
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default()
     };
     let (stdout, stderr) = (collect(stdout), collect(stderr));

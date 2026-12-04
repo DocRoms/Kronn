@@ -27,6 +27,7 @@ pub mod core {
     pub mod task_worker_seed_align;
     pub mod task_worker_seed_portable;
     pub mod task_worker_warm_plan;
+    pub mod warm_beacon;
 }
 
 pub use crate::db::Database;

@@ -45,6 +45,7 @@ use crate::core::task_worker_seed_align::{self, AlignRequest, Assessment};
 use crate::core::task_worker_seed_portable::{self, PortabilityReport};
 use crate::core::task_worker_warm_plan::{self, PlannedBuild, WarmPlan};
 use crate::core::task_worker_warm_skip::{self, WarmDecision, WarmSkip};
+use crate::core::warm_beacon;
 use crate::models::WarmingStepKind;
 
 pub use crate::core::task_worker_lane_settings::{worker_build_jobs, BUILD_JOBS_OVERRIDE_ENV};
@@ -542,6 +543,16 @@ impl WarmStartRecord {
             warm_plan: None,
             integration_seed: None,
             seed_portability: None,
+        }
+    }
+
+    /// KT-2226 — the record of a warm-up given up on because one of its steps
+    /// outlived its bound: the worker starts on the lane as it is (cold), and
+    /// the first build counts as timed out after `duration_ms`.
+    pub fn abandoned(reason: &str, build_jobs: u32, duration_ms: u64) -> Self {
+        Self {
+            first_build: FirstBuild::TimedOut { duration_ms },
+            ..Self::not_applicable(reason, build_jobs)
         }
     }
 
@@ -1085,6 +1096,9 @@ impl<'a, F: FnOnce(usize)> Slot<'a, F> {
         if let Some(failure) = self.failure {
             return Err(failure);
         }
+        // KT-2226 — the beacon says the warm-up queues; the caller marks what
+        // it runs once the slot is its own.
+        warm_beacon::mark(WarmingStepKind::GateWait);
         let queued = Instant::now();
         let mut waited = false;
         let on_wait = self.on_wait.take();
@@ -1518,6 +1532,7 @@ fn warm_lane_inner(
     };
 
     let seeding = Instant::now();
+    warm_beacon::mark(WarmingStepKind::SeedClone);
     let destination_present = lane.cargo_target_dir.join(DEBUG_DIR).exists();
     let mut states: Vec<CrateState> = Vec::new();
     let mut seed;
@@ -1593,6 +1608,7 @@ fn warm_lane_inner(
                     unresolved: None,
                     alignment: alignment.clone(),
                 }));
+                warm_beacon::mark(WarmingStepKind::SeedClone);
                 let (outcome, portability) =
                     clone_integration_seed(lane, &usable, clone, alignment, host.lock_wait, cancel);
                 seed = outcome;
@@ -1660,12 +1676,15 @@ fn warm_lane_inner(
                     state.alignment = match task_worker_seed_align::assess(&request) {
                         Assessment::Settled(alignment) => alignment,
                         Assessment::NeedsBuild(stale) => match slot.take() {
-                            Ok(()) => task_worker_seed_align::build_aligned(
-                                &request,
-                                &stale,
-                                host.seed_runner,
-                                cancel,
-                            ),
+                            Ok(()) => {
+                                warm_beacon::mark(WarmingStepKind::SeedClone);
+                                task_worker_seed_align::build_aligned(
+                                    &request,
+                                    &stale,
+                                    host.seed_runner,
+                                    cancel,
+                                )
+                            }
                             Err(SlotFailure::Cancelled) => {
                                 return record_of(
                                     lock_hash,
@@ -1704,6 +1723,7 @@ fn warm_lane_inner(
                         ),
                     }
                 } else {
+                    warm_beacon::mark(WarmingStepKind::SeedClone);
                     let (outcome, report) = seed_lane(lane, &home, &targets, clone);
                     if let (Some(report), Some(main)) = (report, &lane.main_checkout) {
                         extras.portability = Some(SeedPortability::of(main, report, None));
@@ -1962,6 +1982,7 @@ fn warm_lane_inner(
         };
     }
     let queued_ms = slot.queued_ms;
+    warm_beacon::mark(WarmingStepKind::FirstBuild);
     // A seed refresh run by this warm-up has its own bound: the first build's starts after it.
     let deadline = extras
         .refreshed_at
@@ -2230,7 +2251,7 @@ fn choose_integration_seed<F: FnOnce(usize)>(
         );
     }
     match slot.take() {
-        Ok(()) => {}
+        Ok(()) => warm_beacon::mark(WarmingStepKind::SeedClone),
         Err(SlotFailure::Cancelled) => {
             return IntegrationChoice::Cancelled(Some(not_used(why, None)))
         }
@@ -2562,6 +2583,7 @@ pub fn warm_worktree(
     on_wait: impl FnOnce(usize),
 ) -> WarmStartRecord {
     let provisioning = Instant::now();
+    warm_beacon::mark(WarmingStepKind::LaneProvision);
     match prepare_launch(work_dir) {
         Ok((lane, provisioned)) => {
             let provision_ms = provisioning.elapsed().as_millis() as u64;
