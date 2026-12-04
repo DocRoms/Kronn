@@ -23,7 +23,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
   onImported: (page: LivePage) => void;
   initialProjectId?: string;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [content, setContent] = useState('');
   const [filename, setFilename] = useState('');
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
@@ -190,6 +190,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
         </div>
         <SkillImportDecisions decisions={preview.skills} bindings={preview.bindings} choices={skillChoices} disabled={busy} t={t}
           onChoose={next => { setSkillChoices(next); setDirty(true); }} />
+        {(preview.pasted_ids_replaced ?? 0) > 0 && <p className="artifact-import-note" data-testid="import-pasted-ids">
+          {tp('imp.pastedIds', preview.pasted_ids_replaced)}</p>}
         {preview.entries.some(entry => entry.quick_exec && !entry.quick_exec.approved)
           && <p className="artifact-import-note">{t('pages.import.execApprovalRequired')}</p>}
         {preview.embed_origins.length > 0 && <div className="artifact-import-embeds" data-testid="import-embed-origins">

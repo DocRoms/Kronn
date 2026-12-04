@@ -1027,7 +1027,12 @@ not_carried?: Array<NotCarried>,
  * KT-2203 — the plugin each plugin config the steps name is for (config
  * id → plugin id), so an importer can offer its own of the same plugin.
  */
-connection_plugins?: { [key in string]: string }, };
+connection_plugins?: { [key in string]: string },
+/**
+ * KT-2206 — what the steps cite by id outside the typed fields and the
+ * declared refs, one row per object, and the missing bound objects.
+ */
+cited?: Array<CitedObject>, };
 
 export type ArtifactBundleDataset = { name: string, kind: LivePageDatasetKind,
 /**
@@ -1086,7 +1091,12 @@ bindings: Array<BindingImportDecision>,
  * The plugin and model connections the created resources name that this
  * Kronn lacks, to bind to a local one (KT-2203).
  */
-connections: Array<ConnectionImportNeed>, };
+connections: Array<ConnectionImportNeed>,
+/**
+ * KT-2206 — ids of bundled objects pasted in a step's text (a script,
+ * a prompt, a JsonData payload) that the import rewrites to the copies.
+ */
+pasted_ids_replaced: number, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -2552,6 +2562,67 @@ export type CitationStatus = { cite: string, file: string, line: number | null, 
  * Where a moved citation now starts.
  */
 current_line: number | null, };
+
+/**
+ * KT-2206 — one object the exported steps name outside the typed fields and
+ * the declared refs, or that they bind and that no longer exists here. One
+ * per object, with every place that names it.
+ */
+export type CitedObject = {
+/**
+ * `workflow`, `page`, `quick_prompt`, `quick_api`, `quick_exec`, or, for
+ * a missing one, `skill`, `directive`, `profile`.
+ */
+kind: string, id: string,
+/**
+ * Its name on this instance; empty when it no longer exists.
+ */
+name: string,
+/**
+ * The name of its project; `None` for a global object.
+ */
+project?: string,
+/**
+ * The file carries it (with what it uses) because a step cites its id.
+ */
+included: boolean,
+/**
+ * It no longer exists on this instance: nothing can carry it.
+ */
+missing: boolean,
+/**
+ * Why the file could not carry it although it exists, or why it is in
+ * the file although it was removed.
+ */
+reason?: CitedReason,
+/**
+ * With [`CitedReason::BroughtBack`]: the row whose object uses it by
+ * type, so the file carries it with that one.
+ */
+brought_by?: string, named_in: Array<CitedPlace>, };
+
+/**
+ * A step that names a [`CitedObject`], or a Quick object that binds it.
+ */
+export type CitedPlace = {
+/**
+ * The citing workflow; `None` for a Quick Prompt or a Quick API.
+ */
+workflow_id?: string,
+/**
+ * The workflow's name, or the Quick object's.
+ */
+owner: string,
+/**
+ * The step's name; `None` when the owner itself names it.
+ */
+step?: string, };
+
+/**
+ * KT-2206 — why a cited object is not in the file, or is in it although
+ * removed. The interface words it; the server's own error stays in its log.
+ */
+export type CitedReason = "unreadable" | "too_many" | "too_large" | "out_of_scope" | "brought_back";
 
 /**
  * Body of `POST /api/disc/claim-by-token`. A PEER calls this to ask "do you
@@ -5831,7 +5902,12 @@ skill_choices?: Array<SkillImportChoice>,
  * The local connection chosen for each missing one (KT-2203). A missing
  * connection without a choice keeps the legacy rebind.
  */
-connection_choices?: Array<ConnectionImportChoice>, };
+connection_choices?: Array<ConnectionImportChoice>,
+/**
+ * KT-2206 — leaves the ids pasted in scripts and prompts as they are:
+ * a clone keeps calling the originals.
+ */
+keep_pasted?: boolean, };
 
 /**
  * `required: false` is the explicit "none" the contract asks for, so an
@@ -14339,7 +14415,12 @@ not_carried?: Array<NotCarried>,
  * KT-2203 — the plugin each plugin config the steps name is for (config
  * id → plugin id), so an importer can offer its own of the same plugin.
  */
-connection_plugins?: { [key in string]: string }, };
+connection_plugins?: { [key in string]: string },
+/**
+ * KT-2206 — what the steps cite by id outside the typed fields and the
+ * declared refs, one row per object, and the missing bound objects.
+ */
+cited?: Array<CitedObject>, };
 
 export type WorkflowExportPage = { id: string, slug: string, title: string, html: string, created_by_agent: string | null, datasets: Array<WorkflowExportPageDataset>, };
 
@@ -14390,7 +14471,12 @@ missing_skills: Array<string>,
  * The plugin and model connections the file names that this Kronn
  * lacks, to bind to a local one (KT-2203).
  */
-connections: Array<ConnectionImportNeed>, };
+connections: Array<ConnectionImportNeed>,
+/**
+ * KT-2206 — ids of bundled objects pasted in a step's text (a script,
+ * a prompt, a JsonData payload) that the import rewrites to the copies.
+ */
+pasted_ids_replaced: number, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

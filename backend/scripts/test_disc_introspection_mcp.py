@@ -7318,10 +7318,15 @@ class WorkflowQpCrudToolTests(unittest.TestCase):
         with mock.patch.object(self.mod, "_http_text", fake_text), \
              mock.patch.object(self.mod, "_http", fake_http):
             self.mod.call_workflow_clone({"workflow_id": "wf-1", "project_id": "proj-1"})
-        self.assertEqual(fake_text.call_args.args, ("GET", "/api/workflows/wf-1/export"))
+        # KT-2206 — a clone follows no pasted id and keeps it as it is.
+        self.assertEqual(
+            fake_text.call_args.args,
+            ("GET", "/api/workflows/wf-1/export?follow_cited=false"),
+        )
         m1, p1, b1 = fake_http.call_args_list[0].args
         self.assertEqual((m1, p1), ("POST", "/api/workflows/import"))
         self.assertEqual(b1["content"], '{"kind":"x"}')
+        self.assertIs(b1["keep_pasted"], True)
         self.assertEqual(b1["project_id"], "proj-1")
         m2, p2, b2 = fake_http.call_args_list[1].args
         self.assertEqual((m2, p2), ("PUT", "/api/workflows/wf-new"))

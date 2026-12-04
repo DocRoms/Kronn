@@ -3146,8 +3146,10 @@ export const workflows = {
    *  Triggers a browser file download via Content-Disposition. Different
    *  contract from the regular `api()` helper (binary-style response,
    *  not the {success, data} envelope), so we bypass it. */
-  exportWorkflow: async (id: string): Promise<{ filename: string; blob: Blob }> => {
-    const r = await fetch(`/api/workflows/${id}/export`, { credentials: 'same-origin' });
+  exportWorkflow: async (id: string, exclude: string[] = []): Promise<{ filename: string; blob: Blob }> => {
+    // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
+    const query = exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : '';
+    const r = await fetch(`/api/workflows/${id}/export${query}`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
     const cd = r.headers.get('content-disposition') || '';
     const m = cd.match(/filename="([^"]+)"/);
@@ -3296,7 +3298,9 @@ export const executionVariables = {
 // ─── Pages vivantes (0.10.0) ──────────────────────────────────────────────
 
 export const pages = {
-  exportArtifact: (id: string) => api<ArtifactBundle>('GET', `/pages/${encodeURIComponent(id)}/export`),
+  /** KT-2206 — `exclude`: the objects the steps cite that the file leaves out. */
+  exportArtifact: (id: string, exclude: string[] = []) => api<ArtifactBundle>('GET',
+    `/pages/${encodeURIComponent(id)}/export${exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : ''}`),
   previewImport: (request: ArtifactImportRequest) => api<ArtifactImportPreview>('POST', '/pages/import/preview', request),
   importArtifact: (request: ArtifactImportRequest) => api<ArtifactImportResult>('POST', '/pages/import', request),
   capability: () => api<LivePagesCapability>('GET', '/pages/capability'),

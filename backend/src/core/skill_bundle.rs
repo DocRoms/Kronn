@@ -247,12 +247,96 @@ fn checked(skill: &BundledSkill) -> Result<String, String> {
         .ok_or_else(|| format!("Bundled skill `{}` is not a valid skill file", skill.id))
 }
 
+/// Where every `8-4-4-4-12` hexadecimal id written in `text` starts.
+pub fn uuid_starts(text: &str) -> Vec<usize> {
+    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
+    let bytes = text.as_bytes();
+    let hex = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_hexdigit);
+    let mut found = Vec::new();
+    let mut start = 0;
+    while start + 36 <= bytes.len() {
+        let mut at = start;
+        let whole = GROUPS.iter().enumerate().all(|(index, len)| {
+            let digits = (at..at + len).all(hex);
+            at += len;
+            let dash = index == 4 || bytes.get(at) == Some(&b'-');
+            at += 1;
+            digits && dash
+        });
+        // An id inside a longer run of hex digits is another value.
+        if whole && !(start > 0 && hex(start - 1)) && !hex(start + 36) {
+            found.push(start);
+            start += 36;
+        } else {
+            start += 1;
+        }
+    }
+    found
+}
+
+/// KT-2206 — `(file, local)`, both lowercase: whether `local` is one of the
+/// copies earlier imports into this scope made of the object whose id `file`
+/// the file pastes, and still exists there (the import-copy history). Any
+/// other id is another object, so another text.
+pub type Pasted<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+/// No earlier import made a copy of anything.
+pub fn no_copies(_: &str, _: &str) -> bool {
+    false
+}
+
+/// KT-2206 — whether `local` is `file`, but where `file` pastes the id of an
+/// object it carries and `local` writes a live copy an earlier import made
+/// of that very object (`copy_of`). Any other id differs.
+pub fn same_but_pasted(file: &str, local: &str, copy_of: Pasted<'_>) -> bool {
+    if file == local {
+        return true;
+    }
+    if file.len() != local.len() {
+        return false;
+    }
+    let (file_bytes, local_bytes) = (file.as_bytes(), local.as_bytes());
+    let local_ids: BTreeSet<usize> = uuid_starts(local).into_iter().collect();
+    let mut last = 0;
+    for start in uuid_starts(file) {
+        let end = start + 36;
+        if file_bytes[last..start] != local_bytes[last..start] {
+            return false;
+        }
+        let same = file_bytes[start..end] == local_bytes[start..end];
+        // `local_ids` holds `start`: `local[start..end]` is a whole ASCII id.
+        if !same
+            && !(local_ids.contains(&start)
+                && copy_of(
+                    &file[start..end].to_ascii_lowercase(),
+                    &local[start..end].to_ascii_lowercase(),
+                ))
+        {
+            return false;
+        }
+        last = end;
+    }
+    file_bytes[last..] == local_bytes[last..]
+}
+
 /// What an import into `project_id` does with each bundled skill. A local
 /// skill counts only when it is global or belongs to that project.
 pub fn plan(
     bundled: &[BundledSkill],
     choices: &[SkillImportChoice],
     project_id: Option<&str>,
+) -> Result<Vec<SkillImportDecision>, String> {
+    plan_pasted(bundled, choices, project_id, &no_copies)
+}
+
+/// [`plan`], where a local skill is also the same as a bundled one when it
+/// writes, where the file pastes the id of an object it carries, a live copy
+/// an earlier import made of that object (`pasted`, KT-2206).
+pub fn plan_pasted(
+    bundled: &[BundledSkill],
+    choices: &[SkillImportChoice],
+    project_id: Option<&str>,
+    pasted: Pasted<'_>,
 ) -> Result<Vec<SkillImportDecision>, String> {
     let mut sources = BTreeSet::new();
     let mut names = Vec::with_capacity(bundled.len());
@@ -276,11 +360,12 @@ pub fn plan(
         }
     }
     let visible = |owner: Option<&str>| owner.is_none_or(|owner| Some(owner) == project_id);
-    let local: Vec<(String, String)> = super::skills::custom_skill_files()
+    let local: Vec<(String, String, String)> = super::skills::custom_skill_files()
         .into_iter()
         .filter_map(|(id, raw)| {
             let skill = super::skills::parse_skill_markdown(&id, &raw, false)?;
-            visible(skill.project_id.as_deref()).then(|| (id, sha256_hex(&portable_content(&raw))))
+            let content = portable_content(&raw);
+            visible(skill.project_id.as_deref()).then(|| (id, sha256_hex(&content), content))
         })
         .collect();
     let catalog = super::skills::list_all_skills();
@@ -288,11 +373,16 @@ pub fn plan(
         .iter()
         .zip(names)
         .map(|(skill, name)| {
-            let identical = local
-                .iter()
-                .filter(|(_, hash)| *hash == skill.sha256)
-                .min_by_key(|(id, _)| (id != &skill.id, id.clone()))
-                .map(|(id, _)| id.clone());
+            let first = |same: &dyn Fn(&(String, String, String)) -> bool| {
+                local
+                    .iter()
+                    .filter(|entry| same(entry))
+                    .min_by_key(|(id, _, _)| (id != &skill.id, id.clone()))
+                    .map(|(id, _, _)| id.clone())
+            };
+            let identical = first(&|(_, hash, _)| *hash == skill.sha256).or_else(|| {
+                first(&|(_, _, content)| same_but_pasted(&skill.content, content, pasted))
+            });
             if let Some(existing) = identical {
                 return SkillImportDecision {
                     source_id: skill.id.clone(),
@@ -730,5 +820,64 @@ mod tests {
         // Same project as the existing one: identical content is reused.
         let decisions = plan(&[bundled], &[], Some("p-other")).unwrap();
         assert_eq!(decisions[0].action, SkillImportAction::Reuse);
+    }
+
+    #[test]
+    fn a_text_is_the_same_but_for_the_pasted_ids_of_bundled_objects() {
+        let source = "0ceb120c-3b4d-4e5f-8a9b-000000000002";
+        let copy = "11111111-2222-4333-8444-555555555555";
+        let other = "99999999-2222-4333-8444-555555555555";
+        let bundled = |file: &str, local: &str| file == source && local == copy;
+        let file = format!("Trigger {source}, then {other}.");
+        assert!(same_but_pasted(&file, &file, &bundled));
+        // An earlier import rewrote the bundled id to its copy.
+        assert!(same_but_pasted(
+            &file,
+            &format!("Trigger {copy}, then {other}."),
+            &bundled
+        ));
+        assert!(same_but_pasted(
+            &file.to_uppercase(),
+            &format!(
+                "TRIGGER {}, THEN {}.",
+                copy.to_uppercase(),
+                other.to_uppercase()
+            ),
+            &bundled
+        ));
+        // Another id, other words, or an id that is not a whole one differ.
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {source}, then {copy}."),
+            &bundled
+        ));
+        // A bundled id written as another object's id is another text, even
+        // the copy of another bundled object (a teammate's real change).
+        let unrelated = "22222222-3333-4444-8555-666666666666";
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {unrelated}, then {other}."),
+            &bundled
+        ));
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {copy}, then {other}."),
+            &no_copies
+        ));
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {copy}, than {other}."),
+            &bundled
+        ));
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {}x, then {other}.", &copy[..35]),
+            &bundled
+        ));
+        assert!(!same_but_pasted(
+            &file,
+            &format!("Trigger {copy}, then {other}"),
+            &bundled
+        ));
     }
 }

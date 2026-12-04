@@ -8745,12 +8745,14 @@ def call_workflow_clone(args):
     The clone always lands DISABLED (draft discipline — clones never
     auto-fire) with a distinct name, so the user never stares at two
     identically-named workflows. The agent enables it via
-    `workflow_set_enabled` when ready to test."""
+    `workflow_set_enabled` when ready to test.
+    KT-2206 — a clone follows no id a script or a prompt pastes, and keeps
+    those ids as they are: its scripts call the originals, as before."""
     wid = args.get("workflow_id") or args.get("id")
     if not wid:
         raise RuntimeError("workflow_clone: missing required 'workflow_id'")
-    envelope = _http_text("GET", f"/api/workflows/{wid}/export")
-    import_body = {"content": envelope}
+    envelope = _http_text("GET", f"/api/workflows/{wid}/export?follow_cited=false")
+    import_body = {"content": envelope, "keep_pasted": True}
     pid = args.get("project_id")
     if pid is None:
         pid = _current_project_id()

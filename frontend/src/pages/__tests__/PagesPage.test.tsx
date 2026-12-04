@@ -77,6 +77,7 @@ vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     locale: 'fr',
     t: (key: string, ...args: (string | number)[]) => args.length > 0 ? `${key}:${args.join(',')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
   }),
 }));
 vi.mock('../../lib/live-page-sandbox', async importOriginal => ({
@@ -267,29 +268,97 @@ describe('PagesPage', () => {
     expect(await screen.findByTestId('artifact-export-redacted')).toHaveTextContent('imp.exportRedacted');
   });
 
-  it('lists what the bundle names and does not hold before it downloads (KT-1843)', async () => {
+  it('sums up what the bundle carries for its citations before it downloads (KT-2206)', async () => {
     vi.mocked(triggerDownload).mockClear();
-    vi.mocked(pagesApi.exportArtifact).mockResolvedValue({ kind: 'kronn.artifact', version: 1, not_carried: [
-      { kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', named_in: 'Refresh › call' },
-    ] } as never);
+    const cited = [{ kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', name: 'Jira read', included: true,
+      missing: false, named_in: [{ workflow_id: 'wf-1', owner: 'Refresh', step: 'call' }] }];
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValue({ kind: 'kronn.artifact', version: 1, cited } as never);
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     fireEvent.click(screen.getByText('pages.export'));
     fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
-    const dialog = await screen.findByTestId('export-not-carried');
-    expect(dialog).toHaveTextContent('4339ea95-0000-4000-8000-000000000001');
+    const dialog = await screen.findByTestId('export-cited');
+    expect(dialog).toHaveTextContent('Jira read');
     expect(triggerDownload).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
-    expect(screen.queryByTestId('export-not-carried')).toBeNull();
+    expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(triggerDownload).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('pages.export'));
     fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
-    fireEvent.click(await screen.findByTestId('export-not-carried-download'));
+    fireEvent.click(await screen.findByTestId('export-cited-download'));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('adobe-signals.kronn-artifact.json');
-    expect(screen.queryByTestId('export-not-carried')).toBeNull();
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+
+    // A removed row: the bundle is built again without it, the summary shows
+    // what the server built, and that file downloads.
+    vi.mocked(triggerDownload).mockClear();
+    vi.mocked(pagesApi.exportArtifact).mockClear();
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    const removed = { kind: 'kronn.artifact', version: 1, cited: [{ ...cited[0], included: false }] };
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValueOnce(removed as never);
+    fireEvent.click(await screen.findByRole('button', { name: 'exp.cited.removeNamed:Jira read' }));
+    expect(await screen.findByTestId('export-cited-warning')).toHaveTextContent('exp.cited.removedWarning:1');
+    expect(vi.mocked(pagesApi.exportArtifact).mock.calls.at(-1)?.[1]).toEqual([cited[0].id]);
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(JSON.stringify(removed));
+    expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a rebuild that lands after Cancel, and shows a failed one in the summary (KT-2206)', async () => {
+    vi.mocked(triggerDownload).mockClear();
+    const cited = [{ kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', name: 'Jira read', included: true,
+      missing: false, named_in: [{ workflow_id: 'wf-1', owner: 'Refresh', step: 'call' }] }];
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValue({ kind: 'kronn.artifact', version: 1, cited } as never);
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    let land: (value: unknown) => void = () => {};
+    vi.mocked(pagesApi.exportArtifact).mockReturnValueOnce(new Promise(resolve => { land = resolve; }) as never);
+    fireEvent.click(await screen.findByRole('button', { name: 'exp.cited.removeNamed:Jira read' }));
+    expect(screen.getByRole('status')).toHaveTextContent('exp.cited.updating');
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    await act(async () => { land({ kind: 'kronn.artifact', version: 1, cited: [{ ...cited[0], included: false }] }); });
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    vi.mocked(pagesApi.exportArtifact).mockRejectedValueOnce(new Error('Network down'));
+    fireEvent.click(await screen.findByRole('button', { name: 'exp.cited.removeNamed:Jira read' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('exp.cited.failed');
+    expect(screen.getByTestId('export-cited')).toBeInTheDocument();
+    expect(triggerDownload).not.toHaveBeenCalled();
+  });
+
+  it('drops an export answer that lands after the summary it would replace was cancelled (KT-2206)', async () => {
+    vi.mocked(triggerDownload).mockClear();
+    const cited = [{ kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', name: 'Jira read', included: true,
+      missing: false, named_in: [{ workflow_id: 'wf-1', owner: 'Refresh', step: 'call' }] }];
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValueOnce({ kind: 'kronn.artifact', version: 1, cited } as never);
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    await screen.findByTestId('export-cited');
+    // The summary is modal and a second export is refused while one runs, so
+    // only a click behind the summary starts another export now; its answer
+    // still counts only while it is the latest request.
+    let land: (value: unknown) => void = () => {};
+    vi.mocked(pagesApi.exportArtifact).mockReturnValueOnce(new Promise(resolve => { land = resolve; }) as never);
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact', hidden: true }));
+    expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    await act(async () => { land({ kind: 'kronn.artifact', version: 1, cited }); });
+    expect(screen.queryByTestId('export-cited')).toBeNull();
+    expect(triggerDownload).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('offers an import even when no Artifact exists', async () => {

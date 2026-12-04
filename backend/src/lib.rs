@@ -1010,6 +1010,12 @@ async fn bridge_gate(
     };
     // Handlers that pick a project or a list themselves read the grant's.
     parts.extensions.insert(admitted.caller.clone());
+    parts
+        .extensions
+        .insert(crate::core::bridge_token::ReadScope {
+            grant: admitted.grant.clone(),
+            reach: admitted.reach.clone(),
+        });
     let response = next
         .run(axum::extract::Request::from_parts(parts, body))
         .await;

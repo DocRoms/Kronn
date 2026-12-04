@@ -19,7 +19,7 @@ import type {
   QuickApi, CreateQuickApiRequest, QuickExec, CreateQuickExecRequest,
   JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep, PendingApprovalLine, UpdateWorkflowRequest,
 } from '../types/generated';
-import type { ConnectionImportNote, NotCarried, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { CitedObject, ConnectionImportNote, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
@@ -61,8 +61,8 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
 import { describeRedacted, exportRedactionNotice, redactedFieldsIn } from '../lib/redactedFields';
-import { notCarriedIn } from '../lib/exportReport';
-import { ExportNotCarriedDialog } from '../components/ExportNotCarriedDialog';
+import { citedIn } from '../lib/exportReport';
+import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { AGENT_LABELS } from '../lib/constants';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { isHeavyOutput } from '../lib/heavyOutput';
@@ -896,9 +896,21 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const triggeringRef = useRef(false);
   const [cancellingRunIds, setCancellingRunIds] = useState<Set<string>>(new Set());
 
-  // A workflow export waiting for the "named but not in the file" dialog (KT-1843).
+  // A workflow export waiting for the summary of what its steps cite by id
+  // (KT-1843, KT-2206).
   type WorkflowExportFile = { filename: string; blob: Blob; name: string };
-  const [pendingExport, setPendingExport] = useState<(WorkflowExportFile & { notCarried: NotCarried[] }) | null>(null);
+  const [pendingExport, setPendingExport] = useState<(WorkflowExportFile & { workflowId: string; cited: CitedObject[]; excluded: string[] }) | null>(null);
+  const [pendingExportBusy, setPendingExportBusy] = useState(false);
+  const [pendingExportError, setPendingExportError] = useState<string | null>(null);
+  // KT-2206 — the latest rebuild of the summary's file: an older answer, or
+  // one that lands after Cancel or Download, is dropped.
+  const exportRebuild = useRef(0);
+  const closeExportSummary = () => {
+    exportRebuild.current += 1;
+    setPendingExportBusy(false);
+    setPendingExportError(null);
+    setPendingExport(null);
+  };
   const finishExport = async ({ filename, blob, name }: WorkflowExportFile) => {
     triggerDownload(filename, blob);
     if (toastProp) toastProp(t('wf.exportDone').replace('{name}', name), 'success');
@@ -3347,26 +3359,51 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 }}
                 onGateDecided={() => setLiveRun(null)}
                 onExport={async () => {
+                  // Two quick exports (or of two workflows): only the last
+                  // one's answer opens the summary or downloads.
+                  const request = ++exportRebuild.current;
                   try {
                     const { filename, blob } = await workflowsApi.exportWorkflow(detailWorkflow.id);
                     const pending = { filename, blob, name: detailWorkflow.name };
-                    // What the file names and does not hold is shown before it leaves.
-                    const notCarried = notCarriedIn(await blob.text());
-                    if (notCarried.length > 0) setPendingExport({ ...pending, notCarried });
+                    // What the steps cite by id is summed up before the file leaves.
+                    const cited = citedIn(await blob.text());
+                    if (request !== exportRebuild.current) return;
+                    if (cited.length > 0) setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [] });
                     else await finishExport(pending);
                   } catch (e) {
-                    if (toastProp) toastProp(userError(e), 'error');
+                    if (request === exportRebuild.current && toastProp) toastProp(userError(e), 'error');
                   }
                 }}
               />
             )}
             {pendingExport && (
-              <ExportNotCarriedDialog
-                items={pendingExport.notCarried}
-                onCancel={() => setPendingExport(null)}
+              <ExportCitedDialog
+                cited={pendingExport.cited}
+                excluded={pendingExport.excluded}
+                busy={pendingExportBusy}
+                error={pendingExportError}
+                onCancel={closeExportSummary}
+                onChange={async excluded => {
+                  // A row removed or put back: the file is built again, and
+                  // the summary describes the file that downloads.
+                  const pending = pendingExport;
+                  const request = ++exportRebuild.current;
+                  setPendingExportBusy(true);
+                  setPendingExportError(null);
+                  try {
+                    const { filename, blob } = await workflowsApi.exportWorkflow(pending.workflowId, excluded);
+                    const cited = citedIn(await blob.text());
+                    if (request !== exportRebuild.current) return;
+                    setPendingExport({ ...pending, filename, blob, cited, excluded });
+                  } catch (e) {
+                    if (request === exportRebuild.current) setPendingExportError(userError(e));
+                  } finally {
+                    if (request === exportRebuild.current) setPendingExportBusy(false);
+                  }
+                }}
                 onDownload={() => {
                   const pending = pendingExport;
-                  setPendingExport(null);
+                  closeExportSummary();
                   void finishExport(pending);
                 }}
               />
@@ -4916,6 +4953,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         disabled={importingSubmit}
                         t={t}
                       />
+                      {(importSkills?.pasted_ids_replaced ?? 0) > 0 && (
+                        <p className="text-sm text-muted mt-4" role="note" data-testid="import-pasted-ids">
+                          {tp('imp.pastedIds', importSkills?.pasted_ids_replaced ?? 0)}
+                        </p>
+                      )}
                       <p className="text-sm text-muted mt-4" role="note" data-testid="import-disabled-note">
                         {t('imp.workflowDisabledNote')}
                       </p>

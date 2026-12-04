@@ -1,0 +1,33 @@
+[package]
+name = "kronn-portability"
+description = "Kronn backend, feature crate: what an export carries and the bundles it writes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "kronn_portability"
+path = "../../src/portability.rs"
+
+[features]
+default = ["full-tests"]
+full-tests = []
+# Test helpers of this crate, for the tests of the crates above it.
+test-support = ["kronn-l0/test-support", "kronn-l1/test-support"]
+
+[dependencies]
+kronn-l0 = { path = "../l0", default-features = false }
+kronn-l1 = { path = "../l1", default-features = false }
+anyhow = { workspace = true }
+inventory = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
+kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

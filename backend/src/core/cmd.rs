@@ -1609,6 +1609,7 @@ mod tests {
             ("backend/src/layer2.rs", 1),
             ("backend/src/layer3.rs", 1),
             ("backend/src/lanes.rs", 1),
+            ("backend/src/portability.rs", 1),
             ("backend/src/audit.rs", 1),
             ("backend/src/plugins.rs", 1),
             ("backend/tests/api_tests.rs", 1),

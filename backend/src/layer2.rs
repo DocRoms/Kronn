@@ -61,19 +61,18 @@ pub mod core {
         integration_seed, task_worker_lane_warm, task_worker_seed_align, task_worker_seed_portable,
         task_worker_warm_plan,
     };
+    pub use kronn_portability::core::{binding_bundle, export_graph, export_report};
     pub mod agent_fallback;
     pub mod approved_scripts;
     pub mod argv_roles;
     pub mod audit_validation;
     pub mod backup_files;
-    pub mod binding_bundle;
     pub mod briefing_docs;
     pub mod cli_access_probe;
     pub mod connection_fallback;
     pub mod cross_audit;
     pub mod cross_audit_decision;
     pub mod db_reclaim;
-    pub mod export_report;
     pub mod inline_code;
     pub mod project_profile;
     pub mod repo_facts;
