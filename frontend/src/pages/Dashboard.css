@@ -2438,16 +2438,6 @@ button.dash-badge-tech-debt {
   flex: 0 0 auto;
 }
 
-.project-list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  justify-content: space-between;
-  padding: var(--kr-sp-2) var(--kr-sp-3);
-  border-bottom: 1px solid var(--kr-border-light);
-}
-
 .project-shell {
   height: 100%;
   min-height: 440px;
@@ -2472,144 +2462,6 @@ button.dash-badge-tech-debt {
   min-height: 240px;
   gap: var(--kr-sp-3);
   font-size: var(--kr-fs-sm);
-}
-
-.project-list-result-count {
-  margin: 0 4px var(--kr-sp-3);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-
-.project-group-btn {
-  width: 100%;
-}
-
-.project-sidebar-state-icon[data-tone='success'] { color: var(--kr-success); }
-.project-sidebar-state-icon[data-tone='warning'] { color: var(--kr-warning); }
-.project-sidebar-state-icon[data-tone='running'] { color: var(--kr-cyan); }
-.project-sidebar-state-icon[data-tone='info'] { color: var(--kr-accent); }
-.project-sidebar-state-icon[data-tone='error'] { color: var(--kr-error); }
-
-.project-sidebar-docker-up {
-  display: inline-flex;
-  height: 16px;
-  align-items: center;
-  gap: 2px;
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--kr-success) 40%, var(--kr-border));
-  border-radius: var(--kr-r-xs);
-  background: color-mix(in srgb, var(--kr-success) 9%, var(--kr-bg-elevated));
-  color: color-mix(in srgb, var(--kr-success) 76%, var(--kr-text-primary));
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: .03em;
-}
-
-.project-sidebar-meta-count {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 2px;
-  color: var(--kr-text-faint);
-  font-size: 10px;
-}
-
-.project-sidebar-row .disc-item[data-hidden='true'] {
-  opacity: 0.72;
-}
-
-.project-list-card {
-  position: relative;
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  gap: 7px;
-  margin-bottom: var(--kr-sp-3);
-  padding: 13px 14px 12px 17px;
-  overflow: hidden;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-lg);
-  background: linear-gradient(135deg, var(--kr-bg-card), color-mix(in srgb, var(--kr-bg-hover) 48%, var(--kr-bg-card)));
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
-}
-
-.project-list-card:hover {
-  border-color: color-mix(in srgb, var(--kr-accent) 38%, var(--kr-border-light));
-  transform: translateY(-1px);
-}
-
-.project-list-card[data-active='true'] {
-  border-color: color-mix(in srgb, var(--kr-accent) 62%, var(--kr-border-light));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--kr-accent) 8%, var(--kr-bg-card)), var(--kr-bg-card));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--kr-accent) 12%, transparent);
-}
-
-.project-list-card[data-hidden='true'] {
-  opacity: .72;
-}
-
-.project-list-card-rail {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--kr-text-faint);
-}
-
-.project-list-card-rail[data-tone='success'] { background: var(--kr-success); }
-.project-list-card-rail[data-tone='warning'] { background: var(--kr-warning); }
-.project-list-card-rail[data-tone='running'] { background: var(--kr-cyan); }
-.project-list-card-rail[data-tone='info'] { background: var(--kr-accent); }
-
-.project-list-card-head,
-.project-list-card-status,
-.project-list-card-meta {
-  display: flex;
-  align-items: center;
-}
-
-.project-list-card-head {
-  justify-content: space-between;
-  gap: var(--kr-sp-3);
-}
-
-.project-list-card-name {
-  overflow: hidden;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  font-weight: 750;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-list-card-chevron {
-  flex: 0 0 auto;
-  color: var(--kr-text-faint);
-  transition: transform 150ms ease, color 150ms ease;
-}
-
-.project-list-card[data-active='true'] .project-list-card-chevron {
-  color: var(--kr-accent-ink);
-  transform: translateX(2px);
-}
-
-.project-list-card-path {
-  overflow: hidden;
-  color: var(--kr-text-faint);
-  font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-list-card-status {
-  flex-wrap: wrap;
-  gap: 5px;
 }
 
 .project-status-chip,
@@ -2650,19 +2502,6 @@ button.dash-badge-tech-debt {
 
 .project-alert-chip[data-tone='error'] {
   color: var(--kr-error);
-}
-
-.project-list-card-meta {
-  gap: var(--kr-sp-4);
-  padding-top: 2px;
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-2xs);
-}
-
-.project-list-card-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .project-list-empty,

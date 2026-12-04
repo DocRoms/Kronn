@@ -109,9 +109,9 @@ function mockProjectsList(page: Page, projectId: string) {
 /** Select the mocked project explicitly: mobile starts on the master list,
  *  and persisted desktop selection may point at a project outside this fixture. */
 async function selectFixtureProject(page: Page, projectId: string) {
-  const row = page.getByTestId(`project-list-item-${projectId}`);
+  const row = page.locator(`[data-section-id="all"] [data-row-id="${projectId}"] .collection-row-open`);
   await expect(row).toBeVisible({ timeout: 10_000 });
-  await row.locator('.disc-item-open').click();
+  await row.click();
   await expect(page.locator(`#project-detail-${projectId}`)).toBeVisible({ timeout: 10_000 });
 }
 

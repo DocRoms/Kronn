@@ -7,12 +7,13 @@
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import type { Project } from '../../types/generated';
+import type { AuditProgress, Discussion, DriftCheckResponse, McpConfigDisplay, Project, WorkflowSummary } from '../../types/generated';
 
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) =>
       args.length ? `${key} ${args.map(String).join(' ')}` : key,
+    tp: (key: string, count: number) => `${key} ${count}`,
   }),
 }));
 vi.mock('../ProjectCard', () => ({
@@ -31,6 +32,10 @@ import { expectOnePrimary } from '../../test/onePrimary';
 import { visibleSolidButtons } from '../../lib/solidButtons';
 
 const noop = () => {};
+// KT-1893 — the shell draws the rows: a section by its id, a row by the project's.
+const section = (id: string) => document.querySelector<HTMLElement>(`[data-section-id="${id}"]`)!;
+const item = (id: string, sectionId = 'all') => document.querySelector<HTMLElement>(`[data-section-id="${sectionId}"] [data-row-id="${id}"]`);
+const openButton = (id: string) => item(id)!.querySelector<HTMLElement>('.collection-row-open')!;
 
 function proj(id: string, name: string, path: string, path_exists?: boolean, updatedAt = '2026-01-01T00:00:00Z'): Project {
   return {
@@ -92,7 +97,7 @@ describe('ProjectList — missing-path banner', () => {
       proj('p3', 'Gamma', '/repos/gamma', true),
     ]);
 
-    expect(within(screen.getByTestId('project-section-all')).getAllByTestId(/^project-list-item-/)).toHaveLength(3);
+    expect(section('all').querySelectorAll('.collection-row')).toHaveLength(3);
     expect(screen.getAllByTestId(/^card-/)).toHaveLength(1);
     expect(screen.getByRole('complementary', { name: 'projects.title' })).toHaveClass('collection-shell-sidebar');
   });
@@ -172,9 +177,9 @@ describe('ProjectList — missing-path banner', () => {
       />,
     );
 
-    const alphaRow = screen.getByTestId('project-list-item-p1').querySelector('.disc-item-open');
+    const alphaRow = openButton('p1');
     expect(alphaRow).toHaveAttribute('aria-current', 'true');
-    fireEvent.click(screen.getByTestId('project-list-item-p2').querySelector('.disc-item-open')!);
+    fireEvent.click(openButton('p2'));
     expect(onSetExpandedId).toHaveBeenCalledWith('p2');
   });
 
@@ -191,7 +196,7 @@ describe('ProjectList — missing-path banner', () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId('project-list-item-p2').querySelector('.disc-item-open')!, { ctrlKey: true });
+    fireEvent.click(openButton('p2'), { ctrlKey: true });
 
     expect(open).toHaveBeenCalledWith(`${window.location.origin}/projects/p2`, '_blank', 'noopener,noreferrer');
     // The list auto-selects its first project on mount; the Ctrl-clicked one stays unselected.
@@ -217,13 +222,13 @@ describe('ProjectList — missing-path banner', () => {
       proj('p2', 'Beta', '/repos/beta', true),
     ]);
 
-    expect((await screen.findAllByLabelText('projects.master.dockerUp'))[0]).toHaveTextContent('UP');
+    // A labelled marker before the title.
+    expect((await screen.findAllByRole('img', { name: 'projects.master.dockerUp' }))[0]).toHaveAttribute('data-marker', 'docker');
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter' }));
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter.dockerRunning' }));
 
-    const allProjects = screen.getByTestId('project-section-all');
-    expect(within(allProjects).queryByTestId('project-list-item-p1')).not.toBeInTheDocument();
-    expect(within(allProjects).getByTestId('project-list-item-p2')).toBeInTheDocument();
+    expect(item('p1')).not.toBeInTheDocument();
+    expect(item('p2')!).toBeInTheDocument();
   });
 
   it('shows the singular banner for exactly one missing project', () => {
@@ -251,14 +256,14 @@ describe('ProjectList — missing-path banner', () => {
     ]);
     // Both compact list entries are visible initially. Only one heavy detail
     // card is mounted at a time by the master/detail layout.
-    expect(screen.getByTestId('project-list-item-p1')).toBeInTheDocument();
-    expect(screen.getByTestId('project-list-item-p2')).toBeInTheDocument();
+    expect(item('p1')!).toBeInTheDocument();
+    expect(item('p2')!).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('projects.missingBanner.showOnly'));
 
     // Now only the missing one remains; the toggle flips to "show all".
-    expect(screen.queryByTestId('project-list-item-p1')).not.toBeInTheDocument();
-    expect(screen.getByTestId('project-list-item-p2')).toBeInTheDocument();
+    expect(item('p1')).not.toBeInTheDocument();
+    expect(item('p2')!).toBeInTheDocument();
     expect(screen.getByText('projects.missingBanner.showAll')).toBeInTheDocument();
   });
 
@@ -274,12 +279,12 @@ describe('ProjectList — missing-path banner', () => {
       />,
     );
     expect(screen.getByText('projects.title').closest('.collection-shell-title')).toHaveTextContent('projects.title · 2');
-    fireEvent.click(within(screen.getByTestId('project-section-all')).getByRole('button', { name: /wf\.pin · Alpha/ }));
+    fireEvent.click(within(section('all')).getByRole('button', { name: /wf\.pin · Alpha/ }));
     expect(localStorage.getItem('kronn:collection-favorites:projects')).toContain('p1');
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter' }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.favorites' }));
-    expect(screen.getByTestId('project-list-item-p1')).toBeInTheDocument();
-    expect(screen.queryByTestId('project-list-item-p2')).toBeNull();
+    expect(item('p1')!).toBeInTheDocument();
+    expect(item('p2')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'collection.favorites' }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
@@ -306,7 +311,7 @@ describe('ProjectList — missing-path banner', () => {
     expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:projects') ?? '[]')).toEqual(['p1']);
 
     rerender(<ProjectList {...props} projects={[proj('p1', 'Alpha', '/repos/alpha', true)]} favoritesReady />);
-    expect(within(screen.getByTestId('project-section-favorites')).getByText('Alpha')).toBeInTheDocument();
+    expect(within(section('favorites')).getByText('Alpha')).toBeInTheDocument();
   });
 
   it('uses the shared row menu and keyboard footer', async () => {
@@ -323,10 +328,15 @@ describe('ProjectList — missing-path banner', () => {
       />,
     );
 
-    const row = within(screen.getByTestId('project-section-all')).getByTestId('project-list-item-p1');
+    const row = item('p1')!;
     fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Alpha' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.copyId' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('p1'));
+    // Delete is the menu's last, destructive entry.
+    fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Alpha' }));
+    const entries = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(entries.at(-1)).toHaveAccessibleName('disc.delete');
+    expect(entries.at(-1)).toHaveAttribute('data-destructive', 'true');
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.delete' }));
     await waitFor(() => expect(deleteProject).toHaveBeenCalledWith('p1'));
     expect(onRefetch).toHaveBeenCalled();
@@ -352,11 +362,11 @@ describe('ProjectList — missing-path banner', () => {
     });
     const view = renderList(projects);
 
-    const favorites = screen.getByTestId('project-section-favorites');
-    expect(within(favorites).getByRole('button', { name: 'disc.favorites 1' })).toHaveClass('collection-favorites-header');
-    const recent = screen.getByTestId('project-section-recent');
-    const all = screen.getByTestId('project-section-all');
-    expect([...all.parentElement!.children].map(section => section.getAttribute('data-section')))
+    const favorites = section('favorites');
+    expect(within(favorites).getByRole('button', { name: /disc\.favorites\s*1/ })).toHaveClass('collection-section-toggle');
+    const recent = section('recent');
+    const all = section('all');
+    expect([...all.parentElement!.children].map(node => node.getAttribute('data-section-id')).filter(Boolean))
       .toEqual(['favorites', 'recent', 'all']);
     expect(within(favorites).getByText('Project 12')).toBeInTheDocument();
     expect(within(recent).getAllByText(/^Project /).map(node => node.textContent)).toEqual([
@@ -364,15 +374,13 @@ describe('ProjectList — missing-path banner', () => {
       'Project 06', 'Project 05', 'Project 04', 'Project 03', 'Project 02',
     ]);
     expect(within(recent).queryByText('Project 12')).toBeNull();
-    expect(within(all).getAllByTestId(/^project-list-item-/)).toHaveLength(12);
+    expect(all.querySelectorAll('.collection-row')).toHaveLength(12);
 
-    const favoriteCanonicalRow = within(all).getByTestId('project-list-item-p12');
-    expect(favoriteCanonicalRow.querySelector('.disc-item')).toBeInTheDocument();
-    expect(favoriteCanonicalRow.querySelector('.disc-item-meta-summary')).toHaveTextContent('/repos/project-12');
+    const favoriteCanonicalRow = item('p12')!;
+    expect(favoriteCanonicalRow.querySelector('.collection-row-meta')).toHaveTextContent('/repos/project-12');
     expect(within(favoriteCanonicalRow).getByRole('button', { name: 'wf.unpin · Project 12' }))
       .toHaveClass('kr-favorite-toggle');
-    expect(within(all).getByTestId('project-list-item-p1').querySelector('.disc-item'))
-      .toHaveAttribute('data-active', 'true');
+    expect(item('p1')).toHaveAttribute('data-selected', 'true');
 
     const recentToggle = within(recent).getByRole('button', { name: /disc\.recent/ });
     fireEvent.click(recentToggle);
@@ -382,7 +390,7 @@ describe('ProjectList — missing-path banner', () => {
 
     view.unmount();
     renderList(projects);
-    const persistedRecent = screen.getByTestId('project-section-recent');
+    const persistedRecent = section('recent');
     expect(within(persistedRecent).getByRole('button', { name: /disc\.recent/ })).toHaveAttribute('aria-expanded', 'false');
     expect(within(persistedRecent).queryByText('Project 11')).toBeNull();
 
@@ -404,7 +412,7 @@ describe('ProjectList — missing-path banner', () => {
     );
 
     const addButton = screen.getByRole('button', { name: 'projects.bootstrap' });
-    expect(addButton).toHaveClass('collection-shell-icon', 'collection-shell-primary-action');
+    expect(addButton).toHaveClass('collection-shell-create');
     expect(addButton).toHaveAttribute('data-tour-id', 'new-project-btn');
     fireEvent.click(addButton);
     expect(onAddProject).toHaveBeenCalledOnce();
@@ -433,8 +441,10 @@ describe('ProjectList — missing-path banner', () => {
     );
     const detect = screen.getByRole('button', { name: 'projects.detect.title' });
     const add = screen.getByRole('button', { name: 'projects.bootstrap' });
-    // The add action sits in its tooltip anchor, in the same header group as Detect.
-    expect(detect.parentElement).toContainElement(add);
+    // The one page action, right before "+" in the list bar.
+    const bar = detect.closest('.collection-shell-title-actions') as HTMLElement;
+    expect(add.closest('.collection-shell-title-actions')).toBe(bar);
+    expect(detect.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(scanProjects).not.toHaveBeenCalled();
 
     fireEvent.click(detect);
@@ -457,38 +467,124 @@ describe('ProjectList — missing-path banner', () => {
     fireEvent.click(within(searchHeader).getByRole('button', { name: 'collection.clearFilters' }));
     expect(search).toHaveValue('');
 
+    // KT-1893 — the shell's filter button; the sort is a "Sort by" group of the "…" menu.
     const filterButton = within(searchHeader).getByRole('button', { name: 'projects.master.filter' });
-    const sortButton = within(searchHeader).getByRole('button', { name: 'projects.master.sort' });
-    expect(filterButton).toHaveClass('collection-shell-search-action', 'collection-shell-search-action-icon');
-    expect(sortButton).toHaveClass('collection-shell-search-action', 'collection-shell-search-action-icon');
-    expect(filterButton.querySelector('span')).toBeNull();
-    expect(sortButton.querySelector('span')).toBeNull();
+    expect(filterButton).toHaveClass('collection-shell-filter-action');
+    expect(within(searchHeader).queryByRole('button', { name: 'projects.master.sort' })).toBeNull();
     expect(filterButton).toHaveAttribute('aria-expanded', 'false');
-    expect(sortButton).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: 'projects.master.filter.attention' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'projects.master.sort' })).toBeNull();
 
     fireEvent.click(filterButton);
     expect(filterButton).toHaveAttribute('aria-expanded', 'true');
-    expect(sortButton).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter.attention' }));
     expect(filterButton).toHaveAttribute('data-active', 'true');
 
-    fireEvent.click(sortButton);
-    expect(filterButton).toHaveAttribute('aria-expanded', 'false');
-    expect(sortButton).toHaveAttribute('aria-expanded', 'true');
-    const sortSelect = screen.getByRole('combobox', { name: 'projects.master.sort' });
-    const directionButton = screen.getByRole('button', { name: 'projects.master.sort.direction' });
-    expect(sortSelect).toHaveValue('name');
-    expect(directionButton).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.change(sortSelect, { target: { value: 'status' } });
-    fireEvent.click(directionButton);
-    expect(directionButton).toHaveAttribute('aria-pressed', 'true');
+    const rowOrder = () => Array.from(section('all').querySelectorAll<HTMLElement>('.collection-row'), row => row.dataset.rowId);
+    fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter.all' }));
+    expect(rowOrder()).toEqual(['p1', 'p2']);
+    fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+    const sortGroup = screen.getByRole('group', { name: 'automation.sort.label' });
+    expect(within(sortGroup).getByRole('menuitemradio', { name: 'projects.master.sort.name' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(sortGroup).getByRole('menuitemradio', { name: 'projects.master.sort.status' }));
+    fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+    expect(screen.getByRole('menuitemradio', { name: 'projects.master.sort.status' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'projects.master.sort.direction' }));
+    expect(rowOrder()).toEqual(['p2', 'p1']);
+  });
+});
 
-    fireEvent.click(sortButton);
-    expect(screen.queryByRole('combobox', { name: 'projects.master.sort' })).toBeNull();
-    fireEvent.click(sortButton);
-    expect(screen.getByRole('combobox', { name: 'projects.master.sort' })).toHaveValue('status');
-    expect(screen.getByRole('button', { name: 'projects.master.sort.direction' })).toHaveAttribute('aria-pressed', 'true');
+// KT-1893 — inventory of what a Projects row and its list offered before the
+// shell drew them, and where each one is now. A feature that disappears fails here.
+//
+//   row "…" menu   copy ID, Delete last
+//   row star       add to / remove from Favorites
+//   row status     audit running / validating / validated / to validate / MVP defined / to prepare
+//   row markers    Docker up, hidden project
+//   row badges     missing path, tech debt, stale docs
+//   row meta       path · discussions · plugins · workflows
+//   sections       Favorites, Recent (10), All; folding persisted, undone by a search or a selection
+//   list bar       "Detect repositories", "+" add, "…" sort by (4 + reverse) / select several, filter → panel
+describe('Projects list row (KT-1893 inventory)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps every row action, marker, badge, status, section and list-bar entry', async () => {
+    dockerRunning.mockResolvedValueOnce({ project_ids: ['p1'], checked_at: '2026-08-30T08:00:00Z' });
+    localStorage.setItem('kronn:collection-favorites:projects', JSON.stringify(['p1']));
+    const alpha = { ...proj('p1', 'Alpha', '/repos/alpha', false), audit_status: 'Validated', tech_debt_count: 2 } as Project;
+    const projects = [
+      alpha,
+      { ...proj('p2', 'Beta', '/repos/beta', true), audit_status: 'Audited' } as Project,
+      { ...proj('p3', 'Gamma', '/repos/gamma', true), audit_status: 'Audited' } as Project,
+      { ...proj('p4', 'Delta', '/repos/delta', true), audit_status: 'Bootstrapped' } as Project,
+      proj('p5', 'Epsilon', '/repos/epsilon', true),
+      proj('p6', 'Zeta', '/repos/zeta', true),
+      proj('p7', 'Secret', '/repos/.secret', true),
+    ];
+    const onAddProject = vi.fn();
+    render(
+      <ProjectList
+        projects={projects}
+        activeAudits={[{ project_id: 'p6' } as AuditProgress]}
+        discussions={[]}
+        discussionsByProject={{
+          p1: [{ id: 'd1', title: 'Chat', archived: false } as Discussion],
+          p3: [{ id: 'd2', title: 'Validation audit AI', archived: false } as Discussion],
+        }}
+        driftByProject={{ p1: { stale_sections: [{}] } as unknown as DriftCheckResponse }}
+        agents={[]} allSkills={[]}
+        mcpConfigs={[{ is_global: true, project_ids: [] } as unknown as McpConfigDisplay]}
+        workflows={[{ project_id: 'p1' } as WorkflowSummary]}
+        configLanguage="fr" toast={noop} onNavigate={noop} onSetDiscPrefill={noop} onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop} onRefetch={noop} onRefetchDiscussions={noop} onRefetchSkills={noop} onRefetchDrift={noop}
+        onAddProject={onAddProject} expandedId={null} onSetExpandedId={noop}
+      />,
+    );
+
+    const row = item('p1')!;
+    expect(await within(row).findByRole('img', { name: 'projects.master.dockerUp' })).toBeInTheDocument();
+    expect(within(row).getByRole('img', { name: 'projects.master.pathMissing' })).toHaveTextContent('projects.master.pathMissing');
+    expect(within(row).getByRole('img', { name: 'projects.techDebtBadge 2' })).toHaveTextContent('projects.row.techDebt 2');
+    expect(within(row).getByRole('img', { name: 'projects.row.stale 1' })).toBeInTheDocument();
+    expect(row.querySelector('.collection-row-meta')).toHaveTextContent(
+      '/repos/alpha · projects.row.discussions 1 · projects.row.plugins 1 · projects.row.workflows 1',
+    );
+    const status = (id: string) => item(id)!.querySelector('.collection-row-status');
+    expect(status('p1')).toHaveTextContent('projects.master.status.validated');
+    expect(status('p2')).toHaveTextContent('projects.master.status.toValidate');
+    expect(status('p3')).toHaveTextContent('projects.status.validating');
+    expect(status('p4')).toHaveTextContent('projects.status.bootstrapped');
+    expect(status('p5')).toHaveTextContent('projects.master.status.toPrepare');
+    expect(status('p6')).toHaveTextContent('projects.master.status.auditRunning');
+    expect(within(row).getByRole('button', { name: 'wf.unpin · Alpha' })).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Alpha' }));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map(entry => entry.textContent)).toEqual(['disc.copyId', 'disc.delete']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    expect([...document.querySelectorAll('[data-section-id]')].map(node => node.getAttribute('data-section-id')))
+      .toEqual(['favorites', 'recent', 'all']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'projects.detect.title' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'projects.bootstrap' }));
+    expect(onAddProject).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+    expect([...screen.getByRole('group', { name: 'automation.sort.label' }).querySelectorAll('[role^="menuitem"]')].map(entry => entry.textContent))
+      .toEqual(['projects.master.sort.name', 'projects.master.sort.updated', 'projects.master.sort.status', 'projects.master.sort.techDebt', 'projects.master.sort.direction']);
+    expect(screen.getByRole('menuitem', { name: 'collection.selectMultiple' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // The hidden project waits behind its filter, with its marker.
+    expect(item('p7')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter' }));
+    for (const id of ['visible', 'attention', 'validated', 'dockerRunning', 'missing', 'hidden', 'all']) {
+      expect(screen.getByRole('button', { name: `projects.master.filter.${id}` })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('button', { name: 'collection.favorites' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'projects.master.filter.hidden' }));
+    expect(within(item('p7')!).getByRole('img', { name: 'projects.row.hidden' })).toBeInTheDocument();
   });
 });

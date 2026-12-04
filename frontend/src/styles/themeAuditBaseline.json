@@ -283,7 +283,7 @@
       "colour": 4
     },
     "pages/Dashboard.css": {
-      "font-size": 6,
+      "font-size": 4,
       "radius": 16,
       "colour": 9,
       "breakpoint": 5
