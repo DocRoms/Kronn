@@ -1,8 +1,9 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { discussionPath, planningTaskPath } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import {
   Archive,
+  Bot,
   Check,
   ChevronRight,
   Circle,
@@ -13,19 +14,25 @@ import {
   History,
   Link2,
   Loader2,
+  LockOpen,
+  Play,
   Plus,
+  RotateCcw,
   Target,
   X,
 } from 'lucide-react';
-import { planning } from '../lib/api';
+import { discussions as discussionApi, orchestration, planning, type CampaignView } from '../lib/api';
 import { listAllPlanningTasks } from '../lib/planningPages';
 import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { userError } from '../lib/userError';
 import { CopyIdPill } from '../components/CopyIdPill';
-import { DetailHeader } from '../components/ui/DetailHeader';
+import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailHeader';
 import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
+import { Button } from '../components/ui/Button';
+import { Menu } from '../components/ui/Menu';
+import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
@@ -38,6 +45,7 @@ import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
 import type { ToastFn } from '../hooks/useToast';
 import type {
   Discussion,
+  DiscussionWorkspace,
   PlanningTaskDetail,
   PlanningTaskPriority,
   PlanningTaskStatus,
@@ -358,6 +366,39 @@ function PlanningPageView({
     return updated;
   };
 
+  // KT-1901 — the header's status step and the form's Save make the same call.
+  const saveDetail = async (taskId: string, patch: Parameters<typeof planning.update>[1]) => {
+    setSaving(true);
+    try {
+      await updateTask(taskId, patch);
+      toast(t('planning.saved'), 'success');
+    } catch (cause) {
+      toast(userError(cause), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // KT-1901 — the plan panel's launch dialog, fed the way that panel feeds it.
+  const linkControlId = useId();
+  const [launch, setLaunch] = useState<TaskLaunch | null>(null);
+  const [launchLoading, setLaunchLoading] = useState(false);
+  const launchDiscussion = launch ? discussions.find(item => item.id === launch.discussionId) : undefined;
+  const handToAgent = async (task: PlanningTaskDetail, discussionId: string) => {
+    setLaunchLoading(true);
+    try {
+      const [campaign, workspaces] = await Promise.all([
+        orchestration.discussionCampaign(discussionId),
+        discussionApi.workspaces(discussionId),
+      ]);
+      setLaunch({ taskId: task.id, taskReference: task.reference, discussionId, campaign, workspaces });
+    } catch (cause) {
+      toast(userError(cause), 'error');
+    } finally {
+      setLaunchLoading(false);
+    }
+  };
+
   const archiveSelectedTasks = async (selected: PlanningTaskSummary[]) => {
     if (selected.length === 0 || !confirm(t('collection.archiveConfirm', selected.length))) return;
     try {
@@ -638,14 +679,16 @@ function PlanningPageView({
                   {/* KT-1898 — the shared detail header; no cross: Escape leaves the task.
                       A task has no delete in the API yet, so it has no « … » menu. */}
                   {detail && (
-                    <DetailHeader
-                      className="collection-detail-header"
-                      icon={<Target size={18} />}
-                      title={detail.title}
-                      idChip={<CopyIdPill id={detail.id} label={detail.reference} title={t('planning.copyTaskId', detail.reference)} />}
-                      status={<StatusBadge tone={TASK_STATUS_TONE[detail.status]}>{t(`planning.status.${detail.status}`)}</StatusBadge>}
+                    <TaskDetailHeader
+                      task={detail}
+                      discussions={discussions}
+                      busy={saving}
+                      launching={launchLoading}
+                      linkControlId={linkControlId}
                       details={sidePanel.details}
                       onClose={() => setSelectedId(null)}
+                      onStep={patch => void saveDetail(detail.id, patch)}
+                      onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
                     />
                   )}
                   {detail && sidePanel.active && (
@@ -675,6 +718,7 @@ function PlanningPageView({
                       projects={projects}
                       discussions={discussions}
                       saving={saving}
+                      linkControlId={linkControlId}
                       onNavigateDiscussion={onNavigateDiscussion}
                       onOpenTask={selectTask}
                       onToggleDod={async (dodId, completed, evidence) => {
@@ -753,17 +797,7 @@ function PlanningPageView({
                           throw cause;
                         }
                       }}
-                      onSave={async patch => {
-                        setSaving(true);
-                        try {
-                          await updateTask(detail.id, patch);
-                          toast(t('planning.saved'), 'success');
-                        } catch (cause) {
-                          toast(userError(cause), 'error');
-                        } finally {
-                          setSaving(false);
-                        }
-                      }}
+                      onSave={patch => saveDetail(detail.id, patch)}
                     />
                   )}
                 </aside>
@@ -846,7 +880,142 @@ function PlanningPageView({
           </section>
         </div>
       )}
+      <TaskLaunchDialog
+        open={launch !== null}
+        discussionId={launch?.discussionId ?? ''}
+        projectId={launchDiscussion?.project_id ?? null}
+        taskReference={launch?.taskReference ?? ''}
+        defaultAgent={launchDiscussion?.agent ?? 'Codex'}
+        defaultBranch={launch?.workspaces[0]?.branch ?? 'main'}
+        workspaces={launch?.workspaces ?? []}
+        campaign={launch?.campaign ?? null}
+        onClose={() => setLaunch(null)}
+        onLaunched={() => {
+          const taskId = launch?.taskId;
+          setLaunch(null);
+          toast(t('planning.handedToAgent'), 'success');
+          refreshTasks();
+          if (taskId) void planning.get(taskId).then(setDetail).catch(() => undefined);
+        }}
+      />
     </div>
+  );
+}
+
+interface TaskLaunch {
+  taskId: string;
+  taskReference: string;
+  discussionId: string;
+  campaign: CampaignView | null;
+  workspaces: DiscussionWorkspace[];
+}
+
+type TaskPatch = Parameters<typeof planning.update>[1];
+
+interface TaskStatusStep {
+  label: string;
+  icon: ReactNode;
+  patch: TaskPatch;
+  /** A forward step is the screen's primary action; a step back is secondary. */
+  primary: boolean;
+}
+
+const START: TaskStatusStep = { label: 'planning.action.start', icon: <Play />, patch: { status: 'in_progress' }, primary: true };
+const REOPEN: TaskStatusStep = { label: 'planning.action.reopen', icon: <RotateCcw />, patch: { status: 'todo' }, primary: false };
+
+/** KT-1901 — the one status step the header offers for each status. */
+const TASK_STATUS_STEP: Record<PlanningTaskStatus, TaskStatusStep> = {
+  idea: START,
+  todo: START,
+  in_progress: { label: 'planning.action.finish', icon: <Check />, patch: { status: 'done' }, primary: true },
+  // Same patch as the form's "all blockers are complete" hint.
+  blocked: { label: 'planning.unblock', icon: <LockOpen />, patch: { status: 'todo', blocked_reason: null }, primary: false },
+  done: REOPEN,
+  archived: REOPEN,
+};
+
+interface TaskDetailHeaderProps {
+  task: PlanningTaskDetail;
+  discussions: Discussion[];
+  busy: boolean;
+  launching: boolean;
+  /** Id of the form's "Link a discussion" control. */
+  linkControlId: string;
+  onClose: () => void;
+  onStep: (patch: TaskPatch) => void;
+  onHandToAgent: (discussionId: string) => void;
+  details?: DetailHeaderDetails;
+}
+
+/** KT-1901 — the task's header: its status step, and "Hand to an agent"
+ *  through a linked discussion, the only place a task runs from. */
+function TaskDetailHeader({
+  task, discussions, busy, launching, linkControlId, onClose, onStep, onHandToAgent, details,
+}: TaskDetailHeaderProps) {
+  const { t } = useT();
+  const reasonId = useId();
+  const step = TASK_STATUS_STEP[task.status];
+  const stepButton = (
+    <Button variant={step.primary ? 'primary' : 'neutral'} icon={step.icon} disabled={busy} onClick={() => onStep(step.patch)}>
+      {t(step.label)}
+    </Button>
+  );
+
+  // A closed task is reopened before anyone works on it again.
+  const open = task.status !== 'done' && task.status !== 'archived';
+  const linked = task.discussion_ids;
+  const unlinked = open && linked.length === 0;
+  const handLabel = t('planning.handToAgent');
+  let hand: ReactNode = null;
+  if (unlinked) {
+    // Focusable while unavailable, so the keyboard reaches it and hears why.
+    hand = (
+      <Button icon={<Bot />} aria-disabled="true" aria-describedby={reasonId}>
+        {handLabel}
+      </Button>
+    );
+  } else if (open && linked.length === 1) {
+    hand = <Button icon={<Bot />} disabled={launching} onClick={() => onHandToAgent(linked[0])}>{handLabel}</Button>;
+  } else if (open) {
+    hand = (
+      <Menu
+        label={handLabel}
+        showLabel
+        icon={<Bot />}
+        variant="neutral"
+        items={linked.map(id => ({
+          id,
+          label: discussions.find(discussion => discussion.id === id)?.title ?? id,
+          icon: <Link2 />,
+          disabled: launching,
+          onSelect: () => onHandToAgent(id),
+        }))}
+      />
+    );
+  }
+
+  const focusLinkControl = () => {
+    const control = document.getElementById(linkControlId);
+    control?.scrollIntoView?.({ block: 'center' });
+    control?.focus({ preventScroll: true });
+  };
+
+  return (
+    <DetailHeader
+      className="collection-detail-header"
+      icon={<Target size={18} />}
+      title={task.title}
+      idChip={<CopyIdPill id={task.id} label={task.reference} title={t('planning.copyTaskId', task.reference)} />}
+      status={<StatusBadge tone={TASK_STATUS_TONE[task.status]}>{t(`planning.status.${task.status}`)}</StatusBadge>}
+      description={unlinked ? <>
+        <span id={reasonId}>{t('planning.handToAgentNeedsDiscussion')}</span>
+        <Button variant="ghost" size="sm" icon={<Link2 />} onClick={focusLinkControl}>{t('planning.linkDiscussion')}</Button>
+      </> : undefined}
+      primaryAction={step.primary ? stepButton : undefined}
+      secondaryActions={[step.primary ? undefined : stepButton, hand]}
+      details={details}
+      onClose={onClose}
+    />
   );
 }
 
@@ -855,6 +1024,8 @@ interface DetailProps {
   projects: Project[];
   discussions: Discussion[];
   saving: boolean;
+  /** Id for the "Link a discussion" control, which the header's shortcut focuses. */
+  linkControlId: string;
   onSave: (patch: Parameters<typeof planning.update>[1]) => Promise<void>;
   onToggleDod: (dodId: string, completed: boolean, evidence?: string) => Promise<void>;
   onCreateSubtask: (title: string) => Promise<void>;
@@ -875,6 +1046,7 @@ function PlanningDetailForm({
   projects,
   discussions,
   saving,
+  linkControlId,
   onSave,
   onToggleDod,
   onCreateSubtask,
@@ -908,6 +1080,13 @@ function PlanningDetailForm({
   const [creatingSubtask, setCreatingSubtask] = useState(false);
   const [blockerReference, setBlockerReference] = useState('');
   const [linking, setLinking] = useState(false);
+  // The header changes the status on its own: follow it, or Save would send the old one back.
+  const [shown, setShown] = useState({ status: task.status, reason: task.blocked_reason });
+  if (shown.status !== task.status || shown.reason !== task.blocked_reason) {
+    setShown({ status: task.status, reason: task.blocked_reason });
+    setStatus(task.status);
+    setBlockedReason(task.blocked_reason ?? '');
+  }
 
   return (
     <div className="planning-detail-form">
@@ -955,14 +1134,8 @@ function PlanningDetailForm({
         && (
           <div className="planning-suggestion">
             <Check size={14} />
+            {/* KT-1901 — Unblock is the header's status step. */}
             <span>{t('planning.allBlockersDone')}</span>
-            <button type="button" onClick={() => {
-              setStatus('todo');
-              setBlockedReason('');
-              void onSave({ status: 'todo', blocked_reason: null });
-            }}>
-              {t('planning.unblock')}
-            </button>
           </div>
         )}
       <TaskDescription value={description} onChange={setDescription} />
@@ -1180,6 +1353,8 @@ function PlanningDetailForm({
         </section>
       )}
       <select
+        id={linkControlId}
+        aria-label={t('planning.linkDiscussion')}
         value=""
         disabled={linking}
         onChange={event => {
@@ -1244,9 +1419,10 @@ function PlanningDetailForm({
         </div>
       </section>
 
-      <button
-        type="button"
-        className="btn btn-primary planning-save"
+      {/* KT-1901 — neutral: the header's status step is the screen's one primary. */}
+      <Button
+        className="planning-save"
+        icon={saving ? <Loader2 className="spin" /> : <Check />}
         disabled={saving || !title.trim()}
         onClick={() => void onSave({
           title: title.trim(),
@@ -1266,9 +1442,8 @@ function PlanningDetailForm({
           })),
         })}
       >
-        {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
         {t('common.save')}
-      </button>
+      </Button>
       <button
         type="button"
         className="planning-archive"

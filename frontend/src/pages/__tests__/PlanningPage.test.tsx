@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { buildApiMock } from '../../test/apiMock';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -9,8 +10,13 @@ const mocks = vi.hoisted(() => ({
   removeBlocker: vi.fn(),
   updateDod: vi.fn(),
 }));
+const launchMocks = vi.hoisted(() => ({
+  discussionCampaign: vi.fn(),
+  workspaces: vi.fn(),
+}));
 
-vi.mock('../../lib/api', () => ({
+// The defaults cover the launch dialog the task header opens (KT-1901).
+vi.mock('../../lib/api', () => buildApiMock({
   planning: {
     ...mocks,
     linkDiscussion: vi.fn(),
@@ -18,7 +24,9 @@ vi.mock('../../lib/api', () => ({
     removeBlocker: mocks.removeBlocker,
     discussionPlan: vi.fn(),
     changes: vi.fn(),
-  },
+  } as never,
+  orchestration: { discussionCampaign: launchMocks.discussionCampaign as never },
+  discussions: { workspaces: launchMocks.workspaces as never },
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
@@ -30,7 +38,7 @@ vi.mock('../../lib/I18nContext', () => ({
 
 import { PlanningPage } from '../PlanningPage';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
-import type { PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
+import type { Discussion, PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
 
 function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSummary {
   return {
@@ -124,6 +132,8 @@ describe('PlanningPage', () => {
     mocks.get.mockResolvedValue(detail());
     mocks.update.mockImplementation(async (_id, patch) => detail({ ...summary(), ...patch }));
     mocks.removeBlocker.mockResolvedValue(detail());
+    launchMocks.discussionCampaign.mockResolvedValue(null);
+    launchMocks.workspaces.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -1377,5 +1387,103 @@ describe('PlanningPage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('the task header: its status step and "Hand to an agent" (KT-1901)', () => {
+    async function openTask(task: PlanningTaskDetail, discussions: Discussion[] = []) {
+      mocks.get.mockResolvedValue(task);
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={discussions} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      await screen.findByRole('heading', { level: 1, name: task.title });
+      const panel = screen.getByRole('complementary', { name: 'planning.taskActions' });
+      return { panel, actions: panel.querySelector<HTMLElement>('.ui-header-actions')! };
+    }
+    const discussion = (id: string, title: string) => ({ id, title, project_id: 'project-1', agent: 'ClaudeCode' }) as Discussion;
+
+    it.each(['idea', 'todo'] as const)('starts a task in "%s": Start is the one primary, and Save then keeps the new status', async status => {
+      const { panel, actions } = await openTask(detail(summary({ status })));
+      const start = within(actions).getByRole('button', { name: 'planning.action.start' });
+      expect(start).toHaveAttribute('data-variant', 'primary');
+      expect(panel.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+      expect(within(panel).getByRole('button', { name: 'common.save' })).toHaveAttribute('data-variant', 'neutral');
+
+      fireEvent.click(start);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'in_progress' }));
+      // The status changed: the header moves on to Finish, the form follows.
+      expect(await within(actions).findByRole('button', { name: 'planning.action.finish' })).toBeInTheDocument();
+      fireEvent.click(within(panel).getByRole('button', { name: 'common.save' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', expect.objectContaining({ status: 'in_progress' })));
+    });
+
+    it('finishes a task in progress', async () => {
+      const { actions } = await openTask(detail(summary({ status: 'in_progress' })));
+      const finish = within(actions).getByRole('button', { name: 'planning.action.finish' });
+      expect(finish).toHaveAttribute('data-variant', 'primary');
+      fireEvent.click(finish);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'done' }));
+    });
+
+    it('reopens a done task, as a secondary action, and offers no hand-over', async () => {
+      const { panel, actions } = await openTask(detail(summary({ status: 'done', discussion_ids: ['disc-7'] })));
+      expect(panel.querySelector('.ui-header-actions [data-variant="primary"]')).toBeNull();
+      expect(within(actions).queryByRole('button', { name: 'planning.handToAgent' })).toBeNull();
+      const reopen = within(actions).getByRole('button', { name: 'planning.action.reopen' });
+      expect(reopen).toHaveAttribute('data-variant', 'neutral');
+      fireEvent.click(reopen);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo' }));
+    });
+
+    it('unblocks a blocked task and reopens an archived one, both secondary', async () => {
+      const blocked = detail(summary({ status: 'blocked' }));
+      blocked.blocked_reason = 'Waiting for the vendor.';
+      const first = await openTask(blocked);
+      expect(first.panel.querySelector('.ui-header-actions [data-variant="primary"]')).toBeNull();
+      fireEvent.click(within(first.actions).getByRole('button', { name: 'planning.unblock' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo', blocked_reason: null }));
+      cleanup();
+
+      const second = await openTask(detail(summary({ status: 'archived' })));
+      fireEvent.click(within(second.actions).getByRole('button', { name: 'planning.action.reopen' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', { status: 'todo' }));
+    });
+
+    it('hands the task to an agent through its linked discussion, in the plan panel\'s launch dialog', async () => {
+      const { actions } = await openTask(
+        detail(summary({ discussion_ids: ['disc-7'] })),
+        [discussion('disc-7', 'Runtime upgrade')],
+      );
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
+      const dialog = await screen.findByRole('dialog', { name: 'orch.config.title' });
+      expect(dialog).toHaveTextContent('KT-1');
+      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-7');
+      expect(launchMocks.workspaces).toHaveBeenCalledWith('disc-7');
+    });
+
+    it('asks which discussion when several are linked, listed by title', async () => {
+      const { actions } = await openTask(
+        detail(summary({ discussion_ids: ['disc-7', 'disc-8'] })),
+        [discussion('disc-7', 'Runtime upgrade'), discussion('disc-8', 'Security review')],
+      );
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).toEqual(['Runtime upgrade', 'Security review']);
+      fireEvent.click(items[1]);
+      expect(await screen.findByRole('dialog', { name: 'orch.config.title' })).toBeInTheDocument();
+      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-8');
+    });
+
+    it('without a linked discussion, says why it cannot hand over and leads to the link control', async () => {
+      const { panel, actions } = await openTask(detail());
+      const hand = within(actions).getByRole('button', { name: 'planning.handToAgent' });
+      expect(hand).toHaveAttribute('aria-disabled', 'true');
+      expect(hand).not.toBeDisabled();
+      expect(hand).toHaveAccessibleDescription('planning.handToAgentNeedsDiscussion');
+      fireEvent.click(hand);
+      expect(launchMocks.discussionCampaign).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      const header = panel.querySelector<HTMLElement>('.ui-detail-header')!;
+      fireEvent.click(within(header).getByRole('button', { name: 'planning.linkDiscussion' }));
+      expect(within(panel).getByRole('combobox', { name: 'planning.linkDiscussion' })).toHaveFocus();
+    });
   });
 });

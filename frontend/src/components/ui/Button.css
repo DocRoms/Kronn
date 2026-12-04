@@ -43,6 +43,16 @@
   cursor: not-allowed;
 }
 
+/* Unavailable but focusable (aria-disabled), so the keyboard still hears why. */
+.ui-button[aria-disabled="true"],
+.ui-button[aria-disabled="true"]:is(:hover, :active),
+.ui-icon-button[aria-disabled="true"],
+.ui-icon-button[aria-disabled="true"]:is(:hover, :active) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background-image: none;
+}
+
 /* ── Variants ─────────────────────────────────────────────────────────── */
 .ui-button[data-variant="primary"],
 .ui-icon-button[data-variant="primary"] {
