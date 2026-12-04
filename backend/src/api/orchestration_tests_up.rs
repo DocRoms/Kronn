@@ -7844,9 +7844,10 @@ async fn a_resume_whose_request_is_dropped_mid_validation_still_runs_the_next_ga
         execution.id.clone(),
         Duration::from_secs(600),
     );
+    let first_gate_started = control.path().join("clippy-started");
     tokio::select! {
         response = request => panic!("the resume answered mid-validation: {:?}", response.0.error),
-        _ = wait_for_file(&control.path().join("clippy-started")) => {}
+        _ = wait_for_file(&first_gate_started) => {}
     }
     assert_eq!(
         exec_of(&db, &execution.id).await.status,
@@ -7985,7 +7986,12 @@ async fn an_integration_whose_driver_is_gone_becomes_resumable_without_a_restart
         );
         let wait = tokio::time::timeout(
             Duration::from_secs(10),
-            wait_for_execution_status(&db, &execution.id, &[TaskExecutionStatus::Done], Some(300)),
+            crate::api::orchestration::wait_for_execution_status(
+                &db,
+                &execution.id,
+                &[TaskExecutionStatus::Done],
+                Some(300),
+            ),
         )
         .await
         .expect("a wait on a stranded integration ends at once")
