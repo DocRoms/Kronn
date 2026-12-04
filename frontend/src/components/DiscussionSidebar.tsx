@@ -13,7 +13,7 @@ import { GlobalSearchPanel } from './GlobalSearchPanel';
 import { CollectionFavoritesHeader } from './CollectionFavoritesHeader';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
 import { CopyIdPill } from './CopyIdPill';
-import { CollectionShell, CollectionSidebarCollapseButton } from './CollectionShell';
+import { CollectionShell } from './CollectionShell';
 import { CollectionProjectTree } from './CollectionProjectTree';
 import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink, MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
@@ -1171,6 +1171,11 @@ export function DiscussionSidebar({
                         );
   };
 
+  // The shell draws the collapse control after its "…" menu, like every other list bar.
+  const closeSidebar = isMobile
+    ? (open: boolean) => { if (!open) onClose(); }
+    : onCollapse && ((open: boolean) => { if (!open) onCollapse(); });
+
   return (
     <CollectionShell<Discussion>
       ariaLabel="Discussions"
@@ -1192,7 +1197,7 @@ export function DiscussionSidebar({
       sidebarClassName="disc-sidebar"
       isMobile={isMobile}
       globalSearchShortcut
-      shortcutsEnabled={!globalSearchOpen}
+      shortcutsEnabled={!globalSearchOpen && !openBatchMenuRunId}
       showControls={false}
       onSearchSubmit={onOpenGlobalSearch}
       title="Discussions"
@@ -1234,20 +1239,8 @@ export function DiscussionSidebar({
           <Plus size={16} />
           <span className="disc-sidebar-visually-hidden">{t('disc.new')}</span>
         </button>
-        {isMobile && (
-          <CollectionSidebarCollapseButton
-            isMobile
-            label={t('disc.closeSidebar')}
-            onCollapse={onClose}
-          />
-        )}
-        {!isMobile && onCollapse && (
-          <CollectionSidebarCollapseButton
-            label={t('disc.closeSidebar')}
-            onCollapse={onCollapse}
-          />
-        )}
       </>}
+      onSidebarOpenChange={closeSidebar}
       actions={[
         {
           id: 'mosaic',

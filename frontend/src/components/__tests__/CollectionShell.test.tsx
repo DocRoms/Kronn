@@ -152,6 +152,21 @@ describe('CollectionShell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close collection' })).toHaveFocus());
   });
 
+  it('draws every list bar as the page actions, then "…", then the collapse control (KT-1866)', () => {
+    const { container } = render(<CollectionShell<Item>
+      ariaLabel="Ordered collection" title="Projects" items={items} getId={item => item.id} getLabel={item => item.name}
+      persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      selectedId={null} onSelect={() => {}} selectedIds={new Set()} onSelectedIdsChange={() => {}}
+      headerActions={<button type="button" aria-label="Create">+</button>}
+      onSidebarOpenChange={() => {}}
+      labels={labels}
+      slots={{ renderDetail: () => null }}
+    />);
+    const bar = container.querySelector('.collection-shell-title-actions') as HTMLElement;
+    expect(Array.from(bar.querySelectorAll('button'), button => button.getAttribute('aria-label')))
+      .toEqual(['Create', 'More actions', 'Close collection']);
+  });
+
   it('uses the same full-height rail when the caller composes the detail beside a sidebar-only shell', async () => {
     function SidebarOnlyFixture() {
       const [sidebarOpen, setSidebarOpen] = useState(true);
