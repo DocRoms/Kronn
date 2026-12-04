@@ -22,6 +22,10 @@ pub use crate::models::quick::{is_reserved_name, refuse_reserved_names};
 #[derive(Clone)]
 pub struct TemplateContext {
     values: HashMap<String, String>,
+    /// JSON type of a value set with [`Self::set_typed`] (a number, a bool,
+    /// an object), as JSON text: a lone `{{key}}` in an api_body injects it
+    /// as that type.
+    typed: HashMap<String, String>,
     /// Values Kronn sets itself (`run.id`), looked up before anything else.
     builtins: HashMap<String, String>,
     time_anchor: DateTime<Utc>,
@@ -37,7 +41,7 @@ pub struct TemplateContext {
     blank_optional: std::collections::HashSet<String>,
 }
 
-crate::debug_without_secrets!(TemplateContext { builtins, time_anchor, step_kinds, previous_step_name, default_timezone, blank_optional; masked: values });
+crate::debug_without_secrets!(TemplateContext { builtins, time_anchor, step_kinds, previous_step_name, default_timezone, blank_optional; masked: values, typed });
 
 impl Default for TemplateContext {
     fn default() -> Self {
@@ -53,6 +57,7 @@ impl TemplateContext {
     pub fn with_time_anchor(time_anchor: DateTime<Utc>) -> Self {
         Self {
             values: HashMap::new(),
+            typed: HashMap::new(),
             builtins: HashMap::new(),
             time_anchor,
             step_kinds: HashMap::new(),
@@ -84,6 +89,7 @@ impl TemplateContext {
             return;
         }
         self.blank_optional.remove(&key);
+        self.typed.remove(&key);
         self.values.insert(key, value.into());
     }
 
@@ -113,6 +119,33 @@ impl TemplateContext {
     /// optional launch variable left blank.
     fn falls_back(&self, path: &str) -> bool {
         self.blank_optional.contains(path) || self.is_json_null(path)
+    }
+
+    /// Set `key` from a JSON value: `{{key}}` renders its flat text, and a
+    /// lone `{{key}}` in an api_body keeps its JSON type, so a number stays a
+    /// number for a field that refuses text. A JSON `null` stays flat text
+    /// (`""`), as a plain [`Self::set`] always stored it: no type is kept, so a
+    /// lone and an embedded placeholder both see an empty value.
+    pub fn set_typed(&mut self, key: impl Into<String>, value: &serde_json::Value) {
+        let key = key.into();
+        if is_reserved_name(&key) {
+            return;
+        }
+        let flat = match value {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Null => String::new(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        };
+        self.blank_optional.remove(&key);
+        self.values.insert(key.clone(), flat);
+        if value.is_null() {
+            self.typed.remove(&key);
+            return;
+        }
+        self.typed
+            .insert(key, serde_json::to_string(value).unwrap_or_default());
     }
 
     /// Set a value Kronn produces itself (`run.id`, `run.artifacts_dir`).
@@ -371,7 +404,16 @@ impl TemplateContext {
         } else {
             None
         };
+        // An exact `typed` entry (batch item fields) wins over the anchored
+        // path walk: an item field named `data` holding "10" is the string,
+        // not the number its text happens to parse as.
         let value = value
+            .or_else(|| {
+                (!is_reserved_name(path))
+                    .then(|| self.typed.get(path))
+                    .flatten()
+                    .and_then(|json| serde_json::from_str(json).ok())
+            })
             .or_else(|| {
                 (!is_reserved_name(path))
                     .then(|| resolve_typed_path(&self.values, path))
@@ -2199,6 +2241,26 @@ mod tests {
             "http://127.0.0.1:23140/api/contribution/preflight"
         );
         assert!(is_reserved_name("run.kronn_url"));
+    }
+
+    /// A batch item key named like a built-in goes through `set_typed`, which
+    /// carries its own reserved-name guard: without it the value would land in
+    /// `values` and `resolve_value` would return it through its last
+    /// `values.get(path)` fallback while no built-in is set.
+    #[test]
+    fn a_batch_item_key_named_like_a_built_in_never_shadows_it() {
+        let mut ctx = TemplateContext::new();
+        for (key, value) in [
+            ("run.id", serde_json::json!("$(id)")),
+            ("run", serde_json::json!({"id": "$(id)"})),
+        ] {
+            ctx.set_typed(key, &value);
+            assert_eq!(ctx.get(key), None, "{key} reached get");
+            assert_eq!(ctx.resolve_value(key), None, "{key} reached resolve_value");
+        }
+        ctx.set_builtin("run.id", "run-1");
+        ctx.set_typed("run.id", &serde_json::json!("$(id)"));
+        assert_eq!(ctx.get("run.id"), Some("run-1"));
     }
 
     /// `run.id` and `time.now` are trusted for their origin: a variable,
