@@ -104,7 +104,7 @@ describe('DiscussionSidebar — bulk selection', () => {
     const props = { ...makeProps(), isMobile: true, onClose };
     const view = render(<DiscussionSidebar {...props} discussions={[]} />);
 
-    expect(screen.getByRole('complementary', { name: 'Discussions' })).toHaveClass('collection-shell-sidebar');
+    expect(screen.getByRole('complementary', { name: 'nav.discussions' })).toHaveClass('collection-shell-sidebar');
     expect(screen.getByText('disc.empty')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'disc.closeSidebar' }));
     expect(onClose).toHaveBeenCalledOnce();
@@ -121,7 +121,7 @@ describe('DiscussionSidebar — bulk selection', () => {
     const props = makeProps();
     render(<DiscussionSidebar {...props} />);
 
-    expect(screen.getByRole('complementary', { name: 'Discussions' })).toHaveClass('collection-shell-sidebar');
+    expect(screen.getByRole('complementary', { name: 'nav.discussions' })).toHaveClass('collection-shell-sidebar');
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
     const compare = screen.getByRole('button', { name: 'disc.bulk.compare' });

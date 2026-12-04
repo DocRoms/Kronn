@@ -31,6 +31,7 @@ import { externalAgentTargets } from '../lib/externalAgentIdentity';
 import { loadDefaultDiscussionProject, saveDefaultDiscussionProject } from '../lib/new-discussion-preferences';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
+import { primaryModifierLabel } from '../lib/platformKeys';
 import {
   applyEmojiReplacement,
   findEmojiQuery,
@@ -1653,7 +1654,7 @@ export function NewDiscussionForm({
               }
             >
               <MessageSquare size={14} /> {launchAgentNow ? t('disc.start') : t('disc.createEmpty')}
-              <span className="disc-create-shortcut">Ctrl+Enter</span>
+              <span className="disc-create-shortcut">{t('disc.createShortcut', primaryModifierLabel())}</span>
             </button>
           </div>
         )}

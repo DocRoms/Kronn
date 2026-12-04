@@ -1695,7 +1695,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -1792,7 +1792,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -3478,7 +3478,7 @@ describe('DiscussionsPage', () => {
     expect(chatInput).toBeTruthy();
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'Another question' } }); });
 
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3548,7 +3548,7 @@ describe('DiscussionsPage', () => {
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'New message' } }); });
 
     // Click send button
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3592,7 +3592,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Stable optimistic id' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
     expect(sentPayload?.client_message_id).toMatch(
@@ -3657,7 +3657,7 @@ describe('DiscussionsPage', () => {
     const chatInput = document.querySelector('textarea') as HTMLTextAreaElement;
     fireEvent.change(chatInput, { target: { value: 'Follow-up answer' } });
     const sendBtn = document.querySelector(
-      'button[aria-label="Send message"]',
+      'button[aria-label="Envoyer le message"]',
     ) as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3709,7 +3709,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(chatInput, { target: { value: 'Retry after reconnect' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Send message"]',
+        'button[aria-label="Envoyer le message"]',
       ) as HTMLButtonElement);
     });
 
@@ -3776,7 +3776,7 @@ describe('DiscussionsPage', () => {
       const textarea = document.querySelector('textarea') as HTMLTextAreaElement;
       fireEvent.change(textarea, { target: { value: 'Une question' } });
       await act(async () => {
-        fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+        fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       });
       await waitFor(() => expect(discussionsApi.sendMessageStream).toHaveBeenCalledTimes(1));
 
@@ -3967,7 +3967,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(textarea, { target: { value: 'Message pendant la récupération' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Send message"]',
+        'button[aria-label="Envoyer le message"]',
       ) as HTMLButtonElement);
     });
     return textarea;
@@ -4192,7 +4192,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Phantom message' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 

@@ -345,8 +345,8 @@ describe('SettingsPage', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     const body = document.body.textContent!;
 
-    // Configuration heading
-    expect(body).toContain('Configuration');
+    // KT-1872 — the page title comes from the locale (« Réglages »), not a literal.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Réglages');
     // Agents section
     expect(body).toContain('Agents');
     // Skills section

@@ -350,10 +350,10 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Rust' })).toBeInTheDocument();
   });
 
-  it('sends the reader to Config, the one place a skill is edited', async () => {
+  it('sends the reader to Settings, the one place a skill is edited', async () => {
     const onNavigateSettings = vi.fn();
     await wrap(page({ onNavigateSettings, selection: skillSelection('review') }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir dans Config' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir dans Réglages' }));
     expect(onNavigateSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -549,9 +549,9 @@ describe('WorkflowsPage — skills used from a repository (KT-921)', () => {
     fireEvent.click(within(content).getByRole('button', { name: 'Source' }));
     expect(within(content).getByTestId('content-source').textContent).toBe(BLOCK_MD);
 
-    // Its source is the repository: nothing of it to edit in Config or to delete in Kronn.
+    // Its source is the repository: nothing of it to edit in Settings or to delete in Kronn.
     expect(within(sheet).getByText(/Ce skill vit dans le dépôt du projet/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Ouvrir dans Config' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ouvrir dans Réglages' })).toBeNull();
     expect(sheet.querySelector('[data-testid^="skill-delete-"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem('kronn:automationNavigation') ?? '{}')).toEqual({ tab: 'skills', resourceId: REPOSITORY_SKILL_ID });
   });

@@ -54,7 +54,7 @@
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
-      "count": 5
+      "count": 3
     }
   },
   "src/components/CollectionFavoritesHeader.tsx": {
@@ -123,7 +123,7 @@
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
-      "count": 3
+      "count": 2
     },
     "ui-guards/no-off-scale-style": {
       "count": 3
@@ -225,7 +225,7 @@
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
-      "count": 3
+      "count": 2
     },
     "ui-guards/no-off-scale-style": {
       "count": 2
@@ -793,9 +793,6 @@
   "src/pages/SetupWizard.tsx": {
     "ui-guards/control-has-name": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 3
     }
   },
   "src/pages/StandaloneDiscussionMosaic.tsx": {

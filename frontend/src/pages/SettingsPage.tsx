@@ -2201,7 +2201,7 @@ export function SettingsPage({
             <Settings2 size={13} />
             {t('config.controlCenter')}
           </div>
-          <h1 className="set-h1"><MatrixText text="Configuration" /></h1>
+          <h1 className="set-h1"><MatrixText text={t('config.pageTitle')} /></h1>
           <p className="set-meta">{t('config.subtitle')}</p>
         </div>
         <div className="set-page-summary" aria-label={t('config.summary')}>

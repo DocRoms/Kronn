@@ -972,6 +972,32 @@ describe('NewDiscussionForm — prefill profile auto-select', () => {
   });
 });
 
+describe('NewDiscussionForm — create shortcut hint (KT-1872)', () => {
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).platform;
+  });
+
+  const renderWithArgs = () => render(
+    <NewDiscussionForm
+      projects={[PROJECT_WITHOUT_REPO]}
+      agents={[AGENT]}
+      configLanguage="fr"
+      agentAccess={null}
+      onSubmit={vi.fn()}
+      onClose={vi.fn()}
+      onNavigate={vi.fn()}
+      t={(key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join(',')}` : key)}
+    />,
+  );
+
+  it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('on %s, names %s through the locale', async (platform, modifier) => {
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+    renderWithArgs();
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(document.querySelector('.disc-create-shortcut')).toHaveTextContent(`disc.createShortcut:${modifier}`);
+  });
+});
+
 describe('NewDiscussionForm — Ctrl+Enter submit', () => {
   it('Ctrl+Enter on the prompt textarea submits without inserting a newline', async () => {
     // Pre-fix: the card-level keyDown caught Ctrl+Enter and called
