@@ -7974,21 +7974,30 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
         } else {
             "kt2225 git provisioning marker"
         };
+        // A git error carries the remote URL, token included: every place the
+        // error reaches shows it redacted (review SF-1). Built at run time so no
+        // token shape sits in the source.
+        let token = format!("ghp_{}", "Zq7".repeat(12));
+        let failure = format!(
+            "{marker}: fatal: unable to access 'https://x-access-token:{token}@github.com/o/r.git/'"
+        );
+        let unredacted = |text: &str| text.contains(&token);
 
         // The resume drives the integration, then fails once the request has
         // stopped waiting for it, leaving the row in Validating.
         let (fail, failing) = tokio::sync::oneshot::channel::<()>();
         let resume = {
             let id = execution.id.clone();
+            let failure = failure.clone();
             async move {
                 let _driver = crate::core::integration_drivers::drive(&id);
                 failing.await.unwrap();
                 if panics {
-                    panic!("{marker}");
+                    panic!("{failure}");
                 }
                 Json(ApiResponse::<ExecutionRecoveryView>::err_coded(
                     ApiErrorCode::Internal,
-                    marker,
+                    failure,
                 ))
             }
         };
@@ -8015,29 +8024,50 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
         assert!(
             last["error"]
                 .as_str()
-                .is_some_and(|error| error.contains(marker)),
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
             "{last}"
         );
+        assert!(
+            last["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("github.com")),
+            "the redaction keeps the rest of the error: {last}"
+        );
 
-        // One line in the parent room, with the error.
-        let (parent, id) = (execution.parent_discussion_id.clone(), execution.id.clone());
-        let notices: Vec<String> = db
-            .with_read_conn(move |conn| {
-                let mut statement = conn.prepare(
-                    "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE ?2",
-                )?;
-                let rows = statement
-                    .query_map(
-                        rusqlite::params![parent, format!("orch-background-resume-failed:{id}:%")],
-                        |row| row.get::<_, String>(0),
-                    )?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows)
-            })
-            .await
-            .unwrap();
+        // One line in the parent room, with the error. It is posted just after
+        // the event is journalled, so wait for it.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let notices: Vec<String> = loop {
+            let (parent, id) = (execution.parent_discussion_id.clone(), execution.id.clone());
+            let notices: Vec<String> = db
+                .with_read_conn(move |conn| {
+                    let mut statement = conn.prepare(
+                        "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE ?2",
+                    )?;
+                    let rows = statement
+                        .query_map(
+                            rusqlite::params![
+                                parent,
+                                format!("orch-background-resume-failed:{id}:%")
+                            ],
+                            |row| row.get::<_, String>(0),
+                        )?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap();
+            if !notices.is_empty() || tokio::time::Instant::now() >= deadline {
+                break notices;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains(marker), "{}", notices[0]);
+        assert!(
+            notices[0].contains(marker) && !unredacted(&notices[0]),
+            "{}",
+            notices[0]
+        );
 
         // The slot is free again; the sweep interrupts the row and keeps the cause.
         while crate::core::integration_drivers::is_driven(&execution.id) {
@@ -8068,9 +8098,17 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
         assert!(
             changes["error"]
                 .as_str()
-                .is_some_and(|error| error.contains(marker)),
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
             "{changes}"
         );
+        // Nothing journalled for this execution holds the token.
+        for event in &events {
+            assert!(
+                !unredacted(&event.changes.to_string()),
+                "{:?}",
+                event.changes
+            );
+        }
 
         // task_exec_status shows what became of the accepted resume.
         seed_cli_session(&db, 202, &execution.parent_discussion_id, "principal-sess").await;
@@ -8090,9 +8128,10 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
         assert!(
             body["last_background_resume"]["error"]
                 .as_str()
-                .is_some_and(|error| error.contains(marker)),
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
             "{body}"
         );
+        assert!(!unredacted(&body.to_string()), "{body}");
         assert_eq!(body["lineage"]["execution"]["status"], "Interrupted");
     }
 }

@@ -2280,7 +2280,13 @@ async fn report_background_resume(
         "failed"
     };
     let outcome = response.data.as_ref().and_then(|view| view.outcome.clone());
-    let error = response.error.clone();
+    // Redacted once, whole, before anything stores or clips it: the journal, the
+    // room line, `last_background_resume` and the sweep's reason all read this
+    // value, and a git or gate error can carry a credential (a remote URL).
+    let error = response
+        .error
+        .as_deref()
+        .map(crate::core::redact::redact_stored_text);
     if result == "completed" {
         tracing::info!(
             execution_id = exec_id,
