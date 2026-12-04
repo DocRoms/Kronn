@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3707-3726#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3730-3749#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -150,7 +150,7 @@ that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1288-1324#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:4645-4691#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
-[src: file: backend/src/workflows/steps.rs:1370-1423#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1473-1526#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
 that names a connection uses it; a row on another agent uses none, even when
@@ -212,7 +212,7 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:3840-4015#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:3863-4038#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does

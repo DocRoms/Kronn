@@ -1677,6 +1677,9 @@ async fn execute_run_body(
             // with no local binary or legacy base_url.
             let mut unusable_connections: Vec<String> = Vec::new();
             let mut unloaded: Vec<String> = Vec::new();
+            // The owner's browser (Full trust, host, Claude adapter) is asked
+            // here too: a run below Full is refused before its earlier steps run.
+            let mut browser_refusals: Vec<String> = Vec::new();
             for planned_step in &planned {
                 if routed {
                     continue;
@@ -1689,6 +1692,11 @@ async fn execute_run_body(
                 if let Some(error) = &planned_step.unloaded {
                     unloaded.push(planned_step.describe(format!("'{}': {error}", step.name)));
                     continue;
+                }
+                if let Some(refusal) =
+                    super::steps::owner_browser_refusal(step, Some(&state.db), Some(&run.id)).await
+                {
+                    browser_refusals.push(planned_step.describe(refusal));
                 }
                 if let Some(needs) = planned_step.missing_agent(&usable, agents_config) {
                     missing.push(needs);
@@ -1715,7 +1723,11 @@ async fn execute_run_body(
                     }
                 }
             }
-            if !missing.is_empty() || !unusable_connections.is_empty() || !unloaded.is_empty() {
+            if !missing.is_empty()
+                || !unusable_connections.is_empty()
+                || !unloaded.is_empty()
+                || !browser_refusals.is_empty()
+            {
                 let mut reasons = Vec::new();
                 if !missing.is_empty() {
                     reasons.push(format!(
@@ -1733,6 +1745,12 @@ async fn execute_run_body(
                     reasons.push(format!(
                         "Quick Prompt(s) that cannot load: {}.",
                         unloaded.join("; ")
+                    ));
+                }
+                if !browser_refusals.is_empty() {
+                    reasons.push(format!(
+                        "owner's browser not available: {}.",
+                        browser_refusals.join("; ")
                     ));
                 }
                 let msg = format!("Workflow refuses to start — {}", reasons.join(" "));
@@ -6484,6 +6502,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             connection_id: None,
+            owner_browser: None,
         });
         let mut r = empty_result();
         apply_step_snapshot(&step, &mut r, None);
@@ -6504,6 +6523,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             connection_id: None,
+            owner_browser: None,
         });
         let mut r2 = empty_result();
         apply_step_snapshot(&step, &mut r2, None);

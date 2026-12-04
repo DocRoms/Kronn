@@ -224,8 +224,8 @@ behaviour is the same as for a joined CLI; see
   [src: file: backend/src/api/discussions/orchestration.rs:759-767#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:644-652#checked_launch_connection]
   [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#checked_launch_connection]
-  [src: file: backend/src/workflows/steps.rs:1259-1299#resolve_step_connection]
-  [src: file: backend/src/workflows/steps.rs:1370-1423#preflight_workflow_launch]
+  [src: file: backend/src/workflows/steps.rs:1332-1372#resolve_step_connection]
+  [src: file: backend/src/workflows/steps.rs:1473-1526#preflight_workflow_launch]
 - **Mid-thread `@mention` autocomplete doesn't suggest connection aliases.**
   The composer's autocomplete only lists built-in agents; typing a
   connection's exact alias (e.g. `@groq`) still dispatches correctly — the

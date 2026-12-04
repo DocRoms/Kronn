@@ -747,7 +747,18 @@ tools?: StepTools,
  * `Some(empty)`: no fallback for this step; links: they replace the row,
  * then the rows of the fallbacks go on.
  */
-fallback?: Array<AgentFallback>, };
+fallback?: Array<AgentFallback>,
+/**
+ * The step drives the owner's own browser: logged-in sessions, real
+ * network, real console. Only a human sets it, it needs the Full trust
+ * level when the step runs, and it is not available under Docker (the
+ * browser lives on the host). Each agent satisfies it through its own
+ * adapter: Claude Code through the Claude in Chrome extension
+ * (`claude --chrome`); an agent with no such adapter is refused at save.
+ * The extension is attached to one browser, so Kronn runs one such step
+ * at a time across every run.
+ */
+owner_browser?: boolean, };
 
 export type AgentType = "ClaudeCode" | "Codex" | "OpenCode" | "Vibe" | "GeminiCli" | "Kiro" | "CopilotCli" | "Ollama" | "LiteLlm" | "Nvidia" | "Custom";
 
@@ -13032,7 +13043,7 @@ step_agents?: { [key in string]: StepAgentOverride }, };
  * An approval a trust level may grant on its own. Anything that is not here
  * is never covered by any level (see [`NeverCovered`]).
  */
-export type TrustApproval = "quick_exec_line" | "exec_step_line" | "room_scope_read" | "room_scope_plan" | "validations_docker" | "code_write_other_project" | "validations_unconfined" | "host_access";
+export type TrustApproval = "quick_exec_line" | "exec_step_line" | "room_scope_read" | "room_scope_plan" | "validations_docker" | "code_write_other_project" | "validations_unconfined" | "host_access" | "owner_browser";
 
 /**
  * One journal line.
