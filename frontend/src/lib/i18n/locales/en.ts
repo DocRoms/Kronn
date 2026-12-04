@@ -3260,6 +3260,8 @@ const en: TranslationDict = {
   'disc.agentDisabled': 'Agent {0} is currently disabled or uninstalled.',
   'disc.agentDisabledLink': 'Manage agents',
   'disc.archive': 'Archive',
+  'disc.archivedToast': 'Discussion archived',
+  'disc.archiveUndo': 'Undo',
   'disc.favorites': 'Favorites',
   'disc.followUp': 'Follow up',
   'disc.recent': 'Recent',

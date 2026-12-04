@@ -60,6 +60,7 @@ import { AgentQuestionForm } from '../components/AgentQuestionForm';
 import { AgentReadinessNotice } from '../components/AgentReadinessPanel';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
 import { userError } from '../lib/userError';
+import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
 import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, ExecutionDiscussionLink, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
@@ -3306,10 +3307,22 @@ export function DiscussionsPage({
     if (isMobile) setSidebarOpen(false);
   }, [closeBatchCompare, isMobile, markDiscussionSeen]);
   const handleDiscArchive = useCallback(async (discId: string) => {
-    await discussionsApi.update(discId, { archived: true });
-    setActiveDiscussionId(prev => prev === discId ? null : prev);
-    refetchDiscussions();
-  }, [refetchDiscussions]);
+    const wasActive = activeDiscussionIdRef.current === discId;
+    await archiveDiscussionWithUndo(discId, {
+      update: discussionsApi.update,
+      toast,
+      t,
+      onArchived: () => {
+        setActiveDiscussionId(prev => prev === discId ? null : prev);
+        refetchDiscussions();
+      },
+      onRestored: () => {
+        // Reopen it only if nothing else was opened meanwhile.
+        if (wasActive) setActiveDiscussionId(prev => prev ?? discId);
+        refetchDiscussions();
+      },
+    });
+  }, [refetchDiscussions, t, toast]);
   const handleDiscTogglePin = useCallback(async (discId: string, pinned: boolean) => {
     try {
       await discussionsApi.update(discId, { pinned });

@@ -36,6 +36,25 @@
   animation: kr-toast-in-left var(--kr-duration-slow) ease-out;
 }
 
+/* KT-1875 — a toast's own action (Undo): drawn in the toast's text colour so
+   it holds the contrast of every toast type. */
+.kr-toast-action {
+  flex-shrink: 0;
+  padding: 2px var(--kr-space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--kr-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kr-toast-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 @keyframes kr-toast-in-left {
   from { transform: translateX(-100%); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
