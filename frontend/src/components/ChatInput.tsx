@@ -59,6 +59,7 @@ import {
   type EmojiQuery, type EmojiSuggestion,
 } from '../lib/emoji-autocomplete';
 import type { ToastFn } from '../hooks/useToast';
+import { useT } from '../lib/I18nContext';
 import {
   Send, X, AlertTriangle, Users,
   StopCircle, RotateCcw, Loader2,
@@ -197,6 +198,8 @@ export function ChatInput({
   t,
 }: ChatInputProps) {
   const isMobile = useIsMobile();
+  // `t` comes from the parent; the plural reader is the context's own.
+  const { tp } = useT();
 
   // ── Auto-trigger opt-out list ────────────────────────────────────────
   // Pulled once on mount + on external toggle events. The `Set` is
@@ -2187,7 +2190,7 @@ export function ChatInput({
                     <Users size={12} /> {t('debate.header')}
                   </div>
                   <p className="disc-debate-desc">
-                    {t('debate.instructions', debateRounds, debateRounds > 1 ? 's' : '')}
+                    {tp('debate.instructions', debateRounds)}
                   </p>
                   {installedAgentsList.map(a => {
                     const isPrincipal = a.agent_type === discussion?.agent;

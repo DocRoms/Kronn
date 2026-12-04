@@ -36,9 +36,8 @@ describe('i18n', () => {
     });
 
     it('replaces every occurrence of a repeated placeholder', () => {
-      expect(t('fr', 'setup.browseSelected', 2, 's')).toBe('2 dossiers sélectionnés');
-      expect(t('es', 'setup.browseSelected', 2, 's')).toBe('2 carpetas seleccionadas');
-      expect(t('fr', 'disc.unseenMessagesTooltip', 3, 's')).toBe('3 messages non lus');
+      expect(t('fr', 'techDebt.rule', 4, 1)).toBe('Le projet passe à Validé quand les 4 Critical/High sont tranchées (1/4)');
+      expect(t('en', 'techDebt.rule', 4, 1)).toBe('The project becomes Validated once the 4 Critical/High items are settled (1/4)');
     });
 
     it('returns French translation by default', () => {

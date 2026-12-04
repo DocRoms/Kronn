@@ -53,7 +53,7 @@ const canAudit = (a: { installed: boolean; runtime_available: boolean; enabled: 
 
 // Sort score for project readiness
 export function Dashboard({ onReset }: DashboardProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // The complete desktop nav is wider than a tablet viewport once every
   // collection route is enabled. Switch to its compact rendering before it
   // can widen the document and push a page sidebar outside the viewport.
@@ -689,8 +689,8 @@ export function Dashboard({ onReset }: DashboardProps) {
           {runningWorkflows > 0 && (
             <span
               className="dash-nav-live"
-              title={t('workflows.runningTooltip', runningWorkflows, runningWorkflows > 1 ? 's' : '')}
-              aria-label={t('workflows.runningTooltip', runningWorkflows, runningWorkflows > 1 ? 's' : '')}
+              title={tp('workflows.runningTooltip', runningWorkflows)}
+              aria-label={tp('workflows.runningTooltip', runningWorkflows)}
             >
               <span className="dash-nav-live-dot" />
               {!isMobile && 'LIVE'}
@@ -750,8 +750,8 @@ export function Dashboard({ onReset }: DashboardProps) {
                  * unread messages vs total discs). */
                 <span
                   className="dash-nav-badge"
-                  title={t('disc.unseenMessagesTooltip', totalUnseen, totalUnseen > 1 ? 's' : '')}
-                  aria-label={t('disc.unseenMessagesTooltip', totalUnseen, totalUnseen > 1 ? 's' : '')}
+                  title={tp('disc.unseenMessagesTooltip', totalUnseen)}
+                  aria-label={tp('disc.unseenMessagesTooltip', totalUnseen)}
                 >
                   {totalUnseen}
                 </span>
@@ -759,8 +759,8 @@ export function Dashboard({ onReset }: DashboardProps) {
               {id === 'workflows' && runningRuns > 0 && (
                 <span
                   className="dash-nav-badge"
-                  title={t('workflows.runningTooltip', runningRuns, runningRuns > 1 ? 's' : '')}
-                  aria-label={t('workflows.runningTooltip', runningRuns, runningRuns > 1 ? 's' : '')}
+                  title={tp('workflows.runningTooltip', runningRuns)}
+                  aria-label={tp('workflows.runningTooltip', runningRuns)}
                 >
                   {runningRuns}
                 </span>
@@ -768,8 +768,8 @@ export function Dashboard({ onReset }: DashboardProps) {
               {id === 'projects' && activeAudits.length > 0 && (
                 <span
                   className="dash-nav-badge"
-                  title={t('audit.runningTooltip', activeAudits.length, activeAudits.length > 1 ? 's' : '')}
-                  aria-label={t('audit.runningTooltip', activeAudits.length, activeAudits.length > 1 ? 's' : '')}
+                  title={tp('audit.runningTooltip', activeAudits.length)}
+                  aria-label={tp('audit.runningTooltip', activeAudits.length)}
                 >
                   {activeAudits.length}
                 </span>
