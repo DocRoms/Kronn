@@ -24,6 +24,8 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import { userError } from '../lib/userError';
 import { CopyIdPill } from '../components/CopyIdPill';
 import { DetailHeader } from '../components/ui/DetailHeader';
+import { DetailSidePanel } from '../components/detailPanels';
+import { useDetailPanel } from '../components/useDetailPanel';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
@@ -141,6 +143,8 @@ function PlanningPageView({
   // elsewhere (Back, a link) must not show the previous task's detail.
   const detail = loadedDetail && loadedDetail.id === selectedId ? loadedDetail : null;
   const detailLoading = selectedId !== null && detail === null;
+  // KT-1900 — the task's history sits in the side panel; the centre is the form.
+  const sidePanel = useDetailPanel('task', 'activity', 'task-details-btn');
   const [saving, setSaving] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -640,7 +644,27 @@ function PlanningPageView({
                       title={detail.title}
                       idChip={<CopyIdPill id={detail.id} label={detail.reference} title={t('planning.copyTaskId', detail.reference)} />}
                       status={<StatusBadge tone={TASK_STATUS_TONE[detail.status]}>{t(`planning.status.${detail.status}`)}</StatusBadge>}
+                      details={sidePanel.details}
                       onClose={() => setSelectedId(null)}
+                    />
+                  )}
+                  {detail && sidePanel.active && (
+                    <DetailSidePanel
+                      kind="task"
+                      title={detail.title}
+                      railLabel={t('planning.panel.group')}
+                      activeId={sidePanel.active}
+                      onSelect={sidePanel.open}
+                      onClose={sidePanel.close}
+                      closeLabel={t('planning.panel.close')}
+                      returnFocusRef={sidePanel.buttonRef}
+                      panels={{
+                        activity: {
+                          label: t('planning.activity'),
+                          icon: <History size={18} />,
+                          render: () => <TaskActivity task={detail} />,
+                        },
+                      }}
                     />
                   )}
                   {detailLoading && <div className="planning-state"><LoadingState message={t('common.loading')} /></div>}
@@ -1220,24 +1244,6 @@ function PlanningDetailForm({
         </div>
       </section>
 
-      {task.events.length > 0 && (
-        <section className="planning-detail-events">
-          <h3><History size={12} /> {t('planning.activity')}</h3>
-          {task.events.slice(0, 8).map(event => (
-            <div key={event.id}>
-              <span>{event.action}</span>
-              <small>
-                {event.actor_kind === 'agent'
-                  ? event.actor_id ?? t('planning.agentActor')
-                  : t('planning.humanActor')}
-                {' · '}
-                {new Date(event.created_at).toLocaleString()}
-              </small>
-            </div>
-          ))}
-        </section>
-      )}
-
       <button
         type="button"
         className="btn btn-primary planning-save"
@@ -1271,6 +1277,62 @@ function PlanningDetailForm({
         <Archive size={13} /> {t('planning.archive')}
       </button>
     </div>
+  );
+}
+
+/** The label of each event a task records (backend db/planning.rs). */
+const TASK_EVENT_LABELS: Record<string, string> = {
+  created: 'planning.event.created',
+  updated: 'planning.event.updated',
+  status: 'planning.event.status',
+  assigned: 'planning.event.assigned',
+  unassigned: 'planning.event.unassigned',
+  blocker_added: 'planning.event.blocker_added',
+  blocker_removed: 'planning.event.blocker_removed',
+  discussion_linked: 'planning.event.discussion_linked',
+  discussion_unlinked: 'planning.event.discussion_unlinked',
+  dod_updated: 'planning.event.dod_updated',
+  dod_carried: 'planning.event.dod_carried',
+  dod_verification: 'planning.event.dod_verification',
+  integrated_pending_live_check: 'planning.event.integrated_pending_live_check',
+  integrated_awaiting_merge: 'planning.event.integrated_awaiting_merge',
+  closed: 'planning.event.closed',
+};
+const IMPORTED_PREFIX = 'imported_source:';
+
+/** An event's label; an action this version does not know reads as words, not as a key. */
+function taskEventLabel(action: string, t: (key: string, ...args: (string | number)[]) => string): string {
+  if (action.startsWith(IMPORTED_PREFIX)) {
+    return t('planning.event.imported', taskEventLabel(action.slice(IMPORTED_PREFIX.length), t));
+  }
+  const key = TASK_EVENT_LABELS[action];
+  if (key) return t(key);
+  const words = action.replace(/[_:]+/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** KT-1900 — the task's events, newest first, in its side panel: one compact
+ *  row each, what happened, then who and when in muted text. */
+function TaskActivity({ task }: { task: PlanningTaskDetail }) {
+  const { t } = useT();
+  if (task.events.length === 0) {
+    return <p className="planning-detail-events-empty" data-testid="task-activity-empty">{t('planning.noActivity')}</p>;
+  }
+  return (
+    <ol className="planning-detail-events" data-testid="task-activity">
+      {task.events.map(event => (
+        <li key={event.id} data-action={event.action}>
+          <span className="planning-detail-event-label">{taskEventLabel(event.action, t)}</span>
+          <small className="planning-detail-event-meta">
+            {event.actor_kind === 'agent'
+              ? event.actor_id ?? t('planning.agentActor')
+              : t('planning.humanActor')}
+            {' · '}
+            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+          </small>
+        </li>
+      ))}
+    </ol>
   );
 }
 

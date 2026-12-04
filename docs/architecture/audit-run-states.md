@@ -261,7 +261,7 @@ this degrades and continues.
 - Refused acceptance. [src: file: frontend/src/components/AuditTimeline.tsx:554-576#setAcceptError] [src: file: frontend/src/components/AuditTimeline.tsx:1007-1010#acceptError]
 - Validation prerequisites and linked actions. [src: file: frontend/src/components/AuditTimeline.tsx:1107-1169#completedLocalRun]
 - Verify-docs actions and resumable priority. [src: file: frontend/src/components/RevalidateAudit.tsx:395-426#onUpdateStale] [src: file: frontend/src/components/ProjectCard.tsx:1523-1535#primaryAuditAction]
-- Recap read error. [src: file: frontend/src/components/AuditRecapPanel.tsx:363-368#errorBlock]
+- Recap read error. [src: file: frontend/src/components/AuditRecapPanel.tsx:187-195#ErrorBlock]
 
 ## “Verify docs” escalation (KT-1168, KT-1206, KT-1218)
 

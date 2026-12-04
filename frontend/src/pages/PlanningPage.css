@@ -797,31 +797,41 @@
 }
 
 .planning-detail-events {
+  /* A list, not a grid stretched to the panel's height: each row is as tall as its two lines. */
+  align-content: start;
   gap: var(--kr-sp-4);
+  margin: var(--kr-sp-5);
+  list-style: none;
+  overflow-y: auto;
 }
 
-.planning-detail-events h3 {
+/* In the side panel the list keeps its content's height (the panel's views fill it by default). */
+.side-panel-shell .side-panel-shell-body > .planning-detail-events {
+  flex: 0 1 auto;
+}
+
+.planning-detail-events-empty {
+  margin: var(--kr-sp-5);
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-sm);
+}
+
+.planning-detail-events > li {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+  min-width: 0;
+}
+
+.planning-detail-event-label {
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+  font-weight: 500;
+}
+
+.planning-detail-event-meta {
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-}
-
-.planning-detail-events > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-detail-events small {
-  color: var(--kr-text-ghost);
-  text-align: right;
 }
 
 .planning-blocker-create {

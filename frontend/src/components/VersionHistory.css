@@ -1,111 +1,16 @@
-/**
- * QPHistoryDrawer — 0.8.5
- *
- * Lateral drawer for Quick Prompt version history + per-version
- * launch metrics. Pattern + token discipline mirrored from
- * AuditRecapPanel.css (0.8.4 #332/#333) so the same theme switching
- * (dark / light / sakura / matrix / batman) works without revisit.
- *
- * Class prefix `.qph-*`. Sister panel `.arp-*` shares the chrome
- * (overlay + drawer animation + close button) but lives in its own
- * file so future tweaks to one don't accidentally regress the other.
- */
+/* KT-1900 — version histories (Quick Prompt, skill) and their line diff,
+   shown in a side panel or the shared Drawer: content only, no chrome of
+   their own. Class prefix `.qph-*`. */
 
-/* ─── CTA button ───────────────────────────────────────────────────── */
-.qph-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  font-size: var(--kr-fs-xs, 11px);
-  background: var(--kr-bg-elevated);
-  border: 1px solid var(--kr-border);
-  border-radius: 6px;
-  color: var(--kr-text-primary);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-.qph-cta:hover {
-  background: var(--kr-bg-hover);
-  border-color: var(--kr-border-medium);
-}
-.qph-cta:focus-visible {
-  outline: 2px solid var(--kr-accent-ink);
-  outline-offset: 2px;
-}
-
-/* ─── Overlay + drawer chrome ──────────────────────────────────────── */
-.qph-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--kr-bg-overlay, rgba(0, 0, 0, 0.5));
-  z-index: var(--kr-z-drawer);
-  animation: qph-fade-in 0.15s ease-out;
-}
-.qph-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 560px;
-  max-width: 95vw;
-  background: var(--kr-bg-surface);
-  border-left: 1px solid var(--kr-border-medium);
-  box-shadow: -4px 0 24px var(--kr-bg-scrim, rgba(0, 0, 0, 0.3));
-  z-index: calc(var(--kr-z-drawer) + 1);
-  display: flex;
-  flex-direction: column;
-  color: var(--kr-text-primary);
-  animation: qph-slide-in 0.22s ease-out;
-}
-@keyframes qph-fade-in {
-  from { opacity: 0; } to { opacity: 1; }
-}
-@keyframes qph-slide-in {
-  from { transform: translateX(100%); } to { transform: translateX(0); }
-}
-
-.qph-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--kr-border);
-  background: var(--kr-bg-elevated);
-}
-.qph-drawer-title {
-  margin: 0;
-  font-size: var(--kr-fs-md, 14px);
-  font-weight: 600;
-  color: var(--kr-text-primary);
-}
-.qph-drawer-title-count {
-  margin-left: 8px;
-  color: var(--kr-text-dim);
-  font-weight: 400;
-}
-.qph-drawer-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px; height: 28px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--kr-text-dim);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.qph-drawer-close:hover {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-  border-color: var(--kr-border);
-}
-
-.qph-drawer-body {
-  flex: 1;
+.qph-panel {
+  padding: var(--kr-sp-4) var(--kr-sp-5);
   overflow-y: auto;
-  padding: 16px 20px;
+}
+
+/* The Drawer's body already pads its content. */
+.ui-overlay-body > .qph-panel {
+  padding: 0;
+  overflow: visible;
 }
 .qph-empty { color: var(--kr-text-dim); font-style: italic; }
 .qph-error { color: var(--kr-error); }

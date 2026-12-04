@@ -183,3 +183,29 @@ describe('LivePageResources (KT-1450)', () => {
     expect(await screen.findByTestId('live-page-resources')).toBeInTheDocument();
   });
 });
+
+// KT-1900 — a resource's history belongs to another object: it opens in the
+// shared Drawer (modal, its own cross), not in the Artifact's side panel.
+describe('LivePageResources — resource histories in the shared Drawer', () => {
+  it('opens the Quick Prompt and the skill histories as modal drawers', async () => {
+    const { quickPrompts: quickPromptsApi } = await import('../../lib/api');
+    vi.mocked(quickPromptsApi.history).mockResolvedValue([]);
+    vi.mocked(quickPromptsApi.metrics).mockResolvedValue([]);
+    vi.mocked(skillsApi.history).mockResolvedValue([]);
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('qp-history-toggle'));
+    const qp = await screen.findByTestId('qp-history-drawer');
+    expect(qp).toHaveAttribute('aria-modal', 'true');
+    expect(qp).toHaveClass('ui-drawer');
+    expect(await within(qp).findByText(/Aucune version archivée|No archived versions/)).toBeInTheDocument();
+    fireEvent.keyDown(qp, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('qp-history-drawer')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('skill-history-toggle'));
+    const skill = await screen.findByTestId('skill-history-drawer');
+    expect(skill).toHaveAttribute('aria-modal', 'true');
+    expect(skill).toHaveClass('ui-drawer');
+    fireEvent.click(skill.querySelector('.ui-overlay-close')!);
+    await waitFor(() => expect(screen.queryByTestId('skill-history-drawer')).toBeNull());
+  });
+});

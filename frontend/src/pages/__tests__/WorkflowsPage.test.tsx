@@ -3568,7 +3568,9 @@ describe('Quick item details share the detail header (KT-1898)', () => {
     const card = await open('Head prompt');
     expect(within(card).getByRole('button', { name: 'Lancer' })).toHaveAttribute('data-variant', 'primary');
     expect(within(card).getByRole('button', { name: 'Comparer' })).toBeInTheDocument();
-    expect(within(card).getByTestId('qp-history-toggle')).toBeInTheDocument();
+    // KT-1900 — the versions moved from a header button to the Details side panel.
+    expect(within(card).queryByTestId('qp-history-toggle')).toBeNull();
+    expect(within(card).getByTestId('qp-details-btn')).toHaveAttribute('aria-controls', 'detail-panel-quickPrompt');
     expect(within(card).getByRole('button', { name: 'Ajouter aux favoris · Head prompt' })).toBeInTheDocument();
     expect(card.querySelector('.copy-id-pill')).not.toBeNull();
     expect(card.querySelector('.kr-agent-switch-btn, .qp-card-agent-static')).not.toBeNull();
@@ -3614,15 +3616,51 @@ describe('Quick item details share the detail header (KT-1898)', () => {
     expect(quickExecsApi.delete).not.toHaveBeenCalled();
   });
 
-  it('Escape closes the versions drawer first, and leaves the Quick Prompt only after', async () => {
+  // KT-1900 — Details opens the shared side panel on Versions (the former 560 px drawer).
+  it('Details opens the Versions panel; Escape closes it, back on Details, then leaves the Quick Prompt', async () => {
+    vi.mocked(quickPromptsApi.history).mockResolvedValue([
+      { id: 'v2', qp_id: 'qp-head', version_index: 2, prompt_template: 'Résume {{changes}}', created_at: '2026-01-02T00:00:00Z' },
+      { id: 'v1', qp_id: 'qp-head', version_index: 1, prompt_template: 'Résume', created_at: '2026-01-01T00:00:00Z' },
+    ] as never);
     const card = await open('Head prompt');
-    await act(async () => { fireEvent.click(within(card).getByTestId('qp-history-toggle')); });
-    expect(screen.getByTestId('qp-history-drawer')).toBeInTheDocument();
+    const details = within(card).getByTestId('qp-details-btn');
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    await act(async () => { fireEvent.click(details); });
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    const panel = screen.getByTestId('detail-panel-quickPrompt');
+    expect(panel.id).toBe('detail-panel-quickPrompt');
+    expect(panel).not.toHaveAttribute('aria-modal');
+    // Its one view: no rail, the header names it.
+    expect(within(panel).queryByRole('tablist')).toBeNull();
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('Versions');
+    expect(await within(panel).findByTestId('qp-history-version-2')).toBeInTheDocument();
+    expect(within(panel).getByTestId('qp-history-version-1')).toBeInTheDocument();
+    // One header: the Quick Prompt's name, the count in its meta.
+    expect(within(panel).getByRole('heading', { level: 2, name: 'Head prompt' })).toBeInTheDocument();
+    expect(within(panel).getByTestId('qp-history-count')).toHaveTextContent('2');
+
     await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
-    expect(screen.queryByTestId('qp-history-drawer')).toBeNull();
+    expect(screen.queryByTestId('detail-panel-quickPrompt')).toBeNull();
+    expect(details).toHaveFocus();
     expect(screen.getByRole('heading', { level: 1, name: 'Head prompt' })).toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
     expect(screen.queryByRole('heading', { level: 1, name: 'Head prompt' })).toBeNull();
+  });
+
+  it('a list card\'s history button opens the Quick Prompt on its Versions panel', async () => {
+    vi.mocked(quickPromptsApi.list).mockResolvedValue([quickPrompt]);
+    vi.mocked(quickApisApi.list).mockResolvedValue([quickApi]);
+    vi.mocked(quickExecsApi.list).mockResolvedValue([quickExec]);
+    mockWorkflowsApi.list.mockResolvedValue([]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Head prompt' })); });
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    const toggle = await screen.findByTestId('qp-history-toggle');
+    await act(async () => { fireEvent.click(toggle); });
+    expect(screen.getByRole('heading', { level: 1, name: 'Head prompt' })).toBeInTheDocument();
+    const panel = screen.getByTestId('detail-panel-quickPrompt');
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('Versions');
   });
 
   it('Escape leaves an open Quick item; the detail has no cross', async () => {

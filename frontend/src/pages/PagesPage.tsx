@@ -55,7 +55,7 @@ import type { RunStatusCardModel } from '../lib/runStatusCardModel';
 import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
 import { CollectionRowActions } from '../components/CollectionRowActions';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
-import { SidePanelShell } from '../components/SidePanelShell';
+import { DetailSidePanel } from '../components/detailPanels';
 import { CollectionShell } from '../components/CollectionShell';
 import { CollectionProjectTree } from '../components/CollectionProjectTree';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
@@ -88,7 +88,6 @@ import './DiscussionsPage.css';
 import './PagesPage.css';
 
 type ArtifactPanelTab = 'sync' | 'details';
-const ARTIFACT_PANEL_TABS: ArtifactPanelTab[] = ['sync', 'details'];
 
 const REFRESH_MS = 30_000;
 const PAGE_NAVIGATION_STORAGE_KEY = 'kronn:pageNavigation';
@@ -618,30 +617,6 @@ export function PagesPage({
     }
   });
 
-  // `document` is the iframe markup in this component, hence window.document.
-  // The side panel closes on Escape and on a click outside it (the trigger
-  // toggles it on its own).
-  useEffect(() => {
-    if (!sidePanel) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        sidePanelRef.current?.contains(target)
-        || syncTriggerRef.current?.contains(target)
-        || detailsTriggerRef.current?.contains(target)
-      ) return;
-      setSidePanel(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) closeSidePanel();
-    };
-    window.document.addEventListener('mousedown', onPointerDown);
-    window.document.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.document.removeEventListener('mousedown', onPointerDown);
-      window.document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [sidePanel, closeSidePanel]);
 
   // The detail alone: a panel that fails to load must not keep the HTML the
   // user is asked about out of the view.
@@ -1674,29 +1649,26 @@ export function PagesPage({
         )}
       </section>
       {detail && sidePanel && (
-        <SidePanelShell
+        <DetailSidePanel
+          kind="artifact"
           id="live-page-side-panel"
           panelRef={sidePanelRef}
           className="live-pages-sync-panel"
           testId={sidePanel === 'sync' ? 'live-page-recent-refreshes' : 'live-page-details-panel'}
-          ariaLabel={sidePanel === 'sync' ? t('pages.autoRefresh') : t('pages.headerDetails')}
           title={detail.title}
           railLabel={t('pages.sidePanelTabs')}
           activeId={sidePanel}
-          onSelect={(tab) => setSidePanel(tab as ArtifactPanelTab)}
+          onSelect={setSidePanel}
           onClose={closeSidePanel}
           closeLabel={t('pages.closeSyncPanel')}
           bodyId="live-page-panel-body"
           tabIdPrefix="live-page-panel-tab-"
           tabTestIdPrefix="live-page-panel-tab-"
-          items={ARTIFACT_PANEL_TABS.map(tab => ({
-            id: tab,
-            label: tab === 'sync' ? t('pages.panelRail.sync') : t('pages.headerDetails'),
-            description: tab === 'sync' ? t('pages.syncAction') : t('pages.headerDetails'),
-            icon: tab === 'sync' ? <History size={18} /> : <Info size={18} />,
-          }))}
-        >
-          {sidePanel === 'details' ? (
+          panels={{
+            details: {
+              label: t('pages.headerDetails'),
+              icon: <Info size={18} />,
+              render: () => (
             <div className="disc-tool-panel-body live-pages-details-body">
               <section className="live-pages-details-section" aria-label={t('pages.headerDetails')}>
                 <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
@@ -1713,7 +1685,13 @@ export function PagesPage({
                 />
               </section>
             </div>
-          ) : (
+              ),
+            },
+            sync: {
+              label: t('pages.panelRail.sync'),
+              description: t('pages.syncAction'),
+              icon: <History size={18} />,
+              render: () => (
           <div className="disc-tool-panel-body live-pages-sync-body">
             <section className="live-pages-sync-section" data-testid="live-page-sync-workflows" aria-label={t('pages.linkedWorkflows')}>
               <header>
@@ -1901,8 +1879,10 @@ export function PagesPage({
                     </div>
             </section>
           </div>
-          )}
-        </SidePanelShell>
+              ),
+            },
+          }}
+        />
       )}
       {pendingArtifactExport && (
         <ExportCitedDialog

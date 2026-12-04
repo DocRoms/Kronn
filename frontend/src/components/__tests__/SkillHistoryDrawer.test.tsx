@@ -92,6 +92,8 @@ describe('SkillHistoryDrawer dialog (KT-1434)', () => {
     const drawer = await screen.findByTestId('skill-history-drawer');
     expect(container.contains(drawer)).toBe(false);
     expect(drawer).toHaveAttribute('aria-modal', 'true');
+    // KT-1900 — the shared Drawer, not a hand-made one.
+    expect(drawer).toHaveClass('ui-drawer');
     fireEvent.keyDown(drawer, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('skill-history-drawer')).toBeNull());
   });

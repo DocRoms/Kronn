@@ -48,7 +48,7 @@ import { BatchComparePanel } from '../components/BatchComparePanel';
 import { TestModeBanner } from '../components/TestModeBanner';
 import { TestModeModal } from '../components/TestModeModal';
 import type { TestModeBlocker } from '../types/extensions';
-import { SidePanelShell } from '../components/SidePanelShell';
+import { DetailSidePanel } from '../components/detailPanels';
 import { AccessPanel } from '../components/AccessPanel';
 import { DiscussionAccessPendingBadge } from '../components/DiscussionScope';
 import { ChatHeader } from '../components/ChatHeader';
@@ -485,10 +485,10 @@ export function DiscussionsPage({
     }
   }, [toast, t]);
 
-  // One panel at a time, decided here rather than in the switcher: the rule
-  // already lived in this file (Escape closes them all), and splitting it in
-  // two is how the two halves drift apart.
+  // One panel at a time, decided here rather than in the switcher. Escape
+  // closes whichever shows, Notes included (KT-1900): the side panel owns it.
   type PanelId = 'plan' | 'assets' | 'notes' | 'git' | 'terminal' | 'settings' | 'access';
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
   // KT-2103 — the room's access level per agent. A terminal is only offered
   // when some agent runs at Accès complet here, as the level resolves it.
   const roomAccess = useRoomAccess(activeDiscussionId);
@@ -525,23 +525,6 @@ export function DiscussionsPage({
     setShowNotesPanel(target === 'notes');
   }, []);
 
-  useEffect(() => {
-    if (!showGitPanel && !showTerminalPanel && !showPlanPanel && !showSettingsPanel && !showAccessPanel
-      && !showAssetsPanel && !showNotesPanel) return;
-    const closePanel = (event: KeyboardEvent) => {
-      // KT-2015 — a key a menu already handled (the composer's @ or emoji
-      // menu closing) is not also a request to close the panel behind it.
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      setShowGitPanel(false);
-      setShowTerminalPanel(false);
-      setShowPlanPanel(false);
-      setShowSettingsPanel(false);
-      setShowAccessPanel(false);
-      setShowAssetsPanel(false);
-    };
-    window.addEventListener('keydown', closePanel);
-    return () => window.removeEventListener('keydown', closePanel);
-  }, [showGitPanel, showTerminalPanel, showPlanPanel, showSettingsPanel, showAccessPanel, showAssetsPanel, showNotesPanel]);
 
   // A workspace to open the Git panel on, once its discussion is the active one:
   // handed over by the plan panel, or by an arrival from Planning.
@@ -4370,8 +4353,9 @@ export function DiscussionsPage({
               externalConnections={externalConnections}
               isMobile={isMobile}
               sending={sending}
-              settingsPanelOpen={showSettingsPanel}
-              onOpenDetails={() => openOnlyPanel('settings', openPanels)}
+              detailsOpen={activeSidePanel !== null}
+              detailsButtonRef={detailsButtonRef}
+              onOpenDetails={() => openOnlyPanel(activeSidePanel ? null : 'settings')}
               accessPanelOpen={showAccessPanel}
               onOpenAccess={() => openOnlyPanel('access', openPanels)}
               onToggleSidebar={() => setSidebarOpen(true)}
@@ -5383,15 +5367,15 @@ export function DiscussionsPage({
             {/* The mobile sidebar is a full-screen sheet above the panel: the panel
                 waits (its state is kept) instead of opening hidden underneath. */}
             {activeSidePanel && !(isMobile && sidebarOpen) && (
-            <SidePanelShell
+            <DetailSidePanel
+              kind="discussion"
               testId="panel-switcher"
-              ariaLabel={t('disc.panelRail.group')}
               title={activeDiscussion.title}
               railLabel={t('disc.panelRail.group')}
               activeId={activeSidePanel}
               onSelect={(id) => {
                 if (id === activeSidePanel) return;
-                openOnlyPanel(id as PanelId);
+                openOnlyPanel(id);
               }}
               onClose={() => {
                 setGitPanelExpanded(false);
@@ -5400,6 +5384,7 @@ export function DiscussionsPage({
               }}
               closeLabel={t('disc.panelRail.close')}
               closeTestId="panel-open-toggle"
+              returnFocusRef={detailsButtonRef}
               menuLabel={t('disc.panelRail.more')}
               menuActions={[
                 {
@@ -5424,197 +5409,179 @@ export function DiscussionsPage({
                 },
                 // KT-1898 — Delete lives in the header's "…" menu only, as its last item.
               ]}
-              items={[
-                {
-                  id: 'settings',
+              panels={{
+                settings: {
                   label: t('disc.panelRail.settings'),
                   description: t('disc.settingsPanel'),
                   icon: <Settings size={18} />,
+                  render: () => (
+                    <DiscussionSettingsPanel
+                      discussion={activeDiscussion}
+                      projects={projects}
+                      availableSkills={availableSkills}
+                      availableProfiles={availableProfiles}
+                      availableDirectives={availableDirectives}
+                      mcpConfigs={mcpConfigs}
+                      mcpIncompatibilities={mcpIncompatibilities}
+                      contacts={contactsList}
+                      onRequestTestMode={() => { void handleRequestTestMode(activeDiscussion.id); }}
+                      onDiscussionUpdated={handleDiscussionUpdated}
+                      onShare={async (contactIds) => {
+                        try {
+                          await discussionsApi.share(activeDiscussion.id, contactIds);
+                          toast(t('contacts.added'), 'success');
+                          reloadDiscussion(activeDiscussion.id);
+                        } catch {
+                          toast(t('contacts.addError'), 'error');
+                        }
+                      }}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'access',
+                access: {
                   label: t('access.title'),
                   description: t('access.panel.description'),
                   icon: <ShieldCheck size={18} />,
                   badge: <DiscussionAccessPendingBadge discussionId={activeDiscussion.id} />,
+                  render: () => (
+                    <AccessPanel
+                      subject={{ kind: 'room', discussionId: activeDiscussion.id, primaryProjectId: activeDiscussion.project_id ?? null }}
+                      projects={projects.filter(project => !isHiddenPath(project.path))}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'plan',
+                plan: {
                   label: t('disc.panelRail.plan'),
                   description: t('planning.openPlan'),
                   icon: <ListTodo size={18} />,
                   badge: proposalInboxDiscussionId === activeDiscussion.id
-                    && (proposalInbox?.pending_item_count ?? 0) > 0
-                    ? proposalInbox?.pending_item_count
-                    : undefined,
+                  && (proposalInbox?.pending_item_count ?? 0) > 0
+                  ? proposalInbox?.pending_item_count
+                  : undefined,
+                  render: () => (
+                    <DiscussionPlanPanel
+                      key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
+                      discussionId={activeDiscussion.id}
+                      initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
+                      onChanged={setDiscussionPlan}
+                      onNavigateDiscussion={(targetDiscussionId, options) => {
+                        if (options?.gitWorkspaceId) {
+                          setPendingGitWorkspace({ discussionId: targetDiscussionId, workspaceId: options.gitWorkspaceId });
+                        }
+                        setActiveDiscussionId(targetDiscussionId);
+                        ensureDiscussionVisible(targetDiscussionId);
+                        reloadDiscussion(targetDiscussionId);
+                        setShowPlanPanel(false);
+                      }}
+                      onNavigateProject={(projectId) => {
+                        setShowPlanPanel(false);
+                        onNavigate('projects', { projectId });
+                      }}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'assets',
+                assets: {
                   label: t('disc.panelRail.assets'),
                   description: t('disc.assets.open', activeContextFiles.length),
                   icon: <Images size={18} />,
+                  render: () => (
+                    <DiscussionAssetsPanel
+                      discussionId={activeDiscussion.id}
+                      files={activeContextFiles}
+                      connections={mediaConnections}
+                      onMediaLaunched={(jobId) => {
+                        const launchedDiscussionId = activeDiscussion.id;
+                        void runsApi.get(jobId).then(run => {
+                          if (activeDiscussionIdRef.current !== launchedDiscussionId) return;
+                          const messageId = (run.result as { message_id?: string } | null)?.message_id;
+                          if (messageId) {
+                            setMediaJobsByMessage(current => ({ ...current, [messageId]: run }));
+                          }
+                        }).catch(() => { /* the scheduled relist remains authoritative */ });
+                        reloadDiscussion(activeDiscussion.id);
+                      }}
+                      openAssetRequest={showAssetsPanel ? assetOpenRequest : null}
+                      retryRequest={showAssetsPanel ? mediaRetryRequest : null}
+                      onAssetDeleted={(fileId) => {
+                        // Dropped from the discussion's own inventory, which every
+                        // surface reads: the grid, the counters, the carousel and a
+                        // message's attachments all follow from this one map.
+                        const discId = activeDiscussion.id;
+                        setContextFilesMap(current => ({
+                          ...current,
+                          [discId]: (current[discId] ?? []).filter(file => file.id !== fileId),
+                        }));
+                      }}
+                      onAssetExtracted={(file) => {
+                        // Same single inventory as a deletion, so the fresh frame is
+                        // immediately offered as a starting image by the launcher.
+                        const discId = activeDiscussion.id;
+                        setContextFilesMap(current => ({
+                          ...current,
+                          [discId]: [...(current[discId] ?? []), file],
+                        }));
+                      }}
+                      onNavigateMessage={(messageId) => {
+                        setShowAssetsPanel(false);
+                        handleReplyNavigate(messageId);
+                        requestAnimationFrame(() => {
+                          const row = [...(messagesContainerRef.current?.querySelectorAll<HTMLElement>(
+                            '[data-message-id]',
+                          ) ?? [])].find(item => item.dataset.messageId === messageId);
+                          if (!row) return;
+                          row.classList.add('disc-message-asset-target');
+                          window.setTimeout(() => row.classList.remove('disc-message-asset-target'), 1800);
+                        });
+                      }}
+                      t={t}
+                    />
+                  ),
                 },
-                {
-                  id: 'notes',
+                notes: {
                   label: t('disc.panelRail.notes'),
                   description: t('disc.note.panelOpen'),
                   icon: <NotebookPen size={18} />,
+                  render: () => (
+                    <DiscussionNotesPanel
+                      discussionId={activeDiscussion.id}
+                      refreshKey={notesRefresh}
+                      toast={toast}
+                      t={t}
+                    />
+                  ),
                 },
-                {
-                  id: 'git',
+                git: {
                   label: t('disc.panelRail.git'),
                   description: pendingFilesCount > 0
-                    ? t('git.pendingFilesTooltip', pendingFilesCount)
-                    : t('git.filesBtn'),
+                  ? t('git.pendingFilesTooltip', pendingFilesCount)
+                  : t('git.filesBtn'),
                   icon: <GitBranch size={18} />,
                   badge: pendingFilesCount > 0 ? (pendingFilesCount > 9 ? '9+' : pendingFilesCount) : undefined,
+                  render: () => (
+                    <GitPanel
+                      projectId={activeDiscussion.project_id ?? undefined}
+                      discussionId={activeDiscussion.id}
+                      initialWorkspaceId={initialGitWorkspaceId}
+                      onExpandedChange={setGitPanelExpanded}
+                    />
+                  ),
                 },
-                ...(terminalEnabled
-                  ? [{
-                      id: 'terminal',
-                      label: t('disc.panelRail.terminal'),
-                      description: t('git.terminal'),
-                      icon: <Terminal size={18} />,
-                    }]
-                  : []),
-              ]}
-            >
-            {/* Git Panel (side panel) */}
-            {showGitPanel && (
-              <GitPanel
-                projectId={activeDiscussion.project_id ?? undefined}
-                discussionId={activeDiscussion.id}
-                initialWorkspaceId={initialGitWorkspaceId}
-                onExpandedChange={setGitPanelExpanded}
-              />
-            )}
-
-            {showTerminalPanel && (
-              <TerminalPanel
-                key={activeDiscussion.id}
-                discussionId={activeDiscussion.id}
-              />
-            )}
-
-            {showPlanPanel && (
-              <DiscussionPlanPanel
-                key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
-                discussionId={activeDiscussion.id}
-                initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
-                onChanged={setDiscussionPlan}
-                onNavigateDiscussion={(targetDiscussionId, options) => {
-                  if (options?.gitWorkspaceId) {
-                    setPendingGitWorkspace({ discussionId: targetDiscussionId, workspaceId: options.gitWorkspaceId });
-                  }
-                  setActiveDiscussionId(targetDiscussionId);
-                  ensureDiscussionVisible(targetDiscussionId);
-                  reloadDiscussion(targetDiscussionId);
-                  setShowPlanPanel(false);
-                }}
-                onNavigateProject={(projectId) => {
-                  setShowPlanPanel(false);
-                  onNavigate('projects', { projectId });
-                }}
-                toast={toast}
-              />
-            )}
-
-            {showSettingsPanel && (
-              <DiscussionSettingsPanel
-                discussion={activeDiscussion}
-                projects={projects}
-                availableSkills={availableSkills}
-                availableProfiles={availableProfiles}
-                availableDirectives={availableDirectives}
-                mcpConfigs={mcpConfigs}
-                mcpIncompatibilities={mcpIncompatibilities}
-                contacts={contactsList}
-                onRequestTestMode={() => { void handleRequestTestMode(activeDiscussion.id); }}
-                onDiscussionUpdated={handleDiscussionUpdated}
-                onShare={async (contactIds) => {
-                  try {
-                    await discussionsApi.share(activeDiscussion.id, contactIds);
-                    toast(t('contacts.added'), 'success');
-                    reloadDiscussion(activeDiscussion.id);
-                  } catch {
-                    toast(t('contacts.addError'), 'error');
-                  }
-                }}
-                toast={toast}
-              />
-            )}
-
-            {showAccessPanel && (
-              <AccessPanel
-                subject={{ kind: 'room', discussionId: activeDiscussion.id, primaryProjectId: activeDiscussion.project_id ?? null }}
-                projects={projects.filter(project => !isHiddenPath(project.path))}
-                toast={toast}
-              />
-            )}
-
-            {showNotesPanel && (
-              <DiscussionNotesPanel
-                discussionId={activeDiscussion.id}
-                refreshKey={notesRefresh}
-                toast={toast}
-                t={t}
-              />
-            )}
-
-            {showAssetsPanel && (
-              <DiscussionAssetsPanel
-                discussionId={activeDiscussion.id}
-                files={activeContextFiles}
-                connections={mediaConnections}
-                onMediaLaunched={(jobId) => {
-                  const launchedDiscussionId = activeDiscussion.id;
-                  void runsApi.get(jobId).then(run => {
-                    if (activeDiscussionIdRef.current !== launchedDiscussionId) return;
-                    const messageId = (run.result as { message_id?: string } | null)?.message_id;
-                    if (messageId) {
-                      setMediaJobsByMessage(current => ({ ...current, [messageId]: run }));
-                    }
-                  }).catch(() => { /* the scheduled relist remains authoritative */ });
-                  reloadDiscussion(activeDiscussion.id);
-                }}
-                openAssetRequest={showAssetsPanel ? assetOpenRequest : null}
-                retryRequest={showAssetsPanel ? mediaRetryRequest : null}
-                onAssetDeleted={(fileId) => {
-                  // Dropped from the discussion's own inventory, which every
-                  // surface reads: the grid, the counters, the carousel and a
-                  // message's attachments all follow from this one map.
-                  const discId = activeDiscussion.id;
-                  setContextFilesMap(current => ({
-                    ...current,
-                    [discId]: (current[discId] ?? []).filter(file => file.id !== fileId),
-                  }));
-                }}
-                onAssetExtracted={(file) => {
-                  // Same single inventory as a deletion, so the fresh frame is
-                  // immediately offered as a starting image by the launcher.
-                  const discId = activeDiscussion.id;
-                  setContextFilesMap(current => ({
-                    ...current,
-                    [discId]: [...(current[discId] ?? []), file],
-                  }));
-                }}
-                onNavigateMessage={(messageId) => {
-                  setShowAssetsPanel(false);
-                  handleReplyNavigate(messageId);
-                  requestAnimationFrame(() => {
-                    const row = [...(messagesContainerRef.current?.querySelectorAll<HTMLElement>(
-                      '[data-message-id]',
-                    ) ?? [])].find(item => item.dataset.messageId === messageId);
-                    if (!row) return;
-                    row.classList.add('disc-message-asset-target');
-                    window.setTimeout(() => row.classList.remove('disc-message-asset-target'), 1800);
-                  });
-                }}
-                t={t}
-              />
-            )}
-
-            </SidePanelShell>
+                terminal: terminalEnabled ? {
+                  label: t('disc.panelRail.terminal'),
+                  description: t('git.terminal'),
+                  icon: <Terminal size={18} />,
+                  render: () => (
+                    <TerminalPanel
+                      key={activeDiscussion.id}
+                      discussionId={activeDiscussion.id}
+                    />
+                  ),
+                } : null,
+              }}
+            />
             )}
             </div>{/* end flex row (messages + utility panel) */}
           </>

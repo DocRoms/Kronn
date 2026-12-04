@@ -76,7 +76,7 @@
       "breakpoint": 1
     },
     "components/AuditRecapPanel.css": {
-      "radius": 7
+      "radius": 6
     },
     "components/AuditTimeline.css": {
       "radius": 3,
@@ -216,11 +216,6 @@
       "radius": 1,
       "breakpoint": 1
     },
-    "components/QPHistoryDrawer.css": {
-      "font-size": 10,
-      "radius": 11,
-      "breakpoint": 1
-    },
     "components/RepositoryResourceSheets.css": {
       "font-size": 4,
       "breakpoint": 1
@@ -232,9 +227,7 @@
       "radius": 1
     },
     "components/SidePanelShell.css": {
-      "font-size": 2,
-      "colour": 1,
-      "breakpoint": 1
+      "font-size": 2
     },
     "components/SkillSheet.css": {
       "breakpoint": 1
@@ -253,6 +246,11 @@
       "font-size": 2,
       "radius": 3,
       "colour": 1
+    },
+    "components/VersionHistory.css": {
+      "font-size": 10,
+      "radius": 9,
+      "breakpoint": 1
     },
     "components/WorkflowScope.css": {
       "radius": 2
@@ -282,7 +280,7 @@
     },
     "pages/ApiCallLogsPage.css": {
       "radius": 2,
-      "colour": 5
+      "colour": 4
     },
     "pages/Dashboard.css": {
       "font-size": 6,

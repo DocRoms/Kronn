@@ -1,19 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidePanelShell } from '../SidePanelShell';
 import { SidePanelHeaderSlot } from '../SidePanelHeaderSlot';
-import { cssText } from '../../test/cssBlocks';
+import { cssText, maxWidthBlock } from '../../test/cssBlocks';
+import { BREAKPOINTS } from '../../styles/designTokens';
 
 function Harness({ onDelete = vi.fn(), onClose = vi.fn() }: { onDelete?: () => void; onClose?: () => void }) {
   const [active, setActive] = useState('settings');
   return (
     <SidePanelShell
       testId="shell"
-      ariaLabel="Panels"
       title="My discussion"
       railLabel="Discussion panels"
       activeId={active}
@@ -50,8 +50,8 @@ describe('SidePanelShell', () => {
   });
 
   it('shows a badge only on the tab that has one, and carries no badge otherwise', () => {
-    const { container } = render(<Harness />);
-    const badges = container.querySelectorAll('.side-panel-shell-badge');
+    render(<Harness />);
+    const badges = document.querySelectorAll('.side-panel-shell-badge');
     expect(badges).toHaveLength(1);
     expect(screen.getByRole('tab', { name: /Plan/ }).querySelector('.side-panel-shell-badge')?.textContent).toBe('3');
     expect(screen.getByRole('tab', { name: 'Git' }).querySelector('.side-panel-shell-badge')).toBeNull();
@@ -116,7 +116,6 @@ function ViewsHarness({ onRefresh }: { onRefresh: () => void }) {
   return (
     <SidePanelShell
       testId="shell"
-      ariaLabel="Panels"
       title="My discussion"
       railLabel="Discussion panels"
       activeId={active}
@@ -282,7 +281,6 @@ describe('SidePanelShell — the view name and its meta on one line that ellipsi
     function LongMeta() {
       return (
         <SidePanelShell
-          ariaLabel="Panels"
           title="My discussion"
           railLabel="Panels"
           items={[{ id: 'files', label: 'A rather long view name', icon: null }]}
@@ -295,8 +293,8 @@ describe('SidePanelShell — the view name and its meta on one line that ellipsi
         </SidePanelShell>
       );
     }
-    const { container } = render(<LongMeta />);
-    const header = container.querySelector('.ui-drawer-header')!;
+    render(<LongMeta />);
+    const header = document.querySelector('.ui-drawer-header')!;
     expect(header).toHaveAttribute('data-compact');
     const description = header.querySelector('.ui-header-description')!;
     expect([...description.children].map(child => child.className))
@@ -343,5 +341,163 @@ describe('SidePanelShell — the view name and its meta on one line that ellipsi
     expect(header.querySelector('.side-panel-shell-view-leading')).toBeEmptyDOMElement();
     expect(body(shell, '.side-panel-shell-header .ui-header-leading')).toMatch(/display:\s*contents/);
     expect(body(shell, '.side-panel-shell-view-leading:empty')).toMatch(/display:\s*none/);
+  });
+});
+
+// ── On the shared Drawer (KT-1900) ────────────────────────────────────────────
+// Beside the page above the first breakpoint (no scrim, not aria-modal), full
+// screen and modal under it. happy-dom lays nothing out: the widths are read
+// from the stylesheets, the modality from a matchMedia stub.
+
+function narrow(matches: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: matches && query.includes(`${BREAKPOINTS.sm - 1}px`),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+}
+
+function Opener({ onClose = vi.fn(), single = false }: { onClose?: () => void; single?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <main>
+      <button type="button" onClick={() => setOpen(true)}>Details</button>
+      <button type="button">In the page</button>
+      {open && (
+        <SidePanelShell
+          testId="shell"
+          title="My discussion"
+          railLabel="Panels"
+          items={single
+            ? [{ id: 'notes', label: 'Notes', icon: null }]
+            : [{ id: 'settings', label: 'Settings', icon: null }, { id: 'notes', label: 'Notes', icon: null }]}
+          activeId="notes"
+          onSelect={vi.fn()}
+          onClose={() => { onClose(); setOpen(false); }}
+          closeLabel="Close the panels"
+        >
+          <textarea aria-label="Draft" />
+        </SidePanelShell>
+      )}
+    </main>
+  );
+}
+
+describe('SidePanelShell — the shared Drawer (KT-1900)', () => {
+  const original = window.matchMedia;
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', { writable: true, configurable: true, value: original });
+  });
+
+  it('sits beside the page above 640 px: a dialog named by its title, not modal, without a scrim', () => {
+    narrow(false);
+    render(<Opener />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const panel = screen.getByRole('dialog', { name: 'My discussion' });
+    expect(panel).toHaveClass('ui-drawer', 'side-panel-shell');
+    expect(panel).not.toHaveAttribute('aria-modal');
+    expect(document.querySelector('.ui-overlay-scrim')).toBeNull();
+    expect(panel.closest('.ui-overlay')).toHaveAttribute('data-modal', 'false');
+    expect(panel.closest('main')).toBeNull();
+  });
+
+  it('is modal under 640 px, where it fills the screen', () => {
+    narrow(true);
+    render(<Opener />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const panel = screen.getByRole('dialog', { name: 'My discussion' });
+    expect(panel).toHaveAttribute('aria-modal', 'true');
+    expect(document.querySelector('.ui-overlay-scrim')).not.toBeNull();
+  });
+
+  it('puts the focus on the active tab, and gives it back to the opener on close', () => {
+    narrow(false);
+    render(<Opener />);
+    const opener = screen.getByRole('button', { name: 'Details' });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole('tab', { name: 'Notes' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Close the panels' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes with Escape, pressed in a field of the panel or in the page', () => {
+    narrow(false);
+    const onClose = vi.fn();
+    render(<Opener onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Draft' }), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'In the page' }), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is at least the small drawer width beside the page, the whole window under 640 px', () => {
+    const shell = cssText(SHELL_CSS);
+    const wide = rulesOf(shell.slice(0, shell.indexOf('@media')))
+      .filter(r => r.selector === '.ui-drawer.side-panel-shell').map(r => r.body).join(';');
+    expect(wide).toMatch(/min-width:\s*var\(--kr-overlay-w-sm\)/);
+    const phone = maxWidthBlock(shell, BREAKPOINTS.sm - 1);
+    expect(phone).toMatch(/\.ui-drawer\.side-panel-shell\s*\{[^}]*width:\s*100%/);
+    expect(phone).toMatch(/\.ui-drawer\.side-panel-shell\s*\{[^}]*min-width:\s*0/);
+    const drawer = maxWidthBlock(cssText(join(SRC, 'components', 'ui', 'Drawer.css')), BREAKPOINTS.sm - 1);
+    expect(drawer).toMatch(/border-radius:\s*0/);
+    // Beside the page, the empty part of the layer lets the page be used.
+    const overlay = cssText(join(SRC, 'components', 'ui', 'overlay.css'));
+    expect(overlay).toMatch(/\.ui-overlay\[data-modal="false"\]\s*\{[^}]*pointer-events:\s*none/);
+    expect(overlay).toMatch(/\.ui-overlay\[data-modal="false"\] > \.ui-overlay-panel\s*\{[^}]*pointer-events:\s*auto/);
+  });
+
+  // Lot 3 review — the panel lay over the page's right part (header actions,
+  // banners, forms): beside the page it now takes its own column.
+  it('takes its own column beside the page: the app shell gives up its width, and gets it back on close', () => {
+    narrow(false);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { width: this.classList.contains('side-panel-shell') ? 491 : 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    const root = document.documentElement;
+    render(<Opener />);
+    expect(root.style.getPropertyValue('--side-panel-docked-w')).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(root.style.getPropertyValue('--side-panel-docked-w')).toBe('491px');
+    fireEvent.click(screen.getByRole('button', { name: 'Close the panels' }));
+    expect(root.style.getPropertyValue('--side-panel-docked-w')).toBe('');
+    rect.mockRestore();
+    // The app shell reads it (Dashboard.css): the whole app ends where the panel starts.
+    const dashboard = cssText(join(SRC, 'pages', 'Dashboard.css'));
+    expect(dashboard).toMatch(/\.dash-app\s*\{[^}]*padding-inline-end:\s*var\(--side-panel-docked-w, 0\)/);
+    // The old spacer, which sat in a different row on each page, is gone.
+    expect(readFileSync(join(SRC, 'components', 'SidePanelShell.tsx'), 'utf8')).not.toContain('side-panel-shell-spacer');
+  });
+
+  it('reserves nothing under 640 px, where it is modal over the page', () => {
+    narrow(true);
+    render(<Opener />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(document.documentElement.style.getPropertyValue('--side-panel-docked-w')).toBe('');
+  });
+
+  it('draws no rail for a single view: the header names it, the focus goes to the panel', () => {
+    narrow(false);
+    render(<Opener single />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const panel = screen.getByRole('dialog', { name: 'My discussion' });
+    expect(within(panel).queryByRole('tablist')).toBeNull();
+    expect(within(panel).queryByRole('tabpanel')).toBeNull();
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('Notes');
+    expect(panel.querySelector('.side-panel-shell-main')).toHaveAttribute('data-rail', 'false');
+    expect(panel.contains(document.activeElement)).toBe(true);
+    // Its width goes back to the view.
+    expect(cssText(SHELL_CSS)).toMatch(/\.side-panel-shell-main\[data-rail='false'\]\s*\{[^}]*--side-panel-rail-w:\s*0px/);
   });
 });

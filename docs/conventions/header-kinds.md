@@ -62,15 +62,48 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
   `[src: file: frontend/src/pages/DesignSystemPage.tsx:72]`.
 - **Tokens only**, as every stylesheet of `components/ui/`.
 
-## The discussion side panel (the one screen moved in KT-1884)
+## The side panel (KT-1884, KT-1900)
 
-`SidePanelShell` draws one compact `DrawerHeader` above its rail and its
-view: the view's way back if it has one (Git's diff: back, on the left, first
-in the tab order), the discussion's title (`h2`), under it the active view's
+« Details » always opens the same side panel, `SidePanelShell`, built on
+`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:63#SidePanelShell]`.
+
+- **What goes in it.** The panel holds what describes the object: its
+  properties, its history, its links. What the user works on stays in the
+  centre. So a panel never repeats a centre tab, and a detail with nothing
+  left to describe has no « Details » (plugin, quick API, quick exec).
+- **Other drawers stay drawers.** A history opened from another object (a
+  skill, a Quick Prompt among an Artifact's resources) or a row inspector (an
+  API call log) is the shared `Drawer`, modal, never a hand-made one.
+- **One registry.** Each detail declares its panels in `DETAIL_PANELS`
+  (discussion: settings, access, plan, files, notes, Git, terminal; workflow:
+  access; project: status, audit history; task: activity; Artifact: sync,
+  details; Quick Prompt: versions) and renders them with `DetailSidePanel`;
+  `useDetailPanel` gives the « Details » button its state. No detail mounts a
+  drawer of its own
+  `[src: file: frontend/src/components/detailPanels.tsx:10#DETAIL_PANELS]`.
+- **Beside the page, full screen on a phone.** From 640 px the panel sits
+  beside the page: no scrim, not `aria-modal`, Tab not trapped, at least the
+  small drawer width and wider when a view needs it (the Git diff). It takes
+  its own column: the app shell ends where it starts (`.dash-app` pads its
+  end edge by `--side-panel-docked-w`, which the open panel sets), so no
+  header, banner or form lies under it. A detail with one panel shows no
+  rail: the header names the view. Under 640 px it fills the screen and is
+  modal
+  `[src: file: frontend/src/components/SidePanelShell.css:10]`.
+- **Closing.** Escape (pressed in the panel or in the page, unless a menu or
+  a dialog above takes it) and its cross close it, on every view, Notes
+  included: the unsent note is kept per discussion
+  `[src: file: frontend/src/components/DiscussionNotesPanel.tsx:19]`. The
+  focus moves to the active tab on open and back to « Details » on close; a
+  click in the page leaves it open.
+
+One compact `DrawerHeader` sits above the rail and the view: the view's way
+back if it has one (Git's diff: back, on the left, first in the tab order),
+the object's title (`h2`, the panel's name), under it the active view's
 name and what the view hands over (the plan's progress, the count of files or
 notes, the open diff's path), then the view's own actions (Git: expand,
 refresh), the « ⋯ » `Menu` and the close button, last
-`[src: file: frontend/src/components/SidePanelShell.tsx:143]`.
+`[src: file: frontend/src/components/SidePanelShell.tsx:157]`.
 A view gives its `leading`, `meta` and `actions` through
 `SidePanelHeaderSlot`; outside a shell (its own tests) it draws its own header
 instead
@@ -80,8 +113,8 @@ instead
   the shell resets what a view hands over (no box, no margin, no size of its
   own, two classes so it wins over the view's rule), so the line ends with
   « … » like any compact description
-  `[src: file: frontend/src/components/SidePanelShell.css:56]`
-  `[src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:320]`.
+  `[src: file: frontend/src/components/SidePanelShell.css:50]`
+  `[src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:318]`.
 
 - **The menu renders in `<body>`** (the shared `Menu`, `--kr-z-popover`), so
   no view's header can sit over its entries (the « copy the id » entry under
@@ -90,10 +123,10 @@ instead
   isolated, and the shell's rule on a view resets its placement with two
   classes, above any one-class rule of a view at any width: the Files view
   was `position: absolute; inset: 0; z-index: modal` under 768 px, over the
-  whole shell `[src: file: frontend/src/components/SidePanelShell.css:200]`.
+  whole shell `[src: file: frontend/src/components/SidePanelShell.css:199]`.
   A test reads every stylesheet of `src/` for a rule that places a view root
   and checks the shell's rule wins
-  `[src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:245]`.
+  `[src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:244]`.
 
 ## The detail header (KT-1898)
 

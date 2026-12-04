@@ -11,7 +11,9 @@ import { effectiveLaunchChoice, runLaunchChoice, type ConnectionsStatus } from '
 import { AiDocViewer } from './AiDocViewer';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { onActivationKey } from '../lib/keyboardActivation';
-import AuditRecapPanel from './AuditRecapPanel';
+import AuditRecapPanel, { AuditRunHistory } from './AuditRecapPanel';
+import { DetailSidePanel } from './detailPanels';
+import { useDetailPanel } from './useDetailPanel';
 import { AuditTimeline, OVERRIDE_REQUIRED_PREFIX } from './AuditTimeline';
 import { TemplateMergeOfferSlot } from './TemplateMergePanel';
 import { PlaceholderDocsBadge, TemplateReinstall } from './TemplateReinstall';
@@ -37,7 +39,7 @@ import {
   FileCode, ShieldCheck, BookOpen, Rocket, Check, RefreshCw, Puzzle,
   FolderInput, Plug, X, FileText, DownloadCloud,
   Code2, GitBranch, Package, ListTodo,
-  CircleHelp, History, RotateCcw,
+  CircleHelp, History, RotateCcw, Info,
   Container,
   Copy,
 } from 'lucide-react';
@@ -512,8 +514,8 @@ export function ProjectCard({
   // ── Delete state ──
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
-  // KT-1898 — what « Details » shows: the audit chips the header has no room for.
-  const [headerDetailsOpen, setHeaderDetailsOpen] = useState(false);
+  // KT-1900 — « Details » opens the side panel: the project's state, then its past audits.
+  const sidePanel = useDetailPanel('project', 'properties', 'project-details-toggle');
 
   // ── Docs migration (legacy ai/ → docs/) state ──
   // Defaults to symlink ON because most projects have CLI tooling, scripts,
@@ -1637,12 +1639,7 @@ export function ProjectCard({
                 onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
               />,
             ]}
-            details={{
-              onToggle: () => setHeaderDetailsOpen(open => !open),
-              expanded: headerDetailsOpen,
-              controls: `project-detail-extra-${proj.id}`,
-              testId: 'project-details-toggle',
-            }}
+            details={sidePanel.details}
             menu={{
               items: [{
                 id: 'new-discussion',
@@ -1660,10 +1657,29 @@ export function ProjectCard({
               triggerTestId: 'project-detail-menu',
             }}
           />
-          {headerDetailsOpen && (
-            <div id={`project-detail-extra-${proj.id}`} className="project-detail-extra">
-              {auditHeaderDetails}
-            </div>
+          {sidePanel.active && (
+            <DetailSidePanel
+              kind="project"
+              title={proj.name}
+              railLabel={t('projects.panel.group')}
+              activeId={sidePanel.active}
+              onSelect={sidePanel.open}
+              onClose={sidePanel.close}
+              closeLabel={t('projects.panel.close')}
+              returnFocusRef={sidePanel.buttonRef}
+              panels={{
+                properties: {
+                  label: t('projects.panel.properties'),
+                  icon: <Info size={18} />,
+                  render: () => <div className="project-detail-properties">{auditHeaderDetails}</div>,
+                },
+                audits: {
+                  label: t('projects.panel.audits'),
+                  icon: <History size={18} />,
+                  render: () => <AuditRunHistory projectId={proj.id} refreshTrigger={auditCompletedTick} />,
+                },
+              }}
+            />
           )}
           {/* The confirmation the overview's delete zone held: remove from Kronn, or delete the files after typing the name. */}
           <Dialog
@@ -2918,6 +2934,7 @@ export function ProjectCard({
                   projectId={proj.id}
                   refreshTrigger={auditCompletedTick}
                   selectedRunId={selectedAuditRunId}
+                  onOpenHistory={detailMode ? () => sidePanel.open('audits') : undefined}
                 />
               </>
             )}

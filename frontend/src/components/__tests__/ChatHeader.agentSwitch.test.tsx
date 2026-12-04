@@ -68,7 +68,7 @@ function renderHeader(options: {
   onAgentSwitch?: (agent: AgentType) => void;
   onDiscussionUpdated?: () => void;
   onOpenDetails?: () => void;
-  settingsPanelOpen?: boolean;
+  detailsOpen?: boolean;
   toast?: ToastFn;
   modelTiers?: ModelTiersConfig;
   discussion?: Discussion;
@@ -96,7 +96,7 @@ function renderHeader(options: {
       isMobile={options.isMobile ?? false}
       sending={sending}
       onOpenDetails={options.onOpenDetails ?? noop}
-      settingsPanelOpen={options.settingsPanelOpen}
+      detailsOpen={options.detailsOpen}
       onToggleSidebar={options.onToggleSidebar ?? noop}
       onExport={options.onExport}
       onArchive={options.onArchive}
@@ -756,7 +756,7 @@ describe('ChatHeader — shared agent switcher', () => {
       expect(button.closest('.ui-header-actions')).not.toBeNull();
       expect(button.closest('.ui-header-description')).toBeNull();
       expect(button).toHaveTextContent('ui.detail.details');
-      expect(button).toHaveAttribute('aria-controls', 'disc-settings-panel');
+      expect(button).toHaveAttribute('aria-controls', 'detail-panel-discussion');
       expect(button.querySelector('svg.lucide-panel-right-open')).not.toBeNull();
     });
 
@@ -769,7 +769,7 @@ describe('ChatHeader — shared agent switcher', () => {
     });
 
     it('reads as expanded while the panel is showing', () => {
-      renderHeader({ settingsPanelOpen: true });
+      renderHeader({ detailsOpen: true });
       expect(screen.getByTestId('disc-header-details-btn')).toHaveAttribute('aria-expanded', 'true');
     });
 

@@ -348,9 +348,9 @@ describe('WorkflowDetail — header actions', () => {
     const details = screen.getByRole('button', { name: 'ui.detail.details' });
     fireEvent.click(details);
     expect(details).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('wf-access-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('detail-panel-workflow')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(screen.queryByTestId('detail-panel-workflow')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
