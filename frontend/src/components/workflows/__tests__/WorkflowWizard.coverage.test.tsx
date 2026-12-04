@@ -1257,3 +1257,122 @@ describe('WorkflowWizard — advanced agent settings', () => {
     expect(backoff.value).toBe('fixed');
   });
 });
+
+// ── KT-2222 — steps that run no agent ───────────────────────────────
+
+describe('WorkflowWizard — steps that run no agent (KT-2222)', () => {
+  const taskBoardStep = (tag = 'todo') => mkStep({
+    name: 'board',
+    step_type: { type: 'TaskBoard' },
+    agent: 'ClaudeCode',
+    prompt_template: '',
+    task_board: { operation: 'read', tag, task: '', before: '', column: '', title: '', description: '', tags: '' },
+  });
+  const accessWith = (level: TrustLevel): TrustScopeView => ({
+    setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
+    effective: { level, source: 'workflow', explicit: true },
+    agents: [{ agent: 'ClaudeCode', level, source: 'workflow', exception: false, migrated: false, reach_level: level, grants: true }],
+    instance_level_explicit: true,
+    migration_rows: [],
+  });
+  beforeEach(() => {
+    vi.mocked(trustApi.get).mockReset().mockResolvedValue(accessWith('trusted') as never);
+    vi.mocked(trustApi.instance).mockReset().mockResolvedValue(null as never);
+  });
+  afterEach(() => {
+    vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
+    vi.mocked(trustApi.instance).mockReset().mockResolvedValue(null as never);
+  });
+
+  it('does not warn about agent access on a TaskBoard step, even with a restricted agent', async () => {
+    toSteps([taskBoardStep()]);
+    expect(await screen.findByTestId('task-board-form')).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.queryByText('config.restrictedStep')).toBeNull();
+  });
+
+  it('still warns about agent access on an Agent step with a restricted agent', async () => {
+    toSteps([mkStep({ name: 'agent' }), mkStep({ name: 'later' })]);
+    expect((await screen.findAllByText('config.restrictedStep')).length).toBeGreaterThan(0);
+  });
+
+  it('opens a one-step TaskBoard workflow in advanced mode and enables Save', async () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [taskBoardStep()] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    expect(screen.getByTestId('task-board-form')).toBeInTheDocument();
+    expect(screen.queryByText('wiz.promptLabel')).toBeNull();
+    fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
+    fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+    const save = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
+    expect(save).toBeEnabled();
+  });
+
+  it('names a TaskBoard step by its own type, not Agent', async () => {
+    toSteps([taskBoardStep()]);
+    await screen.findByTestId('task-board-form');
+    const card = document.querySelector('[data-wizard-step-index="0"]') as HTMLElement;
+    expect(card.getAttribute('data-step-type')).toBe('task-board');
+    expect(within(card).getByText('wiz.stepTypeTaskBoard')).toBeInTheDocument();
+    expect(within(card).queryByText('wiz.stepTypeAgent')).toBeNull();
+  });
+
+  it('names an unknown step type after its raw type, never Agent', async () => {
+    toSteps([mkStep({ name: 'mystery', step_type: { type: 'Mystery' } as never })]);
+    await act(async () => {});
+    const card = document.querySelector('[data-wizard-step-index="0"]') as HTMLElement;
+    expect(card.getAttribute('data-step-type')).toBe('unknown');
+    expect(within(card).queryByText('wiz.stepTypeAgent')).toBeNull();
+  });
+
+  it('explains a blank TaskBoard tag, and enables Save once a valid tag is typed', () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [taskBoardStep('')] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    expect(screen.getByTestId('task-board-tag-reason')).toHaveTextContent('wiz.taskBoardTagMissing');
+    fireEvent.change(screen.getByTestId('task-board-tag'), { target: { value: 'todo' } });
+    expect(screen.queryByTestId('task-board-tag-reason')).toBeNull();
+    fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
+    fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+    const save = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
+    expect(save).toBeEnabled();
+  });
+
+  it('shows the tag rule and the labelled operation as separate lines of the TaskBoard form', () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [taskBoardStep('todo')] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    const tagInput = screen.getByTestId('task-board-tag');
+    const rule = document.getElementById(tagInput.getAttribute('aria-describedby') ?? '') as HTMLElement;
+    const operation = screen.getByTestId('task-board-operation');
+    expect(rule).toHaveTextContent('wiz.taskBoardTagRule');
+    expect(operation).toHaveTextContent('wiz.taskBoardOperation');
+    expect(operation.tagName).toBe('DIV');
+    expect(rule.nextElementSibling).toBe(operation);
+    expect(rule.textContent).not.toContain('wiz.taskBoardOperation');
+  });
+
+  it('rejects a TaskBoard tag with a comma, both in the form and on the summary', () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [taskBoardStep('a,b')] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    expect(screen.getByTestId('task-board-tag-reason')).toHaveTextContent('wiz.taskBoardTagInvalid');
+    expect(screen.getByTestId('task-board-tag')).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
+    fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+    expect(screen.getByText(/wiz\.errorTaskBoardTag/)).toBeInTheDocument();
+    expect(screen.queryByText(/wiz\.errorNoPrompt/)).toBeNull();
+    const save = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
+    expect(save).toBeDisabled();
+  });
+
+  it('keeps Save disabled while a TaskBoard step has no tag', () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [taskBoardStep('')] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
+    fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+    const save = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
+    expect(save).toBeDisabled();
+  });
+});
