@@ -466,6 +466,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("agents/read_only_repos.rs", 1),
     ("api/workflows.rs", 1),
     ("core/commit_hooks.rs", 2),
+    ("core/docs_write_filter.rs", 1),
     ("core/git_global_config.rs", 5),
     ("core/integration_seed.rs", 1),
     ("core/lane_git.rs", 8),

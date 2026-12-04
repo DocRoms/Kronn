@@ -153,6 +153,8 @@ mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod core__child_env__child_env_test;
     #[cfg(all(test, feature = "full-tests"))]
+    mod core__docs_write_filter__upstream_test;
+    #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }
 

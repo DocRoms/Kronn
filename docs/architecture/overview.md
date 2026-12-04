@@ -589,11 +589,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:5220-5270#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:5236-5286#check_resume_preconditions]
   [src: file: backend/src/workflows/runner.rs:377-422#WorkflowTimeoutClock]
   [src: file: backend/src/workflows/runner.rs:428-444#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
-  [src: file: backend/src/workflows/runner.rs:3549-3574#plan_wait]
+  [src: file: backend/src/workflows/runner.rs:3577-3602#plan_wait]
 - **A quota-paused run is visible, re-checked and movable (KT-1657).**
   `WaitingQuota` counts toward a workflow's concurrency limit, so a paused run
   can refuse a launch: the refusal names the blocking runs (workflow, state,
