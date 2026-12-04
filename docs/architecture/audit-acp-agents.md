@@ -79,7 +79,7 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 1. Both pipelines register a cancellation token per step **before** the agent
    starts (the handshake and a cold model's first answer can take long), and
    register a PID only for a direct CLI agent. `stops_with_token()` says which
-   [src: file: backend/src/api/audit/agent_launch.rs:260-268#stops_with_token].
+   [src: file: backend/src/api/audit/agent_launch.rs:269-277#stops_with_token].
 2. `cancel_audit` trips the token. The ACP session writes `session/cancel`
    (bounded to five seconds, so a wedged agent cannot hold the stop hostage),
    drops the turn, and shuts the agent's process down
@@ -94,7 +94,7 @@ Now an ACP agent is stopped like an HTTP agent (KT-924), through a token:
 
 The partial audit now checks the stop between two steps and after each step's
 agent, finalises the run as `Cancelled` and releases the project lease, like the
-Full audit [src: file: backend/src/api/audit/drift.rs:830-872#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1413-1478#mark_cancelled_at_step]. A partial refresh that
+Full audit [src: file: backend/src/api/audit/drift.rs:831-873#mark_cancelled] [src: file: backend/src/api/audit/drift.rs:1413-1478#mark_cancelled_at_step]. A partial refresh that
 was cancelled does not refresh the baseline, so its sections stay reported as
 stale.
 
@@ -207,7 +207,7 @@ The broker auto-approves `fetch`-kind tool calls, so an ACP runtime may well
 reach the web; Kronn has no declaration of which runtimes expose such a tool,
 so it does not claim it. A `[src: deps: …]` citation is checked against the
 injected watch by the enforce gate (`lint_step_file_with_deps`).
-`[src: file: backend/src/api/audit/agent_launch.rs:390-421#version_reach]`
+`[src: file: backend/src/api/audit/agent_launch.rs:400-431#version_reach]`
 
 ## What this does not cover
 

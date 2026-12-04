@@ -48,8 +48,8 @@ no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
 [src: file: backend/src/agents/runner.rs:9060-9066#request_provider_cost]
 [src: file: backend/src/agents/runner.rs:2123-2128#cost_incomplete]
-[src: file: backend/src/api/audit/full.rs:2259#reported_cost_usd_micros]
-[src: file: backend/src/api/audit/drift.rs:1317#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/full.rs:2261#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/drift.rs:1318#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
 (`write_file`, `edit_file`, `edit_lines`, `insert_after_line`), 48 for

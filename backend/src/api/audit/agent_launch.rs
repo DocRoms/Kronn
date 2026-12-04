@@ -141,6 +141,8 @@ pub struct AuditAgentLauncher {
     /// The run this launcher serves, once its row exists (KT-1324): the
     /// agents it starts carry the run's tag so boot can stop them.
     run_id: std::sync::OnceLock<String>,
+    /// The audited project, whose own personal-settings value its agents follow.
+    project_id: std::sync::OnceLock<String>,
 }
 
 impl AuditAgentLauncher {
@@ -175,6 +177,7 @@ impl AuditAgentLauncher {
             connection: None,
             provenance: Default::default(),
             run_id: std::sync::OnceLock::new(),
+            project_id: std::sync::OnceLock::new(),
         }
     }
 
@@ -183,6 +186,12 @@ impl AuditAgentLauncher {
     /// starts untagged agents.
     pub(super) fn bind_run(&self, run_id: &str) {
         let _ = self.run_id.set(run_id.to_string());
+    }
+
+    /// Bind the audited project: its agents then follow the project's own
+    /// "read or ignore the personal settings" value, not only the global one.
+    pub fn bind_project(&self, project_id: &str) {
+        let _ = self.project_id.set(project_id.to_string());
     }
 
     /// Launcher for one audit request. A named connection must exist and
@@ -331,6 +340,7 @@ impl AuditAgentLauncher {
                 // A direct CLI is stopped by its PID and ignores the token.
                 cancel_token: if self.acp { cancel } else { None },
                 audit_run_id: self.run_id.get().map(String::as_str),
+                user_config_project_id: self.project_id.get().map(String::as_str),
                 ..AgentStartConfig::new(
                     agent_type,
                     project_path_str,

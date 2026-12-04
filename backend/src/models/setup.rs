@@ -120,6 +120,15 @@ pub struct WorkersConfig {
     /// it off too, whatever this says.
     #[serde(default = "default_true")]
     pub background_priority: bool,
+    /// Whether the agents Kronn launches read the machine's personal
+    /// configuration (`~/.claude`, `~/.codex`: hooks, skills, agents, `env`,
+    /// `CLAUDE.md` / `AGENTS.md`). On by default: an agent reads what it always
+    /// read. Off, Claude Code keeps that configuration out of every launch, and
+    /// Codex drops `~/.codex/config.toml` only: it still reads
+    /// `~/.codex/AGENTS.md`, its RTK hook included (`core::agent_user_config`).
+    /// A project may set its own (`ProjectWorkspace`).
+    #[serde(default = "default_true")]
+    pub agents_read_user_config: bool,
     /// KT-1632 — local task workers (a CLI agent in its own worktree) running at
     /// once. A launch or re-dispatch beyond it waits `Queued`, in launch order,
     /// and starts when a slot frees. Remote (HTTP) and Ollama workers do not
@@ -189,6 +198,7 @@ impl Default for WorkersConfig {
             default_max_review_rounds: DEFAULT_MAX_REVIEW_ROUNDS,
             review_rounds_unlimited: false,
             background_priority: true,
+            agents_read_user_config: true,
             max_concurrent_task_workers: DEFAULT_MAX_CONCURRENT_TASK_WORKERS,
             validation_max_timeout_secs: DEFAULT_VALIDATION_MAX_TIMEOUT_SECS,
             heavy_output_kb: DEFAULT_HEAVY_OUTPUT_KB,

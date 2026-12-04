@@ -21,7 +21,7 @@ afterEach(() => {
 
 describe('WorkersSection (KT-1345)', () => {
   it('shows the saved value and where it applies, without a warning for a number', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
     await waitFor(() => expect(input).toHaveValue(5));
@@ -32,8 +32,8 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('saves a new integer', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
-    saveMock.mockResolvedValue({ default_max_review_rounds: 8, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
+    saveMock.mockResolvedValue({ default_max_review_rounds: 8, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
     await waitFor(() => expect(input).toHaveValue(5));
@@ -44,7 +44,7 @@ describe('WorkersSection (KT-1345)', () => {
       default_max_review_rounds: 8,
       review_rounds_unlimited: false,
       max_concurrent_task_workers: 2,
-      background_priority: true,
+      background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
       bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
@@ -57,8 +57,8 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('warns about token burn as soon as Unlimited is ticked, and saves it keeping the integer', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 6, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
-    saveMock.mockResolvedValue({ default_max_review_rounds: 6, review_rounds_unlimited: true, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 6, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
+    saveMock.mockResolvedValue({ default_max_review_rounds: 6, review_rounds_unlimited: true, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
     await waitFor(() => expect(input).toHaveValue(6));
@@ -73,7 +73,7 @@ describe('WorkersSection (KT-1345)', () => {
       default_max_review_rounds: 6,
       review_rounds_unlimited: true,
       max_concurrent_task_workers: 2,
-      background_priority: true,
+      background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
       bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
@@ -88,14 +88,14 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('opens on an unlimited setting with the warning visible', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: true, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: true, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     expect(await screen.findByTestId('workers-unlimited-warning')).toBeInTheDocument();
     expect(screen.getByTestId('workers-current')).toHaveTextContent('config.workers.currentUnlimited');
   });
 
   it('refuses 0 and out-of-range values before calling the API', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
     await waitFor(() => expect(input).toHaveValue(5));
@@ -109,8 +109,8 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1632 — shows the task-worker cap, saves a new one and refuses 0 or too many', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
-    saveMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 3, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
+    saveMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 3, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const cap = await screen.findByTestId('workers-cap-input');
     await waitFor(() => expect(cap).toHaveValue(2));
@@ -132,7 +132,7 @@ describe('WorkersSection (KT-1345)', () => {
       default_max_review_rounds: 5,
       review_rounds_unlimited: false,
       max_concurrent_task_workers: 3,
-      background_priority: true,
+      background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
       bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
@@ -145,7 +145,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('shows the server refusal and keeps the field editable', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     saveMock.mockRejectedValue(new ApiRequestError('default_max_review_rounds must be between 1 and 1000', 'validation'));
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
@@ -159,7 +159,7 @@ describe('WorkersSection (KT-1345)', () => {
 
   // KT-1633 — the background-priority switch shares the card and the save button.
   it('shows the background-priority switch on by default and explains it', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const box = await screen.findByTestId('workers-background-priority');
     await waitFor(() => expect(box).toBeChecked());
@@ -168,8 +168,8 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('saves the switch turned off, keeping the review-round values', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true });
-    saveMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: false });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
+    saveMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: false, agents_read_user_config: true });
     render(<WorkersSection t={t} />);
     const box = await screen.findByTestId('workers-background-priority');
     await waitFor(() => expect(box).toBeChecked());
@@ -181,7 +181,7 @@ describe('WorkersSection (KT-1345)', () => {
       default_max_review_rounds: 5,
       review_rounds_unlimited: false,
       max_concurrent_task_workers: 2,
-      background_priority: false,
+      background_priority: false, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
       bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
@@ -194,7 +194,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('opens with the switch off when the server says so, and leaves it on for a server that predates it', async () => {
-    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: false });
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: false, agents_read_user_config: true });
     const { unmount } = render(<WorkersSection t={t} />);
     const off = await screen.findByTestId('workers-background-priority');
     await waitFor(() => expect(screen.getByTestId('workers-rounds-input')).toHaveValue(5));
@@ -208,8 +208,24 @@ describe('WorkersSection (KT-1345)', () => {
     expect(legacy).toBeChecked();
   });
 
+  // The agents' personal configuration: on by default, saved with the card.
+  it('shows the personal-configuration switch on by default, names the agents without a switch, and saves it off', async () => {
+    const base = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true };
+    getMock.mockResolvedValue(base);
+    saveMock.mockResolvedValue({ ...base, agents_read_user_config: false });
+    render(<WorkersSection t={t} />);
+    const box = await screen.findByTestId('workers-user-config');
+    await waitFor(() => expect(box).toBeChecked());
+    expect(screen.getByTestId('workers-user-config-hint')).toHaveTextContent('config.workers.userConfigHint');
+
+    fireEvent.click(box);
+    fireEvent.click(screen.getByTestId('workers-save'));
+    await waitFor(() => expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ agents_read_user_config: false })));
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
   it('KT-1525 — shows the heavy-output threshold, saves a new one and refuses 0 or too many', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, heavy_output_kb: 512 });
     render(<WorkersSection t={t} />);
@@ -233,7 +249,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-2129 — shows the validation ceiling, saves a new one and refuses values outside 60-14400', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, validation_max_timeout_secs: 5400 });
     render(<WorkersSection t={t} />);
@@ -258,7 +274,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1748 — lists the managed worktree folders, refuses relative or root paths, saves one per line', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: ['/srv/lanes'] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: ['/srv/lanes'] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, managed_worktree_roots: ['/srv/lanes', '/Users/me/wt'] });
     render(<WorkersSection t={t} />);
@@ -282,7 +298,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1718 — shows the per-command cap next to the generation limit, saves new limits and refuses a default above the maximum', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, bash_max_timeout_min: 90 });
     getServerMock.mockResolvedValue({ agent_global_timeout_min: 120 });
@@ -318,7 +334,7 @@ describe('WorkersSection (KT-1345)', () => {
       .toHaveTextContent('config.workers.shellTimeoutsSummary(15,90,120)'));
   });
   it('KT-2117 — edits the rate-limit wait, refuses a value outside 0-60 and keeps a saved value on any other save', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, rate_limit_wait_max_min: 0 });
     render(<WorkersSection t={t} />);
@@ -344,7 +360,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1750 — edits the OS junk list, refuses what git would read as something else, and resets it', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [], lane_warm: {} };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [], lane_warm: {} };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, os_junk_patterns: ['.DS_Store', '*.swp'] });
     render(<WorkersSection t={t} />);
@@ -368,7 +384,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   it('KT-1750 — an empty OS junk field saves an empty list (no pattern)', async () => {
-    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store'], managed_worktree_roots: [], lane_warm: {} };
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store'], managed_worktree_roots: [], lane_warm: {} };
     getMock.mockResolvedValue(saved);
     saveMock.mockResolvedValue({ ...saved, os_junk_patterns: [] });
     render(<WorkersSection t={t} />);
@@ -380,7 +396,7 @@ describe('WorkersSection (KT-1345)', () => {
   });
 
   const withCommit = (commit?: Record<string, unknown>) => ({
-    default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true,
+    default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true,
     heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20,
     os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
     managed_worktree_roots: [],
@@ -438,7 +454,7 @@ describe('WorkersSection (KT-1345)', () => {
 });
 
 describe('WorkersSection lane warm-up (KT-1742)', () => {
-  const base = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
+  const base = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
 
   it('shows what is saved and starts on the detected defaults', async () => {
     getMock.mockResolvedValue({ ...base, lane_warm: { seed_alignment: false, first_build_command: 'npm ci', first_build_timeout_min: 90 } });

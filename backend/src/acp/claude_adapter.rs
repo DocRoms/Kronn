@@ -355,6 +355,12 @@ impl AcpTransport for ClaudeAcpAdapter {
             ]
         });
         crate::agents::runner::hold_claude_setting_sources(&mut args, self.broker.full_access());
+        if self.launch.ignore_user_config {
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::ClaudeCode,
+                &mut args,
+            );
+        }
         args.push(if resuming {
             "--resume".into()
         } else {
@@ -1242,6 +1248,11 @@ exec sleep 30"#,
         );
         let adapter = ClaudeAcpAdapter {
             program: fixture.to_string_lossy().into_owned(),
+            // The owner turned the personal configuration off.
+            launch: AdapterLaunchOptions {
+                ignore_user_config: true,
+                ..AdapterLaunchOptions::default()
+            },
             ..ClaudeAcpAdapter::new(
                 None,
                 None,
@@ -1272,10 +1283,11 @@ exec sleep 30"#,
 
         let argv = std::fs::read_to_string(argv_file).unwrap();
         assert!(!argv.contains(secret_marker));
-        // Below full access the setting sources open the flags; the prompt is stdin only.
+        // Below full access the setting sources open the flags, and the owner
+        // turned the user source off: none is left. The prompt is stdin only.
         assert!(
-            argv.starts_with("--setting-sources user --print "),
-            "{argv}"
+            argv.starts_with("--setting-sources  --print "),
+            "the user settings stay out of a turn when the owner turned them off: {argv}"
         );
         assert!(argv.contains("--strict-mcp-config"));
         assert!(argv.contains("--allowedTools=mcp__kronn-internal"));

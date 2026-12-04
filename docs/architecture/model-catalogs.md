@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3686-3705#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3707-3726#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -187,7 +187,7 @@ alongside each tier's model (`economy_effort`/`default_effort`/
 deserializes every new field to `None`. Without an execution override or a
 preset, no effort flag is sent: the runtime's own default applies, never a
 silently assigned `high`/`max`.
-[src: file: backend/src/models/setup.rs:2156-2186#ModelTierConfig]
+[src: file: backend/src/models/setup.rs:2166-2196#ModelTierConfig]
 
 Resolution is a single precedence, mirrored on `effective_model_flag`:
 `runner::resolve_reasoning_effort` — explicit per-step/per-QP
@@ -277,9 +277,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:263-308#saveTierPreference]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:994-1020#renderEffortSelect]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:973-979#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:277-322#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1010-1036#renderEffortSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1000-1006#renderTierEfforts]
 
 ## Migration and test invariants
 

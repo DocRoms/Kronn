@@ -206,7 +206,7 @@ project path never reuses that identifier.
 [src: file: backend/src/db/acp_runtime_sessions.rs:7-13#SessionKey]
 [src: file: backend/src/agents/runner.rs:2932-2948#session_key]
 [src: file: backend/src/agents/runner.rs:2933-2942#persist]
-[src: file: backend/src/acp/codex_adapter.rs:579-583#NativeSessionId]
+[src: file: backend/src/acp/codex_adapter.rs:585-589#NativeSessionId]
 
 ## Security model
 
@@ -320,7 +320,7 @@ project path never reuses that identifier.
   `codex exec resume --help` though present on `codex exec` — and does not keep
   the first turn's mode, so a resumed Codex adapter turn passes the sandbox as
   a `sandbox_mode` config override instead.
-  [src: file: backend/src/acp/codex_adapter.rs:502-513#sandbox_mode]
+  [src: file: backend/src/acp/codex_adapter.rs:508-519#sandbox_mode]
 
 ## Declared tools of a workflow Agent step (KT-908)
 
@@ -378,4 +378,7 @@ of a declared step shows no `ToolSearch` before relying on it.
 - **Rolling back to direct CLI:** set the relevant toggle to `0`. Unsetting it
   restores the default adapter. The change takes effect on the next
   agent start. The additive `acp_runtime_sessions` table can remain in place;
-  direct CLI migration does not read it.
+  direct CLI migration does not read it. On the direct Codex route the Workers
+  "agents read this machine's personal settings" switch is not applied
+  (`--ignore-user-config` would drop the MCP servers synced into
+  `~/.codex/config.toml`); the default adapted route carries it.
