@@ -2002,7 +2002,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             disabled={!workflow.enabled || triggering}
             title={!workflow.enabled ? t('wf.launchDisabledHint') : undefined}
           >
-            {triggering ? <Loader2 size={10} /> : <Play size={10} />}
+            {triggering ? <Loader2 size={10} className="spin" /> : <Play size={10} />}
             {t('wf.launch')}
           </button>
           {/* 0.8.11 UX — a disabled workflow used to leave "Lancer" silently
