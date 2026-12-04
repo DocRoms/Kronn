@@ -2447,8 +2447,18 @@ button.disc-contact-open {
     padding: 8px 10px;
   }
 
+  /* KT-1870 — at 400 px the controls beside the title squeezed it to nothing:
+     the title keeps 10 characters and the controls wrap after it. */
   .disc-chat-header-title {
+    flex-wrap: wrap;
     min-width: 0;
+    row-gap: var(--kr-sp-1);
+  }
+
+  .disc-chat-header-title-text {
+    flex: 1 1 10ch;
+    min-width: min(10ch, 100%);
+    max-width: max-content;
   }
 }
 
