@@ -13,7 +13,9 @@
 //!
 //! Per-item templating: each rendered API call has access to
 //! `{{batch.item.<field>}}` for every key of its JSON object. Strings and
-//! numbers are rendered as-is; nested objects/arrays are JSON-stringified.
+//! numbers are rendered as-is; nested objects/arrays are JSON-stringified in text.
+//! A placeholder that is the lone content of an api_body field keeps the item's
+//! JSON type (number, bool, array, object); embedded in text it renders flat.
 //!
 //! Output envelope:
 //! ```json
@@ -469,9 +471,12 @@ fn value_kind(v: &Value) -> &'static str {
 }
 
 /// Inject `batch.item.<field>` and `batch.index` template variables for the
-/// current child task. Strings/numbers render as-is; nested objects/arrays
-/// are JSON-stringified so they can still be referenced from the body
-/// template if needed.
+/// current child task. Every field is set with its JSON type: embedded in
+/// text (`v{{batch.item.n}}`) it renders flat (a number as `1`, an object or
+/// array as JSON text), while a lone placeholder in an `api_body` string
+/// (`"{{batch.item.n}}"`) injects the real number, bool, array or object. A
+/// JSON `null` stays an empty string. A field that must reach a string-only
+/// API field as text is therefore sent as a JSON string in the item.
 ///
 /// **Object keys are also exposed as bare top-level variables** so that QA
 /// templates using `{{host}}` (the user's QA-defined variable name) resolve
@@ -486,24 +491,23 @@ fn inject_item_vars(ctx: &mut TemplateContext, item: &Value, idx: usize) {
     match item {
         Value::Object(obj) => {
             for (k, v) in obj {
-                let val = match v {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => n.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                    Value::Null => String::new(),
-                    _ => serde_json::to_string(v).unwrap_or_default(),
-                };
+                // Typed, so a lone `{{batch.item.version}}` in the api_body
+                // sends the number the item holds, not its text (a Jira
+                // number field answers 400 to "1").
                 // `batch.item.<key>` — explicit/namespaced (workflow steps
                 // that pass items_from = a previous step's data array).
-                ctx.set(format!("batch.item.{}", k), val.clone());
+                ctx.set_typed(format!("batch.item.{}", k), v);
                 // `item.<key>` — forgiving alias: agents intuitively reach for
                 // `{{item.commentId}}` (it's the natural per-item name), so we
                 // accept it alongside `batch.item.<key>` rather than 404 on a
                 // literal placeholder.
-                ctx.set(format!("item.{}", k), val.clone());
+                ctx.set_typed(format!("item.{}", k), v);
                 // `<key>` — bare top-level (QA-batch path: the QA's
-                // `{{host}}` template needs `host` resolved directly).
-                ctx.set(k.clone(), val);
+                // `{{host}}` template needs `host` resolved directly). Typed
+                // like the two above, on purpose: a QuickApi batch sends
+                // `{"limit": 10}` as the number, while a single QuickApi run
+                // sets its variables as text. Documented in PER_ITEM_VARS.
+                ctx.set_typed(k.clone(), v);
             }
             // `batch.item` / `item` = the JSON-stringified object, useful if
             // the user wants to dump the whole item into a body.
@@ -622,6 +626,100 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_in_a_batch_item_keeps_its_type_for_the_api_body() {
+        let mut ctx = TemplateContext::new();
+        let item = serde_json::json!({
+            "key": "EW-1", "review_version": 1, "done": true,
+            "labels": ["a"], "meta": {"v": 2}
+        });
+        inject_item_vars(&mut ctx, &item, 0);
+        for key in [
+            "batch.item.review_version",
+            "item.review_version",
+            "review_version",
+        ] {
+            assert_eq!(ctx.resolve_value(key), Some(serde_json::json!(1)), "{key}");
+        }
+        assert_eq!(
+            ctx.resolve_value("batch.item.done"),
+            Some(serde_json::json!(true))
+        );
+        assert_eq!(
+            ctx.resolve_value("batch.item.key"),
+            Some(serde_json::json!("EW-1"))
+        );
+        assert_eq!(
+            ctx.resolve_value("batch.item.labels"),
+            Some(serde_json::json!(["a"]))
+        );
+        assert_eq!(
+            ctx.resolve_value("batch.item.meta"),
+            Some(serde_json::json!({"v": 2}))
+        );
+        let text = ctx.render_strict("v{{batch.item.review_version}}").unwrap();
+        assert_eq!(text, "v1", "embedded in text it still renders flat");
+    }
+
+    #[test]
+    fn a_string_item_field_or_an_embedded_number_reaches_a_text_only_api_field_as_text() {
+        let mut ctx = TemplateContext::new();
+        let item = serde_json::json!({"limit": 10, "limit_text": "10"});
+        inject_item_vars(&mut ctx, &item, 0);
+        // The workaround documented for authors: a field that is a JSON
+        // string in the item stays a string, lone or bare.
+        for key in ["batch.item.limit_text", "item.limit_text", "limit_text"] {
+            assert_eq!(
+                ctx.resolve_value(key),
+                Some(serde_json::json!("10")),
+                "{key}"
+            );
+        }
+        // Or surround the placeholder with text: no longer a lone placeholder.
+        assert_eq!(ctx.render_strict("n={{limit}}").unwrap(), "n=10");
+        // An item field literally named `data` (an anchor word of the typed
+        // path resolver) holding the string "10" is still a string.
+        let mut ctx = TemplateContext::new();
+        inject_item_vars(&mut ctx, &serde_json::json!({"data": "10"}), 0);
+        for key in ["batch.item.data", "item.data", "data"] {
+            assert_eq!(
+                ctx.resolve_value(key),
+                Some(serde_json::json!("10")),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_null_batch_item_field_stays_an_empty_string_lone_or_embedded() {
+        let mut ctx = TemplateContext::new();
+        let item = serde_json::json!({"deleted": null});
+        inject_item_vars(&mut ctx, &item, 0);
+        assert_eq!(
+            ctx.resolve_value("batch.item.deleted"),
+            Some(serde_json::json!(""))
+        );
+        assert_eq!(
+            ctx.resolve_value("batch.item.deleted ?? \"none\""),
+            Some(serde_json::json!("")),
+            "lone: the old empty string, the fallback does not apply"
+        );
+        assert_eq!(
+            ctx.render_strict("[{{batch.item.deleted ?? \"none\"}}]")
+                .unwrap(),
+            "[]",
+            "embedded: same empty string"
+        );
+    }
+
+    #[test]
+    fn a_plain_set_over_a_typed_value_drops_its_type() {
+        let mut ctx = TemplateContext::new();
+        ctx.set_typed("n", &serde_json::json!(3));
+        ctx.set("n", "three");
+        assert_eq!(ctx.resolve_value("n"), Some(serde_json::json!("three")));
+    }
 
     #[test]
     fn parse_items_array_of_objects() {
@@ -750,8 +848,9 @@ mod tests {
 
     #[test]
     fn inject_item_vars_nested_objects_jsonify() {
-        // Nested objects/arrays must still be templatable — we stringify
-        // them so the body author can paste them into a JSON body field.
+        // Embedded in text, nested objects/arrays must still be templatable —
+        // we stringify them. (A lone placeholder in an api_body field is typed
+        // instead: see the typed-fields test.)
         let mut ctx = TemplateContext::new();
         let item = serde_json::json!({ "labels": ["bug", "p1"] });
         inject_item_vars(&mut ctx, &item, 0);
@@ -841,6 +940,33 @@ mod tests {
         assert_eq!(ctx.render("{{batch.item.enabled}}").unwrap(), "true");
         assert_eq!(ctx.render("{{batch.item.deleted}}").unwrap(), "");
         assert_eq!(ctx.render("{{batch.item.n}}").unwrap(), "5");
+    }
+
+    /// A batch ctx is a clone of the run ctx, which holds the launch
+    /// variables: an optional one left blank must not keep its `??` fallback
+    /// over the item's own value, lone or embedded.
+    #[test]
+    fn an_item_value_beats_a_blank_optional_launch_variable_fallback() {
+        let declaration = crate::models::PromptVariable {
+            name: "limit".into(),
+            label: "limit".into(),
+            placeholder: String::new(),
+            description: None,
+            required: false,
+            pattern: None,
+            source: Some(crate::models::PromptVariableSource::UserInput),
+            source_ref: None,
+            allow_manual_override: false,
+            control: None,
+        };
+        let mut ctx = TemplateContext::new();
+        ctx.set_launch_variables(&[declaration], [("limit".to_string(), String::new())]);
+        inject_item_vars(&mut ctx, &serde_json::json!({ "limit": 10 }), 0);
+        assert_eq!(
+            ctx.resolve_value(r#"limit ?? "5""#),
+            Some(serde_json::json!(10))
+        );
+        assert_eq!(ctx.render(r#"max={{limit ?? "5"}}"#).unwrap(), "max=10");
     }
 
     #[test]

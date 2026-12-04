@@ -180,6 +180,10 @@ Per-item templating exposes the item's fields in **`api_endpoint_path`** (so a p
 - `{{item.<key>}}` — forgiving alias (the intuitive name; resolves identically)
 - `{{<key>}}` — bare top-level (works for QuickApi-referenced steps; matches the QA's variable naming convention so the same template works in the QA editor and as a batch step)
 
+**Typed fields (BatchApiCall).** An item field keeps its JSON type when its placeholder is alone in an `api_body` string: `"customfield": "{{batch.item.n}}"` sends the number `1`, a bool stays a bool, an object stays an object. Inside a longer string it renders flat (`v{{batch.item.n}}` → `v1`). A `null` field is an empty string in both cases.
+
+The bare `{{<key>}}` is typed too, so a **QuickApi batch** (`[{"limit": 10}]`) sends `10` as a number where a **single QuickApi run** sends the text `"10"`. To send a numeric field to an API field that only takes text, put it in the item as a JSON string (`{"limit": "10"}`, reshape upstream with an `Exec` step) or surround the placeholder with text (`"n={{limit}}"`).
+
 Plus `{{batch.index}}` (0-based) and `{{batch.item}}` (the whole item as JSON). NOTE: this is a **different name** from a SubWorkflow-foreach item (`{{current_task.*}}`, §12) — batch fan-out uses `batch.item.*`/`item.*`.
 
 ```json
@@ -682,7 +686,7 @@ A workflow is created via `POST /api/workflows` with this JSON structure:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `batch_items_from` | string | Template resolving to a JSON array. Strings (`["fr","de"]`) auto-fill the QuickApi's first variable when `quick_api_id` is set; objects (`[{host:"fr"}, …]`) map keys → variables. Empty list = step fails fast with a clear error. |
+| `batch_items_from` | string | Template resolving to a JSON array. Strings (`["fr","de"]`) auto-fill the QuickApi's first variable when `quick_api_id` is set; objects (`[{host:"fr"}, …]`) map keys → variables. Empty list = step fails fast with a clear error. Item fields are typed: in an `api_body`, a lone `"{{key}}"` sends the number/bool/array/object, so a QuickApi batch sends `{"limit": 10}` as `10` while a single QuickApi run sends `"10"`; for a text-only API field use a JSON string in the item. |
 | `batch_concurrent_limit` | number | Max parallel HTTP calls (default 5, hard-capped at 20). Distinct from `BatchQuickPrompt`'s agent-semaphore — HTTP scales higher but providers rate-limit. |
 | `batch_max_items` | number | Safety cap (default 50). |
 | `quick_api_id` | string | Optional reference to a saved `QuickApi`. When set, the runtime pulls every `api_*` field from the QA. Per-field overrides on the step still win. Lets the user define one canonical call and reuse across N workflows. |

@@ -241,7 +241,7 @@
         "api_response (as ApiCall: one file per item)"
       ],
       "note": "fan one ApiCall over a list without starting a model.",
-      "PER_ITEM_VARS": "Each item's fields are templatable in api_endpoint_path AND api_body/api_query as `{{batch.item.<field>}}` (canonical), `{{item.<field>}}` (alias), and bare `{{<field>}}`. So a per-item path works: `/comments/{{batch.item.commentId}}/reactions`. Also `{{batch.index}}` (0-based) and `{{batch.item}}` (whole item as JSON). NOTE: this is a DIFFERENT name from the SubWorkflow-foreach item (`current_task.*`) — batch fan-out uses `batch.item.*`/`item.*`.",
+      "PER_ITEM_VARS": "Each item's fields are templatable in api_endpoint_path AND api_body/api_query as `{{batch.item.<field>}}` (canonical), `{{item.<field>}}` (alias), and bare `{{<field>}}`. A field keeps its JSON type when its placeholder is alone in an api_body string (`\"n\": \"{{batch.item.n}}\"` sends the number 1, a bool stays a bool; a null field is an empty string), and renders as flat text inside a longer string. The bare `{{<field>}}` is typed too: a QuickApi batch sends `{\"limit\": 10}` as the number 10, while a single QuickApi run sends the text \"10\". To send a number to a text-only API field, give it as a JSON string in the item (`\"10\"`) or surround the placeholder with text. So a per-item path works: `/comments/{{batch.item.commentId}}/reactions`. Also `{{batch.index}}` (0-based) and `{{batch.item}}` (whole item as JSON). NOTE: this is a DIFFERENT name from the SubWorkflow-foreach item (`current_task.*`) — batch fan-out uses `batch.item.*`/`item.*`.",
       "example": {
         "name": "Bulk",
         "step_type": {
