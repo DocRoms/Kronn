@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { discussionPath, livePagePath, workflowPath } from '../lib/routes';
 import {
-  Activity, Archive, CheckCircle2, CheckSquare2, ChevronDown, ChevronRight,
-  Braces, Clock3, Database, Download, ExternalLink, FileCode2, FileDown, GitCompare,
-  History, Info, ListChecks, Loader2, MessageSquare, Pencil, Play, RefreshCw,
+  Activity, Archive, CheckCircle2, ChevronDown, ChevronRight,
+  Braces, Clock3, Copy, Database, Download, ExternalLink, FileCode2, FileDown, FlaskConical, Folder, GitCompare,
+  History, Info, LayoutGrid, Loader2, MessageSquare, Pencil, Play, RefreshCw,
   PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Workflow, X,
 } from 'lucide-react';
 import type {
   LivePage, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
-  LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder,
+  LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder, StepArtifactLink,
 } from '../types/generated';
-import { ArtifactRunFolders } from '../components/ArtifactRunFolders';
 import { artifactRowLabel, folderLabel, visibleRunFolders } from '../lib/stepArtifacts';
 import { docs as docsApi, pages as pagesApi, workflows as workflowsApi } from '../lib/api';
 import { datasetRecords, recordsToRows } from '../lib/live-page-csv';
@@ -52,12 +51,13 @@ import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
-import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
-import { CollectionRowActions } from '../components/CollectionRowActions';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { DetailSidePanel } from '../components/detailPanels';
-import { CollectionShell } from '../components/CollectionShell';
-import { CollectionProjectTree } from '../components/CollectionProjectTree';
+import { CollectionShell, type CollectionSectionsContext } from '../components/CollectionShell';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
+import { useToast } from '../hooks/useToast';
+import { getProjectGroup } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -138,6 +138,11 @@ function readCollapsedPageSections(): Set<string> {
     return new Set(['archives']);
   }
 }
+
+// Section ids of the list; the collapsed ones persist under PAGE_COLLAPSED_STORAGE_KEY.
+const RUN_SECTION = 'run::';
+const RUN_FOLDERS_SECTION = 'run-folders';
+const NO_PROJECT_SECTION = '__global__';
 
 function byMostRecentlyUpdated(
   left: Pick<LivePage, 'updated_at'>,
@@ -915,6 +920,178 @@ export function PagesPage({
     });
   }, []);
 
+  // ─── The list: row data and sections, the shell draws them (KT-1893) ───
+  const { toast, ToastContainer } = useToast();
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const getPageId = useCallback((page: LivePage) => page.id, []);
+  const getPagePath = useCallback((page: LivePage) => livePagePath(page.id), []);
+  const getPageLabel = useCallback((page: LivePage) => page.title, []);
+  const isPageFavorite = useCallback((page: LivePage) => page.pinned, []);
+  const togglePageFavorite = useCallback((page: LivePage) => { void updatePage(page, { pinned: !page.pinned }); }, [updatePage]);
+  const matchesQuery = useCallback((page: LivePage) => {
+    const needle = query.trim().toLocaleLowerCase();
+    return !needle || `${page.title} ${page.slug}`.toLocaleLowerCase().includes(needle);
+  }, [query]);
+  // A run's Artifact is named by its execution in the folder, by its title elsewhere.
+  const runLinks = useMemo(() => new Map<string, StepArtifactLink>(runFolders.flatMap(folder => folder.artifacts.map(
+    link => [`${RUN_SECTION}${folder.run_id}:${link.page_id}`, link] as const,
+  ))), [runFolders]);
+  const pageRow = useMemo<CollectionRowModel<LivePage>>(() => {
+    const linkIn = (page: LivePage, sectionId: string | null) => (
+      sectionId?.startsWith(RUN_SECTION) ? runLinks.get(`${sectionId}:${page.id}`) : undefined
+    );
+    const copyId = (id: string) => {
+      void Promise.resolve()
+        .then(() => navigator.clipboard.writeText(id))
+        .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+    };
+    return {
+      getAccessibleLabel: page => t('pages.open', page.title),
+      getTitle: (page, state) => {
+        const link = linkIn(page, state.sectionId);
+        return link ? artifactRowLabel(link, t('wf.shadow.compare.main')) : page.title;
+      },
+      getTitleHint: (page, state) => (linkIn(page, state.sectionId) ? page.title : undefined),
+      getMeta: (page, state) => <>
+        {linkIn(page, state.sectionId)?.step_name ?? page.slug}
+        <HtmlWeightBadge bytes={page.html_size_bytes} variant="list" />
+      </>,
+      rowActions: page => [
+        { id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(page.id) },
+        page.archived
+          ? { id: 'restore', label: t('pages.restore'), icon: <RotateCcw />, onSelect: () => { void runBulkAction('restore', [page.id]); } }
+          : { id: 'archive', label: t('pages.archive'), icon: <Archive />, onSelect: () => { void runBulkAction('archive', [page.id]); } },
+      ],
+      destructiveRowAction: page => ({ id: 'delete', label: t('pages.delete'), icon: <Trash2 />, onSelect: () => { void runBulkAction('delete', [page.id]); } }),
+    };
+  }, [runBulkAction, runLinks, t, toast]);
+
+  // KT-2033 — once the question closes, the focus comes back to the folders:
+  // the folder's « … » when nothing was deleted, else the next or the previous
+  // folder, the section that held them, the section after or before it, else
+  // the search field. The sections around are read before the delete.
+  const deleteFolderKeepingFocus = async (folder: StepArtifactFolder, runIds: string[]) => {
+    const sectionNode = (id: string) => [...window.document.querySelectorAll<HTMLElement>('.live-pages-list .collection-section')]
+      .find(node => node.dataset.sectionId === id) ?? null;
+    const toggleIn = (node: Element | null) => node?.querySelector<HTMLElement>(':scope > .collection-section-header > .collection-section-toggle') ?? null;
+    const sibling = (node: Element | null, side: 'nextElementSibling' | 'previousElementSibling') => {
+      for (let next = node?.[side] ?? null; next; next = next[side]) {
+        const toggle = toggleIn(next);
+        if (toggle) return toggle;
+      }
+      return null;
+    };
+    const index = runIds.indexOf(folder.run_id);
+    const neighbour = runIds[index + 1] ?? runIds[index - 1];
+    const group = sectionNode(RUN_FOLDERS_SECTION);
+    const following = sibling(group, 'nextElementSibling');
+    const preceding = sibling(group, 'previousElementSibling');
+    const search = group?.closest('.collection-shell-sidebar')?.querySelector<HTMLElement>('.collection-shell-search-input') ?? null;
+    const deleted = await deleteRunFolder(folder).catch(() => false);
+    requestAnimationFrame(() => {
+      const target = !deleted
+        ? sectionNode(`${RUN_SECTION}${folder.run_id}`)?.querySelector<HTMLElement>(':scope > .collection-section-header [aria-haspopup="menu"]')
+        : [neighbour ? toggleIn(sectionNode(`${RUN_SECTION}${neighbour}`)) : null, toggleIn(sectionNode(RUN_FOLDERS_SECTION)), following, preceding, search]
+          .find(node => node?.isConnected);
+      target?.focus();
+    });
+  };
+
+  const pageSections = ({ visibleItems, selectionMode }: CollectionSectionsContext<LivePage>): CollectionSection<LivePage>[] => {
+    // A search unfolds every section; selection unfolds the full lists it keeps.
+    const searching = query.trim() !== '';
+    const folded = (id: string) => isSectionCollapsed(id);
+    const foldedInMode = (id: string) => !selectionMode && isSectionCollapsed(id);
+    const holdsOpenRow = (items: LivePage[]) => items.some(page => page.id === selectedId);
+    const active = visibleItems.filter(page => !page.archived);
+    const favorites = selectionMode ? [] : active.filter(page => page.pinned);
+    // KT-1990 — a run's renders live in its folder; selection mode lists them with the others.
+    const visibleIds = new Set(visibleItems.map(page => page.id));
+    const folders = selectionMode ? [] : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
+    const loose = active.filter(page => selectionMode || !runFolderPageIds.has(page.id));
+    const recent = selectionMode ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
+    const archived = visibleItems.filter(page => page.archived);
+    const toggle = (id: string) => () => toggleSection(id);
+
+    const runIds = folders.map(view => view.folder.run_id);
+    const runSections = folders.map(({ folder, items }): CollectionSection<LivePage> => {
+      const label = folderLabel(folder, t);
+      const runPages = items.map(item => item.page);
+      const ids = runPages.map(page => page.id);
+      return {
+        id: `${RUN_SECTION}${folder.run_id}`,
+        label,
+        hint: label,
+        items: runPages,
+        // A folder opens on request, or by itself while it holds the open row or a search runs.
+        collapsed: !(searching || openRuns.has(folder.run_id) || holdsOpenRow(runPages)),
+        onToggle: () => setOpenRuns(current => {
+          const next = new Set(current);
+          if (next.has(folder.run_id)) next.delete(folder.run_id); else next.add(folder.run_id);
+          return next;
+        }),
+        actionsLabel: `${t('pages.runFolders.actions')} · ${label}`,
+        actions: [{
+          id: 'mosaic', label: t('pages.runFolders.openMosaic'), icon: <LayoutGrid />, disabled: ids.length < 2,
+          hint: ids.length < 2 ? t('pages.mosaic.minimum') : undefined,
+          onSelect: () => { window.open(standaloneLivePageMosaicUrl(ids), '_blank', 'noopener,noreferrer'); },
+        }],
+        destructiveAction: {
+          id: 'delete-folder', label: t('pages.runFolders.deleteFolder'), icon: <Trash2 />,
+          onSelect: () => { void deleteFolderKeepingFocus(folder, runIds); },
+        },
+      };
+    });
+
+    // The project tree: no project first, then each organisation ("Local" last), headed only when there are several.
+    const treeCollapsed = (id: string) => !selectionMode && !searching && collapsedSections.has(id);
+    const byProject = new Map<string | null, LivePage[]>();
+    for (const page of loose) byProject.set(page.project_id, [...(byProject.get(page.project_id) ?? []), page]);
+    const projectSections: CollectionSection<LivePage>[] = [];
+    const noProject = byProject.get(null) ?? [];
+    if (noProject.length > 0) projectSections.push({
+      id: NO_PROJECT_SECTION, label: t('disc.noProject'), icon: <FileCode2 size={12} />, items: noProject,
+      collapsed: treeCollapsed(NO_PROJECT_SECTION), onToggle: toggle(NO_PROJECT_SECTION),
+    });
+    const local = t('disc.local');
+    const orgs = new Map<string, Project[]>();
+    for (const project of projects) {
+      if ((byProject.get(project.id) ?? []).length === 0) continue;
+      const org = getProjectGroup(project, local, local);
+      orgs.set(org, [...(orgs.get(org) ?? []), project]);
+    }
+    const orgEntries = [...orgs.entries()].sort(([a], [b]) => (a === local ? 1 : b === local ? -1 : a.localeCompare(b)));
+    for (const [org, orgProjects] of orgEntries) {
+      const folders = orgProjects.map((project): CollectionSection<LivePage> => {
+        const items = byProject.get(project.id) ?? [];
+        return {
+          id: project.id, label: project.name, icon: <Folder size={12} />, items,
+          collapsed: treeCollapsed(project.id) && !holdsOpenRow(items), onToggle: toggle(project.id),
+        };
+      });
+      if (orgEntries.length === 1) projectSections.push(...folders);
+      else projectSections.push({
+        id: `org::${org}`, label: org, count: folders.reduce((sum, folder) => sum + (folder.items?.length ?? 0), 0),
+        collapsed: treeCollapsed(`org::${org}`), onToggle: toggle(`org::${org}`), sections: folders,
+      });
+    }
+
+    const out: CollectionSection<LivePage>[] = [];
+    if (favorites.length > 0) out.push({ id: 'favorites', label: t('pages.filter.favorites'), icon: <Star size={12} />, items: favorites, collapsed: folded('favorites'), onToggle: toggle('favorites') });
+    if (recent.length > 0) out.push({ id: 'recent', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, collapsed: folded('recent'), onToggle: toggle('recent') });
+    if (runSections.length > 0) out.push({
+      id: RUN_FOLDERS_SECTION, label: t('pages.runFolders.title'), icon: <FlaskConical size={12} />,
+      count: folders.reduce((sum, view) => sum + view.items.length, 0),
+      collapsed: folded(RUN_FOLDERS_SECTION), onToggle: toggle(RUN_FOLDERS_SECTION), sections: runSections,
+    });
+    if (loose.length > 0) out.push({
+      id: 'projects', label: t('projects.title'), icon: <FileCode2 size={12} />, count: loose.length,
+      collapsed: foldedInMode('projects'), onToggle: toggle('projects'), sections: projectSections,
+    });
+    if (archived.length > 0) out.push({ id: 'archives', label: t('pages.filter.archived'), icon: <Archive size={12} />, items: archived, collapsed: foldedInMode('archives'), onToggle: toggle('archives') });
+    return out;
+  };
+
   const revisionHtml = detail?.revision.html ?? '';
   const actionSkin = useMemo(() => extractActionSkin(revisionHtml), [revisionHtml]);
   const latestPublication = recentPublications[0] ?? null;
@@ -1103,14 +1280,20 @@ export function PagesPage({
 
   return (
     <div className="live-pages" data-testid="live-pages-page">
+      <ToastContainer />
       <CollectionShell<LivePage>
         sidebarOnly
         sidebarClassName="disc-sidebar live-pages-list"
         ariaLabel={t('pages.title')}
         items={pages}
-        getId={page => page.id}
-        getItemPath={page => livePagePath(page.id)}
-        getLabel={page => `${page.title} ${page.slug}`}
+        getId={getPageId}
+        getItemPath={getPagePath}
+        getLabel={getPageLabel}
+        // The search also reads the slug; the page filters, the shell keeps every row selectable.
+        itemFilter={matchesQuery}
+        filterQuery={false}
+        isFavorite={isPageFavorite}
+        onToggleFavorite={togglePageFavorite}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
         selectedId={selectedId}
         onSelect={id => { const page = pages.find(item => item.id === id); if (page) void select(page); }}
@@ -1118,25 +1301,28 @@ export function PagesPage({
         onSelectedIdsChange={setSelectedIds}
         globalSearchShortcut
         showSearchClear
+        showControls={false}
         isMobile={isMobile}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
         title={t('pages.title')}
         titleCount={pages.length}
-        hideSelectMultipleMenu
-        headerActions={({ enterSelectionMode }) => <>
-          {/* KT-1899 — Import is the list's one solid action until an Artifact opens; Refresh is neutral. */}
-          <IconButton
-            className="disc-icon-btn collection-shell-primary-action"
-            variant={detail ? 'neutral' : 'primary'}
-            data-testid="live-pages-import-trigger"
-            onClick={() => setImportOpen(true)}
-            label={t('pages.import.title')}
-            icon={<Upload size={16} />}
-          />
-          <button type="button" className="disc-icon-btn" onClick={enterSelectionMode} title={t('pages.bulk.start')} aria-label={t('pages.bulk.start')}><ListChecks size={16} /></button>
-          <button type="button" className="disc-icon-btn" onClick={() => void refresh()} title={t('pages.refresh')} aria-label={t('pages.refresh')}><RefreshCw size={15} className={loading ? 'spin' : undefined} /></button>
-        </>}
+        headerActions={<Button
+          size="sm"
+          // KT-1899 — Import is the list's one solid action until an Artifact opens.
+          variant={detail ? 'neutral' : 'primary'}
+          icon={<Upload size={13} />}
+          data-testid="live-pages-import-trigger"
+          onClick={() => setImportOpen(true)}
+        >{t('pages.import.title')}</Button>}
+        menuActions={[{
+          id: 'refresh',
+          label: t('pages.refresh'),
+          icon: <RefreshCw size={14} className={loading ? 'spin' : undefined} />,
+          onSelect: () => { void refresh(); },
+        }]}
+        row={pageRow}
+        sections={pageSections}
         actions={[
           {
             id: 'archive',
@@ -1171,12 +1357,16 @@ export function PagesPage({
           search: t('pages.search'),
           favorites: t('pages.filter.favorites'),
           clearFilters: t('pages.clearSearch'),
-          moreActions: t('pages.title'),
+          moreActions: t('collection.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
-          selectItem: t('pages.bulk.selected', 1),
+          selectItem: t('collection.selectItem'),
+          selectMultiple: t('pages.bulk.start'),
           cancelSelection: t('pages.bulk.cancel'),
           selectedCount: count => t('pages.bulk.selected', count),
+          rowActions: t('collection.moreActions'),
+          addFavorite: t('pages.favorite'),
+          removeFavorite: t('pages.unfavorite'),
         }}
         slots={{
           selectionActionsExtra: ({ items }) => {
@@ -1218,156 +1408,16 @@ export function PagesPage({
               )}
             </details>;
           },
-          renderList: ({ visibleItems, getRowProps, canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-            const visibleActive = visibleItems.filter(page => !page.archived);
-            const visibleFavorites = canMultiSelect ? [] : visibleActive.filter(page => page.pinned);
-            // KT-1990 — a run's renders live in its folder; selection mode lists them with the others.
-            const inRunFolder = (page: LivePage) => !canMultiSelect && runFolderPageIds.has(page.id);
-            const visibleIds = new Set(visibleItems.map(page => page.id));
-            const folderViews = canMultiSelect
-              ? []
-              : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
-            const visibleLoose = visibleActive.filter(page => !inRunFolder(page));
-            const visibleRecent = canMultiSelect
-              ? []
-              : visibleLoose
-                .filter(page => !page.pinned)
-                .sort(byMostRecentlyUpdated)
-                .slice(0, 10);
-            const visibleArchived = visibleItems.filter(page => page.archived);
-            const collapsedInCurrentMode = (section: string) => (
-              !canMultiSelect && isSectionCollapsed(section)
-            );
-            const row = (page: LivePage, keyPrefix: string, shown?: { title: string; meta: string }) => {
-              const rowProps = getRowProps(page);
-              const selected = isMultiSelected(page);
-              return <div className="disc-swipe-wrap live-page-row" key={`${keyPrefix}-${page.id}`}>
-                <div className="disc-item" data-active={page.id === selectedId} data-selected={selected}>
-                  <button
-                    type="button"
-                    {...rowProps}
-                    className={`${rowProps.className} disc-item-open`}
-                    // Selection mode toggles the row directly: going through
-                    // the shared row click would also auto-collapse a mobile
-                    // sidebar, closing the list after the very first pick.
-                    onClick={canMultiSelect ? () => toggleMultiSelection(page.id) : rowProps.onClick}
-                    aria-label={canMultiSelect ? t('pages.select', page.title) : t('pages.open', page.title)}
-                    role={canMultiSelect ? 'checkbox' : undefined}
-                    aria-checked={canMultiSelect ? selected : undefined}
-                  >
-                    {canMultiSelect && <span className="disc-item-selection-box" data-selected={selected} aria-hidden="true">{selected && <CheckSquare2 size={12} />}</span>}
-                    <span className="disc-item-content"><span className="disc-item-title"><span className="disc-item-title-text" title={shown ? page.title : undefined}>{shown?.title ?? page.title}</span></span><span className="disc-item-meta"><span className="disc-item-meta-summary">{shown?.meta ?? page.slug}</span><HtmlWeightBadge bytes={page.html_size_bytes} variant="list" /></span></span>
-                  </button>
-                  {!canMultiSelect && <CollectionRowActions
-                    itemName={page.title}
-                    favorite={{
-                      active: page.pinned,
-                      onToggle: () => void updatePage(page, { pinned: !page.pinned }),
-                      activeLabel: t('pages.unfavorite'),
-                      inactiveLabel: t('pages.favorite'),
-                    }}
-                    menuLabel={t('collection.moreActions')}
-                    copyId={page.id}
-                    copyLabel={t('disc.copyId')}
-                    actions={[
-                      {
-                        id: page.archived ? 'restore' : 'archive',
-                        label: t(page.archived ? 'pages.restore' : 'pages.archive'),
-                        icon: page.archived ? <RotateCcw size={12} /> : <Archive size={12} />,
-                        onSelect: () => { void runBulkAction(page.archived ? 'restore' : 'archive', [page.id]); },
-                      },
-                      {
-                        id: 'delete',
-                        label: t('pages.delete'),
-                        icon: <Trash2 size={12} />,
-                        danger: true,
-                        onSelect: () => { void runBulkAction('delete', [page.id]); },
-                      },
-                    ]}
-                  />}
-                </div>
-              </div>;
-            };
-            return <div className="disc-sidebar-list live-pages-items">
-          {visibleFavorites.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-favorites" data-expanded={!isSectionCollapsed('favorites')}>
-              <CollectionFavoritesHeader
-                label={t('pages.filter.favorites')}
-                count={visibleFavorites.length}
-                expanded={!isSectionCollapsed('favorites')}
-                onToggle={() => toggleSection('favorites')}
-              />
-              {!isSectionCollapsed('favorites') && visibleFavorites.map(page => row(page, 'favorite'))}
-            </div>
-          )}
-
-          {visibleRecent.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-recent" data-expanded={!isSectionCollapsed('recent')}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('recent')} aria-expanded={!isSectionCollapsed('recent')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!isSectionCollapsed('recent')} />
-                <Clock3 size={10} />
-                <span>{t('disc.recent')}</span><span className="disc-group-count">{visibleRecent.length}</span>
-              </button>
-              {!isSectionCollapsed('recent') && visibleRecent.map(page => row(page, 'recent'))}
-            </div>
-          )}
-
-          <ArtifactRunFolders
-            views={folderViews}
-            selectedId={selectedId}
-            renderRow={({ link, page }) => row(page, `run-${link.run_id}`, {
-              title: artifactRowLabel(link, t('wf.shadow.compare.main')),
-              meta: link.step_name,
-            })}
-            onDeleteFolder={async folder => Boolean(await deleteRunFolder(folder))}
-            collapsed={isSectionCollapsed('run-folders')}
-            onToggleSection={() => toggleSection('run-folders')}
-            searching={Boolean(query.trim())}
-            t={t}
-          />
-
-          {visibleLoose.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-projects" data-expanded={!collapsedInCurrentMode('projects')}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('projects')} aria-expanded={!collapsedInCurrentMode('projects')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('projects')} />
-                <FileCode2 size={10} />
-                <span>{t('projects.title')}</span><span className="disc-group-count">{visibleLoose.length}</span>
-              </button>
-              {!collapsedInCurrentMode('projects') && (
-                <CollectionProjectTree
-                  projects={projects}
-                  items={visibleLoose}
-                  getProjectId={page => page.project_id}
-                  isItemActive={page => page.id === selectedId}
-                  collapsedGroups={canMultiSelect || query.trim() ? new Set() : collapsedSections}
-                  onToggleGroup={toggleSection}
-                  renderGroup={({ items }) => items.map(page => row(page, 'page'))}
-                  labels={{ noProject: t('disc.noProject'), local: t('disc.local') }}
-                  noProjectIcon={<FileCode2 size={10} />}
-                />
-              )}
-            </div>
-          )}
-
-          {visibleArchived.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-archives" data-expanded={!collapsedInCurrentMode('archives')}>
-              <button type="button" className="disc-group-btn" data-variant="archive" onClick={() => toggleSection('archives')} aria-expanded={!collapsedInCurrentMode('archives')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('archives')} />
-                <Archive size={10} /><span>{t('pages.filter.archived')}</span><span className="disc-group-count">{visibleArchived.length}</span>
-              </button>
-              {!collapsedInCurrentMode('archives') && visibleArchived.map(page => row(page, 'archive'))}
-            </div>
-          )}
-
-          <DefaultTodoOffer refreshKey={pages} onInstalled={pageId => { void refresh(pageId); }} />
-          {visibleItems.length === 0 && <div className="disc-empty">{t(query ? 'pages.noSearchResults' : 'pages.empty')}</div>}
-            </div>;
-          },
-          sidebarFooter: <CollectionSidebarFooter
-            label={t('pages.sidebar.hint')}
-            navigateLabel={t('disc.sidebar.navigate')}
-            searchLabel={t('pages.sidebar.search')}
-          />,
+          // The offer of Kronn's own todo board is no row: it sits above the shortcut hints.
+          sidebarFooter: <>
+            <DefaultTodoOffer refreshKey={pages} onInstalled={pageId => { void refresh(pageId); }} />
+            <CollectionSidebarFooter
+              label={t('pages.sidebar.hint')}
+              navigateLabel={t('disc.sidebar.navigate')}
+              searchLabel={t('pages.sidebar.search')}
+            />
+          </>,
+          renderEmpty: () => <span className="disc-empty">{t(query ? 'pages.noSearchResults' : 'pages.empty')}</span>,
           renderDetail: () => null,
         }}
       />

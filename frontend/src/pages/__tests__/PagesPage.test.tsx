@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiRequestError } from '../../lib/apiRequestError';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { formatRelativeTime } from '../../lib/relativeTime';
 import en from '../../lib/i18n/locales/en';
@@ -108,8 +108,14 @@ function openHeaderDetails() {
   if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
 }
 
+// KT-1893 — refresh and "select several" live in the list bar's "…" menu.
+function chooseListMenu(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
 function getCanonicalPageRow(title: string): HTMLElement {
-  const section = document.querySelector('.disc-sidebar-projects') as HTMLElement;
+  const section = document.querySelector('[data-section-id="projects"]') as HTMLElement;
   return within(section).getByLabelText(new RegExp(`pages\\.(?:open|select):${title}`));
 }
 
@@ -563,14 +569,12 @@ describe('PagesPage', () => {
     expectOnePrimary('pages.syncAction');
   });
 
-  it('keeps Refresh a neutral list action that reloads the Page list', async () => {
+  it('reloads the Page list from the list bar\u2019s \u00ab \u2026 \u00bb menu', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     vi.mocked(pagesApi.list).mockClear();
 
-    const refreshButton = screen.getByRole('button', { name: 'pages.refresh' });
-    expect(refreshButton).not.toHaveClass('collection-shell-primary-action');
-    fireEvent.click(refreshButton);
+    chooseListMenu('pages.refresh');
 
     await waitFor(() => expect(pagesApi.list).toHaveBeenCalledOnce());
   });
@@ -695,7 +699,7 @@ describe('PagesPage', () => {
       const full = deferred<LivePageDetail>();
       vi.mocked(pagesApi.get).mockClear();
       vi.mocked(pagesApi.get).mockReturnValue(full.promise);
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledTimes(1));
       vi.mocked(pagesApi.data).mockResolvedValue({ page: { ...page, data_revision: 4 }, full: null, datasets: [] });
       await publish(4);
@@ -782,7 +786,7 @@ describe('PagesPage', () => {
       await publish(4);
       // A full reload starts after it and fails on one of its panels.
       vi.mocked(pagesApi.workflows).mockRejectedValueOnce(new Error('panel away'));
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(screen.getByText('panel away')).toBeInTheDocument());
 
       await act(async () => { slow.resolve({ page: { ...page, data_revision: 4 }, full: null, datasets: [] }); });
@@ -817,7 +821,7 @@ describe('PagesPage', () => {
       await screen.findByTestId('live-page-frame');
       vi.mocked(pagesApi.get).mockClear();
       vi.mocked(pagesApi.get).mockImplementation(id => (id === other.id ? next.promise : late.promise));
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledWith(page.id));
       fireEvent.click(getCanonicalPageRow('Second'));
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledWith(other.id));
@@ -906,7 +910,7 @@ describe('PagesPage', () => {
       fireEvent.change(screen.getByLabelText('pages.htmlTitle'), { target: { value: '<h1>typed</h1>' } });
       vi.mocked(pagesApi.get).mockClear();
 
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledTimes(1));
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
@@ -1167,7 +1171,7 @@ describe('PagesPage', () => {
       await waitFor(() => expect(revisionsPosted(post).at(-1)).toBe(4));
       // A whole-Page read answers with revision 3: served early, or a restored database.
       vi.mocked(pagesApi.get).mockClear();
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledTimes(1));
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
       expect(revisionsPosted(post).at(-1)).toBe(4);
@@ -1298,10 +1302,10 @@ describe('PagesPage', () => {
       const late = deferred<LivePageDetail>();
       vi.mocked(pagesApi.get).mockReturnValue(late.promise);
       vi.mocked(pagesApi.get).mockClear();
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledTimes(1));
       vi.mocked(pagesApi.list).mockResolvedValue([]);
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(screen.queryByTestId('live-page-frame')).toBeNull());
 
       await act(async () => { late.resolve(detail); });
@@ -1320,7 +1324,7 @@ describe('PagesPage', () => {
       vi.mocked(pagesApi.workflows).mockImplementation(async id => (
         id === other.id ? [] : [{ id: 'wf-1', name: 'Adobe cron', enabled: true, step_names: ['publish'] }]
       ));
-      fireEvent.click(screen.getByRole('button', { name: 'pages.refresh' }));
+      chooseListMenu('pages.refresh');
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledWith(page.id));
       fireEvent.click(getCanonicalPageRow('Second'));
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Second' })).toBeInTheDocument());
@@ -1372,11 +1376,11 @@ describe('PagesPage', () => {
   it('uses checkbox semantics for transient Page bulk selection', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByRole('button', { name: 'pages.bulk.start' }));
-    const row = screen.getByRole('checkbox', { name: 'pages.select:Adobe Signals' });
-    expect(row).toHaveAttribute('aria-checked', 'false');
+    chooseListMenu('pages.bulk.start');
+    const row = screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' });
+    expect(row).not.toBeChecked();
     fireEvent.click(row);
-    expect(row).toHaveAttribute('aria-checked', 'true');
+    expect(row).toBeChecked();
   });
 
   it('covers the narrow rail, empty list, selection, and open menu on the real Pages page', async () => {
@@ -1394,10 +1398,10 @@ describe('PagesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-sidebar-rail');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
-    fireEvent.click(screen.getByRole('button', { name: 'pages.bulk.start' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'pages.select:Adobe Signals' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'pages.select:Audience' }));
-    expect(screen.getByRole('checkbox', { name: 'pages.select:Adobe Signals' })).toHaveAttribute('aria-checked', 'true');
+    chooseListMenu('pages.bulk.start');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Audience collection.selectItem' }));
+    expect(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' })).toBeChecked();
     fireEvent.click(screen.getByLabelText('pages.mosaic.open:2'));
     expect(screen.getByLabelText('pages.mosaic.open:2').closest('details')).toHaveAttribute('open');
   });
@@ -1409,7 +1413,7 @@ describe('PagesPage', () => {
 
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByRole('button', { name: 'pages.bulk.start' }));
+    chooseListMenu('pages.bulk.start');
     fireEvent.click(getCanonicalPageRow('Adobe Signals'));
     fireEvent.click(getCanonicalPageRow('Audience'));
     fireEvent.click(getCanonicalPageRow('Acquisition'));
@@ -2063,16 +2067,16 @@ describe('PagesPage', () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
 
-    const favoriteSection = screen.getByText('pages.filter.favorites').closest('.disc-sidebar-section') as HTMLElement;
-    expect(within(favoriteSection).getByRole('button', { name: 'pages.filter.favorites 1' })).toHaveClass('collection-favorites-header');
-    const recentSection = screen.getByText('disc.recent').closest('.disc-sidebar-section') as HTMLElement;
-    const canonicalSection = document.querySelector('.disc-sidebar-projects') as HTMLElement;
-    expect([...recentSection.querySelectorAll('.disc-item-title-text')].map(node => node.textContent))
+    const favoriteSection = screen.getByText('pages.filter.favorites').closest('.collection-section') as HTMLElement;
+    expect(within(favoriteSection).getByRole('button', { name: /pages\.filter\.favorites\s*1/ })).toHaveClass('collection-section-toggle');
+    const recentSection = screen.getByText('disc.recent').closest('.collection-section') as HTMLElement;
+    const canonicalSection = document.querySelector('[data-section-id="projects"]') as HTMLElement;
+    expect([...recentSection.querySelectorAll('.collection-row-title-text')].map(node => node.textContent))
       .toEqual(recentPages.slice(0, 10).map(item => item.title));
     expect(within(recentSection).queryByText(favorite.title)).toBeNull();
     expect(within(favoriteSection).getByText(favorite.title)).toBeInTheDocument();
     expect(within(canonicalSection).getByText(favorite.title)).toBeInTheDocument();
-    expect(canonicalSection.querySelectorAll('.live-page-row')).toHaveLength(12);
+    expect(canonicalSection.querySelectorAll('.collection-row')).toHaveLength(12);
 
     const recentToggle = within(recentSection).getByRole('button', { name: /disc\.recent/ });
     fireEvent.click(recentToggle);
@@ -2100,12 +2104,12 @@ describe('PagesPage', () => {
     await waitFor(() => {
       // The Page appears in both Favorites and the complete list, but each row
       // must render one star only: the stateful favorite action itself.
-      const rows = Array.from(container.querySelectorAll('.live-page-row'));
+      const rows = Array.from(container.querySelectorAll('.collection-row'));
       expect(rows).toHaveLength(4);
       expect(rows.every(row => row.querySelectorAll('.lucide-star').length === 1)).toBe(true);
     });
 
-    fireEvent.click(screen.getByLabelText('pages.bulk.start'));
+    chooseListMenu('pages.bulk.start');
     fireEvent.click(getCanonicalPageRow('Adobe Signals'));
     vi.stubGlobal('confirm', vi.fn(() => true));
     fireEvent.click(screen.getByTitle('pages.archive'));
@@ -2169,10 +2173,11 @@ describe('PagesPage', () => {
     const { container } = render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
 
-    const row = getCanonicalPageRow('Adobe Signals').closest('.disc-item') as HTMLElement;
+    const row = getCanonicalPageRow('Adobe Signals').closest('.collection-row') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Adobe Signals' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.copyId' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(page.id));
+    fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Adobe Signals' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'pages.archive' }));
     await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith(page.id, { archived: true }));
 
@@ -2189,7 +2194,7 @@ describe('PagesPage', () => {
     render(<PagesPage />);
 
     await screen.findByTestId('live-page-frame');
-    const recentSection = screen.getByText('disc.recent').closest('.disc-sidebar-section') as HTMLElement;
+    const recentSection = screen.getByText('disc.recent').closest('.collection-section') as HTMLElement;
     const first = within(recentSection).getByLabelText('pages.open:Adobe Signals');
     const second = within(recentSection).getByLabelText('pages.open:Jira Delivery');
     expect(first).toHaveAttribute('aria-current', 'true');
@@ -2225,7 +2230,7 @@ describe('PagesPage', () => {
     ]} />);
     await screen.findByTestId('live-page-frame');
 
-    const projectsSection = document.querySelector('.disc-sidebar-projects') as HTMLElement;
+    const projectsSection = document.querySelector('[data-section-id="projects"]') as HTMLElement;
     const noProjectButton = within(projectsSection).getByRole('button', { name: /disc\.noProject/ });
     const projectButton = within(projectsSection).getByRole('button', { name: /Alpha/ });
     expect(noProjectButton).toHaveAttribute('aria-expanded', 'true');
@@ -2603,6 +2608,20 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       artifacts: links,
     });
 
+    // KT-1893 — a folder is a section of the shell, its menu the section's « … ».
+    const runFolder = (runId = 'run-7') => document.querySelector<HTMLElement>(`[data-section-id="run::${runId}"]`);
+    const findRunFolder = () => waitFor(() => {
+      const node = runFolder();
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    const folderMenu = (runId = 'run-7', run = 4) => within(runFolder(runId) as HTMLElement)
+      .getByRole('button', { name: `pages.runFolders.actions · pages.runFolders.folder:Jeux,${run}` });
+    const chooseDeleteFolder = (runId = 'run-7', run = 4) => {
+      fireEvent.click(folderMenu(runId, run));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'pages.runFolders.deleteFolder' }));
+    };
+
     beforeEach(() => {
       vi.mocked(pagesApi.list).mockResolvedValue([page, render1, render2]);
       vi.mocked(pagesApi.runFolders).mockResolvedValue([folder([
@@ -2612,23 +2631,23 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
 
     it('groups a run\'s renders in one folder, labelled by execution and model, out of the project tree', async () => {
       render(<PagesPage />);
-      const folderNode = await screen.findByTestId('artifact-run-folder-run-7');
+      const folderNode = await findRunFolder();
       expect(within(folderNode).getByText('pages.runFolders.folder:Jeux,4')).toBeInTheDocument();
-      const projects = document.querySelector('.disc-sidebar-projects') as HTMLElement;
+      const projects = document.querySelector('[data-section-id="projects"]') as HTMLElement;
       expect(within(projects).queryByLabelText('pages.open:Jeux · jeu · main')).toBeNull();
       expect(within(projects).getByLabelText('pages.open:Adobe Signals')).toBeInTheDocument();
 
       fireEvent.click(within(folderNode).getByText('pages.runFolders.folder:Jeux,4'));
       const rows = within(folderNode).getAllByRole('button', { name: /^pages\.open:Jeux/ });
       // The main execution reads the localised « main » label.
-      expect(rows.map(row => row.querySelector('.disc-item-title-text')?.textContent))
+      expect(rows.map(row => row.querySelector('.collection-row-title-text')?.textContent))
         .toEqual(['wf.shadow.compare.main · opus', 'Qwen · qwen3']);
     });
 
     it('deleting one Artifact of the folder deletes it and the folder no longer lists it', async () => {
       vi.stubGlobal('confirm', vi.fn(() => true));
       render(<PagesPage />);
-      const folderNode = await screen.findByTestId('artifact-run-folder-run-7');
+      const folderNode = await findRunFolder();
       fireEvent.click(within(folderNode).getByText('pages.runFolders.folder:Jeux,4'));
       // The server drops the link with the Artifact: the next read has one left.
       vi.mocked(pagesApi.list).mockResolvedValue([page, render1]);
@@ -2636,8 +2655,8 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       fireEvent.click(within(folderNode).getByRole('button', { name: 'collection.moreActions · Jeux · jeu · Qwen' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'pages.delete' }));
       await waitFor(() => expect(pagesApi.delete).toHaveBeenCalledWith('render-qwen'));
-      await waitFor(() => expect(within(screen.getByTestId('artifact-run-folder-run-7')).queryByText('Qwen · qwen3')).toBeNull());
-      expect(within(screen.getByTestId('artifact-run-folder-run-7')).getByText('wf.shadow.compare.main · opus')).toBeInTheDocument();
+      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('Qwen · qwen3')).toBeNull());
+      expect(within(runFolder() as HTMLElement).getByText('wf.shadow.compare.main · opus')).toBeInTheDocument();
     });
 
     // KT-1881 — the question is a ConfirmDialog, never window.confirm.
@@ -2646,11 +2665,10 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       vi.stubGlobal('confirm', nativeConfirm);
       vi.mocked(pagesApi.deleteRunFolder).mockResolvedValue({ count: 2 });
       render(<PagesPage />);
-      await screen.findByTestId('artifact-run-folder-run-7');
+      await findRunFolder();
       vi.mocked(pagesApi.list).mockResolvedValue([page]);
       vi.mocked(pagesApi.runFolders).mockResolvedValue([]);
-      fireEvent.click(screen.getByTestId('artifact-run-folder-menu-run-7'));
-      fireEvent.click(screen.getByTestId('artifact-run-folder-delete-run-7'));
+      chooseDeleteFolder();
       const dialog = await screen.findByRole('alertdialog', {
         name: 'pages.runFolders.deleteConfirmTitle:pages.runFolders.folder:Jeux,4',
       });
@@ -2660,7 +2678,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(nativeConfirm).not.toHaveBeenCalled();
       await waitFor(() => expect(pagesApi.deleteRunFolder).toHaveBeenCalledWith('run-7'));
       expect(screen.queryByRole('alertdialog')).toBeNull();
-      await waitFor(() => expect(screen.queryByTestId('artifact-run-folder-run-7')).toBeNull());
+      await waitFor(() => expect(runFolder()).toBeNull());
       expect(getCanonicalPageRow('Adobe Signals')).toBeInTheDocument();
     });
 
@@ -2669,55 +2687,164 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     it('deleting the only run folder hands the focus to the Projects section toggle', async () => {
       vi.mocked(pagesApi.deleteRunFolder).mockResolvedValue({ count: 2 });
       render(<PagesPage />);
-      await screen.findByTestId('artifact-run-folder-run-7');
+      await findRunFolder();
       vi.mocked(pagesApi.list).mockResolvedValue([page]);
       vi.mocked(pagesApi.runFolders).mockResolvedValue([]);
-      fireEvent.click(screen.getByTestId('artifact-run-folder-menu-run-7'));
-      fireEvent.click(screen.getByTestId('artifact-run-folder-delete-run-7'));
+      chooseDeleteFolder();
       const dialog = await screen.findByRole('alertdialog');
       fireEvent.click(within(dialog).getByRole('button', { name: 'pages.runFolders.deleteFolder' }));
-      await waitFor(() => expect(screen.queryByTestId('artifact-run-folders')).toBeNull());
-      const projects = document.querySelector('.disc-sidebar-projects > .disc-group-btn');
+      await waitFor(() => expect(document.querySelector('[data-section-id="run-folders"]')).toBeNull());
+      const projects = document.querySelector('[data-section-id="projects"] > .collection-section-header > .collection-section-toggle');
       expect(projects).not.toBeNull();
       await waitFor(() => expect(document.activeElement).toBe(projects));
     });
 
     it('« Delete the folder » cancelled in its dialog deletes nothing and keeps the folder', async () => {
       render(<PagesPage />);
-      await screen.findByTestId('artifact-run-folder-run-7');
-      fireEvent.click(screen.getByTestId('artifact-run-folder-menu-run-7'));
-      fireEvent.click(screen.getByTestId('artifact-run-folder-delete-run-7'));
+      await findRunFolder();
+      chooseDeleteFolder();
       const dialog = await screen.findByRole('alertdialog');
       fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(pagesApi.deleteRunFolder).not.toHaveBeenCalled();
-      expect(screen.getByTestId('artifact-run-folder-run-7')).toBeInTheDocument();
+      expect(runFolder() as HTMLElement).toBeInTheDocument();
+      // KT-2033 — nothing deleted: the focus is back on the folder's « … ».
+      await waitFor(() => expect(folderMenu()).toHaveFocus());
+    });
+
+    // KT-2033 — a folder gone, the focus moves to the next folder's header.
+    it('deleting one of two folders hands the focus to the next folder', async () => {
+      vi.mocked(pagesApi.runFolders).mockResolvedValue([
+        folder([link('render-main', '', 'main', 'opus')]),
+        { ...folder([{ ...link('render-qwen', 'qwen', 'Qwen', 'qwen3'), run_id: 'run-8' }]), run_id: 'run-8', run_number: 5 },
+      ]);
+      vi.mocked(pagesApi.deleteRunFolder).mockResolvedValue({ count: 1 });
+      render(<PagesPage />);
+      await findRunFolder();
+      vi.mocked(pagesApi.runFolders).mockResolvedValue([
+        { ...folder([{ ...link('render-qwen', 'qwen', 'Qwen', 'qwen3'), run_id: 'run-8' }]), run_id: 'run-8', run_number: 5 },
+      ]);
+      chooseDeleteFolder();
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'pages.runFolders.deleteFolder' }));
+      await waitFor(() => expect(runFolder()).toBeNull());
+      const next = (runFolder('run-8') as HTMLElement).querySelector(':scope > .collection-section-header > .collection-section-toggle');
+      await waitFor(() => expect(document.activeElement).toBe(next));
+    });
+
+    it('opens a folder in a mosaic from its menu, in its order, and only from two Artifacts', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      render(<PagesPage />);
+      await findRunFolder();
+      fireEvent.click(folderMenu());
+      fireEvent.click(screen.getByRole('menuitem', { name: 'pages.runFolders.openMosaic' }));
+      const url = String(open.mock.calls[0][0]);
+      expect(new URLSearchParams(url.split('?')[1]).getAll('page')).toEqual(['render-main', 'render-qwen']);
+      open.mockRestore();
     });
 
     // KT-1999 — a search opens the run folders, as it opens the project groups:
     // what it counts on the folder's badge is what it shows.
     it('opens the run folders while the search holds a query, and closes them again after', async () => {
       render(<PagesPage />);
-      const folderNode = await screen.findByTestId('artifact-run-folder-run-7');
+      const folderNode = await findRunFolder();
       expect(within(folderNode).queryByText('Qwen · qwen3')).toBeNull();
       fireEvent.change(screen.getByLabelText('pages.search'), { target: { value: 'Qwen' } });
-      await waitFor(() => expect(within(screen.getByTestId('artifact-run-folder-run-7')).getByText('Qwen · qwen3')).toBeInTheDocument());
+      await waitFor(() => expect(within(runFolder() as HTMLElement).getByText('Qwen · qwen3')).toBeInTheDocument());
       fireEvent.change(screen.getByLabelText('pages.search'), { target: { value: '' } });
-      await waitFor(() => expect(within(screen.getByTestId('artifact-run-folder-run-7')).queryByText('Qwen · qwen3')).toBeNull());
+      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('Qwen · qwen3')).toBeNull());
     });
 
     // KT-1999 — the library read that follows the delete reports its own failure.
     it('shows a failed read of the library after « Delete the folder »', async () => {
       vi.mocked(pagesApi.deleteRunFolder).mockResolvedValue({ count: 2 });
       render(<PagesPage />);
-      await screen.findByTestId('artifact-run-folder-run-7');
+      await findRunFolder();
       vi.mocked(pagesApi.list).mockRejectedValue(new Error('The library is unreachable'));
-      fireEvent.click(screen.getByTestId('artifact-run-folder-menu-run-7'));
-      fireEvent.click(screen.getByTestId('artifact-run-folder-delete-run-7'));
+      chooseDeleteFolder();
       const dialog = await screen.findByRole('alertdialog');
       fireEvent.click(within(dialog).getByRole('button', { name: 'pages.runFolders.deleteFolder' }));
       await waitFor(() => expect(pagesApi.deleteRunFolder).toHaveBeenCalledWith('run-7'));
       expect(await screen.findByText('The library is unreachable')).toBeInTheDocument();
     });
+  });
+});
+
+// KT-1893 — inventory of what an Artifact row and its list offered before the
+// shell drew them, and where each one is now. A feature that disappears fails here.
+//
+//   row "…" menu   copy ID, archive | restore, delete (last, destructive)
+//   row star       add to / remove from Favorites
+//   row title      the Artifact's title; in a run folder its execution · model, the title as tooltip
+//   row meta       slug (run folder: the step), heavy HTML weight badge
+//   sections       Favorites, Recent (10), Run renders (folder « … »: mosaic, delete the folder),
+//                  Projects (no project, organisations, project folders), Archives; folding persisted
+//   list bar       Import (page action), « … » select several / refresh; collapse
+//   selection      mosaic layouts, archive, restore, delete
+//   todo offer     Kronn's own todo board offer, above the shortcut hints
+describe('Artifacts list row (KT-1893 inventory)', () => {
+  it('keeps every row action, badge, section and list-bar entry', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const favorite: LivePage = { ...page, id: 'fav', title: 'Fav board', slug: 'fav-board', pinned: true, html_size_bytes: 5 * 1024 * 1024 };
+    const archived: LivePage = { ...page, id: 'old', title: 'Old board', slug: 'old-board', archived: true };
+    const inProject: LivePage = { ...page, id: 'alpha-page', title: 'Alpha board', slug: 'alpha-board', project_id: 'p-alpha' };
+    const render1: LivePage = { ...page, id: 'render-main', title: 'Jeux · main', slug: 'jeux-main' };
+    vi.mocked(pagesApi.list).mockResolvedValue([page, favorite, archived, inProject, render1]);
+    vi.mocked(pagesApi.runFolders).mockResolvedValue([{
+      run_id: 'run-7', workflow_id: 'wf', workflow_name: 'Jeux', run_number: 4, run_started_at: '2026-11-21T00:00:00Z',
+      artifacts: [{ page_id: 'render-main', run_id: 'run-7', result_index: 0, step_name: 'jeu', shadow_id: '', label: 'main', model: 'opus', created_at: '2026-11-21T00:00:00Z' }],
+    }]);
+    // The offer re-reads its state on every list change; the next spec gets the default back.
+    const installed = vi.mocked(pagesApi.defaultTodo).getMockImplementation();
+    vi.mocked(pagesApi.defaultTodo).mockResolvedValue({ state: 'removed', page_id: null, workflow_ids: [], own_page_id: null });
+    onTestFinished(() => { vi.mocked(pagesApi.defaultTodo).mockImplementation(installed!); });
+    render(<PagesPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} />);
+    await screen.findByTestId('live-page-frame');
+    await waitFor(() => expect(document.querySelector('[data-section-id="run::run-7"]')).not.toBeNull());
+
+    // Sections, and the project tree nested under Projects.
+    const top = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), node => node.getAttribute('data-section-id'));
+    expect(top).toEqual(['favorites', 'recent', 'run-folders', 'projects', 'archives']);
+    const projects = document.querySelector('[data-section-id="projects"]') as HTMLElement;
+    expect(projects.querySelector('[data-section-id="__global__"]')).not.toBeNull();
+    expect(projects.querySelector('[data-section-id="p-alpha"]')).not.toBeNull();
+
+    // Title, meta and weight.
+    const fav = document.querySelector('[data-section-id="favorites"] [data-row-id="fav"]') as HTMLElement;
+    expect(fav).toHaveTextContent('fav-board');
+    expect(fav.querySelector('.live-pages-weight-badge')).toHaveAttribute('data-weight', 'very-heavy');
+    const runFolder = document.querySelector('[data-section-id="run::run-7"]') as HTMLElement;
+    fireEvent.click(within(runFolder).getByText('pages.runFolders.folder:Jeux,4'));
+    const render1Row = runFolder.querySelector('[data-row-id="render-main"]') as HTMLElement;
+    expect(render1Row.querySelector('.collection-row-title-text')).toHaveAttribute('title', 'Jeux · main');
+    expect(render1Row).toHaveTextContent('wf.shadow.compare.main · opus');
+    expect(render1Row).toHaveTextContent('jeu');
+    fireEvent.click(within(runFolder).getByRole('button', { name: 'pages.runFolders.actions · pages.runFolders.folder:Jeux,4' }));
+    expect(screen.getByRole('menuitem', { name: 'pages.runFolders.openMosaic' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'pages.runFolders.openMosaic' })).toHaveAttribute('title', 'pages.mosaic.minimum');
+    expect(screen.getByRole('menuitem', { name: 'pages.runFolders.deleteFolder' })).toHaveAttribute('data-destructive', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // Row « … »: copy ID, archive, delete last; restore on an archived row; the star.
+    const row = getCanonicalPageRow('Adobe Signals').closest('.collection-row') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Adobe Signals' }));
+    expect(Array.from(screen.getByRole('menu').querySelectorAll('[role="menuitem"]'), item => item.textContent))
+      .toEqual(['disc.copyId', 'pages.archive', 'pages.delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.copyId' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(page.id));
+    const old = document.querySelector('[data-section-id="archives"] [data-row-id="old"]') as HTMLElement;
+    fireEvent.click(within(old).getByRole('button', { name: 'collection.moreActions · Old board' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'pages.restore' }));
+    await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith('old', { archived: false }));
+    fireEvent.click(within(row).getByRole('button', { name: 'pages.favorite · Adobe Signals' }));
+    await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith(page.id, { pinned: true }));
+
+    // List bar, footer offer.
+    expect(screen.getByRole('button', { name: 'pages.import.title' })).toHaveAttribute('data-size', 'sm');
+    fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+    expect(Array.from(screen.getByRole('menu').querySelectorAll('[role="menuitem"]'), item => item.textContent))
+      .toEqual(['pages.bulk.start', 'pages.refresh']);
+    expect(await screen.findByTestId('default-todo-offer')).toBeInTheDocument();
   });
 });

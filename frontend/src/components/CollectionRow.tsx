@@ -53,7 +53,10 @@ export interface CollectionSwipeAction<TItem> {
 export interface CollectionRowModel<TItem> {
   /** Name of the row's open button, when the title alone is not enough. */
   getAccessibleLabel?: (item: TItem) => string;
-  getTitleHint?: (item: TItem) => string;
+  /** KT-1893 — the title a section shows instead of `getLabel` (a run's
+   *  Artifact named by its model); the label still names the row's controls. */
+  getTitle?: (item: TItem, state: CollectionRowState) => string;
+  getTitleHint?: (item: TItem, state: CollectionRowState) => string | undefined;
   getMarkers?: (item: TItem) => readonly CollectionRowMarker[];
   getBadges?: (item: TItem, state: CollectionRowState) => readonly CollectionRowBadge[];
   /** The one line under the title. */
@@ -106,6 +109,7 @@ function CollectionRowView<TItem>({
 
   const state: CollectionRowState = { selected, sectionId };
   const label = binding.getLabel(item);
+  const title = binding.getTitle?.(item, state) ?? label;
   const markers = binding.getMarkers?.(item) ?? [];
   const badges = binding.getBadges?.(item, state) ?? [];
   const meta = binding.getMeta?.(item, state);
@@ -207,7 +211,7 @@ function CollectionRowView<TItem>({
                   title={marker.label}
                 >{marker.icon}</span>
               ))}
-              <span className="collection-row-title-text" title={binding.getTitleHint?.(item)}><MatrixText text={label} /></span>
+              <span className="collection-row-title-text" title={binding.getTitleHint?.(item, state)}><MatrixText text={title} /></span>
               {badges.map(badge => (
                 <span
                   key={badge.id}

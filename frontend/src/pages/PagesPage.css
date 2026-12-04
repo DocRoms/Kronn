@@ -19,9 +19,8 @@
   max-width: 460px;
 }
 
-.live-pages-items .disc-sidebar-section { order: initial; }
-.live-page-row .disc-item-meta-summary { font-family: var(--kr-font-mono); }
-.live-page-row .disc-item-open { min-width: 0; }
+/* A row's meta line is its slug or its run step: code, in the code font. */
+.live-pages-list .collection-row-meta { font-family: var(--kr-font-mono); }
 
 .live-pages-mosaic-menu { position: relative; }
 .live-pages-mosaic-menu > summary {
