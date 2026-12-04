@@ -41,7 +41,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
 
   return <section className="mcp-project-overview" data-testid="mcp-project-overview">
     <header className="mcp-project-overview-header collection-detail-header">
-      <div>
+      <div className="mcp-project-overview-heading">
         <h2>{t('mcp.projectOverviewTitle', scopeLabel)}</h2>
         <div className="mcp-project-summary" aria-label={t('mcp.projectSummary')}>
           <span><strong>{scopedConfigs.length}</strong>{t('mcp.summary.plugins')}</span>
