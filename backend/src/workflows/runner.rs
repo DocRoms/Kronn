@@ -2831,11 +2831,29 @@ async fn execute_run_body(
                     // content. A failed snapshot refuses the launch rather than
                     // guessing which writes belong to this step afterwards.
                     let docs_before = if hydration.is_ok() && !work_dir.is_empty() {
-                        crate::core::docs_write_filter::snapshot_docs(std::path::Path::new(
-                            &work_dir,
-                        ))
-                        .await
-                        .map(Some)
+                        let root = std::path::Path::new(&work_dir);
+                        let snapshot =
+                            crate::core::docs_write_filter::snapshot_docs(root).await;
+                        match snapshot {
+                            // The remote is asked only when there is a document
+                            // to compare with it.
+                            Ok(mut snapshot) if snapshot.has_documents() => {
+                                let upstream = docs_upstream_tips(
+                                    &state.db,
+                                    &run.id,
+                                    run.project_id.as_deref().or(workflow.project_id.as_deref()),
+                                )
+                                .await;
+                                match upstream {
+                                    Some(upstream) => snapshot
+                                        .read_upstream(root, &upstream)
+                                        .await
+                                        .map(|()| Some(snapshot)),
+                                    None => Ok(Some(snapshot)),
+                                }
+                            }
+                            other => other.map(Some),
+                        }
                     } else {
                         Ok(None)
                     };
@@ -5594,9 +5612,132 @@ async fn scan_sensitive_files_blocking(
     }
 }
 
+/// How long the tips fetched for a run stay valid: its Agent steps follow one
+/// another, a remote that moved meanwhile only exempts fewer lines.
+const DOCS_UPSTREAM_TTL: std::time::Duration = std::time::Duration::from_secs(900);
+
+type DocsUpstreamCache = std::collections::HashMap<
+    String,
+    (
+        std::time::Instant,
+        Option<crate::core::docs_write_filter::UpstreamTips>,
+    ),
+>;
+
+/// The tips of the project's remote as the document audit reads upstream lines
+/// (KT-1498): its `repo_url` in Kronn's database, fetched into the private
+/// mirror, never a ref of the checkout. `None` without a project or `repo_url`,
+/// or when the fetch fails: nothing is then exempted (fail closed). Fetched once
+/// per run (a failure too: an unreachable remote is not asked again by each step).
+async fn docs_upstream_tips(
+    db: &crate::db::Database,
+    run_id: &str,
+    project_id: Option<&str>,
+) -> Option<crate::core::docs_write_filter::UpstreamTips> {
+    static CACHE: std::sync::Mutex<Option<DocsUpstreamCache>> = std::sync::Mutex::new(None);
+    let key = format!("{run_id}\0{}", project_id.unwrap_or_default());
+    let cached = |now: std::time::Instant| {
+        let mut guard = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        let cache = guard.get_or_insert_with(Default::default);
+        cache.retain(|_, (at, _)| now.duration_since(*at) < DOCS_UPSTREAM_TTL);
+        cache.get(&key).map(|(_, tips)| tips.clone())
+    };
+    if let Some(tips) = cached(std::time::Instant::now()) {
+        return tips;
+    }
+    let tips = fetch_docs_upstream_tips(db, project_id).await;
+    let mut guard = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    guard
+        .get_or_insert_with(Default::default)
+        .insert(key, (std::time::Instant::now(), tips.clone()));
+    tips
+}
+
+async fn fetch_docs_upstream_tips(
+    db: &crate::db::Database,
+    project_id: Option<&str>,
+) -> Option<crate::core::docs_write_filter::UpstreamTips> {
+    let id = project_id?.to_string();
+    let project = db
+        .with_conn(move |conn| crate::db::projects::get_project(conn, &id))
+        .await
+        .ok()??;
+    let url = project.repo_url?.trim().to_string();
+    if url.is_empty() {
+        return None;
+    }
+    let data_dir = crate::core::config::config_dir().ok()?;
+    let mirror = crate::core::upstream_mirror::mirror_dir(&data_dir, &project.id, &url);
+    let dir = mirror.clone();
+    let fetched =
+        tokio::task::spawn_blocking(move || crate::core::upstream_mirror::refresh(&dir, &url, &[]))
+            .await
+            .ok()?;
+    match fetched {
+        Ok(tips) => Some(crate::core::docs_write_filter::UpstreamTips { mirror, tips }),
+        Err(error) => {
+            tracing::warn!("document audit: upstream not fetched, nothing is exempted: {error}");
+            None
+        }
+    }
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// A project row (`repo_url` as given) in a fresh database.
+    async fn project_with_remote(repo_url: Option<&str>) -> crate::db::Database {
+        let db = crate::db::Database::open_in_memory().unwrap();
+        let project: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": "p1", "name": "p", "path": "/tmp/p", "repo_url": repo_url,
+            "ai_config": {"detected": false, "configs": []}, "audit_status": "NoTemplate",
+            "ai_todo_count": 0, "tech_debt_count": 0, "needs_docs_migration": false,
+            "path_exists": true, "default_skill_ids": [], "linked_repos": [],
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        db.with_conn(move |conn| crate::db::projects::insert_project(conn, &project))
+            .await
+            .unwrap();
+        db
+    }
+
+    // The tips the audit reads upstream lines from: the project's `repo_url`,
+    // fetched once per run, nothing without a reachable remote (fail closed).
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_document_audit_reads_the_tips_of_the_project_remote_once_per_run() {
+        let _data_dir = crate::core::config::TestDataDir::new();
+        let remote = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(remote.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "tip"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        let url = remote.path().to_str().unwrap();
+
+        let db = project_with_remote(Some(url)).await;
+        let got = docs_upstream_tips(&db, "run-1", Some("p1")).await.unwrap();
+        assert_eq!(got.tips, vec![tip]);
+        assert!(got.mirror.join("HEAD").is_file());
+        // The remote goes away: the same run keeps its tips, a new run fails closed.
+        drop(remote);
+        assert!(docs_upstream_tips(&db, "run-1", Some("p1")).await.is_some());
+        assert!(docs_upstream_tips(&db, "run-2", Some("p1")).await.is_none());
+        assert!(docs_upstream_tips(&db, "run-2", None).await.is_none());
+
+        let db = project_with_remote(None).await;
+        assert!(docs_upstream_tips(&db, "run-3", Some("p1")).await.is_none());
+    }
 
     #[tokio::test]
     async fn a_gate_webhook_does_not_follow_a_redirect_to_an_internal_address() {
