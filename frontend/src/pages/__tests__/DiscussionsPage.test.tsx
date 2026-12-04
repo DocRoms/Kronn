@@ -504,17 +504,17 @@ describe('DiscussionsPage', () => {
     // B on its own. As a prop the id never changed; the token says the
     // address was set again.
     const { view, page, discussion, other } = await renderWithoutNativeProvider();
-    const row = (id: string) => document.querySelector(`[data-tour-disc-id="${id}"]`);
+    const row = (id: string) => document.querySelector(`.disc-sidebar [data-row-id="${id}"]`);
     await act(async () => { view.rerender(<I18nProvider>{page(discussion.id, {})}</I18nProvider>); });
-    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-active', 'true'));
+    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-selected', 'true'));
 
-    fireEvent.click(document.querySelector(`[data-tour-disc-id="${other.id}"] .disc-item-open`) as HTMLElement);
-    await waitFor(() => expect(row(other.id)).toHaveAttribute('data-active', 'true'));
+    fireEvent.click(document.querySelector(`.disc-sidebar [data-row-id="${other.id}"] .collection-row-open`) as HTMLElement);
+    await waitFor(() => expect(row(other.id)).toHaveAttribute('data-selected', 'true'));
 
     await act(async () => { view.rerender(<I18nProvider>{page(discussion.id, {})}</I18nProvider>); });
 
-    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-active', 'true'));
-    expect(row(other.id)).toHaveAttribute('data-active', 'false');
+    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-selected', 'true'));
+    expect(row(other.id)).toHaveAttribute('data-selected', 'false');
   });
 
   it('shows why a discussion could not be opened and loads it on retry', async () => {
@@ -855,9 +855,9 @@ describe('DiscussionsPage', () => {
         {...liftedProps()}
       />
     );
-    // The "Nouvelle" button (disc.new in FR) should be a button element
+    // The list bar's "+" (disc.new in FR) is an icon button named by its label.
     const allButtons = Array.from(document.body.querySelectorAll('button'));
-    const newDiscBtn = allButtons.find(b => b.textContent?.includes('Nouvelle'));
+    const newDiscBtn = allButtons.find(b => b.getAttribute('aria-label')?.includes('Nouvelle'));
     expect(newDiscBtn).toBeTruthy();
   });
 
@@ -1172,8 +1172,8 @@ describe('DiscussionsPage', () => {
       />
     );
 
-    // The sidebar should show "5 msg" from message_count, not "0 msg"
-    expect(screen.getByText(/5 msg/)).toBeTruthy();
+    // The sidebar counts from message_count, not messages.length.
+    expect(document.querySelector('.disc-sidebar .collection-row-meta')).toHaveTextContent(/^5 messages/);
   });
 
   it('keeps notes interleaved but lets the user hide them globally', async () => {
@@ -4323,7 +4323,7 @@ describe('DiscussionsPage', () => {
     );
 
     // Click the "Nouvelle" button to open the new discussion form
-    const newBtns = screen.getAllByText(/Nouvelle/);
+    const newBtns = screen.getAllByRole('button', { name: /Nouvelle/ });
     const newBtn = newBtns[0]; // First match is the sidebar button
     await act(async () => { fireEvent.click(newBtn); });
 
@@ -4407,7 +4407,7 @@ describe('DiscussionsPage', () => {
     );
 
     // Open the new-disc form.
-    const newBtn = screen.getAllByText(/Nouvelle/)[0];
+    const newBtn = screen.getAllByRole('button', { name: /Nouvelle/ })[0];
     await act(async () => { fireEvent.click(newBtn); });
 
     // Uncheck the "Lancer un agent tout de suite" checkbox. Real i18n
@@ -4501,7 +4501,7 @@ describe('DiscussionsPage', () => {
         {...liftedProps()}
       />
     );
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     const prompt = document.querySelector('.disc-new-prompt-wrap textarea') as HTMLTextAreaElement;
     await act(async () => {
       fireEvent.change(prompt, { target: { value: '@codex @claude vérifiez ceci.' } });
@@ -4564,7 +4564,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     fireEvent.click(await screen.findByTestId('new-disc-media-mode'));
     expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.change(document.querySelector('.media-generate-form textarea') as HTMLTextAreaElement, {
@@ -4634,7 +4634,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     fireEvent.click(await screen.findByTestId('new-disc-media-mode'));
     fireEvent.change(document.querySelector('.media-generate-form textarea') as HTMLTextAreaElement, {
       target: { value: 'a watercolor lighthouse' },
@@ -4710,7 +4710,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     const prompt = document.querySelector(
       'textarea[aria-label="Prompt initial"]',
     ) as HTMLTextAreaElement;
@@ -5284,7 +5284,7 @@ describe('DiscussionsPage', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 50)); });
 
     // Click the + button to show add contact form
-    const addBtn = document.querySelector('button[title="Ajouter un contact"]');
+    const addBtn = document.querySelector('button[aria-label="Ajouter un contact"]');
     expect(addBtn).toBeTruthy();
     fireEvent.click(addBtn!);
 

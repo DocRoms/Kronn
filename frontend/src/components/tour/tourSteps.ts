@@ -246,12 +246,11 @@ function openDemoDiscussion() {
   closeNewDiscussionForm();
   const id = demoDiscussion?.id;
   if (!id) return;
-  const row = document.querySelector<HTMLElement>(`[data-tour-disc-id="${id}"]`);
+  const row = document.querySelector<HTMLElement>(`.disc-sidebar [data-row-id="${id}"]`);
   if (!row) return;
-  // KT-90 moved activation from the swipe wrapper to a nested real button. A
-  // synthetic keydown on the wrapper no longer opened anything, which silently
-  // skipped the five discussion-demo steps and left a finished tour incomplete.
-  const openButton = row.querySelector<HTMLButtonElement>('.disc-item-open');
+  // KT-90 — activate the row's real open button: a synthetic keydown on a
+  // wrapper opened nothing and silently skipped the discussion-demo steps.
+  const openButton = row.querySelector<HTMLButtonElement>('.collection-row-open');
   openButton?.focus();
   openButton?.click();
 }

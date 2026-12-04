@@ -5,6 +5,7 @@ import {
 import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react';
 import { placeFocus, registerLayer } from '../../hooks/useDialogFocus';
+import { newTabClickProps } from '../../lib/newTabNavigation';
 import { useAnchoredStyle } from './anchor';
 import { Button, type ButtonSize, type ButtonVariant } from './Button';
 import { IconButton, type NonEmptyLabel } from './IconButton';
@@ -17,6 +18,9 @@ export interface MenuItem {
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  /** An app address: a Ctrl/Cmd/Shift or middle click opens it in a new tab
+   *  instead of choosing the item, as on a link. */
+  newTabPath?: string | null;
 }
 
 export interface MenuProps<L extends string = string> {
@@ -178,6 +182,7 @@ export function Menu<L extends string>({
               <Fragment key={entry.id}>
                 {destructive && items.length > 0 && <div role="separator" className="ui-menu-separator" />}
                 <button
+                  {...newTabClickProps(entry.newTabPath)}
                   ref={el => { itemRefs.current[i] = el; }}
                   type="button"
                   role="menuitem"

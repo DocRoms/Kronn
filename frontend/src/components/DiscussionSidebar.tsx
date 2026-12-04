@@ -1,32 +1,34 @@
-import { Fragment, useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { newTabClickProps } from '../lib/newTabNavigation';
-import { workflowPath } from '../lib/routes';
+import { Fragment, useState, useMemo, useRef, useEffect, useCallback, useId } from 'react';
 import type { ReactNode } from 'react';
+import { discussionPath, workflowPath } from '../lib/routes';
 import { P2pOffNotice } from './P2pOffNotice';
 import '../pages/DiscussionsPage.css';
-import { SwipeableDiscItem } from './SwipeableDiscItem';
 import { DiscussionWeightBadge } from './DiscussionWeightBadge';
+import { DiscussionRowMeta } from './DiscussionRowMeta';
 import { boundedWeightIds, useDiscussionWeights } from '../lib/useDiscussionWeights';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { describeDeleteRefusals, DiscussionsDeleteRefused } from '../lib/discussionDelete';
 import { GlobalSearchPanel } from './GlobalSearchPanel';
-import { CollectionFavoritesHeader } from './CollectionFavoritesHeader';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
-import { CopyIdPill } from './CopyIdPill';
-import { CollectionShell } from './CollectionShell';
-import { CollectionProjectTree } from './CollectionProjectTree';
-import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink, MessageSearchHit } from '../types/generated';
+import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from './CollectionShell';
+import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
+import type { CollectionSection, CollectionSectionTool } from './CollectionSection';
+import type { MenuItem } from './ui/Menu';
+import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink } from '../types/generated';
+import type { MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
-import { getProjectGroup, isHiddenPath } from '../lib/constants';
+import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc } from '../lib/constants';
 import { gravatarUrl } from '../lib/gravatar';
 import { discussionMosaicUrl, MAX_MOSAIC_DISCUSSIONS } from '../lib/discussion-mosaic-navigation';
 import { formatRelativeTime } from '../lib/relativeTime';
+import { discussionAgentModel } from '../lib/agentModelResolution';
+import { agentIdentityText } from './ui/agentIdentityKinds';
+import { useT } from '../lib/I18nContext';
 import type { ToastFn } from '../hooks/useToast';
 import {
-  Folder, ChevronRight, Plus, X, MessageSquare, Archive, Search,
-  Filter, Users2, Trash2, CheckCheck, Columns3, ListChecks, LogIn,
-  Loader2, Upload, CircleDot, Clock3, MoreHorizontal, ChevronDown, LayoutGrid, Bot,
-  RefreshCw, Copy,
+  Folder, Plus, X, MessageSquare, Archive, LayoutGrid, Users2, Users, Trash2, CheckCheck, Columns3, ListChecks, LogIn,
+  Loader2, Upload, CircleDot, Clock3, Bot, Star, RefreshCw, Copy, Download, Square, AlertOctagon, Hourglass,
+  ShieldCheck, Zap, Rocket, GitBranch, ArrowUpRight, RotateCcw,
 } from 'lucide-react';
 import { ASSISTANT_CONVERSATIONS_CHANGED } from './assistantConversation';
 import type { AgentIdentityModel } from './ui/agentIdentityKinds';
@@ -55,6 +57,8 @@ export interface DiscussionSidebarProps {
   onArchive: (discId: string) => void;
   onUnarchive: (discId: string) => void;
   onDelete: (discId: string) => void;
+  /** Downloads the discussion as a portable bundle, from its row menu. */
+  onExport?: (discId: string) => void;
   onBulkArchive?: (discIds: string[]) => Promise<void>;
   onBulkDelete?: (discIds: string[]) => Promise<void>;
   /** Opens a durable free comparison for the selected discussions. */
@@ -137,14 +141,27 @@ export interface DiscussionSidebarProps {
   onOpenGlobalSearchResult?: (hit: MessageSearchHit) => void;
 }
 
-/** Default cap on loose discs per project group in the sidebar. The full
- *  list mounts only when the user explicitly clicks "+N more". On a 500-
- *  discussions seed this drops the initial mount from 4500+ DOM nodes to
- *  ~1000 and the cold render from 4500 ms to under 500 ms. Search bypasses
- *  the cap (the user is explicitly hunting). */
+/** Default cap on loose discs per project group in the sidebar: the rest
+ *  mounts only on "+N more". On a 500-discussion seed this keeps the cold
+ *  render under 500 ms. */
 const PROJECT_LOOSE_LIMIT = 10;
 const SMART_SECTION_LIMIT = 5;
+const ARCHIVE_PAGE = 50;
 const EMPTY_BATCH_RUNS: ReadonlySet<string> = new Set();
+// Module constants: a fresh `{}` default per render would redraw every memoised row.
+const EMPTY_LABELS: Record<string, string> = {};
+const EMPTY_MODELS: Record<string, AgentIdentityModel> = {};
+const EMPTY_FLAGS: Record<string, boolean> = {};
+const EMPTY_LINKS: ExecutionDiscussionLink[] = [];
+const EMPTY_SUMMARIES: BatchRunSummary[] = [];
+const NO_OP = () => {};
+
+const GLOBAL_GROUP = '__global__';
+const CONTACTS_GROUP = '__contacts__';
+const PROJECTS_GROUP = '__projects__';
+const EXEC_CHILDREN_PREFIX = '__exec_children__:';
+/** The shortcut sections, whose rows also name their project. */
+const SHORTCUT_SECTIONS = new Set(['__follow_up__', '__recent__', '__favorites__', '__assistants__']);
 
 function formatBatchParent(summary: BatchRunSummary | undefined, t: (k: string, ...a: (string | number)[]) => string): string | null {
   if (!summary) return null;
@@ -158,13 +175,13 @@ function formatBatchParent(summary: BatchRunSummary | undefined, t: (k: string, 
 
 export function DiscussionSidebar({
   discussions,
-  agentLabels = {},
-  agentModels = {},
+  agentLabels = EMPTY_LABELS,
+  agentModels = EMPTY_MODELS,
   projects,
   activeId,
   sendingMap,
-  queuedMap = {},
-  executionLinks = [],
+  queuedMap = EMPTY_FLAGS,
+  executionLinks = EMPTY_LINKS,
   lastSeenMsgCount,
   contacts,
   contactsOnline,
@@ -174,6 +191,7 @@ export function DiscussionSidebar({
   onArchive,
   onUnarchive,
   onDelete,
+  onExport,
   onBulkArchive,
   onBulkDelete,
   onCompareSelected,
@@ -190,7 +208,7 @@ export function DiscussionSidebar({
   toast,
   t,
   lang = 'fr',
-  batchSummaries = [],
+  batchSummaries = EMPTY_SUMMARIES,
   onNavigateWorkflow,
   onDeleteBatch,
   onRetryBatch,
@@ -199,7 +217,7 @@ export function DiscussionSidebar({
   collapsedGroups,
   onToggleGroup,
   openBatchRuns = EMPTY_BATCH_RUNS,
-  onToggleBatchRun = () => {},
+  onToggleBatchRun = NO_OP,
   onCollapse,
   onMarkAllRead,
   onOpenGlobalSearch,
@@ -208,23 +226,19 @@ export function DiscussionSidebar({
   onCloseGlobalSearch,
   onOpenGlobalSearchResult,
 }: DiscussionSidebarProps) {
-  // ─── Sidebar-only state ───────────────────────────────────────────────
-  // One global query shared by the compact entry field and the result panel.
-  // Typing does NOT filter/remount the potentially huge local tree: Enter (or
-  // the filter button) opens the bounded backend search over title, id and
-  // message content. This keeps keystrokes instant on 500+ discussions and
-  // matches what the placeholder promises.
+  const { t: tUi, tp } = useT();
+  // One global query shared by the compact field and the result panel. Typing
+  // does not filter the potentially huge local tree: Enter (or the filter
+  // button) opens the bounded backend search over titles, ids and messages.
   const [discSearchFilter, setDiscSearchFilter] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
 
-  // Map batch run_id → parent workflow meta. Built from props so the parent
-  // can refetch (e.g. on WS batch progress events) and the sidebar updates.
   const batchMetaById = useMemo(() => {
     const m = new Map<string, BatchRunSummary>();
     for (const s of batchSummaries) m.set(s.run_id, s);
     return m;
   }, [batchSummaries]);
   const [showArchives, setShowArchives] = useState(false);
-  const [archivedVisibleCount, setArchivedVisibleCount] = useState(50);
   const [showAddContact, setShowAddContact] = useState(false);
   // Pairing codes issued for contacts being re-paired, by contact id.
   const [repairCodes, setRepairCodes] = useState<Record<string, string>>({});
@@ -232,57 +246,19 @@ export function DiscussionSidebar({
   const [showJoin, setShowJoin] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
-  // Per-project "expanded" set — by default each project group caps at
-  // PROJECT_LOOSE_LIMIT loose discs (most users only care about recent
-  // activity). Clicking "+N more" adds the project id to this set, which
-  // mounts the rest of its discs on demand. Search still shows all
-  // matches because the user is explicitly hunting.
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
-  const [expandedSmartSections, setExpandedSmartSections] = useState<Set<string>>(() => new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const importInputRef = useRef<HTMLInputElement>(null);
+  const importInputId = useId();
   const importInFlightRef = useRef(false);
   const [importing, setImporting] = useState(false);
-  const [openBatchMenuRunId, setOpenBatchMenuRunId] = useState<string | null>(null);
-  const batchMenuRef = useRef<HTMLDivElement>(null);
-  const batchMenuTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  useEffect(() => {
-    if (!openBatchMenuRunId) return;
-    batchMenuRef.current?.querySelector<HTMLButtonElement>('.disc-batch-menu-panel > button')?.focus();
-    const closeFromOutside = (event: PointerEvent) => {
-      if (!batchMenuRef.current?.contains(event.target as Node)) setOpenBatchMenuRunId(null);
-    };
-    const closeFromKeyboard = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const runId = openBatchMenuRunId;
-      setOpenBatchMenuRunId(null);
-      requestAnimationFrame(() => batchMenuTriggerRefs.current.get(runId)?.focus());
-    };
-    window.addEventListener('pointerdown', closeFromOutside);
-    window.addEventListener('keydown', closeFromKeyboard);
-    return () => {
-      window.removeEventListener('pointerdown', closeFromOutside);
-      window.removeEventListener('keydown', closeFromKeyboard);
-    };
-  }, [openBatchMenuRunId]);
-
-  // 0.8.4 (#294) — cross-agent source bindings. Fetched once at mount
-  // + on each disc list change so newly-imported discs get the badge
-  // without a manual refresh. The map keys on disc.id.
-  // KT-85 — a LIST per disc, not one binding: a cross-agent room carries one
-  // per joined CLI session, and keying a single value here silently showed only
-  // whichever row the API returned last.
+  // 0.8.4 (#294) — cross-agent source bindings, a LIST per disc (KT-85): a
+  // cross-agent room carries one per joined CLI session.
   const [sourceBindings, setSourceBindings] = useState<Map<string, { source_agent: string; diverged: boolean }[]>>(() => new Map());
-  // 0.8.4 (#294) — source filter dropdown. Empty string = "all".
-  // Otherwise filters the sidebar to discs whose binding.source_agent
-  // matches. The selector populates from the unique set of agents in
-  // `sourceBindings`.
-  const [sourceFilter, setSourceFilter] = useState<string>('');
+  // The source filter: null = every source.
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
 
-  // KT-74 — provenance of PORTABLE imports, kept separate from the bindings
-  // above on purpose: a disc can be bound to a CLI session, imported from a
-  // colleague's bundle, or both, and the row must not merge the two.
+  // KT-74 — provenance of PORTABLE imports, kept apart from the bindings: a
+  // disc can be bound, imported, or both, and the row must not merge the two.
   const [importProvenance, setImportProvenance] = useState<
     Map<string, { pseudo: string | null; avatarEmail: string | null }>
   >(() => new Map());
@@ -292,8 +268,7 @@ export function DiscussionSidebar({
       .then((rows) => {
         const m = new Map<string, { pseudo: string | null; avatarEmail: string | null }>();
         for (const row of rows ?? []) {
-          // Only the portable route has a human to attribute; the reserved
-          // `agent_transcript` kind is not implemented and must not render.
+          // Only the portable route has a human to attribute.
           if (row.provenance_kind !== 'portable_bundle') continue;
           m.set(row.disc_id, {
             pseudo: row.imported_by_pseudo,
@@ -311,8 +286,7 @@ export function DiscussionSidebar({
     refreshImportProvenance();
   }, [discussions.length, refreshImportProvenance]);
 
-  // KT-1111 — configuration-assistant conversations live in their own section,
-  // out of Recent and of the project tree.
+  // KT-1111 — configuration-assistant conversations live in their own section.
   const [assistantIds, setAssistantIds] = useState<ReadonlySet<string>>(() => new Set());
   const refreshAssistantIds = useCallback(() => {
     assistantConversationsApi.list()
@@ -332,16 +306,14 @@ export function DiscussionSidebar({
         for (const r of rows ?? []) {
           const entry = { source_agent: r.source_agent, diverged: r.diverged_at != null };
           const list = m.get(r.disc_id);
-          // Same agent twice (an older bridge session of the same CLI) must not
-          // render two identical chips.
+          // An older bridge session of the same CLI must not render two chips.
           if (!list) m.set(r.disc_id, [entry]);
           else if (!list.some(b => b.source_agent === entry.source_agent)) list.push(entry);
         }
         setSourceBindings(m);
       })
       .catch((e) => {
-        // Non-fatal — the badge just doesn't render. Don't toast,
-        // the user has no remediation path.
+        // Non-fatal: the badge just doesn't render.
         console.warn('discSources fetch failed', e);
       });
   }, []);
@@ -352,9 +324,7 @@ export function DiscussionSidebar({
     return () => {
       window.removeEventListener('kronn:disc-source-changed', refreshSourceBindings);
     };
-    // Re-run on discussions length change to catch newly-created discs
-    // bound via `disc_create` after mount. discussions.length is a cheap
-    // proxy for "list shape changed".
+    // discussions.length is a cheap proxy for "a disc was bound after mount".
   }, [discussions.length, refreshSourceBindings]);
 
   const sourceAgentsAvailable = useMemo(() => {
@@ -363,10 +333,10 @@ export function DiscussionSidebar({
     return Array.from(set).sort();
   }, [sourceBindings]);
 
-  // 0.8.4 (#294) — local predicate for the optional source filter. The main
-  // search field is intentionally absent here: it is a real global backend
-  // search, not a client-side card filter.
+  // The local filters: the bound source and "favourites only". The search
+  // field is not one of them: it is a backend search.
   const matchesFilters = (d: Discussion): boolean => {
+    if (favoritesOnly && !d.pinned) return false;
     if (sourceFilter) {
       const bind = sourceBindings.get(d.id);
       if (!bind || !bind.some(b => b.source_agent === sourceFilter)) return false;
@@ -374,58 +344,35 @@ export function DiscussionSidebar({
     return true;
   };
 
-  // Waiting for an agent slot. `queuedMap` is the fast path (live WS frame);
-  // `awaiting_agent` is the DB truth serialized with the list — it covers
-  // frames missed because the page wasn't mounted when the batch launched,
-  // reloads, and WS reconnects. Running always wins over queued.
-  //
-  // `awaiting_agent` stays set for the WHOLE run (it clears only at a terminal
-  // state), so it cannot on its own tell "enqueued" from "running" — that is
-  // what `agent_running` answers, the dispatch status carried on the list row.
-  const isQueuedDisc = (d: Discussion): boolean =>
-    !sendingMap[d.id] && !d.agent_running && (!!queuedMap[d.id] || d.awaiting_agent);
+  // `queuedMap` is the live WS frame; `awaiting_agent` the DB truth, set for
+  // the whole run, so `agent_running` tells queued from running. Running wins.
+  const isQueuedDisc = useCallback((d: Discussion): boolean =>
+    !sendingMap[d.id] && !d.agent_running && (!!queuedMap[d.id] || d.awaiting_agent), [queuedMap, sendingMap]);
+  // A run this client never streamed leaves `sendingMap` empty: the DB knows.
+  const isRunningDisc = useCallback((d: Discussion): boolean =>
+    !!sendingMap[d.id] || !!d.agent_running, [sendingMap]);
 
-  // A run this client never opened a stream for — started from the API, or
-  // from another tab, or before a reload — leaves `sendingMap` empty. The DB
-  // knows better: `agent_running` is the job's real status.
-  const isRunningDisc = (d: Discussion): boolean =>
-    !!sendingMap[d.id] || !!d.agent_running;
-
-  // Live discussions first: an active agent (spinner) is what the user is
-  // waiting on — don't let it drown mid-list. Running > queued > rest,
-  // most-recent inside each band.
+  // Live discussions first: running > queued > rest, most recent inside each band.
   const byLiveThenRecent = (a: Discussion, b: Discussion): number => {
     const rank = (d: Discussion) => (isRunningDisc(d) ? 0 : isQueuedDisc(d) ? 1 : 2);
     return rank(a) - rank(b) || b.updated_at.localeCompare(a.updated_at);
   };
 
-  // ─── Derived data ─────────────────────────────────────────────────────
   const archivedDiscussions = useMemo(() => discussions.filter(d => d.archived), [discussions]);
 
-  // 0.8.3 (#277) — total unseen count across ALL discussions
-  // (including archived + batch children) so we know whether to
-  // show the "Mark all as read" button. Mirrors `unseenByGroup`'s
-  // math except it doesn't exclude archived nor the active disc —
-  // the user clicked the button to clear ALL backlog, so we include
-  // both. Cheap O(N) reduce, runs alongside the existing one.
+  // 0.8.3 (#277) — unseen total across ALL discussions, archived and active
+  // included: "mark all read" clears the whole backlog.
   const totalUnseenAll = useMemo(() => {
     let sum = 0;
     for (const disc of discussions) {
-      // 0.8.7 — basis excludes System rows (tool calls + summary breadcrumbs).
-      // Pre-fix this aggregate read 400+ for ~26 discussions where each
-      // workflow run had a handful of agent replies + dozens of System lines.
-      const total = unseenBasis(disc);
-      const seen = lastSeenMsgCount[disc.id] ?? 0;
-      const unseen = total - seen;
+      const unseen = unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0);
       if (unseen > 0) sum += unseen;
     }
     return sum;
   }, [discussions, lastSeenMsgCount]);
 
-  // Unseen count PER GROUP KEY — used to badge collapsed group headers so
-  // the user can tell at a glance which group hides unread conversations.
-  // Keys mirror the ones used by `collapsedGroups`: `"__global__"` for
-  // global, `"org::OrgName"` for org headers, `projectId` for projects.
+  // Unseen count per group key, for the group headers: `__global__`,
+  // `org::<name>` and each project id.
   const unseenByGroup = useMemo(() => {
     const map = new Map<string, number>();
     const add = (key: string, count: number) => {
@@ -434,34 +381,21 @@ export function DiscussionSidebar({
     for (const disc of discussions) {
       if (disc.archived) continue;
       if (disc.id === activeId) continue; // active disc is always "seen"
-      const total = unseenBasis(disc);
-      const seen = lastSeenMsgCount[disc.id] ?? 0;
-      const unseen = total - seen;
+      const unseen = unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0);
       if (unseen <= 0) continue;
-
-      // Global group
       if (!disc.project_id) {
-        add('__global__', unseen);
+        add(GLOBAL_GROUP, unseen);
         continue;
       }
-
-      // Project group + org group
       add(disc.project_id, unseen);
       const proj = projects.find(p => p.id === disc.project_id);
-      if (proj) {
-        const org = getProjectGroup(proj, t('disc.local'), t('disc.local'));
-        add(`org::${org}`, unseen);
-      }
+      if (proj) add(`org::${getProjectGroup(proj, t('disc.local'), t('disc.local'))}`, unseen);
     }
     return map;
   }, [discussions, activeId, lastSeenMsgCount, projects, t]);
 
   // ─── Contact handlers ─────────────────────────────────────────────────
-  // Synchronous re-entry guard. Two fast Enter presses (or two clicks on
-  // the submit button) would otherwise call `onContactAdd` twice with the
-  // same code, creating duplicate contacts and racing the
-  // `setAddContactCode('')` state update. The ref short-circuits the
-  // second call before the network round-trip starts.
+  // Ref guard: two fast Enter presses must not add the same contact twice.
   const addContactInFlightRef = useRef(false);
   const handleContactAdd = async () => {
     if (addContactInFlightRef.current) return;
@@ -491,12 +425,8 @@ export function DiscussionSidebar({
     }
   };
 
-  // Unified "join by code". The backend resolves the token local OR
-  // cross-instance; the latter mirrors the disc back over WS in ~0.5–8 s, so we
-  // hold a `joining` ("resolving…") state for the whole await. Surfaces the
-  // backend's own error message (expired / not found) rather than a generic one.
-  // Ref guard (not the `joining` state, which doesn't flip synchronously)
-  // so two fast Enter/clicks can't fire two joins before the first await.
+  // Unified "join by code", local or cross-instance (mirrored back over WS in
+  // up to ~8 s): `joining` holds for the whole await, a ref blocks a re-entry.
   const joinInFlightRef = useRef(false);
   const handleJoin = async () => {
     if (joinInFlightRef.current || !joinCode.trim() || !onJoinByCode) return;
@@ -514,20 +444,13 @@ export function DiscussionSidebar({
     }
   };
 
-  // ─── Render ───────────────────────────────────────────────────────────
-  const discussionById = new Map(discussions.map(discussion => [discussion.id, discussion]));
+  const discussionById = useMemo(() => new Map(discussions.map(discussion => [discussion.id, discussion])), [discussions]);
+  const projectNameById = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
 
-  // Storage-weight indicator. Disabled in config → the hook issues no request
-  // and this returns undefined, leaving each card's DOM exactly as before.
-  // Bounded on purpose: a workspace can hold hundreds of discussions and only
-  // a screenful is ever read. Asking for the whole set would turn an indicator
-  // into a table-wide aggregate on every render.
+  // Storage weight: bounded to a screenful, and one element per row until the
+  // weights change, so the row memo holds.
   const weightIds = useMemo(() => boundedWeightIds(discussions), [discussions]);
   const { enabled: weightEnabled, weights, stateFor: weightStateFor } = useDiscussionWeights(weightIds);
-  // Per-row state: a discussion outside the bounded batch reports
-  // `unmeasured`, so it never renders a zero it was never measured for.
-  // Same element per row until the weights change: a fresh element on every
-  // render would defeat the card memo and re-render the whole list per click.
   const weightBadgeFor = useMemo(() => {
     const badges = new Map<string, ReactNode>();
     return (id: string) => {
@@ -540,13 +463,15 @@ export function DiscussionSidebar({
       return badge;
     };
   }, [weightEnabled, weights, weightStateFor, t]);
+
+  // Durable parent/child lineage: a child renders once, under its parent.
   const executionChildrenByParent = new Map<string, ExecutionDiscussionLink[]>();
   const nestedExecutionChildIds = new Set<string>();
   for (const link of executionLinks) {
     const parent = discussionById.get(link.parent_discussion_id);
     const child = discussionById.get(link.sub_discussion_id);
-    // An absent/archived parent is an orphan in the active tree: keep the child
-    // as a normal row so lineage damage never makes work disappear.
+    // An absent/archived parent leaves the child an ordinary row: lineage
+    // damage never makes work disappear.
     if (!parent || !child || parent.archived || child.archived || !matchesFilters(parent)) continue;
     const siblings = executionChildrenByParent.get(parent.id) ?? [];
     if (!siblings.some(candidate => candidate.sub_discussion_id === child.id)) {
@@ -555,1344 +480,768 @@ export function DiscussionSidebar({
       nestedExecutionChildIds.add(child.id);
     }
   }
-  const contactsGroupKey = '__contacts__';
-  const contactsCollapsed = collapsedGroups.has(contactsGroupKey) && !showJoin && !showAddContact;
-  const onlineContactCount = contacts.filter(contact => contactsOnline[contact.id]).length;
-  const smartCandidates = discussions.filter(disc => (
-    !disc.archived && !nestedExecutionChildIds.has(disc.id) && !assistantIds.has(disc.id) && matchesFilters(disc)
-  ));
-  // Rendering roots and counting the canonical tree are different concerns:
-  // execution children render under their parent, but their unread work must
-  // still reach the collapsed Projects badge and total.
-  const canonicalCandidates = discussions.filter(disc => (
-    !disc.archived && !assistantIds.has(disc.id) && (nestedExecutionChildIds.has(disc.id) || matchesFilters(disc))
-  ));
-  const assistantDiscussions = discussions
-    .filter(disc => !disc.archived && assistantIds.has(disc.id) && matchesFilters(disc))
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  const projectNameById = new Map(projects.map(project => [project.id, project.name]));
-  const projectsGroupKey = '__projects__';
-  const projectsCollapsed = collapsedGroups.has(projectsGroupKey);
-  const canonicalUnseen = canonicalCandidates.reduce((sum, disc) => {
-    if (disc.id === activeId) return sum;
-    return sum + Math.max(0, unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0));
-  }, 0);
-  // A single small context threaded through every row-rendering helper below
-  // instead of reading component-body state directly: the shell now owns
-  // "is bulk selection active" internally, exposed only inside `renderList`.
-  interface DiscSelectionCtx {
-    canMultiSelect: boolean;
-    isMultiSelected: (disc: Discussion) => boolean;
-    toggleMultiSelection: (id: string) => void;
-  }
+  const execLinkByChildId = useMemo(
+    () => new Map(executionLinks.map(link => [link.sub_discussion_id, link])),
+    [executionLinks],
+  );
 
-  const renderSmartRows = (rows: Discussion[], keyPrefix: string, sel: DiscSelectionCtx) => rows.map(disc => (
-    <SwipeableDiscItem
-      key={`${keyPrefix}-${disc.id}`}
-      disc={disc}
-      weightBadge={weightBadgeFor(disc.id)}
-      agentLabel={agentLabels[disc.id]}
-      agentModel={agentModels[disc.id]}
-      isActive={disc.id === activeId}
-      lastSeenCount={lastSeenMsgCount[disc.id] ?? 0}
-      isSending={isRunningDisc(disc)}
-      isQueued={isQueuedDisc(disc)}
-      selectionMode={sel.canMultiSelect}
-      isSelected={sel.isMultiSelected(disc)}
-      onToggleSelection={sel.toggleMultiSelection}
-      onSelect={onSelect}
-      onArchive={onArchive}
-      onDelete={onDelete}
-      onStop={onStopDiscussion}
-      onTogglePin={onTogglePin}
-      t={t}
-      collectionRowClassName="collection-shell-row-button"
-      contextLabel={disc.project_id ? projectNameById.get(disc.project_id) : t('disc.noProject')}
-      sourceAgents={sourceBindings.get(disc.id)}
-      importedBy={importProvenance.get(disc.id) ?? null}
-    />
-  ));
+  const copyId = useCallback((value: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(value))
+      .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+  }, [t, toast]);
 
-  const renderCanonicalRow = (disc: Discussion, sel: DiscSelectionCtx) => {
-    const children = (executionChildrenByParent.get(disc.id) ?? [])
-      .filter(link => {
-        const child = discussionById.get(link.sub_discussion_id);
-        return child ? matchesFilters(child) : false;
-      });
-    // A parent used to expand the sidebar permanently, one row per execution,
-    // with no way to fold it back. The toggle appears only past a single child:
-    // hiding one execution behind a click would trade one annoyance for
-    // another, and a parent with one execution is the common case.
-    //
-    // Children stay visible by default — collapsing on their behalf would hide
-    // work they just launched. Reuses `collapsedGroups`, so a parent they DO
-    // fold stays folded exactly like the Projects and Favoris sections.
-    const childGroupKey = `__exec_children__:${disc.id}`;
-    const collapsible = children.length > 1;
-    const childrenCollapsed = collapsible && collapsedGroups.has(childGroupKey);
-    return (
-      <Fragment key={disc.id}>
-        <SwipeableDiscItem
+  // ─── Row model: data only, the shell draws the row ─────────────────────
+  const row = useMemo<CollectionRowModel<Discussion>>(() => {
+    const agentNameOf = (disc: Discussion) => agentLabels[disc.id] ?? disc.agent;
+    const agentModelOf = (disc: Discussion) => agentModels[disc.id] ?? discussionAgentModel(disc);
+    const agentTextOf = (disc: Discussion) => agentIdentityText({ name: agentNameOf(disc), model: agentModelOf(disc) }, tUi);
+    return {
+      getAccessibleLabel: disc => `${disc.title} — ${tp('disc.row.messageCount', unseenBasis(disc))}, ${agentTextOf(disc)}`,
+      getTitleHint: disc => t('disc.titleHoverTooltip', disc.title, disc.id),
+      getMarkers: disc => {
+        const markers: CollectionRowMarker[] = [];
+        if (isValidationDisc(disc.title)) markers.push({ id: 'validation', icon: <ShieldCheck size={11} /> });
+        if (isBriefingDisc(disc.title)) markers.push({ id: 'briefing', icon: <Zap size={11} /> });
+        if (isBootstrapDisc(disc.title)) markers.push({ id: 'bootstrap', icon: <Rocket size={11} /> });
+        if (disc.workspace_mode === 'Isolated') markers.push({ id: 'workspace', icon: <GitBranch size={11} />, label: t('disc.workspaceIsolated') });
+        if (disc.shared_id) markers.push({ id: 'shared', icon: <Users2 size={11} />, label: t('disc.sidebar.sharedDiscussion') });
+        else if ((disc.participants?.length ?? 0) > 1) markers.push({ id: 'multi-agent', icon: <Users size={11} />, label: t('disc.sidebar.multiAgentDiscussion') });
+        return markers;
+      },
+      getBadges: (disc, state) => {
+        const unseen = unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0);
+        return unseen > 0 && !state.selected
+          ? [{ id: 'unread', text: String(unseen), label: tp('disc.row.unread', unseen), testId: 'disc-unread-badge' }]
+          : [];
+      },
+      getMeta: (disc, state) => {
+        const link = state.sectionId?.startsWith(EXEC_CHILDREN_PREFIX) ? execLinkByChildId.get(disc.id) : undefined;
+        if (link) return <span className="disc-row-meta-text" data-status={link.status}>{[link.task_reference, link.task_title, link.status].join(' · ')}</span>;
+        return <DiscussionRowMeta
           disc={disc}
-          weightBadge={weightBadgeFor(disc.id)}
-          agentLabel={agentLabels[disc.id]}
-          agentModel={agentModels[disc.id]}
-          isActive={disc.id === activeId}
-          lastSeenCount={lastSeenMsgCount[disc.id] ?? 0}
-          isSending={isRunningDisc(disc)}
-          isQueued={isQueuedDisc(disc)}
-          selectionMode={sel.canMultiSelect}
-          isSelected={sel.isMultiSelected(disc)}
-          onToggleSelection={sel.toggleMultiSelection}
-          onSelect={onSelect}
-          onArchive={onArchive}
-          onDelete={onDelete}
-          onStop={onStopDiscussion}
-          onTogglePin={onTogglePin}
-          t={t}
-          collectionRowClassName="collection-shell-row-button"
+          agentName={agentNameOf(disc)}
+          agentModel={agentModelOf(disc)}
+          agentText={agentTextOf(disc)}
+          contextLabel={state.sectionId && SHORTCUT_SECTIONS.has(state.sectionId)
+            ? (disc.project_id ? projectNameById.get(disc.project_id) : t('disc.noProject'))
+            : undefined}
           sourceAgents={sourceBindings.get(disc.id)}
           importedBy={importProvenance.get(disc.id) ?? null}
+          t={t}
+        />;
+      },
+      getStatus: disc => {
+        if (isRunningDisc(disc)) return { tone: 'info', label: t('disc.row.running'), hint: t('disc.running'), icon: <Loader2 className="spin" />, testId: 'disc-running-status' };
+        // KT-595 — a decision this room waits on: nothing moves until it is answered.
+        const questions = (disc as Discussion & { pending_question_count?: number }).pending_question_count ?? 0;
+        if (questions > 0) return { tone: 'warning', label: t('disc.question.pendingTitle'), hint: t('disc.question.bannerPending', questions), icon: <AlertOctagon />, testId: 'disc-question-badge' };
+        // Queued: the job waits for an agent slot. Silent, it reads as a dead room.
+        if (isQueuedDisc(disc)) return { tone: 'neutral', label: t('disc.row.queued'), hint: t('disc.queued'), icon: <Hourglass />, testId: 'disc-queued-status' };
+        return null;
+      },
+      getAccessory: disc => weightBadgeFor(disc.id),
+      rowActions: disc => {
+        const actions: MenuItem[] = [];
+        if (isRunningDisc(disc) && onStopDiscussion && !disc.archived) {
+          actions.push({ id: 'stop', label: t('disc.stopAgent'), icon: <Square />, onSelect: () => onStopDiscussion(disc.id) });
+        }
+        actions.push({ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(disc.id) });
+        if (onExport) actions.push({ id: 'export', label: t('disc.portability.export'), icon: <Download />, onSelect: () => onExport(disc.id) });
+        actions.push(disc.archived
+          ? { id: 'unarchive', label: t('disc.unarchive'), icon: <Archive />, onSelect: () => onUnarchive(disc.id) }
+          : { id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => onArchive(disc.id) });
+        return actions;
+      },
+      destructiveRowAction: disc => ({ id: 'delete', label: t('disc.delete'), icon: <Trash2 />, onSelect: () => onDelete(disc.id) }),
+      swipe: {
+        // KT-1875 — archiving is reversible: the info tone, never the delete red.
+        right: {
+          tone: 'info',
+          label: disc => (disc.archived ? t('disc.unarchive') : t('disc.archive')),
+          onSwipe: disc => (disc.archived ? onUnarchive(disc.id) : onArchive(disc.id)),
+        },
+        left: { tone: 'danger', label: () => t('disc.delete'), onSwipe: disc => onDelete(disc.id) },
+      },
+    };
+  }, [
+    agentLabels, agentModels, copyId, execLinkByChildId, importProvenance, isQueuedDisc, isRunningDisc,
+    lastSeenMsgCount, onArchive, onDelete, onExport, onStopDiscussion, onUnarchive, projectNameById,
+    sourceBindings, t, tUi, tp, weightBadgeFor,
+  ]);
+
+  const getId = useCallback((disc: Discussion) => disc.id, []);
+  const getLabel = useCallback((disc: Discussion) => disc.title, []);
+  const getItemPath = useCallback((disc: Discussion) => discussionPath(disc.id), []);
+  const isFavorite = useCallback((disc: Discussion) => !!disc.pinned, []);
+  const toggleFavorite = useCallback((disc: Discussion) => onTogglePin(disc.id, !disc.pinned), [onTogglePin]);
+  // The page counts the message as seen from the non-System basis.
+  const selectDiscussion = useCallback((id: string) => {
+    const disc = discussionById.get(id);
+    onSelect(id, disc ? unseenBasis(disc) : 0);
+  }, [discussionById, onSelect]);
+  // The shell draws the collapse control after its "…" menu, like every list bar.
+  const closeSidebar = useCallback((open: boolean) => {
+    if (open) return;
+    if (isMobile) onClose();
+    else onCollapse?.();
+  }, [isMobile, onClose, onCollapse]);
+
+  // ─── Sections ─────────────────────────────────────────────────────────
+  const execChildrenSection = (disc: Discussion): CollectionSection<Discussion> | null => {
+    const children = (executionChildrenByParent.get(disc.id) ?? [])
+      .map(link => discussionById.get(link.sub_discussion_id))
+      .filter((child): child is Discussion => !!child && matchesFilters(child));
+    if (children.length === 0) return null;
+    // The fold appears past one child only: hiding a single execution behind
+    // a click trades one annoyance for another. Open by default.
+    return {
+      id: `${EXEC_CHILDREN_PREFIX}${disc.id}`,
+      label: t('orch.sidebar.executions'),
+      icon: <ListChecks size={12} />,
+      collapsible: children.length > 1,
+      items: children,
+    };
+  };
+  const withExecChildren = (rows: Discussion[]) => {
+    const map = new Map<string, CollectionSection<Discussion>>();
+    for (const disc of rows) {
+      const section = execChildrenSection(disc);
+      if (section) map.set(disc.id, section);
+    }
+    return map;
+  };
+
+  const batchSections = (projDiscs: Discussion[]): CollectionSection<Discussion>[] => {
+    const batchMap = new Map<string, Discussion[]>();
+    for (const d of projDiscs) {
+      if (!d.workflow_run_id) continue;
+      const arr = batchMap.get(d.workflow_run_id) ?? [];
+      arr.push(d);
+      batchMap.set(d.workflow_run_id, arr);
+    }
+    const batchGroups = Array.from(batchMap.entries())
+      .map(([runId, discs]) => {
+        const anySending = discs.some(isRunningDisc);
+        // "Done" = not running, not queued, and answered (2+ messages). A
+        // throttled child of a retry already has 2 messages: queued excludes it.
+        const done = discs.filter(d => !isRunningDisc(d) && !isQueuedDisc(d) && d.message_count >= 2).length;
+        const running = discs.filter(d => !!sendingMap[d.id]).length;
+        const queued = discs.filter(isQueuedDisc).length;
+        return { runId, discs, anySending, total: discs.length, done, running, queued };
+      })
+      .sort((a, b) => {
+        const rank = (g: { anySending: boolean; queued: number }) => (g.anySending ? 0 : g.queued > 0 ? 1 : 2);
+        return rank(a) - rank(b) || b.discs[0].updated_at.localeCompare(a.discs[0].updated_at);
+      });
+    // Runs of one Quick Prompt share one campaign heading; a run without a
+    // summary stays alone (merging on a fallback title mixes unrelated runs).
+    const campaignMap = new Map<string, { key: string; label: string; icon: string; runs: typeof batchGroups }>();
+    for (const batch of batchGroups) {
+      const summary = batchMetaById.get(batch.runId);
+      const qpId = summary?.quick_prompt_id;
+      const key = qpId ? `qp-batches::${qpId}` : `batch-only::${batch.runId}`;
+      const existing = campaignMap.get(key);
+      if (existing) existing.runs.push(batch);
+      else campaignMap.set(key, {
+        key,
+        label: summary?.quick_prompt_name ?? batch.discs[0].title.split('—')[0].trim(),
+        icon: summary?.quick_prompt_icon || '📦',
+        runs: [batch],
+      });
+    }
+    const campaigns = Array.from(campaignMap.values()).sort((a, b) => {
+      const rank = (campaign: typeof a) => campaign.runs.some(run => run.anySending)
+        ? 0
+        : campaign.runs.some(run => run.queued > 0) ? 1 : 2;
+      return rank(a) - rank(b)
+        || b.runs[0].discs[0].updated_at.localeCompare(a.runs[0].discs[0].updated_at);
+    });
+    return campaigns.map(campaign => {
+      const campaignTotal = campaign.runs.reduce((sum, run) => sum + run.total, 0);
+      const runSections = campaign.runs.map((bg): CollectionSection<Discussion> => {
+        // A run opens on request, or by itself while live or holding the
+        // active discussion (else "only one agent ran" is what the user sees).
+        const containsActive = bg.discs.some(d => d.id === activeId);
+        const isLive = bg.anySending || bg.queued > 0;
+        const summary = batchMetaById.get(bg.runId);
+        const batchStartIso = bg.discs.map(d => d.created_at).sort()[0] ?? bg.discs[0].created_at;
+        const batchWhenAbs = (() => {
+          try { return new Date(batchStartIso).toLocaleString(lang); } catch { return batchStartIso; }
+        })();
+        const terminalStatus = summary?.status;
+        const summaryCompleted = summary?.batch_completed ?? bg.done;
+        const summaryTotal = summary?.batch_total ?? bg.total;
+        const explicitFailures = Math.max(0, (summary?.batch_failed ?? 0) - (summary?.batch_no_response ?? 0));
+        const terminalBreakdown = [
+          explicitFailures > 0 ? `${explicitFailures}✕` : null,
+          (summary?.batch_no_response ?? 0) > 0 ? `${summary?.batch_no_response}∅` : null,
+        ].filter(Boolean).join(' · ');
+        // While live, "running" and "queued" are told apart ("⏳ 3/23 · 5▶ · 15⏸").
+        const statusPill = isLive
+          ? `⏳ ${bg.done}/${bg.total}` + (bg.running > 0 ? ` · ${bg.running}▶` : '') + (bg.queued > 0 ? ` · ${bg.queued}⏸` : '')
+          : terminalStatus === 'Partial'
+            ? `⚠ ${summaryCompleted}/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
+            : terminalStatus === 'Failed'
+              ? `✕ 0/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
+              : bg.done === bg.total ? `✓ ${bg.total}/${bg.total}` : `${bg.done}/${bg.total}`;
+        const metaTone = isLive ? 'info' : terminalStatus === 'Partial' ? 'warning' : terminalStatus === 'Failed' ? 'danger' : 'success';
+        const parentLabel = formatBatchParent(summary, t);
+        const parentWorkflowId = summary?.parent_workflow_id ?? null;
+        const discIds = bg.discs.map(d => d.id);
+        const actions: MenuItem[] = [];
+        if (parentLabel && parentWorkflowId && onNavigateWorkflow) {
+          actions.push({ id: 'workflow', label: parentLabel, icon: <ArrowUpRight />, newTabPath: workflowPath(parentWorkflowId), onSelect: () => onNavigateWorkflow(parentWorkflowId) });
+        }
+        if (onReviewBatch) actions.push({ id: 'review', label: t('disc.batchReviewAction'), icon: <ListChecks />, onSelect: () => onReviewBatch(bg.runId, campaign.label, discIds) });
+        if (onCompareBatch) actions.push({ id: 'compare', label: t('disc.compare.action'), icon: <Columns3 />, onSelect: () => onCompareBatch(bg.runId, campaign.label, discIds) });
+        const qpId = summary?.quick_prompt_id;
+        if (onRetryBatch && qpId) {
+          actions.push({
+            id: 'retry', label: t('disc.batchRetryAction'), icon: <RotateCcw />,
+            onSelect: () => { if (confirm(t('disc.batchRetryConfirm', bg.total, campaign.label))) onRetryBatch(bg.runId, qpId, discIds); },
+          });
+        }
+        actions.push({ id: 'copy-run-id', label: t('disc.batchCopyRunId', bg.runId), icon: <Copy />, onSelect: () => copyId(bg.runId) });
+        return {
+          id: `batch::${bg.runId}`,
+          // The short run id tells apart two runs started the same minute.
+          label: `${formatRelativeTime(batchStartIso, lang) || t('disc.batchRun')} · ${t('disc.batchRunId', bg.runId.replaceAll('-', '').slice(0, 8))}`,
+          icon: <Clock3 size={12} />,
+          hint: batchWhenAbs,
+          count: '',  // the progress in `meta` already counts the run
+          meta: statusPill,
+          metaTone,
+          collapsed: !openBatchRuns.has(bg.runId) && !containsActive && !isLive,
+          onToggle: () => onToggleBatchRun(bg.runId),
+          items: [...bg.discs].sort(byLiveThenRecent),
+          actionsLabel: t('disc.batchMoreActions'),
+          actions,
+          destructiveAction: onDeleteBatch ? {
+            id: 'delete', label: t('disc.batchDeleteAction'), icon: <Trash2 />,
+            onSelect: () => { if (confirm(t('disc.batchDeleteConfirm', bg.total, campaign.label))) onDeleteBatch(bg.runId, bg.total); },
+          } : undefined,
+        };
+      });
+      return {
+        id: campaign.key,
+        label: campaign.label,
+        icon: campaign.icon,
+        hint: campaign.label,
+        count: campaignTotal,
+        countLabel: t('disc.batchCampaignStats', campaign.runs.length, campaignTotal),
+        collapsed: collapsedGroups.has(campaign.key)
+          && !campaign.runs.some(run => run.discs.some(disc => disc.id === activeId))
+          && !campaign.runs.some(run => run.anySending || run.queued > 0),
+        onToggle: () => onToggleGroup(campaign.key),
+        sections: runSections,
+      };
+    });
+  };
+
+  const projectSection = (proj: Project, projDiscs: Discussion[]): CollectionSection<Discussion> => {
+    const filtered = projDiscs.filter(matchesFilters).filter(disc => !nestedExecutionChildIds.has(disc.id));
+    const loose = filtered.filter(d => !d.workflow_run_id);
+    // Live first BEFORE the cap: a running disc is never behind "show more".
+    const treeLiveRank = (disc: Discussion) => {
+      const children = (executionChildrenByParent.get(disc.id) ?? [])
+        .map(link => discussionById.get(link.sub_discussion_id))
+        .filter((child): child is Discussion => !!child);
+      if (disc.id === activeId || children.some(child => child.id === activeId)) return -1;
+      if (children.some(isRunningDisc)) return 0;
+      if (children.some(isQueuedDisc)) return 1;
+      return isRunningDisc(disc) ? 0 : isQueuedDisc(disc) ? 1 : 2;
+    };
+    const orderedLoose = [...loose].sort((a, b) => treeLiveRank(a) - treeLiveRank(b) || b.updated_at.localeCompare(a.updated_at));
+    const containsActive = projDiscs.some(disc => disc.id === activeId);
+    const unseen = unseenByGroup.get(proj.id) ?? 0;
+    return {
+      id: proj.id,
+      label: proj.name,
+      icon: <Folder size={12} />,
+      count: projDiscs.length,
+      badge: unseen,
+      badgeLabel: tp('disc.row.unread', unseen),
+      // The folder holding the open discussion stays open.
+      collapsed: collapsedGroups.has(proj.id) && !containsActive,
+      onToggle: () => onToggleGroup(proj.id),
+      sections: batchSections(filtered),
+      items: orderedLoose,
+      limit: PROJECT_LOOSE_LIMIT,
+      rowSections: withExecChildren(orderedLoose),
+    };
+  };
+
+  const treeSections = (candidates: Discussion[]): CollectionSection<Discussion>[] => {
+    const byProject = new Map<string | null, Discussion[]>();
+    for (const disc of candidates) {
+      const key = disc.project_id ?? null;
+      const list = byProject.get(key);
+      if (list) list.push(disc);
+      else byProject.set(key, [disc]);
+    }
+    const out: CollectionSection<Discussion>[] = [];
+    const noProject = byProject.get(null) ?? [];
+    if (noProject.length > 0) {
+      const rows = noProject.filter(disc => !nestedExecutionChildIds.has(disc.id)).sort(byLiveThenRecent);
+      const unseen = unseenByGroup.get(GLOBAL_GROUP) ?? 0;
+      out.push({
+        id: GLOBAL_GROUP,
+        label: t('disc.noProject'),
+        icon: <MessageSquare size={12} />,
+        count: noProject.length,
+        badge: unseen,
+        badgeLabel: tp('disc.row.unread', unseen),
+        items: rows,
+        rowSections: withExecChildren(rows),
+      });
+    }
+    const local = t('disc.local');
+    const orgs = new Map<string, Project[]>();
+    for (const project of projects) {
+      if (isHiddenPath(project.path) || (byProject.get(project.id) ?? []).length === 0) continue;
+      const org = getProjectGroup(project, local, local);
+      const list = orgs.get(org);
+      if (list) list.push(project);
+      else orgs.set(org, [project]);
+    }
+    const orgEntries = [...orgs.entries()].sort(([a], [b]) => (a === local ? 1 : b === local ? -1 : a.localeCompare(b)));
+    for (const [org, orgProjects] of orgEntries) {
+      const projectSections = orgProjects.map(project => projectSection(project, byProject.get(project.id) ?? []));
+      // One organisation needs no heading of its own.
+      if (orgEntries.length === 1) {
+        out.push(...projectSections);
+        continue;
+      }
+      const unseen = unseenByGroup.get(`org::${org}`) ?? 0;
+      out.push({
+        id: `org::${org}`,
+        label: org,
+        count: orgProjects.reduce((sum, project) => sum + (byProject.get(project.id)?.length ?? 0), 0),
+        badge: unseen,
+        badgeLabel: tp('disc.row.unread', unseen),
+        sections: projectSections,
+      });
+    }
+    return out;
+  };
+
+  const contactsSection = (): CollectionSection<Discussion> => {
+    const onlineCount = contacts.filter(contact => contactsOnline[contact.id]).length;
+    const tools: CollectionSectionTool[] = [];
+    if (onJoinByCode) tools.push({ id: 'join', label: t('contacts.joinByCode'), icon: <LogIn />, expanded: showJoin, onSelect: () => { setShowJoin(p => !p); setShowAddContact(false); } });
+    tools.push({ id: 'add', label: t('contacts.add'), icon: <Plus />, expanded: showAddContact, onSelect: () => { setShowAddContact(p => !p); setShowJoin(false); } });
+    return {
+      id: CONTACTS_GROUP,
+      label: t('contacts.title'),
+      icon: <Users2 size={12} />,
+      count: contacts.length > 0 ? `${onlineCount}/${contacts.length}` : undefined,
+      // A form being filled keeps the section open.
+      collapsed: collapsedGroups.has(CONTACTS_GROUP) && !showJoin && !showAddContact,
+      onToggle: () => onToggleGroup(CONTACTS_GROUP),
+      status: contacts.length > 0
+        ? { tone: wsConnected ? 'success' : 'danger', label: wsConnected ? t('contacts.wsConnected') : t('contacts.wsDisconnected') }
+        : undefined,
+      tools,
+      body: contactsBody,
+    };
+  };
+
+  const sections = ({ selectionMode }: CollectionSectionsContext<Discussion>): CollectionSection<Discussion>[] => {
+    const active = discussions.filter(disc => !disc.archived);
+    const smartCandidates = active.filter(disc => !nestedExecutionChildIds.has(disc.id) && !assistantIds.has(disc.id) && matchesFilters(disc));
+    // Execution children render under their parent but count in the tree.
+    const canonicalCandidates = active.filter(disc => !assistantIds.has(disc.id) && (nestedExecutionChildIds.has(disc.id) || matchesFilters(disc)));
+    const assistantDiscussions = active
+      .filter(disc => assistantIds.has(disc.id) && matchesFilters(disc))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    // Shortcuts earn their duplication on a large workspace only, and
+    // selection stays on the tree so one discussion maps to one checkbox.
+    const smart = !selectionMode && active.length >= 20;
+    const followUp = (smart ? smartCandidates : [])
+      .filter(disc => {
+        // A favourite stays in Favoris whatever its state.
+        if (disc.pinned) return false;
+        if (isRunningDisc(disc) || isQueuedDisc(disc)) return true;
+        if (disc.id === activeId) return false;
+        return unseenBasis(disc) > (lastSeenMsgCount[disc.id] ?? 0);
+      })
+      .sort(byLiveThenRecent);
+    const followUpIds = new Set(followUp.map(disc => disc.id));
+    // Favoris keeps pinned execution children: pinning one asks for a direct route.
+    const favorites = selectionMode ? [] : active.filter(disc => disc.pinned && matchesFilters(disc)).sort(byLiveThenRecent);
+    const favoriteIds = new Set(favorites.map(disc => disc.id));
+    const recent = (smart ? smartCandidates : [])
+      .filter(disc => !followUpIds.has(disc.id) && !favoriteIds.has(disc.id))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 10);
+    const canonicalUnseen = canonicalCandidates.reduce((sum, disc) => (
+      disc.id === activeId ? sum : sum + Math.max(0, unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0))
+    ), 0);
+    const archives = archivedDiscussions.filter(matchesFilters).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    const out: CollectionSection<Discussion>[] = [];
+    if (followUp.length > 0) out.push({ id: '__follow_up__', label: t('disc.followUp'), icon: <CircleDot size={12} />, items: followUp, limit: SMART_SECTION_LIMIT });
+    if (recent.length > 0) out.push({ id: '__recent__', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, limit: SMART_SECTION_LIMIT });
+    out.push(contactsSection());
+    if (favorites.length > 0) out.push({ id: '__favorites__', label: t('disc.favorites'), icon: <Star size={12} />, items: favorites, limit: SMART_SECTION_LIMIT });
+    if (assistantDiscussions.length > 0) out.push({ id: '__assistants__', label: t('disc.assistants'), icon: <Bot size={12} />, hint: t('disc.assistantsHint'), items: assistantDiscussions, limit: SMART_SECTION_LIMIT });
+    // The canonical tree: the shortcuts above never replace it.
+    if (canonicalCandidates.length > 0) out.push({
+      id: PROJECTS_GROUP,
+      label: t('projects.title'),
+      icon: <Folder size={12} />,
+      count: canonicalCandidates.length,
+      badge: canonicalUnseen,
+      badgeLabel: tp('disc.row.unread', canonicalUnseen),
+      sections: treeSections(canonicalCandidates),
+    });
+    if (archivedDiscussions.length > 0) out.push({
+      id: '__archives__',
+      label: t('disc.archived'),
+      icon: <Archive size={12} />,
+      count: archivedDiscussions.length,
+      collapsed: !showArchives,
+      onToggle: () => setShowArchives(open => !open),
+      items: archives,
+      limit: ARCHIVE_PAGE,
+      limitStep: ARCHIVE_PAGE,
+    });
+    return out;
+  };
+
+  // Contact rows and the join/add forms: not discussions, so a section body.
+  const contactsBody = <>
+    {showJoin && (
+      <div className="disc-contact-add-form">
+        <input
+          type="text"
+          className="disc-contact-add-input"
+          value={joinCode}
+          onChange={e => setJoinCode(e.target.value)}
+          placeholder={t('contacts.joinPlaceholder')}
+          aria-label={t('contacts.joinPlaceholder')}
+          disabled={joining}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && joinCode.trim()) handleJoin();
+          }}
         />
-        {collapsible && (
-          <button
-            type="button"
-            className="disc-orchestration-toggle"
-            aria-expanded={!childrenCollapsed}
-            onClick={() => onToggleGroup(childGroupKey)}
-          >
-            <ChevronDown size={12} className={childrenCollapsed ? 'is-collapsed' : undefined} />
-            <span>{t('orch.sidebar.executionCount', children.length)}</span>
-          </button>
-        )}
-        {children.length > 0 && !childrenCollapsed && (
-          <div className="disc-orchestration-children" aria-label={t('orch.sidebar.executions')}>
-            {children.map(link => {
-              const child = discussionById.get(link.sub_discussion_id);
-              if (!child) return null;
-              return (
-                <div className="disc-orchestration-child" key={link.execution_id}>
-                  <div className="disc-orchestration-child-meta">
-                    <span>{link.task_reference}</span>
-                    <span title={link.task_title}>{link.task_title}</span>
-                    <span data-status={link.status}>{link.status}</span>
-                  </div>
-                  <SwipeableDiscItem
-                    disc={child}
-                    weightBadge={weightBadgeFor(child.id)}
-                    agentLabel={agentLabels[child.id]}
-                    agentModel={agentModels[child.id]}
-                    isActive={child.id === activeId}
-                    lastSeenCount={lastSeenMsgCount[child.id] ?? 0}
-                    isSending={isRunningDisc(child)}
-                    isQueued={isQueuedDisc(child)}
-                    selectionMode={sel.canMultiSelect}
-                    isSelected={sel.isMultiSelected(child)}
-                    onToggleSelection={sel.toggleMultiSelection}
-                    onSelect={onSelect}
-                    onArchive={onArchive}
-                    onDelete={onDelete}
-                    onStop={onStopDiscussion}
-                    onTogglePin={onTogglePin}
-                    t={t}
-                    collectionRowClassName="collection-shell-row-button"
-                    sourceAgents={sourceBindings.get(child.id)}
-                    importedBy={importProvenance.get(child.id) ?? null}
-                  />
-                </div>
-              );
-            })}
+        <button className="disc-contact-add-submit" onClick={handleJoin} disabled={joining || !joinCode.trim()}>
+          {joining
+            ? <span className="disc-join-resolving"><Loader2 size={11} className="disc-join-spin" /> {t('contacts.joinResolving')}</span>
+            : t('contacts.joinByCode')}
+        </button>
+      </div>
+    )}
+    {showAddContact && (
+      <div className="disc-contact-add-form">
+        <input
+          type="text"
+          className="disc-contact-add-input"
+          value={addContactCode}
+          onChange={e => setAddContactCode(e.target.value)}
+          placeholder={t('contacts.addPlaceholder')}
+          aria-label={t('contacts.addPlaceholder')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && addContactCode.trim()) handleContactAdd();
+          }}
+        />
+        <button className="disc-contact-add-submit" onClick={handleContactAdd}>
+          {t('contacts.add')}
+        </button>
+      </div>
+    )}
+    <P2pOffNotice contactCount={contacts.length} t={t} />
+    {/* The identity is its own button: the delete button must not sit inside
+        an interactive ancestor (axe `nested-interactive`). */}
+    {contacts.map(c => {
+      const identity = (
+        <>
+          <span className="disc-contact-dot" data-online={contactsOnline[c.id] ?? false} />
+          {c.avatar_email ? (
+            <img src={gravatarUrl(c.avatar_email, 20)} alt="" className="disc-contact-avatar" />
+          ) : (
+            <span className="disc-contact-initials">
+              {c.pseudo.slice(0, 2).toUpperCase()}
+            </span>
+          )}
+          <span className="disc-contact-name">{c.pseudo}</span>
+          {c.status === 'pending' && !contactsOnline[c.id] && (
+            <span className="disc-contact-pending" title="Contact injoignable — vérifiez que les deux machines sont sur le même réseau">{t('contacts.pending')}</span>
+          )}
+          {c.status === 'needs_repair' && (
+            <span className="disc-contact-pending" title={t('contacts.needsRepairHint')}>{t('contacts.needsRepair')}</span>
+          )}
+          {c.status === 'requested' && (
+            <span className="disc-contact-pending" title={t('contacts.requestedHint')}>{t('contacts.requested')}</span>
+          )}
+          {c.status === 'accepted' && !contactsOnline[c.id] && (
+            <span className="disc-contact-offline">offline</span>
+          )}
+        </>
+      );
+      return (
+        <Fragment key={c.id}>
+          <div className="disc-contact-row">
+            {onStartChat ? (
+              <button
+                type="button"
+                className="disc-contact-open"
+                title={t('contacts.startChat', c.pseudo)}
+                onClick={() => onStartChat(c)}
+              >
+                {identity}
+              </button>
+            ) : (
+              <span className="disc-contact-open">{identity}</span>
+            )}
+            {c.status === 'needs_repair' && onContactRepair && (
+              <button
+                type="button"
+                onClick={() => handleContactRepair(c.id)}
+                className="disc-contact-del-btn"
+                title={t('contacts.repair')}
+                aria-label={t('contacts.repair')}
+                data-testid={`contact-repair-${c.id}`}
+              >
+                <RefreshCw size={10} />
+              </button>
+            )}
+            <button
+              onClick={() => onContactDelete(c.id)}
+              className="disc-contact-del-btn"
+              title={t('contacts.delete')}
+            >
+              <X size={10} />
+            </button>
           </div>
-        )}
-      </Fragment>
-    );
-  };
-  const renderSmartSectionRows = (rows: Discussion[], keyPrefix: string, sel: DiscSelectionCtx) => {
-    const expanded = expandedSmartSections.has(keyPrefix);
-    const visible = expanded ? rows : rows.slice(0, SMART_SECTION_LIMIT);
-    const hiddenCount = rows.length - visible.length;
-    return (
-      <>
-        {renderSmartRows(visible, keyPrefix, sel)}
-        {hiddenCount > 0 && (
-          <button
-            type="button"
-            className="disc-show-more-btn disc-smart-more"
-            onClick={() => setExpandedSmartSections(previous => {
-              const next = new Set(previous);
-              next.add(keyPrefix);
-              return next;
-            })}
-          >
-            + {hiddenCount} {t('disc.showMore')}
-          </button>
-        )}
-      </>
-    );
-  };
+          {repairCodes[c.id] && (
+            <div className="disc-contact-row" data-testid={`contact-repair-code-${c.id}`}>
+              <code className="set-invite-code">{repairCodes[c.id]}</code>
+              <button
+                type="button"
+                className="disc-contact-del-btn"
+                title={t('disc.copy')}
+                aria-label={t('disc.copy')}
+                onClick={() => {
+                  navigator.clipboard.writeText(repairCodes[c.id]);
+                  toast(t('disc.copy'), 'success');
+                }}
+              >
+                <Copy size={10} />
+              </button>
+            </div>
+          )}
+          {repairCodes[c.id] && (
+            <div className="set-hint-xs">{t('contacts.repairHint')}</div>
+          )}
+        </Fragment>
+      );
+    })}
+  </>;
 
-  const renderNoProjectRows = (groupItems: Discussion[], sel: DiscSelectionCtx) => groupItems
-    .filter(disc => !nestedExecutionChildIds.has(disc.id))
-    .sort(byLiveThenRecent)
-    .map(disc => renderCanonicalRow(disc, sel));
-
-  const renderProjectGroupContent = (proj: Project, projDiscs: Discussion[], sel: DiscSelectionCtx) => {
-                        // Filter + sort, then split into batch groups vs loose discs.
-                        const filtered = projDiscs
-                          .filter(matchesFilters)
-                          .filter(disc => !nestedExecutionChildIds.has(disc.id))
-                          .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-                        // Group by workflow_run_id — discs without one are "loose".
-                        const batchMap = new Map<string, typeof filtered>();
-                        const loose: typeof filtered = [];
-                        for (const d of filtered) {
-                          if (d.workflow_run_id) {
-                            const arr = batchMap.get(d.workflow_run_id) ?? [];
-                            arr.push(d);
-                            batchMap.set(d.workflow_run_id, arr);
-                          } else {
-                            loose.push(d);
-                          }
-                        }
-                        // Compute batch live status from its child discs:
-                        //   - in_progress: at least one disc in sendingMap (true)
-                        //   - or all "terminal" discs done — we approximate via sendingMap
-                        const batchGroups = Array.from(batchMap.entries())
-                          .map(([runId, discs]) => {
-                            const anySending = discs.some(isRunningDisc);
-                            const total = discs.length;
-                            // "Done" = not running AND not queued AND has at least 2 messages
-                            // (user + agent reply). Excluding queuedMap matters on a batch
-                            // retry over EXISTING discs (>=2 messages already): a throttled
-                            // child would otherwise count as done and the pill jumps ahead.
-                            // Rough live heuristic; the real authority is workflow_runs in DB.
-                            const done = discs.filter(d => !isRunningDisc(d) && !isQueuedDisc(d) && d.message_count >= 2).length;
-                            // Children created but not yet running (throttled). Lets the
-                            // group show "n en file" distinctly from "en cours".
-                            const running = discs.filter(d => !!sendingMap[d.id]).length;
-                            const queued = discs.filter(isQueuedDisc).length;
-                            return { runId, discs, anySending, total, done, running, queued };
-                          })
-                          .sort((a, b) => {
-                            // Batches with live children surface first, same
-                            // logic as byLiveThenRecent at the disc level.
-                            const rank = (g: { anySending: boolean; queued: number }) =>
-                              g.anySending ? 0 : g.queued > 0 ? 1 : 2;
-                            return rank(a) - rank(b)
-                              || b.discs[0].updated_at.localeCompare(a.discs[0].updated_at);
-                          });
-                        // A Quick Prompt may produce many batch runs. Showing the QP
-                        // title once per run made large projects unreadable, so runs
-                        // sharing the same durable QP id live under one campaign row.
-                        // Missing summaries stay isolated by run id: grouping by a
-                        // fallback title would accidentally merge unrelated batches.
-                        const campaignMap = new Map<string, {
-                          key: string;
-                          label: string;
-                          icon: string;
-                          runs: typeof batchGroups;
-                        }>();
-                        for (const batch of batchGroups) {
-                          const summary = batchMetaById.get(batch.runId);
-                          const qpId = summary?.quick_prompt_id;
-                          const key = qpId ? `qp-batches::${qpId}` : `batch-only::${batch.runId}`;
-                          const fallbackTitle = batch.discs[0].title.split('—')[0].trim();
-                          const existing = campaignMap.get(key);
-                          if (existing) {
-                            existing.runs.push(batch);
-                          } else {
-                            campaignMap.set(key, {
-                              key,
-                              label: summary?.quick_prompt_name ?? fallbackTitle,
-                              icon: summary?.quick_prompt_icon || '📦',
-                              runs: [batch],
-                            });
-                          }
-                        }
-                        const batchCampaigns = Array.from(campaignMap.values()).sort((a, b) => {
-                          const rank = (campaign: typeof a) => campaign.runs.some(run => run.anySending)
-                            ? 0
-                            : campaign.runs.some(run => run.queued > 0) ? 1 : 2;
-                          return rank(a) - rank(b)
-                            || b.runs[0].discs[0].updated_at.localeCompare(a.runs[0].discs[0].updated_at);
-                        });
-                        return (
-                          <>
-                            {/* Batch campaigns first. Every QP keeps the same
-                                QP → run → discussion hierarchy, even with one run. */}
-                            {batchCampaigns.map(campaign => {
-                              const campaignCollapsed = collapsedGroups.has(campaign.key)
-                                && !campaign.runs.some(run => run.discs.some(disc => disc.id === activeId))
-                                && !campaign.runs.some(run => run.anySending || run.queued > 0);
-                              const campaignTotal = campaign.runs.reduce((sum, run) => sum + run.total, 0);
-                              const renderRun = (bg: typeof batchGroups[number]) => {
-                              const batchKey = `batch::${bg.runId}`;
-                              // Auto-expand a batch folder when one of its
-                              // children is the currently-active disc.
-                              // Without this, a user who lands on disc1 of a
-                              // freshly-launched 🤝 Compare-agents batch only
-                              // sees the *active* disc in the main pane and
-                              // a collapsed `📦 …` folder in the sidebar —
-                              // they conclude "only one agent ran" even
-                              // though N siblings exist inside the folder.
-                              const containsActive = bg.discs.some(d => d.id === activeId);
-                              const isLive = bg.anySending || bg.queued > 0;
-                              // Child discussions are expensive and noisy. A run opens
-                              // only on explicit request, or automatically while active.
-                              const isBatchCollapsed = !openBatchRuns.has(bg.runId)
-                                && !containsActive
-                                && !isLive;
-                              const summaryForLabel = batchMetaById.get(bg.runId);
-                              // Relative timestamp of the batch — disambiguates between
-                              // multiple batches of the same QP (e.g. cron firing every 10min).
-                              // We use the earliest disc's created_at since that's when the batch
-                              // was spawned. Full ISO shown on hover for precision.
-                              const batchStartIso = bg.discs
-                                .map(d => d.created_at)
-                                .sort()[0] ?? bg.discs[0].created_at;
-                              const batchWhen = formatRelativeTime(batchStartIso, lang);
-                              const batchWhenAbs = (() => {
-                                try { return new Date(batchStartIso).toLocaleString(lang); }
-                                catch { return batchStartIso; }
-                              })();
-                              const shortRunId = bg.runId.replaceAll('-', '').slice(0, 8);
-                              // While active, split "en cours" from "en file"
-                              // so a big batch reads honestly (e.g. "⏳ 3/23 · 5▶ · 15⏸")
-                              // instead of 23 identical spinners.
-                              const terminalStatus = summaryForLabel?.status;
-                              const summaryCompleted = summaryForLabel?.batch_completed ?? bg.done;
-                              const summaryTotal = summaryForLabel?.batch_total ?? bg.total;
-                              const explicitFailures = Math.max(
-                                0,
-                                (summaryForLabel?.batch_failed ?? 0)
-                                  - (summaryForLabel?.batch_no_response ?? 0),
-                              );
-                              const terminalBreakdown = [
-                                explicitFailures > 0 ? `${explicitFailures}✕` : null,
-                                (summaryForLabel?.batch_no_response ?? 0) > 0
-                                  ? `${summaryForLabel?.batch_no_response}∅`
-                                  : null,
-                              ].filter(Boolean).join(' · ');
-                              const statusPill = (bg.anySending || bg.queued > 0)
-                                ? `⏳ ${bg.done}/${bg.total}`
-                                  + (bg.running > 0 ? ` · ${bg.running}▶` : '')
-                                  + (bg.queued > 0 ? ` · ${bg.queued}⏸` : '')
-                                : terminalStatus === 'Partial'
-                                  ? `⚠ ${summaryCompleted}/${summaryTotal}`
-                                    + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
-                                  : terminalStatus === 'Failed'
-                                    ? `✕ 0/${summaryTotal}`
-                                      + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
-                                : bg.done === bg.total
-                                  ? `✓ ${bg.total}/${bg.total}`
-                                  : `${bg.done}/${bg.total}`;
-                              const statusKind = (bg.anySending || bg.queued > 0)
-                                ? 'running'
-                                : terminalStatus === 'Partial'
-                                  ? 'partial'
-                                  : terminalStatus === 'Failed'
-                                    ? 'failed'
-                                    : 'done';
-                              const summary = batchMetaById.get(bg.runId);
-                              const parentLabel = formatBatchParent(summary, t);
-                              const parentWorkflowId = summary?.parent_workflow_id ?? null;
-                              const hasBatchMenu = Boolean(
-                                onReviewBatch
-                                || onCompareBatch
-                                || (onRetryBatch && summaryForLabel?.quick_prompt_id)
-                                || (parentLabel && parentWorkflowId && onNavigateWorkflow)
-                                || onDeleteBatch,
-                              );
-                              return (
-                                <div key={batchKey} className="disc-batch-wrap" data-batch-key={batchKey}>
-                                  <div
-                                    className="disc-batch-header"
-                                    data-compact="true"
-                                  >
-                                    <button
-                                      className="disc-group-btn"
-                                      data-variant="batch"
-                                      onClick={() => onToggleBatchRun(bg.runId)}
-                                      aria-expanded={!isBatchCollapsed}
-                                      style={{ marginLeft: 0, flex: 1 }}
-                                      title={batchWhenAbs}
-                                    >
-                                      <ChevronRight size={10} className="disc-chevron" data-expanded={!isBatchCollapsed} />
-                                      <span className="disc-batch-run-label">
-                                        <Clock3 size={10} aria-hidden="true" />
-                                        {batchWhen || t('disc.batchRun')}
-                                      </span>
-                                      <span className="disc-group-count" data-batch-status={statusKind}>
-                                        {statusPill}
-                                      </span>
-                                    </button>
-                                    <CopyIdPill
-                                      id={bg.runId}
-                                      label={t('disc.batchRunId', shortRunId)}
-                                      title={t('disc.batchCopyRunId', bg.runId)}
-                                      className="disc-batch-run-id-copy"
-                                    />
-                                    {hasBatchMenu && (
-                                      <div
-                                        className="disc-batch-menu"
-                                        ref={openBatchMenuRunId === bg.runId ? batchMenuRef : undefined}
-                                      >
-                                        <button
-                                          type="button"
-                                          className="disc-batch-menu-trigger"
-                                          ref={(node) => {
-                                            if (node) batchMenuTriggerRefs.current.set(bg.runId, node);
-                                            else batchMenuTriggerRefs.current.delete(bg.runId);
-                                          }}
-                                          aria-label={t('disc.batchMoreActions')}
-                                          aria-expanded={openBatchMenuRunId === bg.runId}
-                                          aria-controls={`batch-actions-${bg.runId}`}
-                                          onClick={(event) => {
-                                            event.stopPropagation();
-                                            setOpenBatchMenuRunId(current => current === bg.runId ? null : bg.runId);
-                                          }}
-                                        >
-                                          <MoreHorizontal size={14} />
-                                        </button>
-                                        {openBatchMenuRunId === bg.runId && (
-                                          <div
-                                            id={`batch-actions-${bg.runId}`}
-                                            className="disc-batch-menu-panel"
-                                            role="group"
-                                            aria-label={t('disc.batchMoreActions')}
-                                          >
-                                            {parentLabel && parentWorkflowId && onNavigateWorkflow && (
-                                              <button
-                                                type="button"
-                                                {...newTabClickProps(workflowPath(parentWorkflowId))}
-                                                onClick={() => {
-                                                  setOpenBatchMenuRunId(null);
-                                                  onNavigateWorkflow(parentWorkflowId);
-                                                }}
-                                              >
-                                                ↗ <span>{parentLabel}</span>
-                                              </button>
-                                            )}
-                                            {onReviewBatch && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setOpenBatchMenuRunId(null);
-                                                  onReviewBatch(bg.runId, campaign.label, bg.discs.map(d => d.id));
-                                                }}
-                                              >
-                                                <ListChecks size={12} /> <span>{t('disc.batchReviewAction')}</span>
-                                              </button>
-                                            )}
-                                            {onCompareBatch && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setOpenBatchMenuRunId(null);
-                                                  onCompareBatch(bg.runId, campaign.label, bg.discs.map(d => d.id));
-                                                }}
-                                              >
-                                                <Columns3 size={12} /> <span>{t('disc.compare.action')}</span>
-                                              </button>
-                                            )}
-                                            {onRetryBatch && summaryForLabel?.quick_prompt_id && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setOpenBatchMenuRunId(null);
-                                                  if (confirm(t('disc.batchRetryConfirm', bg.total, campaign.label))) {
-                                                    const qpId = summaryForLabel.quick_prompt_id;
-                                                    if (qpId) onRetryBatch(bg.runId, qpId, bg.discs.map(d => d.id));
-                                                  }
-                                                }}
-                                              >
-                                                ↻ <span>{t('disc.batchRetryAction')}</span>
-                                              </button>
-                                            )}
-                                            {onDeleteBatch && (
-                                              <button
-                                                type="button"
-                                                data-danger="true"
-                                                onClick={() => {
-                                                  setOpenBatchMenuRunId(null);
-                                                  if (confirm(t('disc.batchDeleteConfirm', bg.total, campaign.label))) {
-                                                    onDeleteBatch(bg.runId, bg.total);
-                                                  }
-                                                }}
-                                              >
-                                                <Trash2 size={12} /> <span>{t('disc.batchDeleteAction')}</span>
-                                              </button>
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                  {!isBatchCollapsed && (
-                                    // Wrapper with a left "tree line" + indent so the
-                                    // batch children read as "inside" the 📦 folder,
-                                    // not as siblings of the loose discs below.
-                                    <div className="disc-batch-children">
-                                      {/* Sorted copy keeps the source group stable. */}
-                                      {[...bg.discs].sort(byLiveThenRecent).map(disc => (
-                                        <SwipeableDiscItem
-                                          key={disc.id}
-                                          disc={disc}
-                                          weightBadge={weightBadgeFor(disc.id)}
-                                          agentLabel={agentLabels[disc.id]}
-                                          agentModel={agentModels[disc.id]}
-                                          isActive={disc.id === activeId}
-                                          lastSeenCount={lastSeenMsgCount[disc.id] ?? 0}
-                                          isSending={!!sendingMap[disc.id]}
-                                          isQueued={isQueuedDisc(disc)}
-                                          selectionMode={sel.canMultiSelect}
-                                          isSelected={sel.isMultiSelected(disc)}
-                                          onToggleSelection={sel.toggleMultiSelection}
-                                          onSelect={onSelect}
-                                          onArchive={onArchive}
-                                          onDelete={onDelete}
-                                          onStop={onStopDiscussion}
-                                          onTogglePin={onTogglePin}
-                                          t={t}
-                                          collectionRowClassName="collection-shell-row-button"
-                                          sourceAgents={sourceBindings.get(disc.id)}
-                                          importedBy={importProvenance.get(disc.id) ?? null}
-                                        />
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                              };
-
-                              return (
-                                <div
-                                  key={campaign.key}
-                                  className="disc-batch-campaign"
-                                  data-batch-campaign-key={campaign.key}
-                                >
-                                  <button
-                                    type="button"
-                                    className="disc-group-btn"
-                                    data-variant="batch-campaign"
-                                    onClick={() => onToggleGroup(campaign.key)}
-                                    aria-expanded={!campaignCollapsed}
-                                    title={campaign.label}
-                                  >
-                                    <ChevronRight
-                                      size={10}
-                                      className="disc-chevron"
-                                      data-expanded={!campaignCollapsed}
-                                    />
-                                    <span className="disc-batch-campaign-icon" aria-hidden="true">{campaign.icon}</span>
-                                    <span className="disc-batch-campaign-content">
-                                      <span className="disc-batch-campaign-name" title={campaign.label}>
-                                        {campaign.label}
-                                      </span>
-                                      <span
-                                        className="disc-batch-campaign-meta"
-                                        aria-label={t('disc.batchCampaignStats', campaign.runs.length, campaignTotal)}
-                                      >
-                                        <span
-                                          aria-hidden="true"
-                                          title={t('disc.batchRunsTotalTitle', campaign.runs.length)}
-                                        >
-                                          🔀 {campaign.runs.length}
-                                        </span>
-                                        <span
-                                          aria-hidden="true"
-                                          title={t('disc.batchDiscussionsTotalTitle', campaignTotal)}
-                                        >
-                                          💬 {campaignTotal}
-                                        </span>
-                                      </span>
-                                    </span>
-                                  </button>
-                                  {!campaignCollapsed && (
-                                    <div className="disc-batch-campaign-runs">
-                                      {campaign.runs.map(renderRun)}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                            {/* Loose discs below the batches — capped at
-                                PROJECT_LOOSE_LIMIT by default. Search and
-                                explicit-expand bypass the cap. */}
-                            {(() => {
-                              const isExpanded = expandedProjects.has(proj.id);
-                              const showAll = isExpanded;
-                              // Live-first BEFORE the cap: a running disc must
-                              // never be hidden behind "afficher plus".
-                              const treeLiveRank = (disc: Discussion) => {
-                                const children = executionChildrenByParent.get(disc.id) ?? [];
-                                if (disc.id === activeId || children.some(link => link.sub_discussion_id === activeId)) return -1;
-                                if (children.some(link => {
-                                  const child = discussionById.get(link.sub_discussion_id);
-                                  return child ? isRunningDisc(child) : false;
-                                })) return 0;
-                                if (children.some(link => {
-                                  const child = discussionById.get(link.sub_discussion_id);
-                                  return child ? isQueuedDisc(child) : false;
-                                })) return 1;
-                                return isRunningDisc(disc) ? 0 : isQueuedDisc(disc) ? 1 : 2;
-                              };
-                              const orderedLoose = [...loose].sort((a, b) => (
-                                treeLiveRank(a) - treeLiveRank(b)
-                                || b.updated_at.localeCompare(a.updated_at)
-                              ));
-                              const visibleLoose = showAll ? orderedLoose : orderedLoose.slice(0, PROJECT_LOOSE_LIMIT);
-                              const hiddenCount = orderedLoose.length - visibleLoose.length;
-                              return (
-                                <>
-                                  {visibleLoose.map(disc => renderCanonicalRow(disc, sel))}
-                                  {hiddenCount > 0 && (
-                                    <button
-                                      className="disc-show-more-btn"
-                                      onClick={() => setExpandedProjects(prev => {
-                                        const next = new Set(prev);
-                                        next.add(proj.id);
-                                        return next;
-                                      })}
-                                      style={{
-                                        marginLeft: 32, fontSize: 11,
-                                        background: 'transparent', border: 'none',
-                                        color: 'var(--kr-text-faint)', cursor: 'pointer',
-                                        padding: '4px 0', textAlign: 'left', width: '100%',
-                                      }}
-                                    >
-                                      + {hiddenCount} {t('disc.showMore')}
-                                    </button>
-                                  )}
-                                </>
-                              );
-                            })()}
-                          </>
-                        );
-  };
-
-  // The shell draws the collapse control after its "…" menu, like every other list bar.
-  const closeSidebar = isMobile
-    ? (open: boolean) => { if (!open) onClose(); }
-    : onCollapse && ((open: boolean) => { if (!open) onCollapse(); });
+  // By id, not by ref: the menu entry is built during render.
+  const openImportPicker = () => document.getElementById(importInputId)?.click();
+  const menuActions: CollectionMenuAction[] = [];
+  if (onImportDiscussion) menuActions.push({
+    id: 'import',
+    label: t('disc.portability.import'),
+    icon: importing ? <Loader2 size={14} className="spin" /> : <Upload size={14} />,
+    disabled: importing,
+    onSelect: openImportPicker,
+  });
+  if (onMarkAllRead && totalUnseenAll > 0) menuActions.push({
+    id: 'mark-all-read',
+    label: t('disc.markAllRead'),
+    icon: <CheckCheck size={14} />,
+    hint: t('disc.markAllReadTooltip', totalUnseenAll),
+    count: totalUnseenAll,
+    onSelect: onMarkAllRead,
+  });
 
   return (
-    <CollectionShell<Discussion>
-      ariaLabel={t('nav.discussions')}
-      items={discussions}
-      getId={disc => disc.id}
-      getLabel={disc => disc.title}
-      filterQuery={false}
-      persistence={{
-        query: discSearchFilter,
-        onQueryChange: setDiscSearchFilter,
-        favoritesOnly: false,
-        onFavoritesOnlyChange: () => {},
-      }}
-      selectedId={activeId}
-      onSelect={id => onSelect(id, 0)}
-      selectedIds={selectedIds}
-      onSelectedIdsChange={setSelectedIds}
-      sidebarOnly
-      sidebarClassName="disc-sidebar"
-      isMobile={isMobile}
-      globalSearchShortcut
-      shortcutsEnabled={!globalSearchOpen && !openBatchMenuRunId}
-      showControls={false}
-      onSearchSubmit={onOpenGlobalSearch}
-      title={t('nav.discussions')}
-      titleCount={discussions.length}
-      headerActions={<>
-        {onImportDiscussion && (
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".json,.kronn-discussion.json,application/json"
-            className="disc-sidebar-visually-hidden"
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={async event => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (!file || importInFlightRef.current) return;
-              importInFlightRef.current = true;
-              setImporting(true);
-              try {
-                await onImportDiscussion(file);
-              } catch (error) {
-                toast(t('disc.portability.importError', String(error)), 'error');
-              } finally {
-                importInFlightRef.current = false;
-                setImporting(false);
-              }
-            }}
-          />
-        )}
-        <button
-          type="button"
-          className="disc-icon-btn disc-sidebar-new-btn"
-          data-tour-id="new-disc-btn"
-          onClick={onNewDiscussion}
-          aria-label={t('disc.new')}
-          title={t('disc.new')}
-        >
-          <Plus size={16} />
-          <span className="disc-sidebar-visually-hidden">{t('disc.new')}</span>
-        </button>
-      </>}
-      onSidebarOpenChange={closeSidebar}
-      actions={[
-        {
-          id: 'mosaic',
-          label: t('disc.mosaic.open'),
-          icon: <LayoutGrid size={14} />,
-          disabled: items => items.length < 2 || items.length > MAX_MOSAIC_DISCUSSIONS,
-          disabledTitle: () => t('disc.mosaic.selection', MAX_MOSAIC_DISCUSSIONS),
-          href: items => discussionMosaicUrl(items.map(disc => disc.id)),
-        },
-        {
-          id: 'compare',
-          label: t('disc.bulk.compare'),
-          icon: <Columns3 size={14} />,
-          disabled: items => items.length < 2 || !onCompareSelected,
-          disabledTitle: items => items.length < 2 ? t('disc.compare.selectAtLeastTwo') : t('disc.bulk.compare'),
-          onSelect: async items => {
+    <>
+      {onImportDiscussion && (
+        <input
+          id={importInputId}
+          type="file"
+          accept=".json,.kronn-discussion.json,application/json"
+          className="disc-sidebar-visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={async event => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file || importInFlightRef.current) return;
+            importInFlightRef.current = true;
+            setImporting(true);
             try {
-              await onCompareSelected?.(items.map(disc => disc.id));
-            } catch {
-              toast(t('disc.compare.selectionError'), 'error');
-              throw new Error('compare failed');
-            }
-          },
-        },
-        {
-          id: 'archive',
-          label: t('disc.bulk.archive'),
-          icon: <Archive size={14} />,
-          disabled: items => items.length === 0 || !onBulkArchive,
-          onSelect: async items => {
-            if (!confirm(t('disc.bulk.confirmArchive', items.length))) throw new Error('cancelled');
-            try {
-              await onBulkArchive?.(items.map(disc => disc.id));
-            } catch {
-              toast(t('disc.bulk.error'), 'error');
-              throw new Error('archive failed');
-            }
-          },
-        },
-        {
-          id: 'delete',
-          label: t('disc.bulk.delete'),
-          icon: <Trash2 size={14} />,
-          danger: true,
-          disabled: items => items.length === 0 || !onBulkDelete,
-          onSelect: async items => {
-            if (!confirm(t('disc.bulk.confirmDelete', items.length))) throw new Error('cancelled');
-            try {
-              await onBulkDelete?.(items.map(disc => disc.id));
+              await onImportDiscussion(file);
             } catch (error) {
-              if (error instanceof DiscussionsDeleteRefused) {
-                const titleOf = (id: string) => items.find(disc => disc.id === id)?.title;
-                toast(t('disc.bulk.deleteRefused', error.refused.length), 'error', {
-                  copyable: describeDeleteRefusals(error.refused, titleOf),
-                });
-              } else {
-                toast(t('disc.bulk.error'), 'error');
-              }
-              throw error;
+              toast(t('disc.portability.importError', String(error)), 'error');
+            } finally {
+              importInFlightRef.current = false;
+              setImporting(false);
             }
-          },
-        },
-      ]}
-      labels={{
-        search: t('disc.globalSearch.placeholder'),
-        favorites: t('disc.favorites'),
-        clearFilters: t('disc.searchClear'),
-        moreActions: t('disc.sidebar.moreActions'),
-        openCollection: t('disc.openSidebar'),
-        closeCollection: t('disc.closeSidebar'),
-        selectItem: t('disc.select'),
-        selectMultiple: t('disc.bulk.start'),
-        cancelSelection: t('disc.bulk.cancel'),
-        selectedCount: count => t('disc.bulk.selected', count),
-      }}
-      slots={{
-        renderDetail: () => null,
-        moreActionsMenuExtra: () => <>
-          {onMarkAllRead && totalUnseenAll > 0 && (
-            <button
-              type="button"
-              role="menuitem"
-              aria-label={t('disc.markAllRead')}
-              title={t('disc.markAllReadTooltip', totalUnseenAll)}
-              onClick={onMarkAllRead}
-            >
-              <CheckCheck size={13} />
-              <span>{t('disc.markAllRead')}</span>
-              <strong>{totalUnseenAll}</strong>
-            </button>
-          )}
-          {onImportDiscussion && (
-            <button type="button" role="menuitem" disabled={importing} onClick={() => importInputRef.current?.click()}>
-              {importing ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}
-              <span>{t('disc.portability.import')}</span>
-            </button>
-          )}
-        </>,
-
-        renderSearch: ({ value, inputId, onChange, onSubmit, clear }) => <>
-      {globalSearchOpen && onCloseGlobalSearch && onOpenGlobalSearchResult && (
-        <GlobalSearchPanel
-          projects={projects}
-          authors={globalSearchAuthors}
-          initialQuery={discSearchFilter}
-          onQueryChange={setDiscSearchFilter}
-          onOpenResult={onOpenGlobalSearchResult}
-          onClose={() => {
-            setDiscSearchFilter('');
-            onCloseGlobalSearch();
           }}
-          t={t}
-          lang={lang}
         />
       )}
-
-      {/* KT-70 / KT-90 — one search entry point. Enter runs the backend query
-          over titles, ids and every message; Filtres opens the same result
-          panel with its advanced controls. The local tree never remounts on
-          each keystroke. */}
-      <div className="disc-search-wrap" hidden={globalSearchOpen}>
-        <div className="disc-search-controls">
-          <div className="disc-search-box">
-            <Search size={13} className="disc-search-icon" />
-            <input
-              id={inputId}
-              type="text"
-              className="disc-search-input"
-              value={value}
-              onChange={e => onChange(e.target.value)}
-              placeholder={t('disc.globalSearch.placeholder')}
-              aria-label={t('disc.globalSearch.placeholder')}
-              aria-keyshortcuts="/"
-              onKeyDown={event => {
-                if (event.key === 'Enter' && onSubmit) {
-                  event.preventDefault();
-                  onSubmit();
-                }
-              }}
-            />
-            {discSearchFilter && (
-              <button
-                type="button"
-                onClick={clear}
-                className="disc-search-clear"
-                aria-label={t('disc.searchClear')}
-                title={t('disc.searchClear')}
-              >
-                <X size={10} />
-              </button>
-            )}
-          </div>
-          {onOpenGlobalSearch && (
-            <button
-              type="button"
-              className="disc-search-filter-btn"
-              onClick={onOpenGlobalSearch}
-              aria-label={t('disc.globalSearch.open')}
-              title={t('disc.globalSearch.open')}
-              data-testid="disc-open-global-search"
-              data-tour-id="global-search-open"
-              data-active={sourceFilter ? 'true' : undefined}
-            >
-              <Filter size={14} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        {/* 0.8.4 (#294) — cross-agent source filter. Hidden when no
-           imported discs exist (the dropdown would be pointless).
-           Filters the disc list to discs whose source_agent matches. */}
-        {sourceAgentsAvailable.length > 0 && (
-          <select
-            data-testid="disc-source-filter"
-            className="disc-source-filter-select"
-            value={sourceFilter}
-            onChange={e => setSourceFilter(e.target.value)}
-            // A title alone is not an accessible name (axe `label-title-only`).
-            aria-label={t('disc.source.filterTooltip')}
-            title={t('disc.source.filterTooltip')}
-            style={{
-              marginTop: 4, fontSize: 11, padding: '2px 4px',
-              background: 'var(--kr-bg-elevated, transparent)',
-              border: '1px solid var(--kr-border-subtle, rgba(255,255,255,0.1))',
-              borderRadius: 4, color: 'inherit',
+      <CollectionShell<Discussion>
+        ariaLabel={t('nav.discussions')}
+        items={discussions}
+        getId={getId}
+        getLabel={getLabel}
+        getItemPath={getItemPath}
+        isFavorite={isFavorite}
+        onToggleFavorite={toggleFavorite}
+        filters={sourceAgentsAvailable.map(agent => ({
+          id: agent,
+          label: t('disc.source.filterFrom', agent),
+          matches: (disc: Discussion) => (sourceBindings.get(disc.id) ?? []).some(b => b.source_agent === agent),
+        }))}
+        filterQuery={false}
+        persistence={{
+          query: discSearchFilter,
+          onQueryChange: setDiscSearchFilter,
+          favoritesOnly,
+          onFavoritesOnlyChange: setFavoritesOnly,
+          activeFilterId: sourceFilter,
+          onActiveFilterIdChange: setSourceFilter,
+          collapsedSections: collapsedGroups,
+          onToggleSection: onToggleGroup,
+        }}
+        selectedId={activeId}
+        onSelect={selectDiscussion}
+        selectedIds={selectedIds}
+        onSelectedIdsChange={setSelectedIds}
+        sidebarOnly
+        sidebarClassName="disc-sidebar"
+        isMobile={isMobile}
+        globalSearchShortcut
+        showSearchClear
+        shortcutsEnabled={!globalSearchOpen}
+        // The source chips only exist once a discussion is bound to a CLI.
+        showControls={sourceAgentsAvailable.length > 0}
+        onSearchSubmit={onOpenGlobalSearch}
+        title={t('nav.discussions')}
+        titleCount={discussions.length}
+        createAction={{ label: t('disc.new'), onSelect: onNewDiscussion, tourId: 'new-disc-btn' }}
+        menuActions={menuActions}
+        filterAction={onOpenGlobalSearch ? {
+          label: t('disc.globalSearch.open'),
+          onSelect: onOpenGlobalSearch,
+          active: sourceFilter != null || favoritesOnly,
+          expanded: globalSearchOpen,
+          testId: 'disc-open-global-search',
+          tourId: 'global-search-open',
+        } : undefined}
+        searchPanel={globalSearchOpen && onCloseGlobalSearch && onOpenGlobalSearchResult ? (
+          <GlobalSearchPanel
+            projects={projects}
+            authors={globalSearchAuthors}
+            initialQuery={discSearchFilter}
+            onQueryChange={setDiscSearchFilter}
+            onOpenResult={onOpenGlobalSearchResult}
+            onClose={() => {
+              setDiscSearchFilter('');
+              onCloseGlobalSearch();
             }}
-          >
-            <option value="">{t('disc.source.filterAll')}</option>
-            {sourceAgentsAvailable.map(agent => (
-              <option key={agent} value={agent}>{t('disc.source.filterFrom', agent)}</option>
-            ))}
-          </select>
-        )}
-      </div>
-        </>,
-
-        renderList: ({ canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-          const sel: DiscSelectionCtx = { canMultiSelect, isMultiSelected, toggleMultiSelection };
-          // Smart shortcuts earn their duplication only when the canonical tree
-          // is genuinely large. On a small workspace, Projects/General already
-          // fits on screen; rendering the same rows twice adds noise and
-          // duplicate keyboard targets. Selection mode also stays canonical so
-          // one discussion maps to one checkbox.
-          const smartSectionsEnabled =
-            !canMultiSelect && discussions.filter(disc => !disc.archived).length >= 20;
-          const followUpDiscussions = (smartSectionsEnabled ? smartCandidates : [])
-            .filter((disc) => {
-              // A favorite lives in Favoris whatever its state (live ones sort
-              // first there), so it never moves out of its stable shortcut.
-              if (disc.pinned) return false;
-              if (isRunningDisc(disc) || isQueuedDisc(disc)) return true;
-              if (disc.id === activeId) return false;
-              return unseenBasis(disc) > (lastSeenMsgCount[disc.id] ?? 0);
-            })
-            .sort(byLiveThenRecent);
-          const followUpIds = new Set(followUpDiscussions.map(disc => disc.id));
-          // Favoris is a shortcut, not the tree. `smartCandidates` drops
-          // execution children so the canonical tree does not render them
-          // twice — correct there, but it also made a pinned sub-discussion
-          // impossible to reach from Favoris. Pinning one is an explicit
-          // request for a direct route to it, so the shortcut reads from a
-          // base that keeps them.
-          const favoriteCandidates = canMultiSelect
-            ? []
-            : discussions.filter(disc => !disc.archived && matchesFilters(disc));
-          const favoriteDiscussions = favoriteCandidates
-            .filter(disc => disc.pinned)
-            .sort(byLiveThenRecent);
-          const favoriteIds = new Set(favoriteDiscussions.map(disc => disc.id));
-          const recentDiscussions = (smartSectionsEnabled ? smartCandidates : [])
-            .filter(disc => !followUpIds.has(disc.id) && !favoriteIds.has(disc.id))
-            .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-            .slice(0, 10);
-          return <div className="disc-sidebar-list" hidden={globalSearchOpen}>
-        {followUpDiscussions.length > 0 && (() => {
-          const isCollapsed = collapsedGroups.has('__follow_up__');
-          return (
-            <div
-              className="disc-sidebar-section disc-sidebar-follow-up"
-              data-expanded={!isCollapsed}
-            >
-              <button
-                type="button"
-                className="disc-group-btn"
-                data-no-border="true"
-                onClick={() => onToggleGroup('__follow_up__')}
-                aria-expanded={!isCollapsed}
-              >
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!isCollapsed} />
-                <CircleDot size={10} />
-                <span>{t('disc.followUp')}</span>
-                <span className="disc-group-unseen">{followUpDiscussions.length}</span>
-              </button>
-              {!isCollapsed && renderSmartSectionRows(followUpDiscussions, 'follow', sel)}
-            </div>
-          );
-        })()}
-
-        {recentDiscussions.length > 0 && (() => {
-          const isCollapsed = collapsedGroups.has('__recent__');
-          return (
-            <div
-              className="disc-sidebar-section disc-sidebar-recent"
-              data-expanded={!isCollapsed}
-            >
-              <button
-                type="button"
-                className="disc-group-btn"
-                data-no-border="true"
-                onClick={() => onToggleGroup('__recent__')}
-                aria-expanded={!isCollapsed}
-              >
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!isCollapsed} />
-                <Clock3 size={10} />
-                <span>{t('disc.recent')}</span>
-                <span className="disc-group-count">{recentDiscussions.length}</span>
-              </button>
-              {!isCollapsed && renderSmartSectionRows(recentDiscussions, 'recent', sel)}
-            </div>
-          );
-        })()}
-
-        {/* Contacts remain immediately reachable but no longer consume the
-            first screen permanently on large workspaces. The same persisted
-            group-state mechanism as projects/favorites keeps the interaction
-            predictable across reloads. Add/join actions are siblings of the
-            toggle (never nested interactive controls). */}
-        <div
-          className="disc-sidebar-section disc-sidebar-contacts"
-          data-expanded={!contactsCollapsed}
-        >
-          <div className="disc-contacts-header">
-            <button
-              type="button"
-              className="disc-group-btn disc-contacts-toggle"
-              data-no-border="true"
-              onClick={() => onToggleGroup(contactsGroupKey)}
-              aria-expanded={!contactsCollapsed}
-            >
-              <ChevronRight size={10} className="disc-chevron" data-expanded={!contactsCollapsed} />
-              <Users2 size={10} />
-              <span>{t('contacts.title')}</span>
-              {contacts.length > 0 && (
-                <span className="disc-group-count">
-                  {onlineContactCount}/{contacts.length}
-                </span>
-              )}
-            </button>
-            <span className="disc-contacts-meta">
-              {contacts.length > 0 && (
-                <span
-                  className="disc-ws-dot"
-                  role="status"
-                  data-connected={wsConnected}
-                  title={wsConnected ? t('contacts.wsConnected') : t('contacts.wsDisconnected')}
-                  aria-label={wsConnected ? t('contacts.wsConnected') : t('contacts.wsDisconnected')}
-                />
-              )}
-              {onJoinByCode && (
-                <button
-                  type="button"
-                  onClick={() => { setShowJoin(p => !p); setShowAddContact(false); }}
-                  className="disc-contact-add-btn"
-                  title={t('contacts.joinByCode')}
-                  aria-label={t('contacts.joinByCode')}
-                >
-                  <LogIn size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => { setShowAddContact(p => !p); setShowJoin(false); }}
-                className="disc-contact-add-btn"
-                title={t('contacts.add')}
-                aria-label={t('contacts.add')}
-              >
-                <Plus size={12} />
-              </button>
-            </span>
-          </div>
-          {!contactsCollapsed && (
-            <>
-          {/* Join a discussion by code — unified local/cross-instance join */}
-          {showJoin && (
-            <div className="disc-contact-add-form">
-              <input
-                type="text"
-                className="disc-contact-add-input"
-                value={joinCode}
-                onChange={e => setJoinCode(e.target.value)}
-                placeholder={t('contacts.joinPlaceholder')}
-                disabled={joining}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && joinCode.trim()) {
-                    handleJoin();
-                  }
-                }}
-              />
-              <button
-                className="disc-contact-add-submit"
-                onClick={handleJoin}
-                disabled={joining || !joinCode.trim()}
-              >
-                {joining
-                  ? <span className="disc-join-resolving"><Loader2 size={11} className="disc-join-spin" /> {t('contacts.joinResolving')}</span>
-                  : t('contacts.joinByCode')}
-              </button>
-            </div>
-          )}
-          {/* Add contact inline form */}
-          {showAddContact && (
-            <div className="disc-contact-add-form">
-              <input
-                type="text"
-                className="disc-contact-add-input"
-                value={addContactCode}
-                onChange={e => setAddContactCode(e.target.value)}
-                placeholder={t('contacts.addPlaceholder')}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && addContactCode.trim()) {
-                    handleContactAdd();
-                  }
-                }}
-              />
-              <button
-                className="disc-contact-add-submit"
-                onClick={handleContactAdd}
-              >
-                {t('contacts.add')}
-              </button>
-            </div>
-          )}
-          <P2pOffNotice contactCount={contacts.length} t={t} />
-          {/* Contact list — click a row to open a 1:1 chat with that contact.
-              The identity is its own <button> rather than a clickable row: the
-              delete button must not sit inside an interactive ancestor (axe
-              `nested-interactive`), and a real button gives keyboard activation
-              that the previous `div role="button"` only pretended to offer. */}
-          {contacts.map(c => {
-            const identity = (
-              <>
-                <span className="disc-contact-dot" data-online={contactsOnline[c.id] ?? false} />
-                {c.avatar_email ? (
-                  <img src={gravatarUrl(c.avatar_email, 20)} alt="" className="disc-contact-avatar" />
-                ) : (
-                  <span className="disc-contact-initials">
-                    {c.pseudo.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <span className="disc-contact-name">{c.pseudo}</span>
-                {c.status === 'pending' && !contactsOnline[c.id] && (
-                  <span className="disc-contact-pending" title="Contact injoignable — vérifiez que les deux machines sont sur le même réseau">{t('contacts.pending')}</span>
-                )}
-                {c.status === 'needs_repair' && (
-                  <span className="disc-contact-pending" title={t('contacts.needsRepairHint')}>{t('contacts.needsRepair')}</span>
-                )}
-                {c.status === 'requested' && (
-                  <span className="disc-contact-pending" title={t('contacts.requestedHint')}>{t('contacts.requested')}</span>
-                )}
-                {c.status === 'accepted' && !contactsOnline[c.id] && (
-                  <span className="disc-contact-offline">offline</span>
-                )}
-              </>
-            );
-            return (
-              <Fragment key={c.id}>
-              <div className="disc-contact-row">
-                {onStartChat ? (
-                  <button
-                    type="button"
-                    className="disc-contact-open"
-                    title={t('contacts.startChat', c.pseudo)}
-                    onClick={() => onStartChat(c)}
-                  >
-                    {identity}
-                  </button>
-                ) : (
-                  <span className="disc-contact-open">{identity}</span>
-                )}
-                {c.status === 'needs_repair' && onContactRepair && (
-                  <button
-                    type="button"
-                    onClick={() => handleContactRepair(c.id)}
-                    className="disc-contact-del-btn"
-                    title={t('contacts.repair')}
-                    aria-label={t('contacts.repair')}
-                    data-testid={`contact-repair-${c.id}`}
-                  >
-                    <RefreshCw size={10} />
-                  </button>
-                )}
-                <button
-                  onClick={() => onContactDelete(c.id)}
-                  className="disc-contact-del-btn"
-                  title={t('contacts.delete')}
-                >
-                  <X size={10} />
-                </button>
-              </div>
-              {repairCodes[c.id] && (
-                <div className="disc-contact-row" data-testid={`contact-repair-code-${c.id}`}>
-                  <code className="set-invite-code">{repairCodes[c.id]}</code>
-                  <button
-                    type="button"
-                    className="disc-contact-del-btn"
-                    title={t('disc.copy')}
-                    aria-label={t('disc.copy')}
-                    onClick={() => {
-                      navigator.clipboard.writeText(repairCodes[c.id]);
-                      toast(t('disc.copy'), 'success');
-                    }}
-                  >
-                    <Copy size={10} />
-                  </button>
-                </div>
-              )}
-              {repairCodes[c.id] && (
-                <div className="set-hint-xs">{t('contacts.repairHint')}</div>
-              )}
-              </Fragment>
-            );
-          })}
-            </>
-          )}
-        </div>
-
-        {/* Pinned / Favorites — cross-project and collapsible. The optional
-            source filter applies locally; the primary query renders in the
-            dedicated global-results panel above. */}
-        {(() => {
-          const pinned = favoriteDiscussions;
-          if (pinned.length === 0) return null;
-          const isCollapsed = collapsedGroups.has('__favorites__');
-          return (
-            <div
-              className="disc-sidebar-section disc-sidebar-favorites"
-              data-expanded={!isCollapsed}
-            >
-              <CollectionFavoritesHeader
-                label={t('disc.favorites')}
-                count={pinned.length}
-                expanded={!isCollapsed}
-                onToggle={() => onToggleGroup('__favorites__')}
-              />
-              {!isCollapsed && renderSmartSectionRows(pinned.sort(byLiveThenRecent), 'pin', sel)}
-            </div>
-          );
-        })()}
-
-        {assistantDiscussions.length > 0 && (() => {
-          const isCollapsed = collapsedGroups.has('__assistants__');
-          return (
-            <div
-              className="disc-sidebar-section disc-sidebar-assistants"
-              data-expanded={!isCollapsed}
-              data-testid="disc-sidebar-assistants"
-            >
-              <button
-                type="button"
-                className="disc-group-btn"
-                data-no-border="true"
-                onClick={() => onToggleGroup('__assistants__')}
-                aria-expanded={!isCollapsed}
-                title={t('disc.assistantsHint')}
-              >
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!isCollapsed} />
-                <Bot size={10} />
-                <span>{t('disc.assistants')}</span>
-                <span className="disc-group-count">{assistantDiscussions.length}</span>
-              </button>
-              {!isCollapsed && renderSmartSectionRows(assistantDiscussions, 'assistants', sel)}
-            </div>
-          );
-        })()}
-
-        {/* Canonical discussion tree. Smart sections above are shortcuts only;
-            Projects remains the complete, non-duplicated source of truth. */}
-        {canonicalCandidates.length > 0 && (
-          <div
-            className="disc-sidebar-section disc-sidebar-projects"
-            data-expanded={!projectsCollapsed}
-          >
-            <button
-              type="button"
-              className="disc-group-btn"
-              data-no-border="true"
-              onClick={() => onToggleGroup(projectsGroupKey)}
-              aria-expanded={!projectsCollapsed}
-            >
-              <ChevronRight size={10} className="disc-chevron" data-expanded={!projectsCollapsed} />
-              <Folder size={10} />
-              <span>{t('projects.title')}</span>
-              <span className="disc-group-count">{canonicalCandidates.length}</span>
-              {canonicalUnseen > 0 && (
-                <span className="disc-group-unseen">{canonicalUnseen}</span>
-              )}
-            </button>
-            {!projectsCollapsed && (
-              <div className="disc-project-tree">
-                <CollectionProjectTree<Discussion>
-                  projects={projects.filter(p => !isHiddenPath(p.path))}
-                  items={canonicalCandidates}
-                  getProjectId={disc => disc.project_id ?? null}
-                  isItemActive={disc => disc.id === activeId}
-                  collapsedGroups={collapsedGroups}
-                  onToggleGroup={onToggleGroup}
-                  unseenByGroup={unseenByGroup}
-                  labels={{ noProject: t('disc.noProject'), local: t('disc.local') }}
-                  noProjectIcon={<MessageSquare size={10} />}
-                  renderGroup={({ project, items: groupItems }) => project === null
-                    ? renderNoProjectRows(groupItems, sel)
-                    : renderProjectGroupContent(project, groupItems, sel)}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {discussions.length === 0 && (
-          <div className="disc-empty">{t('disc.empty')}</div>
-        )}
-
-        {/* Archives section */}
-        {archivedDiscussions.length > 0 && (
-          <div
-            className="disc-sidebar-section disc-sidebar-archives"
-            data-expanded={showArchives}
-          >
-            <button
-              className="disc-group-btn"
-              data-variant="archive"
-              onClick={() => setShowArchives(!showArchives)}
-              aria-expanded={showArchives}
-            >
-              <ChevronRight size={10} className="disc-chevron" data-expanded={showArchives} />
-              <Archive size={10} /> {t('disc.archived')}
-              <span className="disc-group-count">{archivedDiscussions.length}</span>
-            </button>
-            {showArchives && (() => {
-              const orderedArchives = archivedDiscussions
-                .filter(matchesFilters)
-                .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-              const visibleArchives = orderedArchives.slice(0, archivedVisibleCount);
-              const hiddenArchiveCount = orderedArchives.length - visibleArchives.length;
-              return (
-                <>
-                  {visibleArchives.map(disc => (
-                    <SwipeableDiscItem
-                      key={disc.id}
-                      disc={disc}
-                      weightBadge={weightBadgeFor(disc.id)}
-                      agentLabel={agentLabels[disc.id]}
-                      agentModel={agentModels[disc.id]}
-                      isActive={disc.id === activeId}
-                      lastSeenCount={lastSeenMsgCount[disc.id] ?? 0}
-                      isSending={!!sendingMap[disc.id]}
-                      isQueued={isQueuedDisc(disc)}
-                      selectionMode={sel.canMultiSelect}
-                      isSelected={sel.isMultiSelected(disc)}
-                      onToggleSelection={sel.toggleMultiSelection}
-                      onSelect={onSelect}
-                      onArchive={onUnarchive}
-                      onDelete={onDelete}
-                      onTogglePin={onTogglePin}
-                      archiveLabel={t('disc.unarchive')}
-                      t={t}
-                      collectionRowClassName="collection-shell-row-button"
-                      sourceAgents={sourceBindings.get(disc.id)}
-                      importedBy={importProvenance.get(disc.id) ?? null}
-                    />
-                  ))}
-                  {hiddenArchiveCount > 0 && (
-                    <button
-                      type="button"
-                      className="disc-show-more-btn disc-archives-more"
-                      onClick={() => setArchivedVisibleCount(count => count + 50)}
-                    >
-                      + {Math.min(50, hiddenArchiveCount)} {t('disc.showMore')}
-                    </button>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        )}
-      </div>;
-        },
-        sidebarFooter: !globalSearchOpen ? <CollectionSidebarFooter
-          label={t('disc.sidebar.compact')}
-          navigateLabel={t('disc.sidebar.navigate')}
-          searchLabel={t('disc.sidebar.searchShortcut')}
-        /> : null,
-      }}
-    />
+            t={t}
+            lang={lang}
+          />
+        ) : undefined}
+        onSidebarOpenChange={isMobile || onCollapse ? closeSidebar : undefined}
+        row={row}
+        sections={sections}
+        actions={[
+          {
+            id: 'mosaic',
+            label: t('disc.mosaic.open'),
+            icon: <LayoutGrid size={14} />,
+            disabled: items => items.length < 2 || items.length > MAX_MOSAIC_DISCUSSIONS,
+            disabledTitle: () => t('disc.mosaic.selection', MAX_MOSAIC_DISCUSSIONS),
+            href: items => discussionMosaicUrl(items.map(disc => disc.id)),
+          },
+          {
+            id: 'compare',
+            label: t('disc.bulk.compare'),
+            icon: <Columns3 size={14} />,
+            disabled: items => items.length < 2 || !onCompareSelected,
+            disabledTitle: items => items.length < 2 ? t('disc.compare.selectAtLeastTwo') : t('disc.bulk.compare'),
+            onSelect: async items => {
+              try {
+                await onCompareSelected?.(items.map(disc => disc.id));
+              } catch {
+                toast(t('disc.compare.selectionError'), 'error');
+                throw new Error('compare failed');
+              }
+            },
+          },
+          {
+            id: 'archive',
+            label: t('disc.bulk.archive'),
+            icon: <Archive size={14} />,
+            disabled: items => items.length === 0 || !onBulkArchive,
+            onSelect: async items => {
+              if (!confirm(t('disc.bulk.confirmArchive', items.length))) throw new Error('cancelled');
+              try {
+                await onBulkArchive?.(items.map(disc => disc.id));
+              } catch {
+                toast(t('disc.bulk.error'), 'error');
+                throw new Error('archive failed');
+              }
+            },
+          },
+          {
+            id: 'delete',
+            label: t('disc.bulk.delete'),
+            icon: <Trash2 size={14} />,
+            danger: true,
+            disabled: items => items.length === 0 || !onBulkDelete,
+            onSelect: async items => {
+              if (!confirm(t('disc.bulk.confirmDelete', items.length))) throw new Error('cancelled');
+              try {
+                await onBulkDelete?.(items.map(disc => disc.id));
+              } catch (error) {
+                if (error instanceof DiscussionsDeleteRefused) {
+                  const titleOf = (id: string) => items.find(disc => disc.id === id)?.title;
+                  toast(t('disc.bulk.deleteRefused', error.refused.length), 'error', {
+                    copyable: describeDeleteRefusals(error.refused, titleOf),
+                  });
+                } else {
+                  toast(t('disc.bulk.error'), 'error');
+                }
+                throw error;
+              }
+            },
+          },
+        ]}
+        labels={{
+          search: t('disc.globalSearch.placeholder'),
+          favorites: t('disc.favorites'),
+          clearFilters: t('disc.searchClear'),
+          moreActions: t('disc.sidebar.moreActions'),
+          openCollection: t('disc.openSidebar'),
+          closeCollection: t('disc.closeSidebar'),
+          selectItem: t('disc.select'),
+          selectMultiple: t('disc.bulk.start'),
+          cancelSelection: t('disc.bulk.cancel'),
+          selectedCount: count => t('disc.bulk.selected', count),
+          rowActions: t('disc.actions'),
+          addFavorite: t('disc.pin'),
+          removeFavorite: t('disc.unpin'),
+          showMore: count => `+ ${count} ${t('disc.showMore')}`,
+        }}
+        slots={{
+          renderDetail: () => null,
+          renderEmpty: () => <span className="disc-empty">{t('disc.empty')}</span>,
+          sidebarFooter: <CollectionSidebarFooter
+            label={t('disc.sidebar.compact')}
+            navigateLabel={t('disc.sidebar.navigate')}
+            searchLabel={t('disc.sidebar.searchShortcut')}
+          />,
+        }}
+      />
+    </>
   );
 }

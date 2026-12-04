@@ -1,0 +1,159 @@
+/* KT-1892 — the shell's row: title + one meta line, status, star, "…". */
+
+.collection-row {
+  position: relative;
+  list-style: none;
+  margin: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-control);
+  overflow: hidden;
+}
+
+.collection-row-swipe {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 var(--kr-space-3);
+  border-radius: inherit;
+  transition: background var(--kr-duration-base);
+}
+
+.collection-row-swipe[data-side="left"] {
+  justify-content: flex-end;
+}
+
+.collection-row-swipe-label {
+  color: var(--kr-text-primary);
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+}
+
+.collection-row-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding-right: var(--kr-space-1);
+  border-radius: inherit;
+  background: var(--kr-bg-raised);
+  transition: transform var(--kr-duration-base) ease-out;
+}
+
+.collection-row-inner:hover {
+  background: var(--kr-bg-hover);
+}
+
+.collection-row[data-selected="true"] .collection-row-inner,
+.collection-row[data-multi-selected="true"] .collection-row-inner {
+  background: var(--kr-bg-selected);
+}
+
+.collection-row-check {
+  flex: 0 0 auto;
+  margin: 0 0 0 var(--kr-space-2);
+  accent-color: var(--kr-accent);
+}
+
+.collection-row-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-2) var(--kr-space-1) var(--kr-space-2) var(--kr-space-3);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--kr-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.collection-row-open:focus-visible {
+  outline: 2px solid var(--kr-accent-ink);
+  outline-offset: -2px;
+}
+
+.collection-row-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+}
+
+.collection-row-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--kr-space-1);
+  font-size: var(--kr-type-md);
+  font-weight: var(--kr-weight-medium);
+}
+
+.collection-row-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-row-marker {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--kr-text-muted);
+}
+
+.collection-row-badge {
+  flex: 0 0 auto;
+  min-width: var(--kr-space-4);
+  padding: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-accent);
+  color: var(--kr-text-on-accent);
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.collection-row-badge[data-tone="warning"] {
+  background: var(--kr-warning);
+  color: var(--kr-on-warning);
+}
+
+/* One inline line, not a flex one: a flex line clips its text without the ellipsis. */
+.collection-row-meta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-type-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.collection-row-meta > * {
+  vertical-align: middle;
+}
+
+/* The muted tone falls under 4.5:1 on the selected background. */
+.collection-row[data-selected="true"] .collection-row-meta,
+.collection-row[data-multi-selected="true"] .collection-row-meta {
+  color: var(--kr-text-secondary);
+}
+
+.collection-row-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.collection-row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--kr-sp-1);
+}

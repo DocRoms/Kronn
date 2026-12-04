@@ -55,6 +55,8 @@ describe('tour anchors exist in the app', () => {
       .filter(({ tourId }) =>
         !sources.some(source => source.includes(`data-tour-id="${tourId}"`))
         && !sources.some(source => source.includes(`'data-tour-id': '${tourId}'`))
+        // KT-1892 — a page hands the shell its list-bar anchors as data.
+        && !sources.some(source => source.includes(`tourId: '${tourId}'`))
         && !hasDynamicAnchor(tourId))
       .map(({ step, tourId }) => `${step.id} → ${tourId}`);
 

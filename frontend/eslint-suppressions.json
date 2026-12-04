@@ -100,17 +100,11 @@
     "no-restricted-globals": {
       "count": 4
     },
-    "ui-guards/control-has-name": {
-      "count": 2
-    },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
       "count": 2
-    },
-    "ui-guards/no-off-scale-style": {
-      "count": 3
     }
   },
   "src/components/DocDataExport.tsx": {
@@ -309,14 +303,6 @@
     },
     "ui-guards/no-off-scale-style": {
       "count": 11
-    }
-  },
-  "src/components/SwipeableDiscItem.tsx": {
-    "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
     }
   },
   "src/components/TaskLaunchDialog.tsx": {

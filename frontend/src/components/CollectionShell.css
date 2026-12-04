@@ -117,3 +117,32 @@
   outline: 2px solid var(--kr-accent);
   outline-offset: -2px;
 }
+
+/* KT-1892 — the sectioned list, the bar's menu entries and the filter button. */
+.collection-shell-sections {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  overflow-y: auto;
+  padding-bottom: var(--kr-space-2);
+}
+.collection-shell-menu-separator {
+  height: 1px;
+  margin: var(--kr-space-1) 0;
+  background: var(--kr-border);
+}
+.collection-shell-menu-count {
+  margin-left: auto;
+  padding: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-accent);
+  color: var(--kr-text-on-accent);
+  font-size: var(--kr-type-sm);
+}
+.collection-shell-filter-action[data-active] {
+  border-color: var(--kr-accent-border);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent-text);
+}

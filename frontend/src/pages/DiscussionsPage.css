@@ -31,7 +31,7 @@
   min-width: 0;
   max-width: none;
   resize: none;
-  background: var(--kr-bg-surface);
+  background: var(--kr-bg-raised);
 }
 
 .disc-sidebar-header .disc-icon-btn:disabled {
@@ -1293,6 +1293,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  margin-left: var(--kr-space-1);
   flex: 0 0 auto;
 }
 

@@ -151,12 +151,10 @@ const ROUTES: PageRoute[] = [
       {
         // GlobalSearchPanel.tsx — Enter in the sidebar search opens the
         // message search and its filters (DiscussionSidebar onSearchSubmit).
-        // The sidebar replaces the shell's search field with its own
-        // `.disc-search-input` (DiscussionSidebar renderSearch), present
-        // with no discussion.
+        // The shell's own search field (KT-1892), present with no discussion.
         name: 'message search form', kind: ['form'],
         open: async page => {
-          await page.locator('aside.collection-shell-sidebar .disc-search-input').press('Enter');
+          await page.locator('aside.collection-shell-sidebar .collection-shell-search-input').press('Enter');
           return opened(page, '[data-testid="global-search-panel"]');
         },
       },

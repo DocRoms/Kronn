@@ -486,6 +486,9 @@ export function DiscussionsPage({
       setExportingDiscussion(false);
     }
   }, [toast, t]);
+  const exportDiscussionFromList = useCallback((discId: string) => {
+    void exportActiveDiscussion(discId);
+  }, [exportActiveDiscussion]);
 
   // One panel at a time, decided here rather than in the switcher. Escape
   // closes whichever shows, Notes included (KT-1900): the side panel owns it.
@@ -1479,12 +1482,6 @@ export function DiscussionsPage({
     };
   }, [refetchBatchSummaries]);
 
-  // WebSocket-based real-time events (presence, chat, invites).
-  // The handler cancels in-flight sends through the `abortControllers` ref.
-  // The rule would have that registry held in state; it must not be — an
-  // AbortController is not render data, and storing it there re-renders the
-  // page for every request in flight. Declared here rather than worked around.
-  // eslint-disable-next-line react-hooks/immutability
   // KT-1108 — frames missed while the page was closed or the socket down.
   const loadRunProgress = useCallback((discId: string) => {
     if (typeof discussionsApi.runProgress !== 'function') return;
@@ -1501,6 +1498,7 @@ export function DiscussionsPage({
     if (activeDiscussionId) loadRunProgress(activeDiscussionId);
   }, [activeDiscussionId, loadRunProgress]);
 
+  // WebSocket-based real-time events (presence, chat, invites).
   const handleWsMessage = useCallback((msg: WsMessage) => {
     // KT-1108 — lands in its own store: only the bubble showing the run re-renders.
     if (msg.type === 'agent_run_progress') {
@@ -4184,6 +4182,7 @@ export function DiscussionsPage({
             return next;
           })}
           onDelete={handleDiscDelete}
+          onExport={exportDiscussionFromList}
           onCollapse={() => {
             setFocusCollapsedSidebarRail(true);
             setSidebarCollapsed(true);
