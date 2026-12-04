@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
+import { Button } from '../ui/Button';
 import type { DiscoveredHostMcp, HostScope, KronnOwnership } from '../../types/generated';
 import { CheckCircle2, Cpu, Eye, RefreshCw, AlertTriangle, FileText, Plus, X } from 'lucide-react';
 import '../../pages/SettingsPage.css';
@@ -410,9 +411,9 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="btn btn-ghost" onClick={onCancel} disabled={loading}>Annuler</button>
-          <button className="btn btn-primary" onClick={onConfirm} disabled={loading}>
+          <Button variant="primary" onClick={onConfirm} disabled={loading}>
             {loading ? 'Import en cours…' : 'Importer'}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

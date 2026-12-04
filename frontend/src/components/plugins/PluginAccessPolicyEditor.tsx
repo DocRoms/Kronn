@@ -162,7 +162,7 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
         </div>
       </>}
       <div className="mcp-advanced-actions">
-        <button type="button" className="mcp-btn-action mcp-btn-action-primary" data-testid="mcp-access-save" disabled={!dirty} onClick={() => void save()}>
+        <button type="button" className="mcp-btn-action" data-testid="mcp-access-save" disabled={!dirty} onClick={() => void save()}>
           <Save size={12} />{t('mcp.save')}
         </button>
       </div>

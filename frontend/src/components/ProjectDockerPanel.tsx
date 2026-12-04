@@ -25,6 +25,7 @@ import type {
   ProjectDockerLogs,
   ProjectDockerStatus,
 } from '../types/generated';
+import { Button } from './ui/Button';
 import './ProjectDockerPanel.css';
 
 interface ProjectDockerPanelProps {
@@ -189,19 +190,27 @@ export function ProjectDockerPanel({
     service: string | undefined,
     label: string,
     Icon: typeof Play,
-    className?: string,
+    primary = false,
   ) => {
     const key = `${action}:${service ?? 'all'}` as BusyAction;
     const pending = busyAction === key;
+    const icon = pending ? <Loader2 size={14} className="is-spinning" /> : <Icon size={14} />;
+    // KT-1899 — Start all is the tab's one solid action; every other control is neutral.
+    if (primary) {
+      return (
+        <Button variant="primary" icon={icon} onClick={() => void runAction(action, service)} disabled={busyAction !== null || loading} title={label}>
+          {label}
+        </Button>
+      );
+    }
     return (
       <button
         type="button"
-        className={className}
         onClick={() => void runAction(action, service)}
         disabled={busyAction !== null || loading}
         title={label}
       >
-        {pending ? <Loader2 size={14} className="is-spinning" /> : <Icon size={14} />}
+        {icon}
         <span>{label}</span>
       </button>
     );
@@ -268,9 +277,10 @@ export function ProjectDockerPanel({
           <span><AlertTriangle size={22} /></span>
           <strong>{t('projects.docker.unavailableTitle')}</strong>
           <p>{status.error || t('projects.docker.unavailableDescription')}</p>
-          <button type="button" onClick={() => void load()} disabled={loading}>
-            <RefreshCw size={14} /> {t('projects.docker.retry')}
-          </button>
+          {/* Docker unreachable: retrying is the tab's only way forward. */}
+          <Button variant="primary" icon={<RefreshCw size={14} />} onClick={() => void load()} disabled={loading}>
+            {t('projects.docker.retry')}
+          </Button>
         </div>
       ) : (
         <>
@@ -281,7 +291,7 @@ export function ProjectDockerPanel({
               {status.compose_file && <code>{status.compose_file}</code>}
             </div>
             <div className="project-docker-global-actions">
-              {actionButton('start', undefined, t('projects.docker.startAll'), Play, 'is-primary')}
+              {actionButton('start', undefined, t('projects.docker.startAll'), Play, true)}
               {actionButton('stop', undefined, t('projects.docker.stopAll'), Square)}
               {actionButton('restart', undefined, t('projects.docker.restartAll'), RotateCw)}
             </div>
@@ -349,7 +359,7 @@ export function ProjectDockerPanel({
                     )}
                     {service.running
                       ? actionButton('stop', service.service, t('projects.docker.stop'), Square)
-                      : actionButton('start', service.service, t('projects.docker.start'), Play, 'is-primary')}
+                      : actionButton('start', service.service, t('projects.docker.start'), Play)}
                     {service.running && actionButton('restart', service.service, t('projects.docker.restart'), RotateCw)}
                   </div>
                 </article>

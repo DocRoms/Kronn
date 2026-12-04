@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 const mocks = vi.hoisted(() => ({
   discussionPlan: vi.fn(),
@@ -391,6 +392,29 @@ describe('DiscussionPlanPanel', () => {
 
     fireEvent.click(await screen.findByTestId('orch-launch-KT-1'));
     expect(screen.getByRole('dialog', { name: 'orch.config.title' })).toBeInTheDocument();
+  });
+
+  it('shows one solid button, Launch with an agent, for a launchable task (KT-1899)', async () => {
+    mocks.discussionCampaign.mockResolvedValue({
+      run: {
+        id: 'run-1', status: 'active', target_branch: 'main', allowed_agents: ['Codex'],
+        validations: [], max_review_rounds: 3,
+      },
+      candidates: [{ task: task(), plan_position: 0, launchable: true, reasons: [] }],
+      principal_attention: {
+        active_executions: 0, cli_executions: 0, awaiting_review: 0, awaiting_human: 0, ready_tasks: 1, actions: [],
+      },
+    });
+    const { container } = render(
+      <DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" onClose={vi.fn()} toast={vi.fn()} />,
+    );
+    // The campaign row and the task detail both offer it; only the detail's is solid.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'orch.launch' })).toHaveLength(2));
+    const panel = container.querySelector<HTMLElement>('.plan-panel')!;
+    expect(panel).toHaveAttribute('data-solid-scope');
+    expectOnePrimary('orch.launch', panel);
+    // Quick create stays available, but neutral.
+    expect(screen.getByRole('button', { name: 'planning.createAction' })).not.toHaveAttribute('data-variant', 'primary');
   });
 
   it('requires one explicit principal proof per DoD before approval', async () => {

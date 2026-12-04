@@ -159,10 +159,10 @@ describe('ModelCatalogSection', () => {
       fireEvent.click(screen.getByText('modelCatalog.add'));
       fireEvent.change(screen.getByLabelText('modelCatalog.modelId'), { target: { value: 'new-model' } });
       fireEvent.change(screen.getByLabelText('modelCatalog.displayName'), { target: { value: 'New model' } });
-      button = screen.getByText('common.save');
+      button = screen.getByRole('button', { name: 'common.save' });
     } else if (operation === 'update') {
       fireEvent.click(screen.getByText('Shared two'));
-      button = screen.getByText('common.save');
+      button = screen.getByRole('button', { name: 'common.save' });
     } else if (operation === 'delete') {
       button = within(screen.getByTestId('model-catalog-row-http:two:shared')).getByRole('button', { name: 'common.delete' });
     } else {

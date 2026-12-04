@@ -1,4 +1,5 @@
 import { useBackendMonitor } from '../hooks/useBackendMonitor';
+import { useSolidButtonCheck } from '../hooks/useSolidButtonCheck';
 import { useSystemNotices } from '../hooks/useSystemNotices';
 import { useAppContext } from '../lib/appContext';
 import { Dashboard } from '../pages/Dashboard';
@@ -8,6 +9,7 @@ import { Dashboard } from '../pages/Dashboard';
 export function DashboardLayout() {
   const { resetSetup, resetError, dismissResetError } = useAppContext();
   useBackendMonitor();
+  useSolidButtonCheck();
   useSystemNotices(resetError, dismissResetError);
   return <Dashboard onReset={resetSetup} />;
 }

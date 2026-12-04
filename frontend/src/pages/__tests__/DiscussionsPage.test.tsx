@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef, useState } from 'react';
 import { I18nProvider } from '../../lib/I18nContext';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { loadDraft } from '../../lib/chat-drafts';
 import { clearReplyDraft, loadReplyDraft } from '../../lib/chat-reply-drafts';
 import type { DiscussionMessage } from '../../types/generated';
@@ -454,6 +455,49 @@ describe('DiscussionsPage', () => {
     const view = await wrap(page());
     return { view, page, discussion, other };
   }
+
+  describe('one solid button per screen (KT-1899)', () => {
+    const installedClaude: AgentDetection = {
+      ...unavailableNative, installed: true, enabled: true, path: '/usr/bin/claude', version: '1.0.0',
+    };
+
+    it('offers New discussion as the one solid button when nothing is open', async () => {
+      const discussion = makeListDiscussion('d-idle', 0);
+      await wrap(
+        <DiscussionsPage
+          projects={[]} agents={[installedClaude]} allDiscussions={[discussion]}
+          configLanguage="fr" agentAccess={null}
+          refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
+          toast={toastFn} {...liftedProps()}
+        />,
+      );
+      const create = expectOnePrimary('Nouvelle discussion');
+      fireEvent.click(create);
+      // The new discussion dialog is a screen of its own, with its own one primary.
+      await screen.findByRole('dialog');
+      expectOnePrimary(/Démarrer la discussion|Créer la discussion/);
+    });
+
+    it('makes Send the one solid button of an open discussion', async () => {
+      const discussion: Discussion = {
+        ...makeListDiscussion('d-open', 1),
+        messages: [
+          { id: 'm1', role: 'User', channel: 'main', content: 'Hello', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        ],
+      };
+      vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+      await wrap(
+        <DiscussionsPage
+          projects={[]} agents={[installedClaude]} allDiscussions={[discussion]}
+          configLanguage="fr" agentAccess={null}
+          refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
+          toast={toastFn} initialActiveDiscussionId={discussion.id} {...liftedProps()}
+        />,
+      );
+      await waitFor(() => expect(document.querySelector('.disc-composer-textarea')).not.toBeNull());
+      expectOnePrimary('Envoyer le message');
+    });
+  });
 
   it('opens the address again under a new token, even when its id did not change', async () => {
     // Back after a click: the address goes A → B → A while the page moved to

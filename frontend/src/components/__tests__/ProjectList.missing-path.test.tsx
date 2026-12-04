@@ -27,6 +27,8 @@ const scanProjects = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock('../../lib/api', () => ({ projects: { delete: deleteProject, dockerRunning, scan: scanProjects } }));
 
 import { ProjectList } from '../ProjectList';
+import { expectOnePrimary } from '../../test/onePrimary';
+import { visibleSolidButtons } from '../../lib/solidButtons';
 
 const noop = () => {};
 
@@ -41,7 +43,7 @@ function proj(id: string, name: string, path: string, path_exists?: boolean, upd
   } as Project;
 }
 
-function renderList(projects: Project[], loading = false) {
+function renderList(projects: Project[], loading = false, onAddProject?: () => void) {
   return render(
     <ProjectList
       projects={projects}
@@ -65,6 +67,7 @@ function renderList(projects: Project[], loading = false) {
       onRefetchDrift={noop}
       expandedId={null}
       onSetExpandedId={noop}
+      onAddProject={onAddProject}
     />
   );
 }
@@ -407,6 +410,17 @@ describe('ProjectList — missing-path banner', () => {
     expect(onAddProject).toHaveBeenCalledOnce();
   });
 
+  it('makes Add a project the one solid button while no project is open (KT-1899)', () => {
+    renderList([], false, noop);
+    expectOnePrimary('projects.bootstrap');
+  });
+
+  it('turns Add a project neutral once a project is open: its detail holds the solid action (KT-1899)', () => {
+    renderList([proj('p1', 'Alpha', '/repos/alpha', true)], false, noop);
+    expect(screen.getByRole('button', { name: 'projects.bootstrap' })).toHaveAttribute('data-variant', 'neutral');
+    expect(visibleSolidButtons(document.body)).toHaveLength(0);
+  });
+
   it('offers Detect repositories next to the add-project action (KT-1684), and opens its preview', async () => {
     render(
       <ProjectList
@@ -419,7 +433,8 @@ describe('ProjectList — missing-path banner', () => {
     );
     const detect = screen.getByRole('button', { name: 'projects.detect.title' });
     const add = screen.getByRole('button', { name: 'projects.bootstrap' });
-    expect(detect.parentElement).toBe(add.parentElement);
+    // The add action sits in its tooltip anchor, in the same header group as Detect.
+    expect(detect.parentElement).toContainElement(add);
     expect(scanProjects).not.toHaveBeenCalled();
 
     fireEvent.click(detect);

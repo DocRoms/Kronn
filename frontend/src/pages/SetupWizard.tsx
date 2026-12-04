@@ -7,6 +7,7 @@ import {
   GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
 } from 'lucide-react';
 import { KronnMark } from '../components/KronnMark';
+import { Button } from '../components/ui/Button';
 import { FolderPicker } from '../components/setup/FolderPicker';
 import { AccessLevelControl } from '../components/AccessLevel';
 import { isNativeAgent, supportsAccessLevel } from '../lib/agentFullAccess';
@@ -384,14 +385,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 ))}
               </div>
 
-              <button
-                className="setup-btn-primary"
-                onClick={handleAfterAgents}
-              >
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleAfterAgents}>
                 {installedCount > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}
-              </button>
+              </Button>
                 </>
               )}
             </div>
@@ -416,9 +414,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 </p>
               )}
               <p className="setup-desc">{t('setup.accessDefaultOff')}</p>
-              <button className="setup-btn-primary" onClick={handleGoToRepos}>
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleGoToRepos}>
                 {t('setup.continue')} <ChevronRight size={16} />
-              </button>
+              </Button>
             </div>
           )}
 
@@ -533,14 +531,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 />
               )}
 
-              <button
-                className="setup-btn-primary"
-                onClick={() => setStep(3)}
-              >
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={() => setStep(3)}>
                 {visibleRepos.length > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}
-              </button>
+              </Button>
             </div>
             );
           })()}
@@ -565,9 +560,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <p className="setup-desc">
                     {t('setup.summary', tp('setup.summaryAgents', installedCount), tp('setup.summaryRepos', repos.length))}
                   </p>
-                  <button className="setup-btn-primary" onClick={handleComplete}>
+                  <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleComplete}>
                     {t('setup.goToDashboard')} <ChevronRight size={16} />
-                  </button>
+                  </Button>
                 </>
               )}
             </div>

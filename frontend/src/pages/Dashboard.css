@@ -1432,27 +1432,9 @@ button.dash-badge-tech-debt {
 }
 
 /* ── Submit buttons ────────────────────────────────────── */
+/* KT-1899 — a Button primary (the add-project dialog's one solid action); only its width is set here. */
 .dash-submit-btn {
   width: 100%;
-  padding: var(--kr-sp-5) var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  border: none;
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  font-size: var(--kr-fs-lg);
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-4);
-}
-
-.dash-submit-btn:disabled {
-  background: rgba(var(--kr-accent-rgb), 0.15);
-  color: rgba(var(--kr-accent-rgb), 0.4);
-  cursor: wait;
 }
 
 .dash-discover-btn {
@@ -2724,27 +2706,10 @@ button.dash-badge-tech-debt {
   padding-top: 0;
 }
 
+/* KT-1899 — the card's next audit step is a real Button primary; it only keeps its wrapping here. */
 .project-audit-primary {
-  display: inline-flex;
   min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-1) var(--kr-sp-4);
-  border: 1px solid var(--kr-accent-border);
-  border-radius: var(--kr-r-pill);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-text);
-  font: inherit;
-  font-size: var(--kr-fs-2xs);
-  font-weight: 750;
-  line-height: 1.4;
-  cursor: pointer;
   white-space: normal;
-}
-
-.project-audit-primary:hover:not(:disabled) {
-  background: var(--kr-accent-bg-hover);
 }
 
 .project-audit-details {
@@ -3953,12 +3918,17 @@ button.dash-badge-tech-debt {
   gap: 7px;
   min-height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--kr-accent);
+  /* KT-1899 — neutral: the project's solid action stays the header's audit step. */
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-md);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  font-weight: 700;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  font-weight: 600;
   cursor: pointer;
+}
+
+.project-git-switcher > button:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .project-git-switcher > button:disabled {

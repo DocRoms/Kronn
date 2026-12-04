@@ -537,7 +537,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             )}
             {editingEnvId === cfg.id && (
               <div className="flex-row gap-3 mt-4">
-                <button className="mcp-btn-action mcp-btn-action-primary" onClick={handleSaveSecrets} disabled={editingEnvLoading}><Save size={12} /> {editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</button>
+                <button className="mcp-btn-action" onClick={handleSaveSecrets} disabled={editingEnvLoading}><Save size={12} /> {editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</button>
                 <button className="mcp-btn-action" onClick={() => setEditingEnvId(null)}>{t('mcp.cancel')}</button>
               </div>
             )}

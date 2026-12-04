@@ -31,6 +31,7 @@ import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailH
 import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
 import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
 import { Menu } from '../components/ui/Menu';
 import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -423,16 +424,15 @@ function PlanningPageView({
           title={<><Target size={17} /> {t('planning.title')}</>}
           titleCount={tasks.length}
           headerActions={<>
-            <button
+            {/* KT-1899 — the list's one solid action until a task opens and its header takes over. */}
+            <IconButton
               ref={createTriggerRef}
-              type="button"
               className="collection-shell-icon collection-shell-primary-action"
+              variant={selectedId ? 'neutral' : 'primary'}
               onClick={() => setCreateModalOpen(true)}
-              aria-label={t('planning.quickCreate')}
-              title={t('planning.quickCreate')}
-            >
-              <Plus size={16} />
-            </button>
+              label={t('planning.quickCreate')}
+              icon={<Plus size={16} />}
+            />
             <ContextHelp title={t('contextHelp.planning.title')}>
               <p>{t('contextHelp.planning.intro')}</p>
               <ul>
@@ -871,10 +871,15 @@ function PlanningPageView({
               </div>
               <footer className="planning-create-modal-footer">
                 <button type="button" className="btn btn-ghost" onClick={closeCreateModal} disabled={creating}>{t('common.cancel')}</button>
-                <button type="submit" className="planning-create-modal-submit" disabled={!quickTitle.trim() || creating}>
-                  {creating ? <Loader2 size={15} className="spin" /> : <Plus size={15} />}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="planning-create-modal-submit"
+                  icon={creating ? <Loader2 className="spin" /> : <Plus />}
+                  disabled={!quickTitle.trim() || creating}
+                >
                   {t('planning.createAction')}
-                </button>
+                </Button>
               </footer>
             </form>
           </section>

@@ -3,6 +3,7 @@
 // and everything not encrypted (discussions, projects, workflows) stays.
 import { useState } from 'react';
 import { config as configApi } from '../lib/api';
+import { Button } from './ui/Button';
 import type { StartNewKeyResponse } from '../types/generated';
 
 interface StartNewKeyPanelProps {
@@ -40,7 +41,7 @@ export function StartNewKeyPanel({ t, onDone }: StartNewKeyPanelProps) {
             <code className="set-recovery-code" data-testid="start-new-key-token">{result.auth_token}</code>
           </>
         )}
-        <button type="button" className="btn btn-primary" onClick={onDone}>{t('authLocked.continue')}</button>
+        <Button variant="primary" onClick={onDone}>{t('authLocked.continue')}</Button>
       </div>
     );
   }
@@ -55,9 +56,9 @@ export function StartNewKeyPanel({ t, onDone }: StartNewKeyPanelProps) {
     <div className="set-expose-warn" data-testid="start-new-key-confirm">
       <p>{t('startNewKey.confirm')}</p>
       <div className="flex-row gap-4">
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={start} data-testid="start-new-key-yes">
+        <Button variant="danger" disabled={busy} onClick={start} data-testid="start-new-key-yes">
           {busy ? t('common.loading') : t('startNewKey.yes')}
-        </button>
+        </Button>
         <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
           {t('common.cancel')}
         </button>

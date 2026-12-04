@@ -5,6 +5,8 @@ import {
   type TranslationDict,
   type UILocale,
 } from './i18n';
+// The failure screen draws before React: it takes Button's stylesheet itself.
+import '../components/ui/Button.css';
 
 type LocaleLoader = (locale: UILocale) => Promise<TranslationDict>;
 
@@ -40,7 +42,9 @@ export function renderBootstrapFailure(
   detail.textContent = detailMessage;
   const retry = document.createElement('button');
   retry.type = 'button';
-  retry.className = 'btn btn-primary';
+  retry.className = 'ui-button';
+  retry.dataset.variant = 'primary';
+  retry.dataset.size = 'md';
   retry.textContent = 'Retry';
   retry.addEventListener('click', onRetry);
 

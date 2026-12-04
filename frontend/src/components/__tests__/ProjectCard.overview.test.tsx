@@ -102,6 +102,8 @@ vi.mock('../ProjectDockerPanel', () => ({
 }));
 
 import { ProjectCard } from '../ProjectCard';
+import { expectOnePrimary } from '../../test/onePrimary';
+import { visibleSolidButtons } from '../../lib/solidButtons';
 import { planning as planningApi, projects as projectsApi } from '../../lib/api';
 import type { Discussion, Project } from '../../types/generated';
 
@@ -1012,5 +1014,82 @@ describe('ProjectCard — repository overview', () => {
       fireEvent.click(screen.getByRole('button', { name: 'projects.panel.close' }));
       expect(screen.queryByTestId('detail-panel-project')).toBeNull();
     });
+  });
+});
+
+// KT-1899 — one solid button per screen. jsdom applies no stylesheet, so the
+// sections the tab hides with CSS are marked hidden before counting.
+describe('ProjectCard — one solid action per tab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearCachedResources();
+    localStorage.removeItem('kronn:projectDetailView');
+    sessionStorage.clear();
+  });
+
+  const renderTab = (view: 'overview' | 'discussions' | 'audit' | 'docker' | 'docs', project: Project = PROJECT) => render(
+    <ProjectCard
+      project={project}
+      dockerRunning
+      detailMode
+      isOpen
+      onToggleOpen={noop}
+      discussions={[]}
+      driftStatus={undefined}
+      agents={[]}
+      allSkills={[]}
+      mcpConfigs={[]}
+      workflows={[]}
+      configLanguage="fr"
+      toast={vi.fn()}
+      onNavigate={noop}
+      onSetDiscPrefill={noop}
+      onAutoRunDiscussion={noop}
+      onOpenDiscussion={noop}
+      onRefetch={noop}
+      onRefetchDiscussions={noop}
+      onRefetchSkills={noop}
+      onRefetchDrift={noop}
+      location={{ view }}
+      onLocationChange={noop}
+    />,
+  );
+
+  /** What the reader sees on `view`: the header and that tab's section only. */
+  const shownTab = (container: HTMLElement, view: string): HTMLElement => {
+    container.querySelectorAll<HTMLElement>(`.project-detail-section:not([data-project-view="${view}"])`).forEach(el => { el.hidden = true; });
+    if (view !== 'overview') container.querySelectorAll<HTMLElement>('.project-detail-overview').forEach(el => { el.hidden = true; });
+    return container;
+  };
+
+  it('overview: the next audit step is the one solid button, a real Button', () => {
+    const { container } = renderTab('overview');
+    const primary = expectOnePrimary('docState.action.openAudit', shownTab(container, 'overview'));
+    expect(primary).toHaveClass('ui-button');
+    expect(primary).toHaveAttribute('data-testid', 'project-audit-next-action');
+  });
+
+  it('discussions tab: New discussion is the one solid button; the header step turns neutral', () => {
+    const { container } = renderTab('discussions');
+    expectOnePrimary('disc.newTitle', shownTab(container, 'discussions'));
+    expect(screen.getByTestId('project-audit-next-action')).toHaveAttribute('data-variant', 'neutral');
+  });
+
+  it('audit tab: launching the audit is the one solid button', async () => {
+    const { container } = renderTab('audit');
+    await screen.findByTestId('audit-timeline-launch');
+    const primary = expectOnePrimary(/.+/, shownTab(container, 'audit'));
+    expect(primary).toHaveAttribute('data-testid', 'audit-timeline-launch');
+  });
+
+  it('docker tab: the header step leaves the solid place to the panel\'s Start all', () => {
+    const { container } = renderTab('docker');
+    expect(screen.getByTestId('project-audit-next-action')).toHaveAttribute('data-variant', 'neutral');
+    expect(visibleSolidButtons(shownTab(container, 'docker'))).toHaveLength(0);
+  });
+
+  it('a tab without its own main action keeps the header step solid', () => {
+    const { container } = renderTab('docs');
+    expectOnePrimary('docState.action.openAudit', shownTab(container, 'docs'));
   });
 });

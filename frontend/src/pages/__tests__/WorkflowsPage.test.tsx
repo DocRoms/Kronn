@@ -11,6 +11,7 @@ import {
   skills as skillsApi,
 } from '../../lib/api';
 import { WorkflowsPage } from '../WorkflowsPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { readAutomationLastVisit } from '../../lib/automationNavigation';
 import { useToast } from '../../hooks/useToast';
 import type { AgentsConfig, QuickApi, QuickExec, QuickPrompt, Skill, Workflow, WorkflowSummary } from '../../types/generated';
@@ -402,7 +403,13 @@ describe('WorkflowsPage', () => {
     expect(screen.getByRole('complementary', { name: 'Automatisation' })).toBeInTheDocument();
   });
 
-  it('groups creation and import paths behind one green sidebar action', async () => {
+  // KT-1899 — with nothing created, "Create or import" is the screen's one solid button.
+  it('shows "Create or import" as the one solid button when nothing is created', async () => {
+    await wrap(<WorkflowsPage projects={[]} onNavigateDiscussion={vi.fn()} />);
+    expectOnePrimary('Créer ou importer');
+  });
+
+  it('groups creation and import paths behind one sidebar action', async () => {
     vi.mocked(mcpsApi.overview).mockResolvedValueOnce({
       servers: [{ id: 'api-server', name: 'Configured API', api_spec: {} }],
       configs: [{ id: 'api-config', server_id: 'api-server' }],

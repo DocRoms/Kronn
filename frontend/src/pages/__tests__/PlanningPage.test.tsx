@@ -37,6 +37,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { PlanningPage } from '../PlanningPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
 import type { Discussion, PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
 
@@ -795,6 +796,8 @@ describe('PlanningPage', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'planning.createTitle' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
+    // KT-1899 — the dialog is a screen of its own: Create is its one solid button.
+    expectOnePrimary('planning.createAction', dialog);
     const input = screen.getByRole('textbox', { name: 'planning.taskTitle' });
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: 'New idea' } });

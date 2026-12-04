@@ -84,6 +84,8 @@ interface FullAuditOptions {
 }
 
 const PROJECT_DETAIL_VIEWS = PROJECT_VIEWS;
+/** KT-1899 — the tabs whose own main action is the screen's one solid button. */
+const TABS_WITH_OWN_PRIMARY: ReadonlySet<ProjectDetailView> = new Set(['discussions', 'tasks', 'audit', 'docker']);
 const PROJECT_DETAIL_VIEW_STORAGE_KEY = 'kronn:projectDetailView';
 
 function readProjectDetailView(): ProjectDetailView {
@@ -1554,6 +1556,10 @@ export function ProjectCard({
             ? { label: t('audit.revalidate.button'), run: () => setVerifyDocsOpen(true) }
             : { label: t('docState.action.openAudit'), run: openAuditView };
 
+  // KT-1899 — the next audit step is the project's solid action, except on a
+  // tab whose own main action takes that place.
+  const headerAuditSolid = !TABS_WITH_OWN_PRIMARY.has(detailView);
+
   const auditHeaderDetails = (
     <div className="project-audit-details-content">
       {dockerRunning && (
@@ -1624,7 +1630,7 @@ export function ProjectCard({
             description={<span className="project-detail-path" title={proj.path}>{proj.path}</span>}
             primaryAction={(
               <Button
-                variant="primary"
+                variant={headerAuditSolid ? 'primary' : 'neutral'}
                 icon={<ShieldCheck size={14} />}
                 data-testid={(proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? 'project-revalidate' : 'project-audit-next-action'}
                 onClick={primaryAuditAction.run}
@@ -1791,14 +1797,16 @@ export function ProjectCard({
               {auditHeaderStatus.icon} {auditHeaderStatus.label}
               {auditActive && ` ${auditStep}/${auditTotalSteps}`}
             </span>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               className="project-audit-primary"
+              icon={<ShieldCheck size={12} />}
               data-testid={(proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? 'project-revalidate' : 'project-audit-next-action'}
               onClick={(event) => { event.stopPropagation(); primaryAuditAction.run(); }}
             >
-              <ShieldCheck size={11} /> {primaryAuditAction.label}
-            </button>
+              {primaryAuditAction.label}
+            </Button>
             <DocStateSummary
               counts={docStateCounts}
               onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
@@ -2633,13 +2641,14 @@ export function ProjectCard({
                   <span>{t('projects.master.discussions.loadSuffix')}</span>
                 </div>
               )}
-              <button
-                type="button"
-                className="dash-icon-btn"
+              <Button
+                variant="primary"
+                className="project-new-discussion"
+                icon={<Plus size={14} />}
                 onClick={() => { onSetDiscPrefill({ projectId: proj.id, title: '', prompt: '' }); onNavigate('discussions'); }}
               >
-                <Plus size={12} /> {t('disc.newTitle')}
-              </button>
+                {t('disc.newTitle')}
+              </Button>
             </div>
           </div>
 

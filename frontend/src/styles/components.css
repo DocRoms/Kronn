@@ -21,14 +21,6 @@
 }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.btn-primary {
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  border-color: transparent;
-  font-weight: 700;
-}
-.btn-primary:hover:not(:disabled) { opacity: 0.9; }
-
 .btn-accent {
   background: rgba(var(--kr-accent-rgb), 0.08);
   color: var(--kr-accent);
@@ -972,22 +964,6 @@ select.input option {
   font-size: var(--kr-fs-2xs);
   color: var(--kr-text-muted);
   line-height: 1.45;
-}
-
-.disc-invite-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border: 1px solid var(--kr-accent);
-  border-radius: 4px;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  cursor: pointer;
-}
-
-.disc-invite-copy-btn:hover {
-  filter: brightness(1.1);
 }
 
 .disc-invite-expires-hint {

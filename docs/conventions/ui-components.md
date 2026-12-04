@@ -381,8 +381,15 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   IconButton in width too. The test reads the media blocks, which jsdom
   cannot evaluate.
 - **Primary text colour.** An accent fill writes its text in
-  `--kr-text-on-accent`, never `--kr-bg-base`: the primary `Button` and the
-  shared `.btn-primary` are pinned by `tokens-defined.test.ts`.
+  `--kr-text-on-accent`, never `--kr-bg-base`: the primary `Button` is
+  pinned by `tokens-defined.test.ts`.
+- **One solid action per screen (KT-1899).** Only `Button` / `IconButton`
+  `variant="primary"` is solid, and a screen shows one: an open modal dialog
+  is a screen of its own, and each section of a Settings sub-page too
+  (`data-solid-scope`). A list's "+" is the primary while nothing is open.
+  Green marks a status, never a button. `solidButtons.test.ts` scans the
+  stylesheets for another solid or green button; in development,
+  `useSolidButtonCheck` warns in the console when a screen shows more than one.
 - **Text inside a component** goes through `useT()` (`ui.*` keys); the
   caller passes every other label.
 

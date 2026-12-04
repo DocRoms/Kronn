@@ -15,6 +15,7 @@ vi.mock('../../lib/api', async () => {
 import { projects as projectsApi } from '../../lib/api';
 import { AuditTimeline, type AuditTimelineProps } from '../AuditTimeline';
 import type { AgentDetection } from '../../types/generated';
+import { visibleSolidButtons } from '../../lib/solidButtons';
 
 const wrap = (ui: ReactElement) => render(<I18nProvider>{ui}</I18nProvider>);
 
@@ -157,10 +158,10 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
     expect(broken).toHaveTextContent('src/gone.rs:3');
     expect(banner).toHaveTextContent('ne pointent plus vers le code');
     expect(onVersionValidated).not.toHaveBeenCalled();
-    // One primary, named by its outcome: the same action as the header's « Vérifier la doc ».
-    // The retry is a quiet link, not a second button of the same weight.
-    const primaries = within(banner).getAllByRole('button').filter(b => b.className.includes('audit-tl-btn-primary'));
-    expect(primaries).toHaveLength(1);
+    // The fix action, named by its outcome, replaces the validation; the retry is a quiet link.
+    // KT-1899 — neither is solid: the tab's one solid button is the launch.
+    expect(within(banner).getByTestId('audit-timeline-fix-broken')).toHaveClass('audit-tl-btn');
+    expect(visibleSolidButtons(banner)).toHaveLength(0);
     expect(within(banner).queryByTestId('audit-timeline-validate-version')).toBeNull();
     await userEvent.click(within(banner).getByRole('button', { name: 'Corriger les citations et chemins' }));
     expect(onVerifyDocs).toHaveBeenCalledTimes(1);

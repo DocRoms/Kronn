@@ -42,6 +42,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 import { McpPage } from '../McpPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { mcps as mcpsApi, discussions as discussionsApi, assistantConversations as assistantApi, config as configApi } from '../../lib/api';
 import { dictionaries } from '../../lib/i18n/testing';
 import type { McpOverview, McpConfigDisplay, McpServer, McpDefinition, Project, AgentType, McpProbeResponse } from '../../types/generated';
@@ -322,6 +323,30 @@ describe('McpPage', () => {
     expect(screen.getByRole('region', { name: 'Aperçu du rescan' })).toHaveTextContent('2');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Appliquer le rescan' })); });
     expect(mcpsApi.refresh).toHaveBeenLastCalledWith(false);
+  });
+
+  // KT-1899 — one solid button per screen: Add on the overview, Test on a plugin.
+  it('shows Add as the overview\'s one solid button, with Test all a neutral bar button', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    expectOnePrimary('Ajouter');
+    expect(screen.getByTestId('mcp-test-project')).toHaveAttribute('data-variant', 'neutral');
+  });
+
+  it('shows Test as an open plugin\'s one solid button, the list\'s Add turning neutral', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('GitHub');
+    await act(async () => {});
+    expect(expectOnePrimary('Tester')).toHaveAttribute('data-testid', 'mcp-header-probe');
+    expect(getAddPluginButton()).toHaveAttribute('data-variant', 'neutral');
   });
 
   it('surfaces a label save failure and keeps the editor open', async () => {

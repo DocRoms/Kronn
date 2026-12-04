@@ -36,7 +36,7 @@ import { formatRelativeTime } from '../lib/relativeTime';
 import { ArtifactImportDialog } from '../components/ArtifactImportDialog';
 import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { citedIn } from '../lib/exportReport';
-import type { CitedObject } from '../types/generated';
+import type { CitedObject, WorkflowSummary } from '../types/generated';
 import { triggerDownload } from '../lib/downloadBlob';
 import { exportRedactionNotice } from '../lib/redactedFields';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
@@ -190,6 +190,9 @@ function useDismissibleDetails<T extends HTMLDetailsElement>() {
 
 interface PagesPageProps {
   projects?: Project[];
+  /** The workflow list, to tell an Artifact refreshed on its own (cron, watch,
+   *  tracker) from one synced by hand. */
+  workflows?: WorkflowSummary[];
   /** A Page to open once the library is loaded, when the page keeps its own selection. */
   initialSelectedPageId?: string | null;
   onInitialSelectionConsumed?: () => void;
@@ -206,6 +209,7 @@ interface PagesPageProps {
 
 export function PagesPage({
   projects = [],
+  workflows,
   initialSelectedPageId,
   onInitialSelectionConsumed,
   selectedPageId,
@@ -589,6 +593,11 @@ export function PagesPage({
 
   // What the button label counts and what a click replays: one definition
   // (`replayQueue`), so the count never promises a run the click skips.
+  // KT-1899 — Sync takes Open's place as the solid action only for an Artifact
+  // whose linked workflows all wait for a person (no cron, watch or tracker).
+  const syncByHand = workflows !== undefined && linkedWorkflows.length > 0
+    && !linkedWorkflows.some(link => link.enabled
+      && (workflows.find(summary => summary.id === link.id)?.trigger_type ?? 'manual') !== 'manual');
   const queuedWorkflows = replayQueue(linkedWorkflows, id => workflowRuns[id]?.state === 'running');
   const anyWorkflowRunning = linkedWorkflows.some(workflow => workflowRuns[workflow.id]?.state === 'running');
   // A run-all batch is global (its guard survives a Page switch), so it blocks
@@ -1055,6 +1064,43 @@ export function PagesPage({
   // La Page suit le thème de Kronn, pas celui du système.
   useLivePageTheme(iframeRef, bridgeChannel);
 
+  // The header's Open and Sync: one of them is the solid action (syncByHand).
+  const openAction = detail && (
+    <a
+      key="open"
+      className="ui-button"
+      data-variant={syncByHand ? 'neutral' : 'primary'}
+      data-size="md"
+      href={standaloneLivePageUrl(detail.id)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={t('pages.openInNewTab', detail.title)}
+      title={t('pages.openInNewTab', detail.title)}
+    >
+      <span className="ui-button-icon" aria-hidden="true"><ExternalLink /></span>
+      <span className="ui-button-label">{t('pages.openInNewTabLabel')}</span>
+    </a>
+  );
+  // Sync opens the side panel's sync tab, so it stays a toggle button.
+  const syncAction = (
+    <Button
+      key="sync"
+      variant={syncByHand ? 'primary' : 'neutral'}
+      icon={<RefreshCw />}
+      data-testid="live-page-refresh-menu"
+      data-state={lastRefreshAt ? 'synced' : 'waiting'}
+      title={lastRefreshAt
+        ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
+        : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
+      aria-expanded={sidePanel === 'sync'}
+      aria-controls="live-page-side-panel"
+      onClick={() => toggleSidePanel('sync')}
+      ref={syncTriggerRef}
+    >
+      {t('pages.syncAction')}
+    </Button>
+  );
+
   return (
     <div className="live-pages" data-testid="live-pages-page">
       <CollectionShell<LivePage>
@@ -1079,9 +1125,17 @@ export function PagesPage({
         titleCount={pages.length}
         hideSelectMultipleMenu
         headerActions={({ enterSelectionMode }) => <>
-          <button type="button" className="disc-icon-btn" onClick={() => setImportOpen(true)} title={t('pages.import.title')} aria-label={t('pages.import.title')}><Upload size={16} /></button>
+          {/* KT-1899 — Import is the list's one solid action until an Artifact opens; Refresh is neutral. */}
+          <IconButton
+            className="disc-icon-btn collection-shell-primary-action"
+            variant={detail ? 'neutral' : 'primary'}
+            data-testid="live-pages-import-trigger"
+            onClick={() => setImportOpen(true)}
+            label={t('pages.import.title')}
+            icon={<Upload size={16} />}
+          />
           <button type="button" className="disc-icon-btn" onClick={enterSelectionMode} title={t('pages.bulk.start')} aria-label={t('pages.bulk.start')}><ListChecks size={16} /></button>
-          <button type="button" className="disc-icon-btn collection-shell-primary-action" onClick={() => void refresh()} title={t('pages.refresh')} aria-label={t('pages.refresh')}><RefreshCw size={15} className={loading ? 'spin' : undefined} /></button>
+          <button type="button" className="disc-icon-btn" onClick={() => void refresh()} title={t('pages.refresh')} aria-label={t('pages.refresh')}><RefreshCw size={15} className={loading ? 'spin' : undefined} /></button>
         </>}
         actions={[
           {
@@ -1398,38 +1452,9 @@ export function PagesPage({
                   <DatasetWeightBadge bytes={totalDatasetSize} variant="header" />
                 </>
               )}
-              primaryAction={(
-                <a
-                  className="ui-button"
-                  data-variant="primary"
-                  data-size="md"
-                  href={standaloneLivePageUrl(detail.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={t('pages.openInNewTab', detail.title)}
-                  title={t('pages.openInNewTab', detail.title)}
-                >
-                  <span className="ui-button-icon" aria-hidden="true"><ExternalLink /></span>
-                  <span className="ui-button-label">{t('pages.openInNewTabLabel')}</span>
-                </a>
-              )}
+              primaryAction={syncByHand ? syncAction : openAction}
               secondaryActions={[
-                // Sync opens the side panel's sync tab, so it stays a toggle button.
-                <Button
-                  key="sync"
-                  icon={<RefreshCw />}
-                  data-testid="live-page-refresh-menu"
-                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
-                  title={lastRefreshAt
-                    ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
-                    : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
-                  aria-expanded={sidePanel === 'sync'}
-                  aria-controls="live-page-side-panel"
-                  onClick={() => toggleSidePanel('sync')}
-                  ref={syncTriggerRef}
-                >
-                  {t('pages.syncAction')}
-                </Button>,
+                syncByHand ? openAction : syncAction,
                 <details key="export" className="live-pages-export-menu" data-testid="live-page-export-menu" ref={exportMenuRef}>
                   <summary aria-label={t('pages.export')}><Download size={13} /><span className="live-pages-action-label">{t('pages.export')}</span><ChevronDown size={12} /></summary>
                   <div className="live-pages-export-popover">

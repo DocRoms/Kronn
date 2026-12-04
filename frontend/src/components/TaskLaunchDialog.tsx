@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { Button } from './ui/Button';
 import {
   agents,
   config as configApi,
@@ -410,10 +411,9 @@ function TaskLaunchDialogContent({
 
         <footer>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-          <button type="button" className="btn btn-primary" onClick={() => void submit()} disabled={busy || !branch.trim()}>
-            {busy && <Loader2 size={13} className="spin" />}
+          <Button variant="primary" icon={busy ? <Loader2 size={13} className="spin" /> : undefined} onClick={() => void submit()} disabled={busy || !branch.trim()}>
             {busy ? t('orch.launching') : t('orch.launch')}
-          </button>
+          </Button>
         </footer>
       </section>
     </div>

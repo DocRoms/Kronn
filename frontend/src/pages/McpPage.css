@@ -159,11 +159,6 @@
   gap: var(--kr-sp-3);
 }
 
-.mcp-btn-action-primary {
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-}
-
 /* ── Icon button ────────────────────────────────────────── */
 .mcp-icon-btn {
   background: none;

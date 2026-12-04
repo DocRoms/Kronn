@@ -1897,6 +1897,18 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
     };
   }, [liveRun, runs, workflow.id, workflow.steps]);
 
+  // Stop the in-flight run: it needs the run id from run_start. Cancelling
+  // cascades to in-flight agents and child batches.
+  const cancelLiveRun = async () => {
+    const runId = effectiveLiveRun?.runId;
+    if (!runId || !confirm(t('wf.cancelRunConfirm'))) return;
+    try {
+      await workflowsApi.cancelRun(workflow.id, runId);
+    } catch (e) {
+      console.warn('cancelRun failed:', e);
+    }
+  };
+
   // Elapsed badges only need a clock while a run is active. Keeping this
   // interval alive on a 500-run history repainted the whole detail tree every
   // second even though no visible value changed.
@@ -1986,7 +1998,12 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
           <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={sidePanel.details.onToggle} />
           <ShadowStatusButton steps={workflow.steps} projects={projects} onOpen={() => onEdit('shadow')} t={t} />
         </>}
-        primaryAction={(
+        // KT-1683 — on a running execution, Stop takes Launch's place as the one solid action.
+        primaryAction={effectiveLiveRun?.runId ? (
+          <Button variant="primary" icon={<Square />} onClick={() => void cancelLiveRun()} data-testid="wf-stop-run">
+            {t('wf.cancelRun')}
+          </Button>
+        ) : (
           <Button
             variant="primary"
             icon={triggering ? <Loader2 className="spin" /> : <Play />}
@@ -2361,29 +2378,6 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 + (liveRun.currentStepStartedAt ? Date.now() - liveRun.currentStepStartedAt : 0)
               )}
             </span>
-            {/* Stop the in-flight run. Disabled until run_start lands
-                (we need the run_id to call cancelRun). Cancelling
-                cascades to in-flight agents + child batches; the runner
-                short-circuits at the next checkpoint. */}
-            {liveRun.runId && (
-              <button
-                className="wf-run-cancel-btn"
-                style={{ marginLeft: 'auto' }}
-                onClick={async () => {
-                  if (!liveRun.runId) return;
-                  if (!confirm(t('wf.cancelRunConfirm'))) return;
-                  try {
-                    await workflowsApi.cancelRun(workflow.id, liveRun.runId);
-                  } catch (e) {
-                    console.warn('cancelRun failed:', e);
-                  }
-                }}
-                title={t('wf.cancelRun')}
-              >
-                <Square size={10} style={{ fill: 'currentColor' }} />
-                {t('wf.cancelRun')}
-              </button>
-            )}
           </div>
 
           {/* Progress bar */}

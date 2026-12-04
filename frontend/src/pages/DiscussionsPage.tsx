@@ -98,7 +98,9 @@ import {
   ListTodo,
   Download,
   Copy,
+  Plus,
 } from 'lucide-react';
+import { Button } from '../components/ui/Button';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import {
   composerMentions,
@@ -5598,6 +5600,10 @@ export function DiscussionsPage({
             )}
             <MessageSquare size={48} style={{ marginBottom: 16, opacity: 0.3 }} />
             <p style={{ fontSize: 14 }}>{t('disc.selectOrCreate')}</p>
+            {/* KT-1899 — with nothing open, starting a discussion is the page's one primary. */}
+            <Button variant="primary" icon={<Plus />} onClick={() => setShowNewDiscussion(true)}>
+              {t('disc.newTitle')}
+            </Button>
           </div>
         )}
       </div>

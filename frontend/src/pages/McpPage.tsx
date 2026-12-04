@@ -1,4 +1,5 @@
 import { X, FileText } from 'lucide-react';
+import { Button } from '../components/ui/Button';
 import { RecoveryRestorePanel } from '../components/RecoveryRestorePanel';
 import { PluginPortabilityModal } from '../components/PluginPortabilityModal';
 import { AddPluginModal } from '../components/plugins/AddPluginModal';
@@ -106,13 +107,9 @@ export function McpPage(props: McpPageProps) {
 
             <div className="flex-row gap-4" style={{ justifyContent: 'flex-end' }}>
               <button className="mcp-btn-action" onClick={() => setContextEditor(null)}>{t('mcp.cancel')}</button>
-              <button
-                className="mcp-btn-action mcp-btn-action-primary"
-                onClick={handleSaveContext}
-                disabled={contextSaving}
-              >
+              <Button variant="primary" onClick={handleSaveContext} disabled={contextSaving}>
                 {contextSaving ? t('mcp.saving') : t('mcp.save')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

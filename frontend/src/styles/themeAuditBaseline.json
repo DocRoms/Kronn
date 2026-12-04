@@ -334,13 +334,13 @@
     },
     "pages/WorkflowsPage.css": {
       "font-size": 58,
-      "radius": 80,
+      "radius": 79,
       "colour": 21,
       "breakpoint": 18
     },
     "styles/components.css": {
       "font-size": 12,
-      "radius": 9,
+      "radius": 8,
       "colour": 6
     },
     "styles/reset.css": {

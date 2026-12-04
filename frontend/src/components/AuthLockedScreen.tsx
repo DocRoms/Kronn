@@ -10,6 +10,7 @@ import { ApiRequestError } from '../lib/apiRequestError';
 import type { ToastFn } from '../hooks/useToast';
 import { RecoveryRestorePanel } from './RecoveryRestorePanel';
 import { StartNewKeyPanel } from './StartNewKeyPanel';
+import { Button } from './ui/Button';
 import { KeyRound } from 'lucide-react';
 
 const AUTH_AND_TLS_DOC_URL = 'https://github.com/DocRoms/Kronn/blob/main/docs/operations/auth-and-tls.md';
@@ -119,20 +120,19 @@ export function AuthLockedScreen({ onRestored }: AuthLockedScreenProps) {
             <>
               <p>{t('authLocked.newTokenDone')}</p>
               <code className="set-recovery-code" data-testid="auth-locked-new-token">{newToken}</code>
-              <button type="button" className="btn btn-primary" onClick={onRestored}>
+              <Button variant="primary" onClick={onRestored}>
                 {t('authLocked.continue')}
-              </button>
+              </Button>
             </>
           ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
+            <Button
+              variant="primary"
               disabled={busy}
               onClick={replaceToken}
               data-testid="auth-locked-new-token-btn"
             >
               {busy ? t('common.loading') : t('authLocked.newToken')}
-            </button>
+            </Button>
           )}
         </div>
       )}
