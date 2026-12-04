@@ -270,12 +270,13 @@ describe('CollectionShell — list settings (KT-1893)', () => {
     render(<Fixture
       createAction={{ label: 'New thing', onSelect: () => {} }}
       createActionRef={triggerRef}
-      filterAction={{ label: 'Filter', onSelect: () => {}, expanded: true, active: true }}
-      filterPanel={<div data-testid="panel">Filters</div>}
+      filterAction={{ label: 'Filter', onSelect: () => {}, expanded: true, active: true, controls: 'panel-id' }}
+      filterPanel={<div id="panel-id" data-testid="panel">Filters</div>}
     />);
     const header = screen.getByRole('textbox', { name: 'Search' }).closest('.collection-shell-header');
     expect(header?.nextElementSibling).toBe(screen.getByTestId('panel'));
     expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-controls', 'panel-id');
     expect(triggerRef.current).toBe(screen.getByRole('button', { name: 'New thing' }));
   });
 });

@@ -8,7 +8,7 @@ import {
   ChevronRight,
   Circle,
   Clock3,
-  Filter,
+  Copy,
   Folder,
   GitBranch,
   History,
@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Star,
   Target,
   X,
 } from 'lucide-react';
@@ -31,15 +32,15 @@ import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailH
 import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
 import { Button } from '../components/ui/Button';
-import { IconButton } from '../components/ui/IconButton';
 import { Menu } from '../components/ui/Menu';
 import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell } from '../components/CollectionShell';
-import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
-import { CollectionRowActions } from '../components/CollectionRowActions';
+import { CollectionShell, type CollectionSectionsContext } from '../components/CollectionShell';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
+import type { MenuItem } from '../components/ui/Menu';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { TaskDescription } from '../components/TaskDescription';
 import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
@@ -83,8 +84,12 @@ interface TaskCounts {
 }
 
 const PRIORITIES: PlanningTaskPriority[] = ['critical', 'high', 'normal', 'low'];
-const ACTIVE_STATUSES: PlanningTaskStatus[] = ['idea', 'todo', 'in_progress', 'blocked'];
 const PLANNING_COLLAPSED_STORAGE_KEY = 'kronn:planningCollapsedSections';
+// One tone per status, for the list row and the detail header alike: blocked
+// keeps the error colour it always had.
+const TASK_STATUS_TONE: Record<PlanningTaskStatus, StatusTone> = {
+  idea: 'neutral', todo: 'neutral', in_progress: 'info', blocked: 'danger', done: 'success', archived: 'neutral',
+};
 
 function readCollapsedPlanningSections(): Set<string> {
   try {
@@ -123,7 +128,7 @@ function PlanningPageView({
   toast,
   onNavigateDiscussion,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const isMobile = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tasks, setTasks] = useState<PlanningTaskSummary[]>([]);
@@ -288,8 +293,6 @@ function PlanningPageView({
     () => [...new Set(tasks.flatMap(task => task.tags))].sort((a, b) => a.localeCompare(b)),
     [tasks],
   );
-  const activeTasks = tasks.filter(task => ACTIVE_STATUSES.includes(task.status));
-  const completedTasks = tasks.filter(task => task.status === 'done');
   const duplicateCandidates = useMemo(() => {
     const query = titleTokens(quickTitle);
     if (query.size === 0) return [];
@@ -400,6 +403,12 @@ function PlanningPageView({
     }
   };
 
+  const copyTaskId = useCallback((id: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(id))
+      .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+  }, [t, toast]);
+
   const archiveSelectedTasks = async (selected: PlanningTaskSummary[]) => {
     if (selected.length === 0 || !confirm(t('collection.archiveConfirm', selected.length))) return;
     try {
@@ -415,41 +424,141 @@ function PlanningPageView({
     }
   };
 
+  const getTaskId = useCallback((task: PlanningTaskSummary) => task.id, []);
+  const getTaskTitle = useCallback((task: PlanningTaskSummary) => task.title, []);
+  const isFavoriteTask = useCallback((task: PlanningTaskSummary) => favoriteIds.has(task.id), [favoriteIds]);
+  const toggleFavoriteTask = useCallback((task: PlanningTaskSummary) => toggleFavorite(task.id), [toggleFavorite]);
+  const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
+  const archiveRef = useRef(archiveSelectedTasks);
+  useEffect(() => { archiveRef.current = archiveSelectedTasks; });
+
+  // KT-1893 — the row as data: reference, parent and subtasks on the meta
+  // line, the status (or "awaiting merge") as the row status.
+  const row = useMemo<CollectionRowModel<PlanningTaskSummary>>(() => ({
+    getMeta: (task, state) => {
+      const parts = [task.reference];
+      if (task.parent_reference) parts.push(`${task.parent_reference} ${task.parent_title ?? ''}`.trim());
+      if (task.total_subtasks > 0) parts.push(`${task.completed_subtasks}/${task.total_subtasks}`);
+      // A shortcut section does not say which project the task is in.
+      if (state.sectionId === 'favorites' || state.sectionId === 'recent') {
+        parts.push(...task.project_ids.map(id => projectNames.get(id) ?? id.slice(0, 8)));
+      }
+      return parts.join(' · ');
+    },
+    getStatus: task => (task.awaiting_merge
+      ? {
+        tone: 'warning',
+        label: t('planning.row.awaitingMerge'),
+        hint: `${t('planning.status.awaitingMerge', shortBranch(task.awaiting_merge.branch))} — ${awaitingMergeTitle(task.awaiting_merge)}`,
+        testId: 'planning-row-status',
+      }
+      : { tone: TASK_STATUS_TONE[task.status], label: t(`planning.status.${task.status}`), testId: 'planning-row-status' }),
+    rowActions: task => {
+      const actions: MenuItem[] = [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyTaskId(task.id) }];
+      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current([task]).catch(() => {}); } });
+      return actions;
+    },
+  }), [copyTaskId, projectNames, t]);
+
+  const sections = ({ visibleItems, selectionMode }: CollectionSectionsContext<PlanningTaskSummary>): CollectionSection<PlanningTaskSummary>[] => {
+    // A search unfolds every section; a selection unfolds the projects too.
+    const section = (id: string, unfoldInSelection: boolean) => ({
+      collapsed: (!unfoldInSelection || !selectionMode) && isSectionCollapsed(id),
+      onToggle: () => toggleSection(id),
+    });
+    const favorites = selectionMode ? [] : visibleItems.filter(task => favoriteIds.has(task.id));
+    const recent = selectionMode ? [] : visibleItems
+      .filter(task => !favoriteIds.has(task.id))
+      .sort(byMostRecentlyUpdated)
+      .slice(0, 10);
+    const projectGroups = [...new Set(visibleItems.flatMap(task => task.project_ids))]
+      .map(id => ({ id, label: projectNames.get(id) ?? id.slice(0, 8) }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+    const generalTasks = visibleItems.filter(task => task.project_ids.length === 0);
+    const groups: CollectionSection<PlanningTaskSummary>[] = [];
+    if (generalTasks.length > 0) groups.push({
+      id: 'general', label: t('disc.general'), icon: <Target size={12} />, items: generalTasks,
+      count: counts.unassigned, ...section('general', true),
+    });
+    for (const project of projectGroups) {
+      const items = visibleItems.filter(task => task.project_ids.includes(project.id));
+      groups.push({
+        id: `project:${project.id}`, label: project.label, icon: <Folder size={12} />, items,
+        count: counts.byProject[project.id] ?? items.length, ...section(`project:${project.id}`, true),
+      });
+    }
+    const out: CollectionSection<PlanningTaskSummary>[] = [];
+    if (favorites.length > 0) out.push({ id: 'favorites', label: t('disc.favorites'), icon: <Star size={12} />, items: favorites, ...section('favorites', false) });
+    if (recent.length > 0) out.push({ id: 'recent', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, ...section('recent', false) });
+    if (visibleItems.length > 0) out.push({
+      id: 'projects', label: t('projects.title'), icon: <Folder size={12} />, count: counts.total,
+      sections: groups, ...section('projects', true),
+    });
+    return out;
+  };
+
   return (
     <div className="planning-page">
       <div className="planning-shell">
         <CollectionShell<PlanningTaskSummary>
           ariaLabel={t('planning.title')}
           getItemPath={task => planningTaskPath(task.id)}
+          // One count, like the other lists: the active / done split did not fit the bar.
           title={<><Target size={17} /> {t('planning.title')}</>}
           titleCount={tasks.length}
-          headerActions={<>
-            {/* KT-1899 — the list's one solid action until a task opens and its header takes over. */}
-            <IconButton
-              ref={createTriggerRef}
-              className="collection-shell-icon collection-shell-primary-action"
-              variant={selectedId ? 'neutral' : 'primary'}
-              onClick={() => setCreateModalOpen(true)}
-              label={t('planning.quickCreate')}
-              icon={<Plus size={16} />}
-            />
-            <ContextHelp title={t('contextHelp.planning.title')}>
-              <p>{t('contextHelp.planning.intro')}</p>
-              <ul>
-                <li>{t('contextHelp.planning.global')}</li>
-                <li>{t('contextHelp.planning.discussions')}</li>
-                <li>{t('contextHelp.planning.priority')}</li>
-                <li>{t('contextHelp.planning.orchestration')}</li>
-              </ul>
-              <p className="kr-context-help-agent-note">{t('contextHelp.planning.mcp')}</p>
-            </ContextHelp>
-          </>}
+          headerActions={<ContextHelp title={t('contextHelp.planning.title')}>
+            <p>{t('contextHelp.planning.intro')}</p>
+            <ul>
+              <li>{t('contextHelp.planning.global')}</li>
+              <li>{t('contextHelp.planning.discussions')}</li>
+              <li>{t('contextHelp.planning.priority')}</li>
+              <li>{t('contextHelp.planning.orchestration')}</li>
+            </ul>
+            <p className="kr-context-help-agent-note">{t('contextHelp.planning.mcp')}</p>
+          </ContextHelp>}
+          createAction={{
+            label: t('planning.quickCreate'), onSelect: () => setCreateModalOpen(true),
+            // KT-1899 — the list's one solid action until a task opens and its header takes over.
+            primary: !selectedId,
+          }}
+          createActionRef={createTriggerRef}
+          filterAction={{
+            label: t('planning.filters'),
+            onSelect: () => setFiltersOpen(value => !value),
+            active: activeFilterCount > 0,
+            expanded: filtersOpen,
+            controls: 'planning-search-options',
+          }}
+          filterPanel={filtersOpen ? <div id="planning-search-options" className="collection-shell-search-options planning-filters">
+            <select value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus | '')} aria-label={t('planning.allStatuses')}>
+              <option value="">{t('planning.allStatuses')}</option>
+              {(['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => <option key={value} value={value}>{t(`planning.status.${value}`)}</option>)}
+            </select>
+            <select value={projectId} onChange={event => setProjectId(event.target.value)} aria-label={t('planning.allProjects')}>
+              <option value="">{t('planning.allProjects')}</option>
+              {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+            <select value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as PlanningTaskPriority | '')} aria-label={t('planning.allPriorities')}>
+              <option value="">{t('planning.allPriorities')}</option>
+              {PRIORITIES.map(value => <option key={value} value={value}>{t(`planning.priority.${value}`)}</option>)}
+            </select>
+            <select value={withDiscussion} onChange={event => setWithDiscussion(event.target.value as typeof withDiscussion)} aria-label={t('planning.allLinks')}>
+              <option value="">{t('planning.allLinks')}</option><option value="yes">{t('planning.withDiscussion')}</option><option value="no">{t('planning.withoutDiscussion')}</option>
+            </select>
+            {tags.length > 0 && <select value={tag} onChange={event => setTag(event.target.value)} aria-label={t('planning.allTags')}>
+              <option value="">{t('planning.allTags')}</option>{tags.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>}
+          </div> : null}
           items={tasks}
-          getId={task => task.id}
-          getLabel={task => `${task.title} ${task.reference} ${task.tags.join(' ')}`}
-          // The backend search also matches the description; filtering again on
-          // the label would hide rows the counts still include.
+          getId={getTaskId}
+          getLabel={getTaskTitle}
+          // The backend search also matches the reference, the tags and the
+          // description; filtering again here would hide rows the counts include.
           filterQuery={false}
+          isFavorite={isFavoriteTask}
+          onToggleFavorite={toggleFavoriteTask}
+          // The favourites filter chip waits for KT-1896.
+          showControls={false}
           persistence={{
             query: search,
             onQueryChange: setSearch,
@@ -468,6 +577,8 @@ function PlanningPageView({
             disabled: selected => selected.length === 0,
             onSelect: archiveSelectedTasks,
           }]}
+          row={row}
+          sections={sections}
           isMobile={isMobile}
           sidebarOpen={sidebarOpen}
           onSidebarOpenChange={setSidebarOpen}
@@ -484,192 +595,23 @@ function PlanningPageView({
             selectMultiple: t('collection.selectMultiple'),
             cancelSelection: t('collection.cancelSelection'),
             selectedCount: count => t('collection.selectedCount', count),
+            rowActions: t('collection.moreActions'),
+            addFavorite: t('wf.pin'),
+            removeFavorite: t('wf.unpin'),
           }}
           slots={{
-            sidebarHeaderEnd: <button
-              type="button"
-              className="collection-shell-search-action collection-shell-search-action-icon"
-              data-active={filtersOpen || activeFilterCount > 0}
-              onClick={() => setFiltersOpen(value => !value)}
-              aria-expanded={filtersOpen}
-              aria-controls={filtersOpen ? 'planning-search-options' : undefined}
-              aria-label={t('planning.filters')}
-              title={t('planning.filters')}
-            >
-              <Filter size={14} aria-hidden="true" />
-            </button>,
-            afterSidebarHeader: <>
-              {filtersOpen && <div id="planning-search-options" className="collection-shell-search-options planning-filters">
-                <select value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus | '')} aria-label={t('planning.allStatuses')}>
-                  <option value="">{t('planning.allStatuses')}</option>
-                  {(['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => <option key={value} value={value}>{t(`planning.status.${value}`)}</option>)}
-                </select>
-                <select value={projectId} onChange={event => setProjectId(event.target.value)} aria-label={t('planning.allProjects')}>
-                  <option value="">{t('planning.allProjects')}</option>
-                  {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-                </select>
-                <select value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as PlanningTaskPriority | '')} aria-label={t('planning.allPriorities')}>
-                  <option value="">{t('planning.allPriorities')}</option>
-                  {PRIORITIES.map(value => <option key={value} value={value}>{t(`planning.priority.${value}`)}</option>)}
-                </select>
-                <select value={withDiscussion} onChange={event => setWithDiscussion(event.target.value as typeof withDiscussion)} aria-label={t('planning.allLinks')}>
-                  <option value="">{t('planning.allLinks')}</option><option value="yes">{t('planning.withDiscussion')}</option><option value="no">{t('planning.withoutDiscussion')}</option>
-                </select>
-                {tags.length > 0 && <select value={tag} onChange={event => setTag(event.target.value)} aria-label={t('planning.allTags')}>
-                  <option value="">{t('planning.allTags')}</option>{tags.map(value => <option key={value} value={value}>{value}</option>)}
-                </select>}
-              </div>}
-              <div className="planning-sidebar-summary">
-                <span><strong>{activeTasks.length}</strong>{t('planning.activeCount')}</span>
-                <span><strong>{completedTasks.length}</strong>{t('planning.doneCount')}</span>
-              </div>
+            renderEmpty: () => (tasksSettled
+              ? <><Target size={24} /> {t(search.trim() || activeFilterCount > 0 ? 'planning.emptyBacklogFiltered' : 'planning.emptyBacklog')}</>
+              : <LoadingState message={t('common.loading')} />),
+            // A truncated list says so under its last row, above the shortcuts.
+            sidebarFooter: <>
+              {tasksTruncated && <p className="planning-truncated" role="status">{t('planning.truncated', tasks.length, counts.total)}</p>}
+              <CollectionSidebarFooter
+                label={t('planning.sidebar.hint')}
+                navigateLabel={t('disc.sidebar.navigate')}
+                searchLabel={t('disc.sidebar.searchShortcut')}
+              />
             </>,
-            renderList: ({
-              visibleItems,
-              canMultiSelect,
-              isMultiSelected,
-              toggleMultiSelection,
-              getRowProps,
-            }) => {
-              const favorites = canMultiSelect
-                ? []
-                : visibleItems.filter(task => favoriteIds.has(task.id));
-              const recent = canMultiSelect
-                ? []
-                : visibleItems
-                  .filter(task => !favoriteIds.has(task.id))
-                  .sort(byMostRecentlyUpdated)
-                  .slice(0, 10);
-              const projectNames = new Map(projects.map(project => [project.id, project.name]));
-              const projectIds = new Set(visibleItems.flatMap(task => task.project_ids));
-              const projectGroups = [...projectIds]
-                .map(id => ({
-                  id,
-                  label: projectNames.get(id) ?? id.slice(0, 8),
-                  tasks: visibleItems.filter(task => task.project_ids.includes(id)),
-                  count: counts.byProject[id],
-                }))
-                .sort((left, right) => left.label.localeCompare(right.label));
-              const generalTasks = visibleItems.filter(task => task.project_ids.length === 0);
-              const collapsedInCurrentMode = (section: string) => (
-                !canMultiSelect && isSectionCollapsed(section)
-              );
-
-              const row = (task: PlanningTaskSummary, keyPrefix: string) => {
-                const rowProps = getRowProps(task);
-                const multiSelected = isMultiSelected(task);
-                return <div className="disc-swipe-wrap planning-sidebar-row" key={`${keyPrefix}-${task.id}`}>
-                  <div className="disc-item" data-active={task.id === selectedId} data-selected={multiSelected} data-status={task.status}>
-                    {canMultiSelect && <input
-                      type="checkbox"
-                      aria-label={`${task.title} ${t('collection.selectItem')}`}
-                      checked={multiSelected}
-                      onChange={() => toggleMultiSelection(task.id)}
-                    />}
-                    <button type="button" {...rowProps} className={`${rowProps.className} disc-item-open`}>
-                      <span className="disc-item-content">
-                        {task.parent_reference && <span className="planning-sidebar-parent">{task.parent_reference} · {task.parent_title}</span>}
-                        <span className="disc-item-title"><span className="disc-item-title-text">{task.title}</span></span>
-                        <span className="disc-item-meta">
-                          <span className="planning-ref">{task.reference}</span>
-                          {!task.awaiting_merge && <span className="planning-status" data-status={task.status}>{t(`planning.status.${task.status}`)}</span>}
-                          {task.total_subtasks > 0 && <span>{task.completed_subtasks}/{task.total_subtasks}</span>}
-                        </span>
-                        {task.awaiting_merge && (
-                          <span
-                            className="planning-status planning-sidebar-awaiting"
-                            data-status="awaiting_merge"
-                            title={awaitingMergeTitle(task.awaiting_merge)}
-                          >
-                            {t('planning.status.awaitingMerge', shortBranch(task.awaiting_merge.branch))}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {!canMultiSelect && <CollectionRowActions
-                      itemName={task.title}
-                      favorite={{
-                        active: favoriteIds.has(task.id),
-                        onToggle: () => toggleFavorite(task.id),
-                        activeLabel: t('wf.unpin'),
-                        inactiveLabel: t('wf.pin'),
-                      }}
-                      menuLabel={t('collection.moreActions')}
-                      copyId={task.id}
-                      copyLabel={t('disc.copyId')}
-                      actions={task.status === 'archived' ? [] : [{
-                        id: 'archive',
-                        label: t('disc.archive'),
-                        icon: <Archive size={12} />,
-                        onSelect: () => archiveSelectedTasks([task]),
-                      }]}
-                    />}
-                  </div>
-                </div>;
-              };
-
-              const group = (key: string, label: string, groupTasks: PlanningTaskSummary[], count?: number) => {
-                if (groupTasks.length === 0) return null;
-                const collapsed = collapsedInCurrentMode(key);
-                return <div key={key} data-planning-group={key}>
-                  <button
-                    type="button"
-                    className="disc-group-btn"
-                    data-no-border="true"
-                    onClick={() => toggleSection(key)}
-                    aria-expanded={!collapsed}
-                  >
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsed} />
-                    <Target size={10} />
-                    <span>{label}</span><span className="disc-group-count">{count ?? groupTasks.length}</span>
-                  </button>
-                  {!collapsed && groupTasks.map(task => row(task, key))}
-                </div>;
-              };
-
-              return <div className="disc-sidebar-list planning-sidebar-list">
-                {tasksTruncated && <div className="disc-empty" role="status">{t('planning.truncated', tasks.length, counts.total)}</div>}
-                {favorites.length > 0 && <div className="disc-sidebar-section disc-sidebar-favorites" data-expanded={!isSectionCollapsed('favorites')}>
-                  <CollectionFavoritesHeader
-                    label={t('disc.favorites')}
-                    count={favorites.length}
-                    expanded={!isSectionCollapsed('favorites')}
-                    onToggle={() => toggleSection('favorites')}
-                  />
-                  {!isSectionCollapsed('favorites') && favorites.map(task => row(task, 'favorite'))}
-                </div>}
-
-                {recent.length > 0 && <div className="disc-sidebar-section disc-sidebar-recent" data-expanded={!isSectionCollapsed('recent')}>
-                  <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('recent')} aria-expanded={!isSectionCollapsed('recent')}>
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!isSectionCollapsed('recent')} />
-                    <Clock3 size={10} />
-                    <span>{t('disc.recent')}</span><span className="disc-group-count">{recent.length}</span>
-                  </button>
-                  {!isSectionCollapsed('recent') && recent.map(task => row(task, 'recent'))}
-                </div>}
-
-                {visibleItems.length > 0 && <div className="disc-sidebar-section disc-sidebar-projects" data-expanded={!collapsedInCurrentMode('projects')}>
-                  <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('projects')} aria-expanded={!collapsedInCurrentMode('projects')}>
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('projects')} />
-                    <Folder size={10} />
-                    <span>{t('projects.title')}</span><span className="disc-group-count">{counts.total}</span>
-                  </button>
-                  {!collapsedInCurrentMode('projects') && <div className="disc-project-tree">
-                    {group('general', t('disc.general'), generalTasks, counts.unassigned)}
-                    {projectGroups.map(project => group(`project:${project.id}`, project.label, project.tasks, project.count))}
-                  </div>}
-                </div>}
-
-                {visibleItems.length === 0 && (tasksSettled
-                  ? <div className="disc-empty"><Target size={24} /> {t(search.trim() || activeFilterCount > 0 ? 'planning.emptyBacklogFiltered' : 'planning.emptyBacklog')}</div>
-                  : <LoadingState message={t('common.loading')} />)}
-              </div>;
-            },
-            sidebarFooter: <CollectionSidebarFooter
-              label={t('planning.sidebar.hint')}
-              navigateLabel={t('disc.sidebar.navigate')}
-              searchLabel={t('disc.sidebar.searchShortcut')}
-            />,
             renderDetail: () => {
               if (!selectedId) {
                 return <div className="collection-shell-detail-empty-hint">{t('planning.selectHint')}</div>;
@@ -1041,10 +983,6 @@ interface DetailProps {
   /** Opens a discussion; with a workspace, its Git panel on that workspace. */
   onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string }) => void;
 }
-
-const TASK_STATUS_TONE: Record<PlanningTaskStatus, StatusTone> = {
-  idea: 'neutral', todo: 'neutral', in_progress: 'info', blocked: 'warning', done: 'success', archived: 'neutral',
-};
 
 function PlanningDetailForm({
   task,
