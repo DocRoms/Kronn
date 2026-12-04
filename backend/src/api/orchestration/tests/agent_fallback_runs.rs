@@ -9,7 +9,9 @@ use crate::api::discussions::agent_fallback::{
 use crate::core::agent_fallback as fallback;
 use crate::models::AgentFallback;
 
-const CLAUDE_LIMIT: &str = "You've hit your limit · resets 11:59pm (UTC)";
+/// A hard quota whose reset is never within the hour: a wall-clock reset such as
+/// "resets 11:59pm" reads as a rate limit for the hour before it (KT-2117).
+const CLAUDE_LIMIT: &str = "You've hit your limit. Try again in 3 hours.";
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {
@@ -653,6 +655,205 @@ async fn a_worker_rate_limited_with_a_short_announced_reset_waits_on_the_same_ag
         "{}",
         notice.content
     );
+    // KT-2117 item 6 — the redispatched turn is told what the refused run left.
+    assert!(
+        notice.content.contains(
+            "The refused run's reply is no longer in this room, but any file it changed is still \
+             in the worktree, uncommitted: read `git status` before you go on."
+        ),
+        "{}",
+        notice.content
+    );
+}
+
+/// The wait notices the parent room holds for `was`, whatever their dispatch.
+async fn wait_notices(db: &Database, was: &TaskExecution) -> Vec<String> {
+    messages_of(db, &was.parent_discussion_id)
+        .await
+        .into_iter()
+        .filter(|message| message.id.starts_with("agent-fallback-wait:"))
+        .map(|message| message.content)
+        .collect()
+}
+
+/// KT-2117 item 3 — an agent with no fallback chain: nothing else can take the
+/// work, so a short announced reset is waited for all the same. A second
+/// refusal ends the turn as before (nothing to move it to).
+#[tokio::test]
+async fn a_worker_whose_agent_has_no_chain_still_waits_for_a_short_announced_reset() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, None);
+
+    assert!(
+        intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await,
+        "the turn waits"
+    );
+    let waiting = dispatch_of(&db, job.id.clone()).await;
+    assert_eq!(
+        waiting.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert!(waiting
+        .last_error
+        .as_deref()
+        .is_some_and(|marker| marker.starts_with("rate_limit_wait: redispatch at ")));
+    let parent = wait_notice(&db, &was, &job.id)
+        .await
+        .expect("the principal's room is told");
+    assert!(
+        parent.contains(" → waiting for the reset on the same agent (13 min, limit 15 min)"),
+        "{parent}"
+    );
+    let child = was.sub_discussion_id.clone().expect("the worker's room");
+    let notice = messages_of(&db, &child)
+        .await
+        .into_iter()
+        .find(|message| {
+            message
+                .content
+                .starts_with("**Rate limited — waiting for the announced reset.**")
+        })
+        .expect("the worker's room is told");
+    assert!(
+        notice
+            .content
+            .contains("If it is refused again, the turn ends: no fallback chain can take it from Claude Code."),
+        "{}",
+        notice.content
+    );
+
+    // The reset has passed and the provider refuses again: no second wait.
+    let again = claim_when_due(&db, &job.id).await;
+    assert!(!intercept_failed_turn_among(&state, &again, SHORT_RATE_LIMIT, Some(usable())).await);
+    assert_eq!(wait_notices(&db, &was).await.len(), 1);
+    assert_eq!(
+        exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
+        Some("ClaudeCode")
+    );
+}
+
+/// KT-2117 item 4 — the turn-attempt counter is shared with the other retries:
+/// an overload retry before the limit used to spend the wait, and the worker
+/// moved at once. The wait is counted on its own.
+#[tokio::test]
+async fn a_short_rate_limit_is_waited_after_another_retry_of_the_same_turn() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    let id = job.id.clone();
+    db.with_conn(move |conn| {
+        anyhow::ensure!(crate::db::agent_dispatch::retry_after(
+            conn,
+            &id,
+            0,
+            "provider_overload_retry"
+        )?);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let retried = claim_when_due(&db, &job.id).await;
+    assert_eq!(retried.turn_attempts, 2, "the overload retry ran the turn again");
+
+    assert!(intercept_failed_turn_among(&state, &retried, SHORT_RATE_LIMIT, Some(usable())).await);
+
+    assert_eq!(
+        exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
+        Some("ClaudeCode"),
+        "the worker waits on its own agent"
+    );
+    assert!(wait_notice(&db, &was, &job.id).await.is_some());
+    assert!(fallback_notice(&db, &was, &job.id).await.is_none());
+}
+
+/// KT-2117 item 5 — a restart during the wait: the boot cancels the waiting
+/// dispatch and the resume queues a replacement. The replacement keeps the
+/// wait (same redispatch time, same marker, no second notice) and counts as
+/// having waited: a refusal after the reset follows the chain.
+#[tokio::test]
+async fn a_restart_during_the_wait_keeps_the_wait_on_the_replacement_dispatch() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    assert!(intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await);
+    let waiting = dispatch_of(&db, job.id.clone()).await;
+
+    db.with_conn(crate::db::orchestration::reconcile_stale_task_executions)
+        .await
+        .unwrap();
+    assert_eq!(
+        exec_of(&db, &was.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    crate::api::orchestration::wake_recovered_worker(&db, &was.id)
+        .await
+        .unwrap();
+
+    let resumed = exec_of(&db, &was.id).await;
+    assert_eq!(resumed.status, TaskExecutionStatus::Working);
+    let replacement_id = resumed.dispatch_job_id.clone().expect("a dispatch");
+    assert_ne!(replacement_id, job.id, "the boot cancelled the waiting one");
+    let replacement = dispatch_of(&db, replacement_id.clone()).await;
+    assert_eq!(
+        replacement.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert!(
+        (replacement.available_at - waiting.available_at)
+            .num_seconds()
+            .abs()
+            <= 1,
+        "still due at the end of the wait: {} vs {}",
+        replacement.available_at,
+        waiting.available_at
+    );
+    assert_eq!(replacement.last_error, waiting.last_error, "the wait is still said");
+    assert_eq!(wait_notices(&db, &was).await.len(), 1, "no second notice");
+
+    // The reset has passed, the provider still refuses: the wait was spent.
+    let again = claim_when_due(&db, &replacement_id).await;
+    assert!(intercept_failed_turn_among(&state, &again, SHORT_RATE_LIMIT, Some(usable())).await);
+    assert_eq!(
+        exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
+        Some("Ollama")
+    );
+    assert_eq!(wait_notices(&db, &was).await.len(), 1);
+}
+
+/// KT-2117 item 5 — a wait whose redispatch time passed while Kronn was down
+/// is not carried: the replacement runs at once, as any resume does.
+#[tokio::test]
+async fn a_wait_that_ended_during_the_restart_is_not_carried() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    assert!(intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await);
+    let id = was.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_execution_events SET changes_json = json_set(changes_json, '$.redispatch_at', ?2)
+              WHERE task_execution_id = ?1 AND action = 'rate_limit_wait'",
+            rusqlite::params![id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    db.with_conn(crate::db::orchestration::reconcile_stale_task_executions)
+        .await
+        .unwrap();
+    let before = chrono::Utc::now();
+    crate::api::orchestration::wake_recovered_worker(&db, &was.id)
+        .await
+        .unwrap();
+    let replacement = dispatch_of(
+        &db,
+        exec_of(&db, &was.id).await.dispatch_job_id.expect("a dispatch"),
+    )
+    .await;
+    assert!(replacement.available_at <= before + chrono::Duration::seconds(1));
+    assert!(replacement
+        .last_error
+        .as_deref()
+        .is_none_or(|error| !error.starts_with("rate_limit_wait")));
 }
 
 /// KT-1992 — the threshold: a reset announced beyond the Workers wait limit is
@@ -737,10 +938,10 @@ async fn a_second_refusal_after_the_wait_follows_the_chain() {
     );
 }
 
-/// KT-2117 item 12 — the `turn_attempts` guard alone ends the waiting: with the
+/// KT-2117 item 12 — the wait's own record alone ends the waiting: with the
 /// first wait's notice gone, the notice id no longer stops a second one.
 #[tokio::test]
-async fn the_turn_attempt_guard_alone_stops_a_second_wait() {
+async fn the_wait_record_alone_stops_a_second_wait() {
     let (_repo, db, was, job) = the_running_prelocalised_worker().await;
     let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
     assert!(intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await);

@@ -5257,6 +5257,7 @@ const fr: TranslationDict = {
   'orch.exec.roundsUnlimited': '(sans limite)',
   'orch.exec.queued': 'En file : {0} workers de tâche locaux sur {1} sont actifs (Réglages > Workers). Il démarre dès qu\'une place se libère.',
   'orch.exec.queuedPosition': 'Position {0} dans la file.',
+  'orch.exec.rateLimitWait': 'Limite de débit : le worker attend sur son propre agent la réinitialisation annoncée par son fournisseur. Le tour reprend à {0} (Réglages > Workers).',
   'orch.extend.current': 'Tours de revue utilisés : {0} sur {1}.',
   'orch.extend.by': 'Tours à ajouter',
   'orch.extend.unlimited': 'Illimité (sans plafond)',

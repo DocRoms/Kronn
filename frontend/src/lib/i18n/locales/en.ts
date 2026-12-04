@@ -5246,6 +5246,7 @@ const en: TranslationDict = {
   'orch.exec.roundsUnlimited': '(no limit)',
   'orch.exec.queued': 'Queued: {0} of {1} local task workers are running (Settings > Workers). It starts when a slot frees.',
   'orch.exec.queuedPosition': 'Position {0} in the queue.',
+  'orch.exec.rateLimitWait': 'Rate limited: the worker waits on its own agent for the reset its provider announced. The turn restarts at {0} (Settings > Workers).',
   'orch.extend.current': 'Review rounds used: {0} of {1}.',
   'orch.extend.by': 'Rounds to add',
   'orch.extend.unlimited': 'Unlimited (no cap)',

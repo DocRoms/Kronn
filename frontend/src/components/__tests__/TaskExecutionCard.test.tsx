@@ -202,6 +202,28 @@ describe('TaskExecutionCard', () => {
     expect(screen.queryByTestId('orch-exec-queued')).toBeNull();
   });
 
+  // ── KT-2117 — a worker waiting for its agent's announced rate-limit reset ───
+
+  it('says the worker waits for the announced rate-limit reset, and until when', () => {
+    wrap(
+      <TaskExecutionCard
+        detail={detail({ progress: progress({ phase: 'queued', reason: 'rate_limit_wait: redispatch at 15:41 UTC' }) })}
+      />
+    );
+    const waiting = screen.getByTestId('orch-exec-rate-limit-wait');
+    expect(waiting.textContent).toContain('15:41 UTC');
+    expect(screen.queryByTestId('orch-exec-queued')).toBeNull();
+  });
+
+  it('says nothing about a rate-limit wait once the turn runs again', () => {
+    wrap(
+      <TaskExecutionCard
+        detail={detail({ progress: progress({ phase: 'launching', reason: 'rate_limit_wait: redispatch at 15:41 UTC' }) })}
+      />
+    );
+    expect(screen.queryByTestId('orch-exec-rate-limit-wait')).toBeNull();
+  });
+
   it('keeps the selected model and candidate SHA inspectable', () => {
     wrap(<TaskExecutionCard detail={detail()} />);
     expect(screen.getByTestId('orch-exec-model')).toHaveTextContent('qwen3-coder:30b');

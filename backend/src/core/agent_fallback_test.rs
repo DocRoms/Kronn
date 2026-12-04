@@ -1617,6 +1617,23 @@ fn a_hard_quota_wording_with_a_near_reset_is_a_rate_limit() {
         classify_trigger("You've hit your limit. Try again in 3 hours."),
         Some(Trigger::QuotaExhausted)
     );
+    // KT-2117 item 2 — Claude's own wording: a wall-clock reset, minutes away.
+    let soon = (Utc::now() + Duration::minutes(10))
+        .format("%-I:%M%P")
+        .to_string();
+    assert_eq!(
+        classify_trigger(&format!("You've hit your limit · resets {soon} (UTC)")),
+        Some(Trigger::RateLimit),
+        "resets {soon}"
+    );
+    let later = (Utc::now() + Duration::hours(3))
+        .format("%-I:%M%P")
+        .to_string();
+    assert_eq!(
+        classify_trigger(&format!("You've hit your limit · resets {later} (UTC)")),
+        Some(Trigger::QuotaExhausted),
+        "resets {later}"
+    );
 }
 
 // Argon B Y-5 — a native agent's old switch is its enable, never a level: it

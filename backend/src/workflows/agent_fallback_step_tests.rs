@@ -160,7 +160,8 @@ fn rerun(next: Next) -> (WorkflowStep, String) {
 async fn each_provider_side_trigger_reruns_the_step_on_the_fallback_with_the_same_tier() {
     let triggers = [
         (
-            "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)",
+            // Never within the hour: a near wall-clock reset reads as a rate limit (KT-2117).
+            "Provider quota or session limit: You've hit your limit. Try again in 3 hours.",
             "quota exhausted",
         ),
         (

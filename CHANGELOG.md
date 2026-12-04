@@ -136,9 +136,20 @@ Release notes for 0.9.3 and earlier are available in the
   turn restarts on the same agent one minute after the announced reset. Both
   rooms say until when, and `task_exec_status` says it waits. One wait per
   turn: a second refusal, a refusal that announces nothing, a reset beyond the
-  limit and a quota refusal follow the fallback chain as before. The setting
-  has no field in Settings yet; it is read from `config.toml`. See
-  `docs/operations/agent-fallback-chain.md`.
+  limit and a quota refusal follow the fallback chain as before. New setting:
+  `workers.rate_limit_wait_max_min`, editable in Settings > Workers > « Wait
+  for a rate-limit reset (min) » (0 to 60) or in `config.toml`; the worker's
+  notice names that field. See `docs/operations/agent-fallback-chain.md`.
+- Workers: the rate-limit wait applies where it was skipped (KT-2117). An agent
+  with no fallback chain waits too (a second refusal ends the turn as before);
+  a retry of the turn for another reason (a crash, an overload, an upstream
+  error, a watchdog requeue) no longer spends the wait; a restart during the
+  wait keeps it on the resumed worker, with no second notice; Claude's « You've
+  hit your limit · resets 3:40pm » minutes from the reset, and a wall-clock
+  reset read just after its minute, are waited for. The waiting worker is told
+  its refused run's files are still uncommitted in the worktree, and the
+  execution card says until when it waits. A worker whose delivery awaits
+  review is no longer moved by the chain.
 
 ### Fixed
 
