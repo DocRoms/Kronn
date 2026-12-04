@@ -25,6 +25,8 @@
 #   otherwise). Drop each entry once the direct upstream dep picks it
 #   up. Each floor is the first release that fixes every advisory reported
 #   for that transitive dependency by `pnpm audit`; floors were last refreshed
+#   on 2026-12-04 (dompurify 3.5.0: GHSA-hrxw-jjj6-2g2j, high, and
+#   GHSA-qm7q-q8h9-jg8q, moderate, SAFE_FOR_TEMPLATES bypasses, via mermaid),
 #   on 2026-12-02 (minimatch 11.0.8: a high advisory on quadratic compile time
 #   for long wildcard patterns, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75,
 #   both moderate, via eslint's config-array; it also covers GHSA-g3hv-75wg-m249,
@@ -71,7 +73,7 @@ overrides:
   postcss: '8.5.23'
   flatted: '>=3.4.2'
   brace-expansion: '5.0.12'
-  dompurify: '3.4.17'
+  dompurify: '3.5.0'
   protobufjs: '7.6.5'
   sharp: '0.35.5'
   source-map-js: '1.2.2'
