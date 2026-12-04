@@ -1472,9 +1472,13 @@ fn a_probe_returns_although_an_escaped_child_keeps_its_pipes_open() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("pid");
     // The escaped child keeps the inherited stdout and stderr: no redirection.
+    // The probe itself fails with an error line, which must reach its reason
+    // although its pipes never end.
     let script = format!(
         "python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1], \"w\").write(str(os.getpid())); time.sleep(60)' '{0}' & \
-         while [ ! -s '{0}' ]; do sleep 0.05; done; exit 0",
+         while [ ! -s '{0}' ]; do sleep 0.05; done; \
+         echo 'error[E0425]: cannot find value `lane` in this scope' >&2; \
+         echo 'warning: build failed, waiting for other jobs to finish' >&2; exit 3",
         pid_file.display()
     );
     let started = std::time::Instant::now();
@@ -1495,10 +1499,19 @@ fn a_probe_returns_although_an_escaped_child_keeps_its_pipes_open() {
         // SAFETY: the pid is the python this test started.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
-    assert!(outcome.success, "{outcome:?}");
     assert!(
         took < PROBE_DRAIN_GRACE + Duration::from_secs(5),
         "the probe waited {took:?} for pipes an escaped child holds"
+    );
+    assert!(!outcome.success, "{outcome:?}");
+    assert!(
+        outcome.detail.starts_with("exited with")
+            && outcome
+                .detail
+                .contains("error[E0425]: cannot find value `lane` in this scope")
+            && outcome.detail.contains("waiting for other jobs to finish"),
+        "the output read before the grace ended is kept: {}",
+        outcome.detail
     );
 }
 

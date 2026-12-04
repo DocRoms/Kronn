@@ -13658,7 +13658,7 @@ export type WakeMode = "native_dispatch" | "external_poll";
 /**
  * A sub-step of the warming phase (KT-1637), in the order they run.
  */
-export type WarmingStepKind = "worktree_creation" | "lane_provision" | "seed_clone" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
+export type WarmingStepKind = "worktree_creation" | "dependency_fetch" | "lane_provision" | "seed_clone" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
 
 /**
  * How a `Watch` poll decides the source changed. Every mode sends the

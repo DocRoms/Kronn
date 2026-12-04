@@ -15,6 +15,7 @@ function cliTokens(usage: TaskExecutionUsage): { value: number | null; complete:
 /** The i18n key naming each warming sub-step (KT-1637). */
 const WARMING_STEP_LABELS: Record<WarmingStepKind, string> = {
   worktree_creation: 'orch.exec.warming.worktree_creation',
+  dependency_fetch: 'orch.exec.warming.dependency_fetch',
   lane_seeds: 'orch.exec.warming.lane_seeds',
   lane_provision: 'orch.exec.warming.lane_provision',
   seed_clone: 'orch.exec.warming.seed_clone',

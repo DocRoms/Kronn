@@ -1745,6 +1745,10 @@ pub struct TaskExecutionProgress {
 pub enum WarmingStepKind {
     /// `git worktree add` of the task's checkout (and its submodules).
     WorktreeCreation,
+    /// KT-2226 — fetching what the lock files reference and the host caches
+    /// lack (KT-1649). Journalled as its own event, not as a timed step: only
+    /// the step under way (`warming_step`) names it.
+    DependencyFetch,
     /// Provisioning the worker lane (Cargo home, shared caches).
     LaneProvision,
     /// Cloning the warm `target/debug` into the lane target.

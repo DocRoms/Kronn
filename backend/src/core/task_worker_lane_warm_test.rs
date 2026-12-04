@@ -1252,6 +1252,46 @@ fn the_gate_never_lets_more_than_the_limit_run() {
     drop(second);
 }
 
+/// KT-2226 review — a warm-up thread its launch gave up on may never return,
+/// and with it the slot it holds: forfeiting its lease frees that slot for the
+/// other lanes at once, and the permit's own late drop frees nothing twice.
+#[test]
+fn a_given_up_thread_s_build_slot_is_freed_once() {
+    use crate::core::warm_beacon::{self, Lease};
+    let gate = Arc::new(BuildGate::new());
+    let lease = Lease::new("gate-forfeit-execution", 1);
+    let (held_tx, held_rx) = mpsc::channel();
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let stuck = std::thread::spawn({
+        let gate = gate.clone();
+        let lease = lease.clone();
+        move || {
+            let _bound = warm_beacon::bind_thread(&lease);
+            let permit = gate.try_acquire(1).expect("the stuck build's slot");
+            held_tx.send(()).unwrap();
+            wake_rx.recv().unwrap();
+            drop(permit);
+        }
+    });
+    held_rx.recv().unwrap();
+    // A permit taken on another thread is no business of that lease.
+    let other = gate.try_acquire(2).expect("another lane's slot");
+    assert_eq!(gate.running(), 2);
+
+    assert_eq!(gate.forfeit(lease.id()), 1);
+    assert_eq!(gate.running(), 1, "the stuck thread's slot is free");
+    let next = gate.try_acquire(2).expect("a lane takes the freed slot");
+    assert_eq!(gate.forfeit(lease.id()), 0, "nothing left to forfeit");
+
+    // The stuck thread returns at last: its permit frees nothing more.
+    wake_tx.send(()).unwrap();
+    stuck.join().unwrap();
+    assert_eq!(gate.running(), 2);
+    drop(other);
+    drop(next);
+    assert_eq!(gate.running(), 0);
+}
+
 #[test]
 fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
     let gate = Arc::new(BuildGate::new());

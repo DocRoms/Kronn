@@ -9,10 +9,14 @@
 //!
 //! * The launch opens the beacon of its execution ([`open`]) once the warm-up
 //!   is deferred, and it closes when that launch's warm-up ends.
-//! * The warm-up thread is bound to it ([`bind_thread`]); the warm-up code then
-//!   says which step it starts with [`mark`], which knows no execution.
+//! * The warm-up thread is bound to it through a [`Lease`] ([`bind_thread`]);
+//!   the warm-up code then says which step it starts with [`mark`], which knows
+//!   no execution. The launch itself moves it with [`enter`].
 //! * The launch's supervisor and the resilience watchdog read it ([`current`],
 //!   [`stalled`]): a step older than its `stall_after` is past its own bound.
+//! * What is given up on stops acting: a [`revoke`]d thread (the launch goes on
+//!   cold) and a [`retire`]d generation (the launch is parked) move nothing,
+//!   should they wake up later.
 //!
 //! Process-local on purpose: the warm-up it describes is too. A restart empties
 //! it, which is when the boot recovery resumes the warm-up from the start.
@@ -140,26 +144,20 @@ pub fn current(exec_id: &str) -> Option<WarmBeacon> {
     with_beacons(|beacons| beacons.get(exec_id).cloned())
 }
 
-/// The beacon of `exec_id` when its step outlived its bound at `now`.
-pub fn stalled(exec_id: &str, now: Instant) -> Option<WarmBeacon> {
-    current(exec_id).filter(|beacon| beacon.is_stalled(now))
+/// `generation`'s beacon of `exec_id` when its step outlived its bound at `now`.
+pub fn stalled(exec_id: &str, generation: u64, now: Instant) -> Option<WarmBeacon> {
+    current_of(exec_id, generation).filter(|beacon| beacon.is_stalled(now))
 }
 
-/// Move `exec_id`'s open beacon to `step`, starting now. Nothing when no beacon
-/// is open (a launch that did not defer its warm-up has none).
-pub fn enter(exec_id: &str, step: WarmingStepKind) {
-    with_beacons(|beacons| {
-        if let Some(beacon) = beacons.get_mut(exec_id) {
-            beacon.step = step;
-            beacon.since = SystemTime::now();
-            beacon.started = Instant::now();
-        }
-    });
+/// The open beacon of `exec_id` when it is still `generation`'s.
+pub fn current_of(exec_id: &str, generation: u64) -> Option<WarmBeacon> {
+    current(exec_id).filter(|beacon| beacon.generation == generation)
 }
 
-/// [`enter`] for a given generation only: a warm-up thread a later launch
-/// replaced moves nothing.
-fn enter_generation(exec_id: &str, generation: u64, step: WarmingStepKind) {
+/// Move `exec_id`'s beacon to `step`, starting now, when it is still
+/// `generation`'s: a launch a later one replaced, or one the watchdog retired
+/// ([`retire`]), moves nothing.
+pub fn enter(exec_id: &str, generation: u64, step: WarmingStepKind) {
     with_beacons(|beacons| {
         if let Some(beacon) = beacons
             .get_mut(exec_id)
@@ -172,39 +170,150 @@ fn enter_generation(exec_id: &str, generation: u64, step: WarmingStepKind) {
     });
 }
 
-thread_local! {
-    static BOUND: RefCell<Option<(String, u64)>> = const { RefCell::new(None) };
+/// Close `exec_id`'s beacon when it is still `generation`'s: the launch that
+/// opened it is given up on (parked). Whatever that launch still runs moves no
+/// beacon any more, a later one included. Returns whether it was closed.
+pub fn retire(exec_id: &str, generation: u64) -> bool {
+    with_beacons(|beacons| {
+        if beacons
+            .get(exec_id)
+            .is_some_and(|beacon| beacon.generation == generation)
+        {
+            beacons.remove(exec_id);
+            true
+        } else {
+            false
+        }
+    })
 }
 
-/// The warm-up thread's binding to its execution's beacon; dropping it unbinds.
+// ─── The warm-up thread ───────────────────────────────────────────────────
+
+/// Leases [`revoke`]d while their thread is still bound to them.
+fn revoked() -> &'static Mutex<std::collections::HashSet<u64>> {
+    static REVOKED: OnceLock<Mutex<std::collections::HashSet<u64>>> = OnceLock::new();
+    REVOKED.get_or_init(Default::default)
+}
+
+/// Leases a thread is bound to right now.
+fn live() -> &'static Mutex<Vec<Lease>> {
+    static LIVE: OnceLock<Mutex<Vec<Lease>>> = OnceLock::new();
+    LIVE.get_or_init(Default::default)
+}
+
+/// The leases of `exec_id`'s `generation` whose thread is still running (a
+/// parked launch gives each of them up).
+pub fn live_leases(exec_id: &str, generation: u64) -> Vec<Lease> {
+    live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|lease| lease.exec_id == exec_id && lease.generation == generation)
+        .cloned()
+        .collect()
+}
+
+fn is_revoked(lease: u64) -> bool {
+    revoked()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(&lease)
+}
+
+/// What one warm-up thread may move: its execution's beacon, of one
+/// generation, for as long as its launch has not given that thread up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    exec_id: String,
+    generation: u64,
+    id: u64,
+}
+
+impl Lease {
+    /// The lease of a thread that will warm `exec_id` for `generation`.
+    pub fn new(exec_id: &str, generation: u64) -> Self {
+        Self {
+            exec_id: exec_id.to_string(),
+            generation,
+            id: next_generation(),
+        }
+    }
+
+    /// Its identity (what a build permit taken on its thread is held under).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+/// KT-2226 — give up the thread of `lease`: its [`mark`]s move nothing any
+/// more, while its launch carries on with the same beacon (a cold dispatch).
+pub fn revoke(lease: &Lease) {
+    // Under the live list's lock, as the binding's drop: a thread that already
+    // ended leaves no revocation behind.
+    let live = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if live.iter().any(|bound| bound.id == lease.id) {
+        revoked()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(lease.id);
+    }
+}
+
+thread_local! {
+    static BOUND: RefCell<Option<Lease>> = const { RefCell::new(None) };
+}
+
+/// The warm-up thread's binding to its lease; dropping it unbinds.
 #[must_use = "the thread is unbound when this is dropped"]
 pub struct ThreadBinding {
-    previous: Option<(String, u64)>,
+    lease: u64,
+    previous: Option<Lease>,
 }
 
 impl Drop for ThreadBinding {
     fn drop(&mut self) {
         let previous = self.previous.take();
         BOUND.with(|bound| *bound.borrow_mut() = previous);
+        // The thread is done with it: a revocation has nothing left to stop.
+        let mut live = live()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        live.retain(|lease| lease.id != self.lease);
+        revoked()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.lease);
     }
 }
 
-/// Bind the calling thread to the beacon of `exec_id` (the generation the
-/// launch opened): [`mark`] on this thread moves it.
-pub fn bind_thread(exec_id: &str, generation: Option<u64>) -> ThreadBinding {
-    let generation = generation
-        .or_else(|| current(exec_id).map(|beacon| beacon.generation))
-        .unwrap_or(0);
-    let previous = BOUND.with(|bound| bound.replace(Some((exec_id.to_string(), generation))));
-    ThreadBinding { previous }
+/// Bind the calling thread to `lease`: [`mark`] on this thread moves its beacon.
+pub fn bind_thread(lease: &Lease) -> ThreadBinding {
+    live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(lease.clone());
+    let previous = BOUND.with(|bound| bound.replace(Some(lease.clone())));
+    ThreadBinding {
+        lease: lease.id,
+        previous,
+    }
+}
+
+/// The lease the calling thread is bound to, unless it was revoked.
+pub fn current_lease() -> Option<u64> {
+    BOUND
+        .with(|bound| bound.borrow().as_ref().map(|lease| lease.id))
+        .filter(|lease| !is_revoked(*lease))
 }
 
 /// The warm-up on this thread starts `step`. Nothing on a thread that is not a
-/// warm-up's (a test, the integration refresh).
+/// warm-up's (a test, the integration refresh), nor on one given up on.
 pub fn mark(step: WarmingStepKind) {
     let bound = BOUND.with(|bound| bound.borrow().clone());
-    if let Some((exec_id, generation)) = bound {
-        enter_generation(&exec_id, generation, step);
+    if let Some(lease) = bound.filter(|lease| !is_revoked(lease.id)) {
+        enter(&lease.exec_id, lease.generation, step);
     }
 }
 
