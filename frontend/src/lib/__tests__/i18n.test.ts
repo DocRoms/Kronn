@@ -31,6 +31,13 @@ describe('i18n', () => {
       expect(t(locale, 'disc.empty')).not.toMatch(/"|New|Nouvelle|Nueva|新建/);
     });
 
+    // KT-1874 — every text that announces the tour's length gives the same range.
+    it.each(['fr', 'en', 'es', 'zh'] as const)('announces one tour duration in %s', locale => {
+      const range = (key: string) => t(locale, key).match(/\d+/g);
+      expect(range('tour.welcome.desc')).toEqual(['5', '7']);
+      expect(range('tour.progress.start')).toEqual(range('tour.welcome.desc'));
+    });
+
     it('keeps dollar sequences in an argument literal', () => {
       expect(t('en', 'auditTimeline.cost.unknownReason', "a $& b $' c $` d $$")).toContain("a $& b $' c $` d $$");
     });

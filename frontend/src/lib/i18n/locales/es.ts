@@ -3971,7 +3971,7 @@ const es: TranslationDict = {
   'tour.replayHint': 'Repetir tour guiado',
   'tour.replay': 'Repetir tour guiado',
   'tour.progress.title': 'Visita guiada',
-  'tour.progress.start': 'Descubrir Kronn en 3 o 4 minutos',
+  'tour.progress.start': 'Descubrir Kronn en 5 o 7 minutos',
   'tour.progress.resume': 'Reanudar desde el paso interrumpido',
   'tour.progress.begin': 'Empezar',
   'tour.progress.continue': 'Continuar',

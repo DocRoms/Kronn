@@ -3945,7 +3945,7 @@ const zh: TranslationDict = {
   "tour.replayHint": "重播引导游览",
   "tour.replay": "重播引导游览",
   "tour.progress.title": "引导游览",
-  "tour.progress.start": "3 到 4 分钟内探索 Kronn",
+  "tour.progress.start": "5 到 7 分钟内探索 Kronn",
   "tour.progress.resume": "从中断步骤继续",
   "tour.progress.begin": "开始",
   "tour.progress.continue": "继续",
