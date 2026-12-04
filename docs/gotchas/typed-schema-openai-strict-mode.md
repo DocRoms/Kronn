@@ -42,8 +42,8 @@ their actual type to the authored string type.
 
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
-[src: file: backend/src/agents/runner.rs:8891-8945#build_ollama_chat_body]
-[src: file: backend/src/workflows/steps.rs:1159-1167#ollama_envelope_format]
+[src: file: backend/src/agents/runner.rs:8958-9012#build_ollama_chat_body]
+[src: file: backend/src/workflows/steps.rs:1210-1218#ollama_envelope_format]
 
 ## Guarantees and regression coverage
 
@@ -55,7 +55,7 @@ for full provider-enforced validation. For example, it does not enforce
 `additionalProperties` or resolve `$ref`.
 [src: file: backend/src/workflows/steps.rs:631-654#validate_envelope_against_schema]
 [src: file: backend/src/workflows/steps.rs:836-854#on_invalid]
-[src: file: backend/src/workflows/template.rs:1393-1413#validate_envelope_against_schema]
+[src: file: backend/src/workflows/template.rs:1435-1455#validate_envelope_against_schema]
 
 Body regressions cover explicit `strict: false`, preservation of nested optional
 properties, array items and dictionary schemas, both streaming settings, and
