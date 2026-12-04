@@ -28,7 +28,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   `auto_continue`, launches the next launchable task after each integration
   under the idempotency key `campaign-auto:<run>:<task>`.
   `[src: file: backend/src/db/orchestration.rs:1937-2077#campaign_task_candidates]`
-  `[src: file: backend/src/api/orchestration.rs:5962-6062#advance_campaign_after_integration]`
+  `[src: file: backend/src/api/orchestration.rs:5968-6068#advance_campaign_after_integration]`
 - **Worker resolution.** Explicit override, then the campaign default worker,
   then the principal discussion's identity.
   `[src: file: backend/src/db/orchestration.rs:1711-1739#resolve_campaign_worker]`
@@ -38,7 +38,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   the worker, and escalates (`Escalated`, principal solicited) when the budget
   is spent. `[src: file: backend/src/models/orchestration.rs:2108-2114#ReviewVerdict]`
   `[src: file: backend/src/models/orchestration.rs:2151-2174#ReviewDecisionV1]`
-  `[src: file: backend/src/api/orchestration.rs:11300-11307#decide_review]`
+  `[src: file: backend/src/api/orchestration.rs:11305-11312#decide_review]`
   `[src: file: backend/src/db/orchestration.rs:5204-5213#ReviewCheckpoint]`
   `[src: file: backend/src/db/orchestration.rs:5243-5255#ReviewCheckpointOutcome]`
 - **Reassignment** is its own operation (`reassign_execution`), and a human
@@ -48,7 +48,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   into `run.target_branch`, through the single worktree where that branch is
   checked out (or by moving the ref when no worktree has it), refusing a dirty
   checkout, and sends a conflict back to the worker.
-  `[src: file: backend/src/api/orchestration.rs:4497-4917#run_integration]`
+  `[src: file: backend/src/api/orchestration.rs:4507-4927#run_integration]`
   `[src: file: backend/src/core/worktree.rs:5472-5494#IntegrationTarget]`
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
@@ -80,7 +80,7 @@ branch. Checked against the code:
   that discussion.
   `[src: file: backend/src/api/orchestration.rs:18823-18836#principal_is_authorized]`
   `[src: file: backend/src/api/orchestration.rs:18967-19009#room_agent_is_authorized]`
-  `[src: file: backend/src/api/orchestration.rs:10063-10070#deliver_worker_manifest]`
+  `[src: file: backend/src/api/orchestration.rs:10068-10075#deliver_worker_manifest]`
   `[src: file: backend/src/db/orchestration.rs:5156-5163#EscalationDelivery]`
 - A workflow run works in its own worktree on branch
   `kronn/<workflow>/<run8>`. `[src: file: backend/src/workflows/workspace.rs:1266-1269#build_branch_name]`

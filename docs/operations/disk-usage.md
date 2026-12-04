@@ -237,7 +237,7 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:6094-6132#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:6100-6138#cleanup_integrated_execution]
 [src: file: backend/src/api/orchestration.rs:17528-17539#settle_cancelled_workspace]
 
 ### The sweeper's rules

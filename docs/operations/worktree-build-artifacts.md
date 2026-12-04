@@ -1093,7 +1093,7 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2547-2555#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:548-550#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:13633-13637#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:13638-13642#warm_lane_for_validations]
 [src: file: backend/src/api/orchestration.rs:13921-13924#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8413#refusal_for]
 
