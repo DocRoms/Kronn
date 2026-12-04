@@ -44,6 +44,7 @@ import {
   type MessageBubbleProps,
 } from '../MessageBubble';
 import { parseModelErrorEvent } from '../../lib/modelErrorEvent';
+import { MODEL_TIER_ICONS } from '../../lib/constants';
 import { DELETED_MESSAGE_MARKER } from '../../lib/messageContent';
 import { config as configApi } from '../../lib/api';
 import type { DiscussionMessage, MessageRole } from '../../types/generated';
@@ -896,19 +897,33 @@ describe('MessageBubble — footer chips', () => {
     expect(container.querySelector('.disc-msg-duration')).toBeNull();
   });
 
-  it('renders the economy model-tier badge', () => {
-    const { container } = renderBubble(makeMessage({ role: 'Agent', model_tier: 'economy' }));
+  // KT-1871 — the footer badge draws the header's icon for each tier.
+  it.each(['economy', 'default', 'reasoning'] as const)('draws the %s tier with its MODEL_TIER_ICONS icon', tier => {
+    const { container } = renderBubble(makeMessage({ role: 'Agent', model_tier: tier }));
     const badge = container.querySelector('.disc-model-tier-badge');
-    expect(badge?.getAttribute('data-tier')).toBe('economy');
-    expect(badge?.textContent).toContain('⚡');
-    expect(badge?.textContent).toContain('disc.tier.economy');
+    expect(badge?.getAttribute('data-tier')).toBe(tier);
+    expect(badge?.textContent).toContain(MODEL_TIER_ICONS[tier]);
+    expect(badge?.textContent).toContain(`disc.tier.${tier}`);
+    expect(container.querySelector(`.ui-agent-identity-tier[data-tier="${tier}"]`)?.textContent)
+      .toBe(MODEL_TIER_ICONS[tier]);
   });
 
-  it('renders a non-economy model-tier badge with the brain glyph', () => {
+  it('draws no tier icon for a tier it does not know', () => {
     const { container } = renderBubble(makeMessage({ role: 'Agent', model_tier: 'premium' }));
     const badge = container.querySelector('.disc-model-tier-badge');
     expect(badge?.getAttribute('data-tier')).toBe('premium');
-    expect(badge?.textContent).toContain('🧠');
+    expect(badge?.textContent).toBe('disc.tier.premium');
+  });
+
+  it('writes the model once, in the header', () => {
+    const { container } = renderBubble(makeMessage({ role: 'Agent', model: 'claude-opus-x', model_tier: 'reasoning' }));
+    expect(container.querySelector('.disc-msg-footer')?.innerHTML).not.toContain('claude-opus-x');
+    expect(screen.getAllByText('claude-opus-x')).toHaveLength(1);
+  });
+
+  it.each(['User', 'Agent'] as const)('offers exactly one Copy on a %s message', role => {
+    const { container } = renderBubble(makeMessage({ role, agent_type: role === 'User' ? null : 'ClaudeCode' }));
+    expect(container.querySelectorAll('button.disc-copy-btn')).toHaveLength(1);
   });
 
   it('renders the Accès complet badge when the agent runs at that level here', () => {
