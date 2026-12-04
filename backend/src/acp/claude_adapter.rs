@@ -65,6 +65,17 @@ fn chrome_connected_in_init(line: &str) -> Option<bool> {
     )
 }
 
+/// A `chrome` step whose browser Claude cannot reach fails rather than end
+/// green without having opened a page.
+fn chrome_not_connected() -> AcpError {
+    AcpError::Transport(
+        "The owner's browser is not connected: Claude's init event does not list \
+         `claude-in-chrome` as connected. Open Chrome with the Claude in Chrome \
+         extension signed in, then run the step again."
+            .into(),
+    )
+}
+
 pub struct ClaudeAcpAdapter {
     program: String,
     cwd: Mutex<Option<PathBuf>>,
@@ -496,7 +507,19 @@ impl AcpTransport for ClaudeAcpAdapter {
             match lines.next_line().await {
                 Ok(Some(line)) => {
                     if self.launch.chrome {
-                        chrome_connected |= chrome_connected_in_init(&line).unwrap_or(false);
+                        match chrome_connected_in_init(&line) {
+                            Some(true) => chrome_connected = true,
+                            // Stop at `init`: the turn would cost a whole
+                            // answer only to say it cannot reach the browser.
+                            Some(false) => {
+                                // The child may have exited already: stopping it
+                                // cannot fail the step for another reason.
+                                let _ = self.process.cancel().await;
+                                stderr.discard("claude").await;
+                                return Err(chrome_not_connected());
+                            }
+                            None => {}
+                        }
                     }
                     if let Some(report) =
                         crate::core::network_outage::claude_transport_failure(&line)
@@ -616,12 +639,7 @@ impl AcpTransport for ClaudeAcpAdapter {
         if self.launch.chrome && !chrome_connected {
             // The agent would answer that it cannot reach the browser and the
             // step would end green without having opened a page.
-            return Err(AcpError::Transport(
-                "The owner's browser is not connected: Claude's init event does not list \
-                 `claude-in-chrome` as connected. Open Chrome with the Claude in Chrome \
-                 extension signed in, then run the step again."
-                    .into(),
-            ));
+            return Err(chrome_not_connected());
         }
         stderr.discard("claude").await;
         let _ = events.send(AcpSessionEvent::Completed).await;
@@ -1611,6 +1629,52 @@ exec sleep 30"#,
                 );
             }
         }
+    }
+
+    /// A `chrome` step stops at Claude's `init` event when the extension is not
+    /// connected, without waiting for the turn to end.
+    #[tokio::test]
+    async fn a_chrome_step_stops_at_init_when_the_extension_is_not_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            r#"cat > /dev/null
+            printf '%s\n' '{"type":"system","subtype":"init","mcp_servers":[{"name":"claude-in-chrome","status":"failed"}]}'
+            sleep 30
+            printf '%s\n' '{"type":"result","subtype":"success","usage":{"input_tokens":1,"output_tokens":2}}'"#,
+        );
+        let adapter = ClaudeAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            launch: AdapterLaunchOptions {
+                chrome: true,
+                ..Default::default()
+            },
+            ..ClaudeAcpAdapter::new(
+                None,
+                None,
+                false,
+                Some("disc-chrome".into()),
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "disc-chrome"),
+            )
+        };
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        let started = std::time::Instant::now();
+        let outcome = host.prompt(&target, "recette", tx).await;
+        drain(rx).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            format!("{outcome:?}").contains("claude-in-chrome"),
+            "{outcome:?}"
+        );
     }
 
     const OWN_RUN: &str = "3e7f4d85-af84-4c3b-8a0d-4a5b6c7d8e9f";
