@@ -140,8 +140,11 @@ describe('useLivePageRuns', () => {
     const { posted } = setup(page(OPTED_IN));
     await flushRefresh();
     const count = posted().length;
+    const reads = vi.mocked(workflows.activeRuns).mock.calls.length;
     act(() => wsMessage!(runUpdate({ workflow_id: 'wf-b' })));
+    await flushRefresh();
     expect(posted()).toHaveLength(count);
+    expect(vi.mocked(workflows.activeRuns).mock.calls.length).toBe(reads);
   });
 
   it('reads the list once for a burst from a workflow it does not know yet', async () => {

@@ -20,8 +20,10 @@ Chrome extension. It is a human decision, held by several gates.
 - **An agent setting it.** Create, update, bundle and import by an agent (the
   MCP `workflow_clone` path) are refused when they give a step the browser. An
   agent may send a browser step back unchanged; if it changes the step's
-  prompt, agent, Quick Prompt, skills, profiles, directives, MCPs or room, it is
-  refused too: the grant is to the step as you saw it.
+  prompt, agent, Quick Prompt, skills, profiles, directives, MCPs, declared
+  tools, read-only repositories or room, it is refused too: the grant is to the
+  step as you saw it. Dropping the tools declaration counts as a change: it would
+  give the step every tool and the whole Kronn catalogue.
   `[src: file: backend/src/api/workflows.rs:3075]`
 - **A run below Full.** The run preflight refuses the whole run before its
   first step, and each step checks again when it starts, since the level can

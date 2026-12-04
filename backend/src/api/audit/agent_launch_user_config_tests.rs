@@ -45,7 +45,7 @@ impl Drop for UserConfigValues {
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn the_values_guard_puts_the_global_value_back() {
     crate::core::agent_user_config::set_global(false);
     {
@@ -58,7 +58,7 @@ async fn the_values_guard_puts_the_global_value_back() {
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn a_snapshot_rebuild_waits_while_a_test_holds_a_project_value() {
     use crate::core::task_worker_lane_settings::test_guard;
     let values = UserConfigValues::set(Some(false)).await;
@@ -183,7 +183,7 @@ async fn launcher_step_arguments(project_value: Option<bool>, bind: bool) -> Vec
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn an_audit_step_of_a_project_set_to_ignore_gets_no_user_settings_source() {
     let ignoring = launcher_step_arguments(Some(false), true).await;
     assert_eq!(ignoring.len(), 1, "{ignoring:?}");
@@ -270,7 +270,7 @@ async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn the_full_audit_binds_its_project_to_every_step() {
     let lines = pipeline_arguments("full").await;
     assert!(!lines.is_empty(), "the full audit started no agent");
@@ -280,7 +280,7 @@ async fn the_full_audit_binds_its_project_to_every_step() {
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn the_partial_audit_binds_its_project_to_every_step() {
     let lines = pipeline_arguments("partial").await;
     assert!(!lines.is_empty(), "the partial audit started no agent");
@@ -314,7 +314,7 @@ async fn cross_audit_step_arguments(bind_project_id: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-#[serial_test::serial(acp_adapter_env_toggle, agent_user_config)]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
 async fn a_cross_audit_agent_follows_the_value_of_the_project_it_audits() {
     let audited = cross_audit_step_arguments(PROJECT_ID).await;
     assert_eq!(audited.len(), 1, "{audited:?}");
