@@ -8245,12 +8245,18 @@
     align-items: stretch;
   }
 
+  /* KT-1870 — two rows instead of hiding move and delete: label and value,
+     then the active switch and the three buttons. */
   .prompt-variable-option {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) repeat(3, 26px);
   }
 
-  .prompt-variable-option > .wf-icon-btn {
-    display: none;
+  .prompt-variable-option > .prompt-variable-option-value {
+    grid-column: 2 / -1;
+  }
+
+  .prompt-variable-option > .prompt-variable-option-enabled {
+    grid-column: 1 / 3;
   }
 }
 

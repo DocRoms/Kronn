@@ -702,6 +702,12 @@
 .git-diff-comment-btn[data-selected="true"] {
   opacity: 1;
 }
+/* KT-1870 — a touch screen has no hover: the button stays visible there. */
+@media (hover: none), (pointer: coarse) {
+  .git-diff-comment-btn {
+    opacity: 1;
+  }
+}
 .git-diff-comment-btn:hover,
 .git-diff-comment-btn[data-selected="true"] {
   background: rgba(var(--kr-accent-rgb), 0.18);
