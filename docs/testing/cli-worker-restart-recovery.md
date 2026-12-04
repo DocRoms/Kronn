@@ -48,10 +48,10 @@ The four `cli_restart_*` tests in `backend/src/api/orchestration.rs` exercise:
 - Departed, third-room, wrong-provider and missing-child refusals, plus retained
   quota arbitration even when another same-provider CLI is present.
 - Preservation of an unaccepted offer in the principal room.
-[src: file: backend/src/api/orchestration_tests_up.rs:14426-14516#cli_restart_recovers_the_exact_worker_after_accepted_child_handoff]
-[src: file: backend/src/api/orchestration_tests_up.rs:14519-14651#cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_acceptance]
-[src: file: backend/src/api/orchestration_tests_up.rs:14654-14756#cli_restart_keeps_foreign_left_missing_and_quota_workers_gated]
-[src: file: backend/src/api/orchestration_tests_up.rs:14759-14798#cli_restart_preserves_the_unaccepted_offer_in_the_parent]
+[src: file: backend/src/api/orchestration_tests_up.rs:14432-14522#cli_restart_recovers_the_exact_worker_after_accepted_child_handoff]
+[src: file: backend/src/api/orchestration_tests_up.rs:14525-14657#cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_acceptance]
+[src: file: backend/src/api/orchestration_tests_up.rs:14660-14762#cli_restart_keeps_foreign_left_missing_and_quota_workers_gated]
+[src: file: backend/src/api/orchestration_tests_up.rs:14765-14804#cli_restart_preserves_the_unaccepted_offer_in_the_parent]
 
 Run with `cargo test --manifest-path backend/Cargo.toml --lib cli_restart`.
 These are isolated SQLite/Git protocol tests, not a live provider or host-reboot
@@ -80,8 +80,8 @@ Two regression tests reproduced the resulting stale child binding on cancellatio
 and CLI-to-native reassignment; both passed after the identity fix. This is a
 separate defect from KT-615's accepted-child eligibility check and from the stale
 session catalogue observed after a reload.
-[src: file: backend/src/api/orchestration_tests_up.rs:13862-13879#cli_durable_return_terminal_preserves_the_distinct_binding_identity]
-[src: file: backend/src/api/orchestration_tests_up.rs:13882-13903#cli_durable_return_reassignment_preserves_the_distinct_binding_identity]
+[src: file: backend/src/api/orchestration_tests_up.rs:13868-13885#cli_durable_return_terminal_preserves_the_distinct_binding_identity]
+[src: file: backend/src/api/orchestration_tests_up.rs:13888-13909#cli_durable_return_reassignment_preserves_the_distinct_binding_identity]
 
 Migration 171 adds `task_execution_cli_bindings`, keyed by execution and exact CLI
 session primary key. Offer acceptance records the server-derived source identity
@@ -114,8 +114,8 @@ cannot recapture workers after completion or replacement. Already terminal
 deliveries and their evidence are never rewritten.
 [src: file: backend/src/db/cli_worker_bindings.rs:110-115#was_pinned]
 [src: file: backend/src/db/cli_worker_bindings.rs:150-165#unresolved_child_binding]
-[src: file: backend/src/api/orchestration_tests_up.rs:14022-14062#cli_durable_return_legacy_worker_can_explicitly_reconfirm_its_accepted_offer]
-[src: file: backend/src/api/orchestration_tests_up.rs:14103-14105#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
+[src: file: backend/src/api/orchestration_tests_up.rs:14028-14068#cli_durable_return_legacy_worker_can_explicitly_reconfirm_its_accepted_offer]
+[src: file: backend/src/api/orchestration_tests_up.rs:14109-14111#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
 
 The original KT-618 report remains a historical independent review: it did not
 execute these later regressions and did not establish the subsequently reproduced
