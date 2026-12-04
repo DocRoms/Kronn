@@ -662,7 +662,7 @@ export function ProjectList({
                     ? visibleItems.map(project => row(project, 'all'))
                     : <div className="project-list-empty">
                       <Folder size={30} />
-                      <p className="dash-empty-text">{projectSearch ? t('projects.emptySearch') : t('projects.emptyHint')}</p>
+                      <p className="dash-empty-text">{projects.length > 0 ? t('projects.emptySearch') : t('projects.emptyHint')}</p>
                     </div>)}
                 </div>
               </div>;

@@ -326,7 +326,7 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     await search('attached to nothing');
     expect(openButtons(group(AVAILABLE_GROUP))).toEqual(['Ouvrir Orphan']);
     await search('no such skill');
-    expect(screen.getByText('Aucune automatisation ne correspond à ces filtres.')).toBeInTheDocument();
+    expect(screen.getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
   });
 
   it('lists only the skills, as cards that open their sheet, when the Skills type is picked', async () => {

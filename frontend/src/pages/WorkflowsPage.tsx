@@ -2838,7 +2838,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 )}
                 {groups.length === 0 && availableSkills.length === 0 && (
                   <div className="disc-empty">
-                    {t('automation.noSearchResults')}
+                    {t(automationResources.length > 0 ? 'automation.noSearchResults' : 'automation.emptyList')}
                     {activeAutomationFilterCount(automationFilters) > 0 && (
                       <button type="button" className="automation-chip-clear" onClick={clearAutomationFilters}>
                         {t('collection.clearFilters')}

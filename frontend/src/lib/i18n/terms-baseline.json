@@ -28,7 +28,7 @@
         "planning": 13
       },
       "workflow": {
-        "automations?": 19
+        "automations?": 18
       },
       "worktree": {
         "workspaces?": 24
@@ -73,7 +73,7 @@
         "jetons?": 61
       },
       "workflow": {
-        "automatisations?": 22
+        "automatisations?": 21
       },
       "worktree": {
         "espaces? de travail": 8
@@ -110,7 +110,7 @@
         "planificaci(?:ón|ones)": 15
       },
       "workflow": {
-        "automatizaci(?:ón|ones)": 23,
+        "automatizaci(?:ón|ones)": 22,
         "flujos? de trabajo": 1
       },
       "worktree": {
@@ -173,7 +173,6 @@
       "authFailure.banner.body": ["2a035e9a","term:quick-action:Quick APIs?"],
       "automation.filter.qaApiLabel": ["cd5b6fc2","term:quick-action:Quick APIs?"],
       "automation.filters": ["0b523c0b","term:workflow:automations?"],
-      "automation.noSearchResults": ["abfa1de6","term:workflow:automations?"],
       "automation.projectFilter": ["70d3dbd5","term:workflow:automations?"],
       "automation.search": ["f8bb9d71","term:workflow:automations?"],
       "automation.skill.builtinHint": ["98f16d28","term:settings:configs?"],
@@ -601,7 +600,6 @@
       "automation.chip.kind": ["97f1a408","term:workflow:automatisations?"],
       "automation.filter.qaApiLabel": ["ae8ab470","term:quick-action:Quick APIs?"],
       "automation.filters": ["f8395764","term:workflow:automatisations?"],
-      "automation.noSearchResults": ["5be583de","term:workflow:automatisations?"],
       "automation.projectFilter": ["5d30ee87","term:workflow:automatisations?"],
       "automation.search": ["8a1d61cc","term:workflow:automatisations?"],
       "automation.skill.builtinHint": ["18e5cdf0","term:settings:configs?"],
@@ -1244,7 +1242,6 @@
       "automation.chip.kind": ["e837f654","term:workflow:automatizaci(?:ón|ones)"],
       "automation.filter.qaApiLabel": ["3109204a","term:quick-action:Quick APIs?"],
       "automation.filters": ["04bd8949","term:workflow:automatizaci(?:ón|ones)"],
-      "automation.noSearchResults": ["334ca5c0","term:workflow:automatizaci(?:ón|ones)"],
       "automation.projectFilter": ["11a3a94b","term:workflow:automatizaci(?:ón|ones)"],
       "automation.search": ["cf95b205","term:workflow:automatizaci(?:ón|ones)"],
       "automation.skill.builtinHint": ["128d1e9f","term:settings:configs?"],

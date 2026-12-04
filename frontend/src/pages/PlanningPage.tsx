@@ -613,7 +613,7 @@ function PlanningPageView({
                 </div>}
 
                 {visibleItems.length === 0 && (tasksSettled
-                  ? <div className="disc-empty"><Target size={24} /> {t('planning.emptyBacklog')}</div>
+                  ? <div className="disc-empty"><Target size={24} /> {t(search.trim() || activeFilterCount > 0 ? 'planning.emptyBacklogFiltered' : 'planning.emptyBacklog')}</div>
                   : <LoadingState message={t('common.loading')} />)}
               </div>;
             },

@@ -23,6 +23,14 @@ describe('i18n', () => {
       expect(t(locale, 'pages.open', 'Report')).toContain('Report');
     });
 
+    // KT-1868 — an empty list names its create control as drawn: a "+" button.
+    it.each(['fr', 'en', 'es', 'zh'] as const)('names the + button in the "nothing yet" texts in %s', locale => {
+      for (const key of ['disc.empty', 'wf.emptyHint', 'planning.emptyBacklog', 'mcp.emptyList', 'automation.emptyList', 'projects.emptyHint']) {
+        expect(t(locale, key)).toContain('+');
+      }
+      expect(t(locale, 'disc.empty')).not.toMatch(/"|New|Nouvelle|Nueva|新建/);
+    });
+
     it('keeps dollar sequences in an argument literal', () => {
       expect(t('en', 'auditTimeline.cost.unknownReason', "a $& b $' c $` d $$")).toContain("a $& b $' c $` d $$");
     });
