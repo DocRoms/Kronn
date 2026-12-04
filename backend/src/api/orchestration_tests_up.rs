@@ -7933,6 +7933,171 @@ async fn a_resume_answers_at_once_and_its_integration_goes_on() {
     assert_eq!(done.integrated_sha.as_deref(), Some(sha.as_str()));
 }
 
+/// The last background resume of `exec_id`, once one is journalled.
+async fn kt2225_wait_background_resume(db: &Database, exec_id: &str) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let id = exec_id.to_string();
+        let last = db
+            .with_read_conn(move |conn| last_background_resume(conn, &id))
+            .await
+            .unwrap();
+        if let Some(last) = last {
+            return last;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the background resume outcome was never journalled"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// KT-2225 review — a resume that fails (or panics) after the request answered
+/// « accepted » is not lost in the logs: its outcome is journalled, the parent
+/// room gets the error, `task_exec_status` shows it, and the sweep's later
+/// interruption names it as the cause instead of a vanished driver.
+#[tokio::test]
+async fn a_background_resume_that_fails_after_the_window_is_reported() {
+    for panics in [false, true] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let (execution, _) = kt2225_validating_execution(
+            &db,
+            repo.path(),
+            &format!("kt2225-background-failure-{panics}"),
+            vec![],
+        )
+        .await;
+        let state = kt790_state(&db);
+        let marker = if panics {
+            "kt2225 resume panic marker"
+        } else {
+            "kt2225 git provisioning marker"
+        };
+
+        // The resume drives the integration, then fails once the request has
+        // stopped waiting for it, leaving the row in Validating.
+        let (fail, failing) = tokio::sync::oneshot::channel::<()>();
+        let resume = {
+            let id = execution.id.clone();
+            async move {
+                let _driver = crate::core::integration_drivers::drive(&id);
+                failing.await.unwrap();
+                if panics {
+                    panic!("{marker}");
+                }
+                Json(ApiResponse::<ExecutionRecoveryView>::err_coded(
+                    ApiErrorCode::Internal,
+                    marker,
+                ))
+            }
+        };
+        let Json(accepted) = resume_answering_within(
+            state.clone(),
+            execution.id.clone(),
+            Duration::from_millis(100),
+            resume,
+        )
+        .await;
+        assert!(accepted.success, "{:?}", accepted.error);
+        assert_eq!(
+            accepted.data.and_then(|view| view.outcome).as_deref(),
+            Some(RESUME_ACCEPTED_OUTCOME)
+        );
+        fail.send(()).unwrap();
+
+        let last = kt2225_wait_background_resume(&db, &execution.id).await;
+        assert_eq!(
+            last["result"],
+            if panics { "panicked" } else { "failed" },
+            "{last}"
+        );
+        assert!(
+            last["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker)),
+            "{last}"
+        );
+
+        // One line in the parent room, with the error.
+        let (parent, id) = (execution.parent_discussion_id.clone(), execution.id.clone());
+        let notices: Vec<String> = db
+            .with_read_conn(move |conn| {
+                let mut statement = conn.prepare(
+                    "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE ?2",
+                )?;
+                let rows = statement
+                    .query_map(
+                        rusqlite::params![parent, format!("orch-background-resume-failed:{id}:%")],
+                        |row| row.get::<_, String>(0),
+                    )?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains(marker), "{}", notices[0]);
+
+        // The slot is free again; the sweep interrupts the row and keeps the cause.
+        while crate::core::integration_drivers::is_driven(&execution.id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            sweep_undriven_integrations(&db).await,
+            vec![execution.id.clone()]
+        );
+        let id = execution.id.clone();
+        let events = db
+            .with_read_conn(move |conn| crate::db::orchestration::list_execution_events(conn, &id))
+            .await
+            .unwrap();
+        let interruption = events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.action == "transition"
+                    && event.to_status == Some(TaskExecutionStatus::Interrupted)
+            })
+            .expect("the sweep interrupted the row");
+        let changes = &interruption.changes;
+        assert_eq!(
+            changes["reason"], BACKGROUND_RESUME_FAILED_REASON,
+            "{changes}"
+        );
+        assert!(
+            changes["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker)),
+            "{changes}"
+        );
+
+        // task_exec_status shows what became of the accepted resume.
+        seed_cli_session(&db, 202, &execution.parent_discussion_id, "principal-sess").await;
+        let Json(status) = task_exec_status(
+            State(state.clone()),
+            Path(execution.id.clone()),
+            None,
+            Json(kt790_principal_status(vec![], None)),
+        )
+        .await;
+        let body = status.data.expect("status answers");
+        assert_eq!(
+            body["last_background_resume"]["result"],
+            if panics { "panicked" } else { "failed" },
+            "{body}"
+        );
+        assert!(
+            body["last_background_resume"]["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker)),
+            "{body}"
+        );
+        assert_eq!(body["lineage"]["execution"]["status"], "Interrupted");
+    }
+}
+
 /// KT-2225 DoD 2 and 3 — a `Validating` row whose driving task is gone is seen
 /// without a restart: the status stops calling it in progress, the sweep (or the
 /// resume itself) interrupts it with its decision, and the resume completes it.
