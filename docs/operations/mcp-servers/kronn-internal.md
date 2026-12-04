@@ -643,7 +643,13 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:17200#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:17447#resume_execution_answering_within]
+A resume nobody waits for any more journals its outcome. When it fails or
+panics, the parent room gets one line with the error, `task_exec_status` shows
+it as `last_background_resume`, and the sweep's interruption records it as the
+cause (`background_resume_failed`).
+[src: file: backend/src/api/orchestration.rs:2269#report_background_resume]
+[src: file: backend/src/api/orchestration.rs:2174#last_background_resume]
 Every integration saga registers as the driver of its execution while it runs.
 [src: file: backend/src/core/integration_drivers.rs:39#drive]
 An execution left in `Integrating`, `Validating` or `Applying` with no driver is
