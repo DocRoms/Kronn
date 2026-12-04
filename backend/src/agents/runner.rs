@@ -3070,6 +3070,25 @@ pub fn render_codex_task_worker_mcp_override(launch: Option<InternalMcpCommand>)
     ))
 }
 
+/// The Claude in Chrome extension is attached to one browser: a workflow step
+/// with `agent_settings.owner_browser` holds this for its whole launch, so two runs
+/// never drive the same tabs at once.
+pub static OWNER_BROWSER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Why a launch that asks for the owner's browser cannot start on this agent
+/// and route: only Claude Code through its adapter applies `--chrome`.
+pub fn owner_browser_route_refusal(
+    agent: &AgentType,
+    route: crate::acp::AcpProductionRoute,
+) -> Option<String> {
+    (!(*agent == AgentType::ClaudeCode && route == crate::acp::AcpProductionRoute::AdaptedAcp))
+        .then(|| {
+            format!(
+                "{agent:?}: `agent_settings.owner_browser` needs Claude Code through its adapter; it is not applied by this route"
+            )
+        })
+}
+
 /// Configuration for starting an agent process.
 pub struct AgentStartConfig<'a> {
     pub agent_type: &'a AgentType,
@@ -3114,6 +3133,9 @@ pub struct AgentStartConfig<'a> {
     pub room_scope_prompt: &'a str,
     /// KT-908 — the tools a workflow Agent step declared; `None` = unchanged.
     pub step_tools: Option<&'a crate::models::StepTools>,
+    /// The workflow step drives the owner's Chrome (`agent_settings.owner_browser`):
+    /// Claude Code through its adapter only. The caller holds [`OWNER_BROWSER_LOCK`].
+    pub owner_browser: bool,
     pub prompt: &'a str,
     pub tokens: &'a TokensConfig,
     pub full_access: bool,
@@ -3317,6 +3339,7 @@ impl<'a> AgentStartConfig<'a> {
             registered,
             room_scope_prompt: "",
             step_tools: None,
+            owner_browser: false,
             full_access: false,
             skill_ids: &[],
             repository_skills: &[],
@@ -5084,6 +5107,13 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // start, rather than leaving its bridge on loopback trust.
     let bridge = Some(mint_launch_bridge_token(&config)?);
     let bridge_value = bridge.as_ref().map(|guard| guard.value().to_owned());
+    // Only the Claude adapter knows `--chrome`: any other route would launch
+    // without the browser the step was written for.
+    if config.owner_browser {
+        if let Some(refusal) = owner_browser_route_refusal(config.agent_type, acp_route) {
+            return Err(refusal);
+        }
+    }
     match acp_route {
         crate::acp::AcpProductionRoute::NativeAcp => {
             let request = AcpSessionRequest {
@@ -5205,6 +5235,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 worker_args,
                 api_key: get_api_key(env_key, config.tokens),
                 step_tools: config.step_tools.cloned(),
+                chrome: config.owner_browser,
                 github_env: crate::core::github_connection::env_for_launch(config.project_id).await,
                 ignore_user_config: adapter_ignores_user_config(&config, task_worker),
                 bridge_token: bridge_value.clone(),
@@ -5673,6 +5704,8 @@ pub struct AdapterLaunchOptions {
     pub api_key: Option<String>,
     /// KT-908 — a workflow step's declared tools; `None` = today's argv.
     pub step_tools: Option<crate::models::StepTools>,
+    /// Claude only: `--chrome`, and the extension's tools allowed.
+    pub chrome: bool,
     /// `core::github_connection::env_for_launch` for this launch's project.
     pub github_env: Vec<(String, String)>,
     /// The machine's personal configuration stays out of every turn
@@ -17774,5 +17807,91 @@ mod argv_log_tests {
     #[test]
     fn counts_unicode_prompts_in_chars() {
         assert_eq!(loggable_argv(&argv(&["-p", "résumé 🙂"])), "-p <8 chars>");
+    }
+}
+
+#[cfg(test)]
+mod owner_browser_route_tests {
+    use super::*;
+    use crate::acp::AcpProductionRoute as Route;
+
+    /// `--chrome` exists only on the Claude adapter: every other agent or
+    /// route is refused rather than launched without the browser.
+    #[test]
+    fn the_owner_browser_is_applied_by_claude_code_through_its_adapter_only() {
+        assert_eq!(
+            owner_browser_route_refusal(&AgentType::ClaudeCode, Route::AdaptedAcp),
+            None
+        );
+        for route in [
+            Route::NativeAcp,
+            Route::DirectCliMigration,
+            Route::HttpModelProvider,
+        ] {
+            let refusal = owner_browser_route_refusal(&AgentType::ClaudeCode, route)
+                .unwrap_or_else(|| panic!("{route:?} must be refused"));
+            assert!(refusal.contains("through its adapter"), "{refusal}");
+        }
+        for agent in [AgentType::Codex, AgentType::GeminiCli, AgentType::LiteLlm] {
+            assert!(
+                owner_browser_route_refusal(&agent, Route::AdaptedAcp).is_some(),
+                "{agent:?}"
+            );
+        }
+    }
+
+    /// The launch itself holds the line, not only the pure rule: a Codex launch
+    /// that asks for the owner's browser never starts, even with a transport
+    /// ready to serve it. Deleting the `config.owner_browser` check in
+    /// `start_agent_with_config` lets it through.
+    #[tokio::test]
+    async fn a_codex_launch_asking_for_the_owner_browser_is_refused_before_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_string_lossy().into_owned();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            crate::acp::test_support::CLAUDE_TURN_WITH_CACHE,
+        );
+        let work_dir = resolve_agent_work_dir(Some(&project), &project).unwrap();
+        let _route = test_acp_routes::route_agent(
+            &work_dir,
+            &AgentType::Codex,
+            std::sync::Arc::new(crate::acp::ClaudeAcpAdapter::new_with_program(
+                fixture.to_string_lossy(),
+                None,
+                false,
+            )),
+        );
+        let tokens = TokensConfig {
+            anthropic: None,
+            openai: None,
+            google: None,
+            keys: Vec::new(),
+            disabled_overrides: Vec::new(),
+        };
+        for owner_browser in [true, false] {
+            let outcome = start_agent_with_config(AgentStartConfig {
+                work_dir: Some(&project),
+                owner_browser,
+                ..AgentStartConfig::new(
+                    &AgentType::Codex,
+                    &project,
+                    "Browse",
+                    &tokens,
+                    RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await;
+            match (owner_browser, outcome) {
+                (true, Err(refusal)) => {
+                    assert!(refusal.contains("through its adapter"), "{refusal}");
+                }
+                (true, Ok(_)) => panic!("a Codex launch must not start with the owner's browser"),
+                (false, Err(refusal)) => {
+                    assert!(!refusal.contains("owner_browser"), "{refusal}");
+                }
+                (false, Ok(process)) => drop(process),
+            }
+        }
     }
 }

@@ -81,7 +81,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:190-201#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:224-235#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -225,7 +225,7 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
-[src: file: backend/src/workflows/steps.rs:145-166#artifacts_read_only_dirs]
+[src: file: backend/src/workflows/steps.rs:180-201#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:2769-2800#resolve_with_dirs]
 
 ```json

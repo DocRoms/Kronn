@@ -90,8 +90,19 @@ fn model_of(step: &WorkflowStep) -> Option<&str> {
 }
 
 /// The link to continue on, applied to a copy of `step`. A step that declares
-/// tools the link cannot use is not moved: the declaration is the author's.
+/// tools the link cannot use is not moved: the declaration is the author's. The
+/// same for a step that drives the owner's browser: only Claude Code has the
+/// adapter, so a link on another agent would fail the step as "no adapter".
 fn apply(step: &WorkflowStep, link: &crate::models::AgentFallback) -> Result<WorkflowStep, String> {
+    if crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref()) {
+        if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&link.agent) {
+            return Err(format!(
+                "step `{}` drives the owner's browser, which {} cannot ({why})",
+                step.name,
+                fallback::display_name(&link.agent)
+            ));
+        }
+    }
     if let Some(tools) = step.agent_settings.as_ref().and_then(|s| s.tools.as_ref()) {
         tools.validate(&link.agent).map_err(|error| {
             format!(
@@ -417,6 +428,8 @@ pub async fn continue_after_in(
                 .tools
                 .as_ref()
                 .is_some_and(|tools| tools.validate(&agent).is_err())
+                || (crate::models::AgentSettings::wants_owner_browser(Some(settings))
+                    && crate::models::AgentSettings::owner_browser_refusal(&agent).is_some())
             {
                 return Next::Keep;
             }

@@ -1287,7 +1287,7 @@ the room transcript. A workflow may therefore inject a launch variable into
 that prompt and also copy it into a note for human traceability: the note's
 channel alone does not establish whether the agent received the same text.
 Inspect the step template and its launch inputs when investigating this case.
-[src: file: backend/src/workflows/steps.rs:168-231#build_step_prompt]
+[src: file: backend/src/workflows/steps.rs:203-266#build_step_prompt]
 [src: file: backend/src/workflows/steps.rs:1367-1372]
 
 Discussion creation currently persists an initial `User`/`main` message even

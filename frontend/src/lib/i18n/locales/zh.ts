@@ -8066,6 +8066,8 @@ const zh: TranslationDict = {
   "trust.risk.validations_unconfined": "验证以你的权限运行，可使用网络和你能写入的所有文件，但 Kronn 自己的数据目录除外。",
   "trust.effect.host_access": "代理的主机访问",
   "trust.risk.host_access": "代理以主机权限运行，而不是在受限会话中。",
+  "trust.effect.owner_browser": "工作流步骤驱动你的浏览器",
+  "trust.risk.owner_browser": "步骤通过 Claude in Chrome 扩展驱动你自己的 Chrome，可使用你已登录的所有账户。只有人工才能开启，并且需要 Full 级别。",
   "trust.never.credentials": "Kronn 自己的机密对级别批准的命令保持关闭：这些命令既不能读取也不能修改它的数据库、加密密钥、恢复密钥和配置，机密也永远不会发送给模型。",
   "trust.never.trust_settings": "任何代理都不能自行更改信任设置：需要只有你持有的验证器代码。如果你给它一个代码，该代码只对一次操作有效。",
   "trust.never.destructive_confirmations": "删除项目或工作流仍需确认。",
@@ -8532,6 +8534,13 @@ const zh: TranslationDict = {
   "designSystem.demo.identity.compact": "紧凑（讨论列表）",
   "designSystem.demo.identity.unknown": "未知模型",
   "designSystem.demo.identity.strip": "参与者多于可用空间",
+  "wf.ownerBrowser.label": "驱动所有者的浏览器",
+  "wf.ownerBrowser.hint": "该步骤使用您自己的浏览器，包含您所有已登录的账号（邮箱、GitHub、银行等）。只有人类可以启用。仅当运行具有 Full 信任级别时才会执行，且一次只能有一个此类步骤。仅限 Claude Code（Claude in Chrome 扩展）。",
+  "wf.ownerBrowser.confirm": "此步骤每次运行工作流时都将驱动您的浏览器，包含您所有已登录的账号；若为计划任务，则无人在场。是否启用？",
+  "wf.ownerBrowser.confirmTitle": "允许此步骤驱动您的浏览器？",
+  "wf.ownerBrowser.confirmAction": "启用所有者的浏览器",
+  "wf.ownerBrowser.docker": "Docker 下不可用：浏览器及其扩展位于主机上。",
+  "wf.ownerBrowser.noAdapter": "目前只有 Claude Code 可以驱动所有者的浏览器。",
 };
 
 export default zh;

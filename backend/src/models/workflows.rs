@@ -1977,6 +1977,36 @@ pub struct AgentSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fallback: Option<Vec<AgentFallback>>,
+    /// The step drives the owner's own browser: logged-in sessions, real
+    /// network, real console. Only a human sets it, it needs the Full trust
+    /// level when the step runs, and it is not available under Docker (the
+    /// browser lives on the host). Each agent satisfies it through its own
+    /// adapter: Claude Code through the Claude in Chrome extension
+    /// (`claude --chrome`); an agent with no such adapter is refused at save.
+    /// The extension is attached to one browser, so Kronn runs one such step
+    /// at a time across every run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner_browser: Option<bool>,
+}
+
+impl AgentSettings {
+    /// Whether the step asked for the owner's browser.
+    pub fn wants_owner_browser(settings: Option<&Self>) -> bool {
+        settings.and_then(|s| s.owner_browser).unwrap_or(false)
+    }
+
+    /// Why `agent` cannot drive the owner's browser; `None` when an adapter
+    /// provides it. Today only Claude Code does (Claude in Chrome): a browser
+    /// MCP server (Chrome DevTools, Playwright) would open a browser of its
+    /// own, not the owner's logged-in one.
+    pub fn owner_browser_refusal(agent: &AgentType) -> Option<String> {
+        (*agent != AgentType::ClaudeCode).then(|| {
+            format!(
+                "{agent:?} has no adapter for the owner's browser: Kronn provides it through Claude in Chrome, which only Claude Code uses"
+            )
+        })
+    }
 }
 
 /// What a workflow Agent step may call (KT-908). Both lists empty = no tool.
