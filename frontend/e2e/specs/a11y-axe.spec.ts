@@ -168,7 +168,7 @@ const ROUTES: PageRoute[] = [
         // PlanningPage.tsx — the "+" of the sidebar opens the task creation form.
         name: 'new task form', kind: ['form'],
         open: async page => {
-          await page.locator('aside.collection-shell-sidebar .collection-shell-primary-action').click();
+          await page.locator('aside.collection-shell-sidebar .collection-shell-create').click();
           return opened(page, '.planning-create-modal[role="dialog"]');
         },
       },

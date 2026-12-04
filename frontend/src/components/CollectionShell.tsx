@@ -66,6 +66,8 @@ export interface CollectionFilterAction {
   active?: boolean;
   /** The panel it opens is showing. */
   expanded?: boolean;
+  /** KT-1893 — id of that panel, named while it shows. */
+  controls?: string;
   testId?: string;
   tourId?: string;
 }
@@ -679,6 +681,7 @@ export function CollectionShell<TItem>({
             className="collection-shell-filter-action"
             data-active={filterAction.active || undefined}
             aria-expanded={filterAction.expanded}
+            aria-controls={filterAction.expanded ? filterAction.controls : undefined}
             data-testid={filterAction.testId}
             data-tour-id={filterAction.tourId}
             onClick={filterAction.onSelect}

@@ -50,45 +50,12 @@
   font-size: var(--kr-fs-lg);
 }
 
-.planning-sidebar-summary {
-  display: flex;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-2) var(--kr-sp-3) 0;
+/* KT-1893 — the list lists a prefix of the backend's set: said under its last row. */
+.planning-truncated {
+  margin: 0;
+  padding: var(--kr-sp-2) var(--kr-sp-3);
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-}
-
-.planning-sidebar-summary span { display: flex; align-items: baseline; gap: 3px; }
-.planning-sidebar-summary strong { color: var(--kr-text-primary); }
-
-.planning-sidebar-row .disc-item-open { min-width: 0; }
-
-.planning-sidebar-row .disc-item > input {
-  flex: 0 0 auto;
-  margin-left: var(--kr-sp-3);
-}
-
-/* KT-1519 — the "integrated into <branch>, awaiting merge" chip sits on its own
-   line under the meta row: it is the longest chip, so sharing a row with the
-   reference, the star and the menu made it overlap them. It shrinks with an
-   ellipsis (the full branch stays on the title tooltip). */
-.planning-sidebar-awaiting {
-  display: block;
-  box-sizing: border-box;
-  max-width: 100%;
-  width: fit-content;
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-sidebar-parent {
-  overflow: hidden;
-  color: var(--kr-text-ghost);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .collection-shell-sidebar .planning-filters select { min-width: 0; flex: 1 1 120px; }
@@ -446,12 +413,6 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-}
-
-.planning-ref {
-  flex: 0 0 auto;
-  font-family: var(--kr-font-mono);
-  white-space: nowrap;
 }
 
 .planning-status {
