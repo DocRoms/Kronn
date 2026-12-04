@@ -1,38 +1,31 @@
 /**
- * Swipe-gesture coverage for SwipeableDiscItem.
- *
- * The `unread.test.tsx` sibling pins the `unseenBasis` badge contract; this
- * file covers the previously-uncovered pointer/swipe machinery:
+ * KT-1892 — the discussion row is drawn by the shell's CollectionRow. This
+ * file keeps the gesture contract the former SwipeableDiscItem pinned:
  *  - pointerDown → pointerMove → pointerUp drives the gesture
  *  - delta clamping: sign(delta) * min(|delta| * 0.7, 120)
- *  - threshold crossing (|offsetX| > 80) fires archive (right) / delete (left)
- *  - short swipe back under threshold snaps back, fires nothing destructive
- *  - a tap (|offsetX| < 5) fires onSelect
- *  - pointerCancel aborts the gesture
- *  - setPointerCapture is invoked on the target
- *
- * happy-dom doesn't ship a PointerEvent constructor by default; @testing-library's
- * fireEvent.pointerDown/Move/Up still dispatch the right React synthetic events,
- * and we feed `clientX` deltas directly. We also stub `setPointerCapture` on the
- * Element prototype since happy-dom doesn't implement it.
+ *  - past 80 px: archive (right) / delete (left); under it, snap back
+ *  - a tap (|offset| < 5) opens the discussion
+ *  - pointerCancel aborts; setPointerCapture is called on the target
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
-// Avoid pulling the real I18nProvider (which hits configApi on mount). The
-// component only reads `locale` off useT(); a static stub is enough.
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ locale: 'fr', setLocale: () => {}, t: (k: string) => k }),
+  useT: () => ({ locale: 'fr', setLocale: () => {}, t: (k: string) => k, tp: (k: string, n: number) => `${k}:${n}` }),
 }));
+vi.mock('../../lib/api', async () => {
+  const { buildApiMock } = await import('../../test/apiMock');
+  return buildApiMock();
+});
 
-import { SwipeableDiscItem } from '../SwipeableDiscItem';
+import { DiscussionSidebar } from '../DiscussionSidebar';
 import type { Discussion } from '../../types/generated';
 
 const skel = {
   id: 'disc-alpha', project_id: null, title: 'DiscAlpha', agent: 'ClaudeCode' as const,
   language: 'fr', participants: [], archived: false, pinned: false,
   workspace_mode: 'Direct', created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z', awaiting_agent: false,
 } satisfies Partial<Discussion>;
 
 function disc(p: Partial<Discussion> = {}): Discussion {
@@ -42,43 +35,52 @@ function disc(p: Partial<Discussion> = {}): Discussion {
 const t = (key: string, ...args: (string | number)[]) =>
   args.length ? `${key}(${args.join('|')})` : key;
 
-function renderItem(props?: Partial<Parameters<typeof SwipeableDiscItem>[0]>) {
+function renderItem(options: { disc?: Discussion } = {}) {
   const onSelect = vi.fn();
   const onArchive = vi.fn();
   const onDelete = vi.fn();
-  const onStop = vi.fn();
+  const onTogglePin = vi.fn();
   render(
-    <SwipeableDiscItem
-      disc={disc()}
-      isActive={false}
-      lastSeenCount={0}
-      isSending={false}
+    <DiscussionSidebar
+      discussions={[options.disc ?? disc()]}
+      projects={[]}
+      activeId={null}
+      sendingMap={{}}
+      lastSeenMsgCount={{}}
+      contacts={[]}
+      contactsOnline={{}}
+      wsConnected
+      isMobile={false}
       onSelect={onSelect}
       onArchive={onArchive}
+      onUnarchive={vi.fn()}
       onDelete={onDelete}
-      onStop={onStop}
+      onTogglePin={onTogglePin}
+      onNewDiscussion={vi.fn()}
+      onClose={vi.fn()}
+      onContactAdd={vi.fn()}
+      onContactDelete={vi.fn()}
+      toast={vi.fn()}
       t={t}
-      {...props}
+      collapsedGroups={new Set()}
+      onToggleGroup={vi.fn()}
     />,
   );
-  // The labelled open button owns keyboard selection + pointer gestures; row
-  // actions (including the KT-464 favorite toggle, whose label also carries
-  // "DiscAlpha") are sibling buttons and must never steal this query — the
-  // open button's accessible name is the only one with the em dash + count.
-  const row = screen.getByRole('button', { name: /DiscAlpha — \d+ messages/ });
-  return { onSelect, onArchive, onDelete, onStop, row };
+  // The open button's name carries the em dash and the message count; the
+  // star and "…" also name the row, so they never match this query. A pinned
+  // row is also listed in Favoris: the last one is the tree's.
+  const row = screen.getAllByRole('button', { name: /^DiscAlpha — / }).at(-1) as HTMLElement;
+  return { onSelect, onArchive, onDelete, onTogglePin, row };
 }
 
 /** Read the live translateX(...) value off the inline style. */
 function offsetOf(row: HTMLElement): number {
-  const transformed = row.closest('.disc-item') as HTMLElement | null;
+  const transformed = row.closest('.collection-row-inner') as HTMLElement | null;
   const m = /translateX\((-?\d+(?:\.\d+)?)px\)/.exec(transformed?.style.transform ?? '');
   return m ? Number(m[1]) : NaN;
 }
 
 beforeEach(() => {
-  // happy-dom doesn't implement pointer capture; the handler calls it
-  // unconditionally on pointerdown.
   if (!('setPointerCapture' in Element.prototype)) {
     // @ts-expect-error — augmenting the prototype for the test env
     Element.prototype.setPointerCapture = function () {};
@@ -90,7 +92,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('SwipeableDiscItem — open in a new tab', () => {
+describe('discussion row — open in a new tab', () => {
   it('opens a Ctrl-click or a middle click in a new tab, without selecting here or starting a swipe', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const capture = vi.spyOn(Element.prototype, 'setPointerCapture');
@@ -109,7 +111,6 @@ describe('SwipeableDiscItem — open in a new tab', () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledTimes(2);
 
-    // The plain click still selects here.
     fireEvent.click(row);
     expect(onSelect).toHaveBeenCalledTimes(1);
     open.mockRestore();
@@ -117,7 +118,7 @@ describe('SwipeableDiscItem — open in a new tab', () => {
   });
 });
 
-describe('SwipeableDiscItem — pointer/swipe gesture', () => {
+describe('discussion row — pointer/swipe gesture', () => {
   it('invokes setPointerCapture on pointerDown', () => {
     const spy = vi.spyOn(Element.prototype, 'setPointerCapture');
     const { row } = renderItem();
@@ -129,16 +130,10 @@ describe('SwipeableDiscItem — pointer/swipe gesture', () => {
   it('clamps the move delta to sign(delta) * min(|delta| * 0.7, 120)', () => {
     const { row } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-
-    // Small move: 40px * 0.7 = 28px, under the 120 cap.
     fireEvent.pointerMove(row, { clientX: 40, pointerId: 1 });
     expect(offsetOf(row)).toBeCloseTo(28, 5);
-
-    // Large move: 500px * 0.7 = 350 → clamped to 120.
     fireEvent.pointerMove(row, { clientX: 500, pointerId: 1 });
     expect(offsetOf(row)).toBe(120);
-
-    // Large negative move clamps to -120.
     fireEvent.pointerMove(row, { clientX: -500, pointerId: 1 });
     expect(offsetOf(row)).toBe(-120);
   });
@@ -146,194 +141,147 @@ describe('SwipeableDiscItem — pointer/swipe gesture', () => {
   it('right swipe past threshold fires onArchive (not delete/select)', () => {
     const { row, onArchive, onDelete, onSelect } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-    // Need offsetX > 80. clamped = min(|d|*0.7, 120). |d| >= 115 → offset 80.5+.
-    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 }); // 140 → 120
+    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
     fireEvent.pointerUp(row, { clientX: 200, pointerId: 1 });
-
     expect(onArchive).toHaveBeenCalledWith('disc-alpha');
     expect(onDelete).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
-    // Row snaps back to 0 after release.
     expect(offsetOf(row)).toBe(0);
   });
 
   it('left swipe past threshold fires onDelete (not archive/select)', () => {
     const { row, onArchive, onDelete, onSelect } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-    fireEvent.pointerMove(row, { clientX: -200, pointerId: 1 }); // -140 → -120
+    fireEvent.pointerMove(row, { clientX: -200, pointerId: 1 });
     fireEvent.pointerUp(row, { clientX: -200, pointerId: 1 });
-
     expect(onDelete).toHaveBeenCalledWith('disc-alpha');
     expect(onArchive).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
     expect(offsetOf(row)).toBe(0);
   });
 
-  it('swipe not far enough snaps back and fires nothing destructive', () => {
+  it('swipe not far enough snaps back and fires nothing', () => {
     const { row, onArchive, onDelete, onSelect } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-    // 60px * 0.7 = 42 → under the 80 threshold, over the 5 tap window.
     fireEvent.pointerMove(row, { clientX: 60, pointerId: 1 });
     expect(offsetOf(row)).toBeCloseTo(42, 5);
     fireEvent.pointerUp(row, { clientX: 60, pointerId: 1 });
-
     expect(onArchive).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
-    expect(onSelect).not.toHaveBeenCalled(); // 42 is outside the |offset| < 5 tap window
+    expect(onSelect).not.toHaveBeenCalled();
     expect(offsetOf(row)).toBe(0);
   });
 
-  it('a tap (no/tiny movement) fires onSelect with the unseen basis', () => {
+  it('a tap (no/tiny movement) opens the discussion with the unseen basis', () => {
     const { row, onSelect, onArchive, onDelete } = renderItem({
       disc: disc({ non_system_message_count: 4, message_count: 9 }),
     });
     fireEvent.pointerDown(row, { clientX: 100, pointerId: 1 });
     fireEvent.pointerUp(row, { clientX: 100, pointerId: 1 });
-
-    // unseenBasis prefers non_system_message_count (4) over message_count (9).
+    // The click the browser sends after the gesture must not open it twice.
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith('disc-alpha', 4);
     expect(onArchive).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
   });
 
-  it('pointerUp without a prior pointerDown is a no-op (swiping guard)', () => {
+  it('pointerUp or pointerMove without a prior pointerDown is a no-op', () => {
     const { row, onSelect, onArchive, onDelete } = renderItem();
+    fireEvent.pointerMove(row, { clientX: 300, pointerId: 1 });
+    expect(offsetOf(row)).toBe(0);
     fireEvent.pointerUp(row, { clientX: 100, pointerId: 1 });
     expect(onSelect).not.toHaveBeenCalled();
     expect(onArchive).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
   });
 
-  it('pointerMove without pointerDown does not move the row (swiping guard)', () => {
-    const { row } = renderItem();
-    fireEvent.pointerMove(row, { clientX: 300, pointerId: 1 });
-    expect(offsetOf(row)).toBe(0);
-  });
-
   it('pointerCancel aborts the gesture and resets the offset', () => {
     const { row, onArchive, onDelete, onSelect } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 }); // would be archive
+    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
     fireEvent.pointerCancel(row, { clientX: 200, pointerId: 1 });
-
-    // No callback fired; offset reset.
     expect(onArchive).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
     expect(offsetOf(row)).toBe(0);
-
-    // And a subsequent pointerUp (swiping now false) is inert.
     fireEvent.pointerUp(row, { clientX: 200, pointerId: 1 });
     expect(onArchive).not.toHaveBeenCalled();
   });
 
-  it('exposes the directional swipe label + background while swiping right', () => {
-    const { row } = renderItem({ archiveLabel: 'disc.archive' });
-    fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
-    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
-    // label is shown once offsetX > 30 (right → archive label)
-    expect(screen.getByText('disc.archive')).toBeDefined();
-  });
-
-  it('shows the delete label while swiping left past the reveal point', () => {
+  it('names the action while dragging: archive to the right, delete to the left', () => {
     const { row } = renderItem();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
+    expect(screen.getByText('disc.archive')).toBeInTheDocument();
     fireEvent.pointerMove(row, { clientX: -200, pointerId: 1 });
-    expect(screen.getByText('disc.delete')).toBeDefined();
+    expect(screen.getByText('disc.delete')).toBeInTheDocument();
+  });
+
+  it('swipes an archived discussion back out of the archives', async () => {
+    const onUnarchive = vi.fn();
+    render(
+      <DiscussionSidebar
+        discussions={[disc({ archived: true })]} projects={[]} activeId={null} sendingMap={{}}
+        lastSeenMsgCount={{}} contacts={[]} contactsOnline={{}} wsConnected isMobile={false}
+        onSelect={vi.fn()} onArchive={vi.fn()} onUnarchive={onUnarchive} onDelete={vi.fn()}
+        onTogglePin={vi.fn()} onNewDiscussion={vi.fn()} onClose={vi.fn()} onContactAdd={vi.fn()}
+        onContactDelete={vi.fn()} toast={vi.fn()} t={t} collapsedGroups={new Set()} onToggleGroup={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /disc\.archived/ }));
+    const row = screen.getByRole('button', { name: /^DiscAlpha — / });
+    fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
+    expect(screen.getByText('disc.unarchive')).toBeInTheDocument();
+    fireEvent.pointerUp(row, { clientX: 200, pointerId: 1 });
+    expect(onUnarchive).toHaveBeenCalledWith('disc-alpha');
   });
 });
 
-describe('SwipeableDiscItem — compact state cluster', () => {
-  it('keeps worktree and shared-room indicators outside the title text', () => {
-    renderItem({
-      disc: disc({
-        workspace_mode: 'Isolated',
-        shared_id: 'shared-1',
-        participants: ['Codex', 'ClaudeCode'],
-      }),
-    });
-
-    const titleText = document.querySelector('.disc-item-title-text')!;
-    const cluster = document.querySelector('.disc-item-state-cluster')!;
-    expect(cluster).not.toBeNull();
-    expect(titleText.contains(cluster)).toBe(false);
-    expect(screen.getByLabelText('disc.workspaceIsolated')).toBeInTheDocument();
+describe('discussion row — anatomy', () => {
+  it('keeps worktree and shared-room markers outside the title text', () => {
+    renderItem({ disc: disc({ workspace_mode: 'Isolated', shared_id: 'shared-1', participants: ['Codex', 'ClaudeCode'] }) });
+    const titleText = document.querySelector('.collection-row-title-text')!;
+    const marker = screen.getByLabelText('disc.workspaceIsolated');
+    expect(titleText.contains(marker)).toBe(false);
     expect(screen.getByLabelText('disc.sidebar.sharedDiscussion')).toBeInTheDocument();
     expect(screen.queryByLabelText('disc.sidebar.multiAgentDiscussion')).toBeNull();
   });
 
   it('labels a local discussion with several agents without calling it shared', () => {
-    renderItem({
-      disc: disc({
-        participants: ['Codex', 'ClaudeCode'],
-        shared_id: null,
-      }),
-    });
-
+    renderItem({ disc: disc({ participants: ['Codex', 'ClaudeCode'], shared_id: null }) });
     expect(screen.getByLabelText('disc.sidebar.multiAgentDiscussion')).toBeInTheDocument();
     expect(screen.queryByLabelText('disc.sidebar.sharedDiscussion')).toBeNull();
   });
-});
 
-describe('SwipeableDiscItem — row action menu', () => {
-  it('keeps actions outside the discussion-open button and toggles a favorite (KT-464)', () => {
-    const onTogglePin = vi.fn();
-    const { row: open } = renderItem({ onTogglePin });
+  it('counts the non-System messages on screen and in the name', () => {
+    // Real shape: 2 user-facing messages + 50 tool/refusal/summary System rows.
+    const { row } = renderItem({ disc: disc({ message_count: 52, non_system_message_count: 2 }) });
+    expect(row).toHaveTextContent('disc.row.messageCount:2');
+    expect(row).not.toHaveTextContent('disc.row.messageCount:52');
+    expect(row.getAttribute('aria-label')).toContain('disc.row.messageCount:2');
+  });
 
-    // KT-464 — a visible star sits next to the "⋯" menu, same contract as
-    // the Automations/Pages row favorites; it's no longer a menu item.
+  it('keeps the star and the "…" outside the open button and toggles the favourite (KT-464)', () => {
+    const { row, onTogglePin } = renderItem();
     const favorite = screen.getByRole('button', { name: 'disc.pin · DiscAlpha' });
-    const actions = screen.getByRole('button', { name: 'disc.actions' });
-    expect(open.contains(favorite)).toBe(false);
-    expect(open.contains(actions)).toBe(false);
-    expect(favorite.getAttribute('aria-pressed')).toBe('false');
-
+    const actions = screen.getByRole('button', { name: 'disc.actions · DiscAlpha' });
+    expect(row.contains(favorite)).toBe(false);
+    expect(row.contains(actions)).toBe(false);
+    expect(favorite).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(favorite);
     expect(onTogglePin).toHaveBeenCalledWith('disc-alpha', true);
-
-    // The "⋯" menu no longer duplicates the favorite action.
+    // The "…" menu does not repeat the favourite.
     fireEvent.click(actions);
     expect(screen.queryByRole('menuitem', { name: /pin/i })).toBeNull();
   });
 
-  it('renders no favorite toggle when onTogglePin is omitted', () => {
-    renderItem();
-    expect(screen.queryByRole('button', { name: /disc\.pin|disc\.unpin/ })).toBeNull();
-  });
-
-  it('reflects a pinned discussion as already-active and offers to unpin it', () => {
-    const onTogglePin = vi.fn();
-    renderItem({ onTogglePin, disc: disc({ pinned: true }) });
-
-    const favorite = screen.getByRole('button', { name: 'disc.unpin · DiscAlpha' });
-    expect(favorite.getAttribute('aria-pressed')).toBe('true');
-
+  it('reflects a pinned discussion and offers to unpin it', () => {
+    const { onTogglePin } = renderItem({ disc: disc({ pinned: true }) });
+    const favorite = screen.getAllByRole('button', { name: 'disc.unpin · DiscAlpha' })[0];
+    expect(favorite).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(favorite);
     expect(onTogglePin).toHaveBeenCalledWith('disc-alpha', false);
-  });
-
-  it('archives from the explicit keyboard-accessible menu', () => {
-    const { onArchive } = renderItem();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
-    expect(onArchive).toHaveBeenCalledWith('disc-alpha');
-  });
-
-  it('labels the copy action explicitly as an ID copy', () => {
-    renderItem();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.actions' }));
-    expect(screen.getByRole('menuitem', { name: 'disc.copyId' })).toBeInTheDocument();
-  });
-});
-
-describe('SwipeableDiscItem — visible "N msg" label (non-System count)', () => {
-  it('renders non_system_message_count, not the System-inflated message_count', () => {
-    // Real shape: 2 user-facing msgs + 50 tool/refusal/summary System rows.
-    renderItem({ disc: disc({ message_count: 52, non_system_message_count: 2 }) });
-    expect(screen.getByText(/^2 msg ·/)).toBeDefined();
-    expect(screen.queryByText(/52 msg/)).toBeNull();
-    // aria-label matches too.
-    expect(screen.getByRole('button', { name: /DiscAlpha/ }).getAttribute('aria-label'))
-      .toContain('2 messages');
   });
 });

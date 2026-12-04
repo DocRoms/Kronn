@@ -49,6 +49,7 @@ const baseProps = {
   collapsedGroups: new Set<string>(),
   onToggleGroup: noop,
 };
+const SOURCE_CHIP = (agent: string) => `disc.source.filterFrom:${agent}`;
 
 const mkDisc = (id: string, title: string): Discussion => ({
   id,
@@ -87,7 +88,7 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
     });
   });
 
-  it('hides the filter dropdown when there are no bindings', async () => {
+  it('shows no source filter when there are no bindings', async () => {
     (projectsApi.discSources as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
     render(
       <DiscussionSidebar
@@ -96,10 +97,10 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       />
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
-    expect(screen.queryByTestId('disc-source-filter')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^disc\.source\.filterFrom/ })).toBeNull();
   });
 
-  it('shows the filter dropdown with one option per distinct agent', async () => {
+  it('shows one source filter chip per distinct agent', async () => {
     (projectsApi.discSources as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       { disc_id: 'd-cc',  source_agent: 'ClaudeCode', source_session_id: 's1' },
       { disc_id: 'd-cur', source_agent: 'Cursor',     source_session_id: 's2' },
@@ -113,10 +114,11 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       />
     );
 
-    const select = await screen.findByTestId('disc-source-filter') as HTMLSelectElement;
-    const options = Array.from(select.options).map(o => o.value);
-    // Default "" option + 2 agents (deduped).
-    expect(options).toEqual(['', 'ClaudeCode', 'Cursor']);
+    // KT-1892 — the shell's filter chips replace the select: no chip means every source.
+    await screen.findByRole('button', { name: SOURCE_CHIP('ClaudeCode') });
+    const chips = screen.getAllByRole('button', { name: /^disc\.source\.filterFrom/ });
+    expect(chips.map(chip => chip.textContent)).toEqual([SOURCE_CHIP('ClaudeCode'), SOURCE_CHIP('Cursor')]);
+    expect(chips.every(chip => chip.getAttribute('aria-pressed') === 'false')).toBe(true);
   });
 
   it('selecting a filter narrows the sidebar to matching discs', async () => {
@@ -143,8 +145,9 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       expect(screen.getByText('Native thread (no binding)')).toBeInTheDocument();
     });
 
-    const select = screen.getByTestId('disc-source-filter') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'ClaudeCode' } });
+    const chip = screen.getByRole('button', { name: SOURCE_CHIP('ClaudeCode') });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
 
     // After filtering: only CC-bound disc remains, the others are filtered out.
     expect(screen.getByText('Imported from CC')).toBeInTheDocument();
@@ -166,8 +169,8 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
     expect(badge.getAttribute('title')).toMatch(/disc\.source\.boundHint/);
     expect(badge.getAttribute('title')).not.toMatch(/imported/i);
     expect(badge.getAttribute('aria-label')).toContain('disc.source.boundBadge');
-    expect(badge.closest('.disc-item-title')).toBeNull();
-    expect(badge.closest('.disc-item-meta')).not.toBeNull();
+    expect(badge.closest('.collection-row-title')).toBeNull();
+    expect(badge.closest('.collection-row-meta')).not.toBeNull();
   });
 
   // KT-74 — the two provenances are independent. A bound disc is not an

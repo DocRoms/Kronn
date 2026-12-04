@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { newTabClickProps, type NewTabClickProps } from '../lib/newTabNavigation';
-import { ChevronLeft, ChevronRight, ListChecks, Loader2, Menu, MoreHorizontal, Search, Star, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
+import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
+import { CollectionSectionView, type CollectionSection } from './CollectionSection';
+import { IconButton } from './ui/IconButton';
 import './CollectionShell.css';
 
 export type CollectionItemId = string;
@@ -20,6 +23,52 @@ export interface CollectionPersistence {
   onActiveFilterIdChange?: (filterId: string | null) => void;
   favoritesOnly: boolean;
   onFavoritesOnlyChange: (favoritesOnly: boolean) => void;
+  /** KT-1892 — ids of the collapsed sections. Without them the shell keeps
+   *  the state for the session only. */
+  collapsedSections?: ReadonlySet<string>;
+  onToggleSection?: (sectionId: string) => void;
+}
+
+/** KT-1892 — the `+` of the list bar. */
+export interface CollectionCreateAction {
+  label: string;
+  onSelect: () => void;
+  tourId?: string;
+  /** KT-1899 — solid only while it is the screen's one primary action
+   *  (typically while nothing is open); neutral otherwise. */
+  primary?: boolean;
+}
+
+/** KT-1892 — a page entry of the bar's "…" menu. */
+export interface CollectionMenuAction {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+  onSelect: () => void;
+  disabled?: boolean;
+  /** Tooltip, when the label alone does not say enough. */
+  hint?: string;
+  /** A count shown after the label (unread messages). */
+  count?: number;
+}
+
+/** KT-1892 — the filter button beside the search field. */
+export interface CollectionFilterAction {
+  label: string;
+  onSelect: () => void;
+  /** The filters in force: the button reads as active. */
+  active?: boolean;
+  /** The panel it opens is showing. */
+  expanded?: boolean;
+  testId?: string;
+  tourId?: string;
+}
+
+/** Context handed to `sections`. */
+export interface CollectionSectionsContext<TItem> {
+  visibleItems: TItem[];
+  /** Bulk selection is on: shortcut sections would list a row twice. */
+  selectionMode: boolean;
 }
 
 export interface CollectionAction<TItem> {
@@ -95,24 +144,18 @@ export interface CollectionListContext<TItem> {
 }
 
 export interface CollectionShellSlots<TItem> {
+  /** @deprecated KT-1892: pass `row` data instead; removed once every page has migrated. */
   renderItem?: (item: TItem, state: { selected: boolean; multiSelected: boolean }) => React.ReactNode;
   renderDetail: (item: TItem | null) => React.ReactNode;
   renderEmpty?: () => React.ReactNode;
   sidebarHeaderEnd?: React.ReactNode;
-  /** Rendered above the shared search/controls row — lets a domain page keep
-   * its own title/count/bulk-toolbar without a local shell reimplementation. */
+  /** @deprecated KT-1892: the shell draws the list bar (`title`, `createAction`, `menuActions`). */
   beforeSidebarHeader?: React.ReactNode;
-  /** Rendered immediately after the shared search row. Useful for a domain
-   * selector that must retain its own full-width layout. */
+  /** @deprecated KT-1892: filters go through `filters` and `filterAction`. */
   afterSidebarHeader?: React.ReactNode;
-  /** Replaces the standard compact search field while retaining the shell's
-   * query state, focus shortcut and optional submit behaviour. */
+  /** @deprecated KT-1892: the shell draws the search field; see `filterAction` and `searchPanel`. */
   renderSearch?: (context: CollectionSearchContext) => React.ReactNode;
-  /** Full override of the list body. Receives the already query/favorites/
-   * filter-narrowed items so a caller can render grouped or nested markup
-   * (project trees, resource kinds…) while still sharing the filtering and
-   * selection logic owned by this component. Falls back to the default flat
-   * row rendering when absent. */
+  /** @deprecated KT-1892: pass `sections` and `row` data instead. */
   renderList?: (context: CollectionListContext<TItem>) => React.ReactNode;
   /** Rendered below the list, inside the sidebar (hints, shortcuts…). */
   sidebarFooter?: React.ReactNode;
@@ -153,16 +196,29 @@ export interface CollectionShellProps<TItem> {
   /** Enables the canonical Discussions-style sidebar title row. */
   title?: React.ReactNode;
   titleCount?: number;
-  /** Domain actions such as create/import that remain visible outside bulk
-   *  mode. The function form also receives `enterSelectionMode` — lets a
-   *  surface keep its own direct "select multiple" icon instead of the
-   *  built-in "…" menu item (pair with `hideSelectMultipleMenu`). */
+  /** KT-1892 — at most one page action, drawn left of `+` ("Detect
+   *  repositories", "Test all"). The function form also receives
+   *  `enterSelectionMode` (pair with `hideSelectMultipleMenu`). */
   headerActions?: React.ReactNode | ((context: { enterSelectionMode: () => void }) => React.ReactNode);
   /** Suppresses the built-in "…" → "select multiple" menu item — for a
    *  surface whose `headerActions` already exposes its own direct entry
    *  point via `enterSelectionMode`, so multi-select isn't offered twice. */
   hideSelectMultipleMenu?: boolean;
   slots: CollectionShellSlots<TItem>;
+  /** KT-1892 — the row the shell draws from data. */
+  row?: CollectionRowModel<TItem>;
+  /** KT-1892 — the list as sections (favourites, recent, all, page groups),
+   *  built from the filtered items. Without it the rows are one flat list. */
+  sections?: (context: CollectionSectionsContext<TItem>) => CollectionSection<TItem>[];
+  /** KT-1892 — the bar's `+`, right of the page action. */
+  createAction?: CollectionCreateAction;
+  /** KT-1892 — page entries of the bar's "…" menu, after "select". */
+  menuActions?: CollectionMenuAction[];
+  /** KT-1892 — the filter button beside the search field. */
+  filterAction?: CollectionFilterAction;
+  /** KT-1892 — a search the page runs itself (Discussions' message search):
+   *  while set, it takes the place of the search field, the list and the footer. */
+  searchPanel?: React.ReactNode;
   isMobile?: boolean;
   /** For surfaces whose detail pane is already composed by the caller. */
   sidebarOnly?: boolean;
@@ -192,6 +248,12 @@ export interface CollectionShellProps<TItem> {
     selectMultiple?: string;
     cancelSelection?: string;
     selectedCount?: (count: number) => string;
+    /** KT-1892 — name of a row's "…" menu, followed by the row's title. */
+    rowActions?: string;
+    addFavorite?: string;
+    removeFavorite?: string;
+    /** KT-1892 — a section's "show more" button; `count` rows will appear. */
+    showMore?: (count: number) => string;
   };
 }
 
@@ -255,7 +317,7 @@ export function CollectionSidebarRail({
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = [], itemFilter, filterQuery = true,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, showSearchClear = false, shortcutsEnabled = true, showControls = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, menuActions = [], filterAction, searchPanel, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, showSearchClear = false, shortcutsEnabled = true, showControls = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
   const searchInputId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -372,10 +434,59 @@ export function CollectionShell<TItem>({
     return () => window.removeEventListener('keydown', closeMobileSidebar);
   }, [collapseSidebar, isMobile, menuOpen, shortcutsEnabled, sidebarOpen]);
 
-  const selectItem = (item: TItem) => {
+  // Stable: memoised rows receive it.
+  const selectItem = useCallback((item: TItem) => {
     onSelect(getId(item));
     if (isMobile) collapseSidebar();
+  }, [collapseSidebar, getId, isMobile, onSelect]);
+
+  // KT-1892 — section state: collapse through `persistence` when the page
+  // keeps it, else for the session; "show more" for the session only.
+  const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [revealedRows, setRevealedRows] = useState<Record<string, number>>({});
+  const collapsedSections = persistence.collapsedSections ?? localCollapsed;
+  const onToggleSection = persistence.onToggleSection;
+  const isSectionCollapsed = useCallback((section: CollectionSection<TItem>) => (
+    section.collapsed ?? collapsedSections.has(section.id)
+  ), [collapsedSections]);
+  const toggleSection = useCallback((section: CollectionSection<TItem>) => {
+    if (section.onToggle) section.onToggle();
+    else if (onToggleSection) onToggleSection(section.id);
+    else setLocalCollapsed(previous => {
+      const next = new Set(previous);
+      if (next.has(section.id)) next.delete(section.id);
+      else next.add(section.id);
+      return next;
+    });
+  }, [onToggleSection]);
+  const revealed = useCallback((sectionId: string) => revealedRows[sectionId] ?? 0, [revealedRows]);
+  const reveal = useCallback((sectionId: string, count: number) => {
+    setRevealedRows(previous => ({ ...previous, [sectionId]: count }));
+  }, []);
+
+  const rowBinding = useMemo<CollectionRowBinding<TItem>>(() => ({
+    ...row, getLabel, getItemPath, isFavorite, onToggleFavorite,
+  }), [getItemPath, getLabel, isFavorite, onToggleFavorite, row]);
+  const renderRow = (item: TItem, sectionId: string | null) => {
+    const id = getId(item);
+    return <CollectionRow<TItem>
+      key={id}
+      item={item}
+      id={id}
+      binding={rowBinding}
+      selected={selectedId === id}
+      multiSelectMode={multiSelectionVisible}
+      multiSelected={multiSelectionVisible && (selectedIds?.has(id) ?? false)}
+      sectionId={sectionId}
+      onActivate={selectItem}
+      onToggleMulti={toggleMultiSelection}
+      rowActionsLabel={labels.rowActions ?? labels.moreActions}
+      selectItemLabel={labels.selectItem}
+      addFavoriteLabel={labels.addFavorite ?? labels.favorites}
+      removeFavoriteLabel={labels.removeFavorite ?? labels.favorites}
+    />;
   };
+  const showMoreLabel = labels.showMore ?? ((count: number) => `+${count}`);
 
   // Stable between selection changes: rows are memoised on it.
   const toggleMultiSelection = useCallback((id: CollectionItemId) => {
@@ -481,11 +592,33 @@ export function CollectionShell<TItem>({
             <button type="button" className="collection-shell-icon" disabled={actionBusy} onClick={leaveSelectionMode} aria-label={labels.cancelSelection ?? labels.closeCollection} title={labels.cancelSelection ?? labels.closeCollection}><X size={16} /></button>
           </> : <>
             {typeof headerActions === 'function' ? headerActions({ enterSelectionMode: () => setSelectionMode(true) }) : headerActions}
-            {canMultiSelect && !hideSelectMultipleMenu && <div className="collection-shell-title-menu" ref={menuRef}>
+            {createAction && <IconButton
+              label={createAction.label}
+              icon={<Plus />}
+              variant={createAction.primary ? 'primary' : 'neutral'}
+              className="collection-shell-create"
+              data-tour-id={createAction.tourId}
+              onClick={createAction.onSelect}
+            />}
+            {((canMultiSelect && !hideSelectMultipleMenu) || menuActions.length > 0) && <div className="collection-shell-title-menu" ref={menuRef}>
               <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
               {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
                 {slots.moreActionsMenuExtra?.()}
-                <button type="button" role="menuitem" onClick={() => setSelectionMode(true)}><ListChecks size={14} />{labels.selectMultiple ?? labels.selectItem}</button>
+                {canMultiSelect && !hideSelectMultipleMenu && <button type="button" role="menuitem" onClick={() => setSelectionMode(true)}><ListChecks size={14} />{labels.selectMultiple ?? labels.selectItem}</button>}
+                {menuActions.length > 0 && canMultiSelect && !hideSelectMultipleMenu && <div role="separator" className="collection-shell-menu-separator" />}
+                {menuActions.map(action => <button
+                  key={action.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={action.disabled}
+                  title={action.hint}
+                  aria-label={action.count != null ? action.label : undefined}
+                  onClick={action.onSelect}
+                >
+                  {action.icon}
+                  <span>{action.label}</span>
+                  {action.count != null && <strong className="collection-shell-menu-count" aria-hidden="true">{action.count}</strong>}
+                </button>)}
               </div>}
             </div>}
             {onSidebarOpenChange && <CollectionSidebarCollapseButton
@@ -498,24 +631,53 @@ export function CollectionShell<TItem>({
         </div>
       </div>}
       {slots.beforeSidebarHeader}
-      {slots.renderSearch ? slots.renderSearch(searchContext) : <header className="collection-shell-header">
+      {searchPanel}
+      {searchPanel == null && (slots.renderSearch ? slots.renderSearch(searchContext) : <header className="collection-shell-header">
         <div className="collection-shell-search">
           <Search size={13} className="collection-shell-search-icon" aria-hidden="true" />
           <input id={searchInputId} className="collection-shell-search-input" value={persistence.query} onChange={event => persistence.onQueryChange(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') onSearchSubmit?.(); }} aria-label={labels.search} aria-keyshortcuts="/" placeholder={labels.search} />
           {showSearchClear && persistence.query && <button type="button" className="collection-shell-search-clear" onClick={() => persistence.onQueryChange('')} aria-label={labels.clearFilters} title={labels.clearFilters}><X size={10} /></button>}
         </div>
-        {(slots.sidebarHeaderEnd || (title == null && isMobile)) && <div className="collection-shell-search-actions">
+        {(slots.sidebarHeaderEnd || filterAction || (title == null && isMobile)) && <div className="collection-shell-search-actions">
+          {filterAction && <IconButton
+            label={filterAction.label}
+            icon={<Filter />}
+            variant="neutral"
+            className="collection-shell-filter-action"
+            data-active={filterAction.active || undefined}
+            aria-expanded={filterAction.expanded}
+            data-testid={filterAction.testId}
+            data-tour-id={filterAction.tourId}
+            onClick={filterAction.onSelect}
+          />}
           {slots.sidebarHeaderEnd}
           {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
         </div>}
-      </header>}
-      {slots.afterSidebarHeader}
-      {showControls && <div className="collection-shell-controls">
+      </header>)}
+      {searchPanel == null && slots.afterSidebarHeader}
+      {searchPanel == null && showControls && <div className="collection-shell-controls">
         {isFavorite && <button type="button" className="collection-shell-filter" data-active={persistence.favoritesOnly} aria-pressed={persistence.favoritesOnly} onClick={() => persistence.onFavoritesOnlyChange(!persistence.favoritesOnly)}><Star size={14} />{labels.favorites}</button>}
         {filters.map(filter => <button key={filter.id} type="button" className="collection-shell-filter" data-active={filter.id === persistence.activeFilterId} aria-pressed={filter.id === persistence.activeFilterId} onClick={() => persistence.onActiveFilterIdChange?.(filter.id === persistence.activeFilterId ? null : filter.id)}>{filter.label}</button>)}
         {((!showSearchClear && persistence.query) || persistence.favoritesOnly || persistence.activeFilterId) && <button type="button" className="collection-shell-clear" onClick={() => { persistence.onQueryChange(''); persistence.onFavoritesOnlyChange(false); persistence.onActiveFilterIdChange?.(null); }}>{labels.clearFilters}</button>}
       </div>}
-      {slots.renderList ? slots.renderList(listContext) : <ul className="collection-shell-list">
+      {searchPanel != null ? null : slots.renderList ? slots.renderList(listContext) : sections ? <div className="collection-shell-sections">
+        {sections({ visibleItems, selectionMode: multiSelectionVisible }).map(section => <CollectionSectionView<TItem>
+          key={section.id}
+          section={section}
+          depth={0}
+          getId={getId}
+          isCollapsed={isSectionCollapsed}
+          onToggle={toggleSection}
+          revealed={revealed}
+          onReveal={reveal}
+          showMoreLabel={showMoreLabel}
+          renderRow={renderRow}
+        />)}
+        {visibleItems.length === 0 && slots.renderEmpty && <div className="collection-shell-empty">{slots.renderEmpty()}</div>}
+      </div> : row && !slots.renderItem ? <ul className="collection-shell-list">
+        {visibleItems.map(item => renderRow(item, null))}
+        {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
+      </ul> : <ul className="collection-shell-list">
           {visibleItems.map(item => {
             const id = getId(item);
             const multiSelected = selectedIds?.has(id) ?? false;
@@ -528,7 +690,7 @@ export function CollectionShell<TItem>({
           })}
           {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
         </ul>}
-      {slots.sidebarFooter}
+      {searchPanel == null && slots.sidebarFooter}
     </aside>
   );
 

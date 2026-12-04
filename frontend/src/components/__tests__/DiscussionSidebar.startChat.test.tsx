@@ -74,7 +74,7 @@ describe('DiscussionSidebar — click contact to start chat', () => {
       />,
     );
 
-    const toggle = document.querySelector('.disc-contacts-toggle') as HTMLButtonElement;
+    const toggle = document.querySelector('[data-section-id="__contacts__"] .collection-section-toggle') as HTMLButtonElement;
     expect(toggle).not.toBeNull();
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(document.querySelector('.disc-contact-row')).toBeNull();

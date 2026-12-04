@@ -33,6 +33,8 @@ import { discussionAgentModel } from '../../lib/agentModelResolution';
 import type { Discussion, Project, BatchRunSummary, ExecutionDiscussionLink } from '../../types/generated';
 
 const noop = () => {};
+const EXEC_CHILD_ROWS = '[data-section-id^="__exec_children__:"] .collection-row';
+const RUN = '[data-section-id="batch::run-123"]';
 
 const baseProps = {
   discussions: [] as Discussion[],
@@ -127,11 +129,11 @@ describe('DiscussionSidebar — grouping', () => {
       />,
     );
 
-    const summary = document.querySelector('.disc-item-meta-summary')!;
+    const summary = document.querySelector('.collection-row-meta')!;
     expect(summary.querySelector('.ui-agent-identity-name')).toHaveTextContent(/^OpenRouter$/);
     expect(summary).not.toHaveTextContent('Custom');
     expect(screen.getByRole('button', {
-      name: 'Discussion openrouter-disc — 0 messages, OpenRouter · ui.agentIdentity.model.providerDefault',
+      name: 'Discussion openrouter-disc — disc.row.messageCount, OpenRouter · ui.agentIdentity.model.providerDefault',
     })).toBeInTheDocument();
   });
 
@@ -145,7 +147,7 @@ describe('DiscussionSidebar — grouping', () => {
     expect(agent.querySelector('[data-testid="agent-identity-model"]')).toBeNull();
     expect(agent.querySelector('.ui-visually-hidden')).toHaveTextContent('gpt-5.5-codex');
     expect(agent).toHaveAttribute('title', 'Codex · gpt-5.5-codex');
-    expect(screen.getByRole('button', { name: 'Discussion model-disc — 0 messages, Codex · gpt-5.5-codex' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discussion model-disc — disc.row.messageCount, Codex · gpt-5.5-codex' })).toBeInTheDocument();
   });
 
   // KT-1936 review, finding 3 — the row names the model the header names: on a
@@ -170,9 +172,9 @@ describe('DiscussionSidebar — grouping', () => {
         }}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Discussion room — 0 messages, OpenCode · opencode-go/kimi-k3.1-pro' }))
+    expect(screen.getByRole('button', { name: 'Discussion room — disc.row.messageCount, OpenCode · opencode-go/kimi-k3.1-pro' }))
       .toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Discussion other — 0 messages, OpenCode · ui.agentIdentity.model.providerDefault' }))
+    expect(screen.getByRole('button', { name: 'Discussion other — disc.row.messageCount, OpenCode · ui.agentIdentity.model.providerDefault' }))
       .toBeInTheDocument();
     expect(document.querySelector('[title="OpenCode · opencode-go/kimi-k3.1-pro"]')).not.toBeNull();
   });
@@ -218,18 +220,18 @@ describe('DiscussionSidebar — grouping', () => {
       />,
     );
 
-    expect(await screen.findByText('KT-323')).toBeInTheDocument();
-    expect(screen.getByText('Wire orchestration UX')).toBeInTheDocument();
-    expect(container.querySelectorAll('.disc-orchestration-child')).toHaveLength(1);
+    // KT-1892 — a child row's meta line names its task: reference · title · status.
+    expect(await screen.findByText('KT-323 · Wire orchestration UX · Working')).toBeInTheDocument();
+    expect(container.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(1);
     expect(screen.getAllByText('Worker room')).toHaveLength(1);
     expect(screen.getByText('Orphan worker')).toBeInTheDocument();
-    expect(container.querySelector('.disc-group-count')).toHaveTextContent('3');
-    expect(container.querySelector('.disc-group-unseen')).toHaveTextContent('2');
+    expect(container.querySelector('.collection-section-count')).toHaveTextContent('3');
+    expect(container.querySelector('.collection-section-badge')).toHaveTextContent('2');
 
-    const child = container.querySelector('.disc-orchestration-child');
-    // KT-464 — the row's favorite toggle also carries "Worker room" in its
-    // own label now; only the open button's name has the em dash + count.
-    fireEvent.click(within(child as HTMLElement).getByRole('button', { name: /Worker room — \d+ messages/ }));
+    const child = container.querySelector(EXEC_CHILD_ROWS);
+    // KT-464 — the star also carries "Worker room" in its own label; only the
+    // open button's name has the em dash.
+    fireEvent.click(within(child as HTMLElement).getByRole('button', { name: /^Worker room — / }));
     expect(onSelect).toHaveBeenCalledWith('child', 3);
   });
 
@@ -269,13 +271,13 @@ describe('DiscussionSidebar — grouping', () => {
 
     await screen.findByText('Solo worker');
     // One toggle only: the single-execution parent must not get one.
-    const toggles = container.querySelectorAll('.disc-orchestration-toggle');
+    const toggles = container.querySelectorAll('[data-section-id^="__exec_children__:"] button.collection-section-toggle');
     expect(toggles).toHaveLength(1);
     expect(toggles[0]).toHaveTextContent('2');
     // Children are visible by default — folding on the user's behalf would
     // hide work they just launched.
     expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
-    expect(container.querySelectorAll('.disc-orchestration-child')).toHaveLength(3);
+    expect(container.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(3);
 
     fireEvent.click(toggles[0]);
     expect(onToggleGroup).toHaveBeenCalledWith('__exec_children__:busy');
@@ -316,8 +318,8 @@ describe('DiscussionSidebar — grouping', () => {
     expect(screen.queryByText('Worker A')).not.toBeInTheDocument();
     expect(screen.queryByText('Worker B')).not.toBeInTheDocument();
     // The fold is per parent: the other one keeps its children.
-    expect(container.querySelectorAll('.disc-orchestration-child')).toHaveLength(2);
-    const folded = container.querySelector('.disc-orchestration-toggle');
+    expect(container.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(2);
+    const folded = container.querySelector('[data-section-id="__exec_children__:busy"] .collection-section-toggle');
     expect(folded).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -346,14 +348,14 @@ describe('DiscussionSidebar — grouping', () => {
     );
 
     const favorites = await waitFor(() => {
-      const section = container.querySelector('.disc-sidebar-favorites');
+      const section = container.querySelector('[data-section-id="__favorites__"]');
       expect(section).toBeTruthy();
       return section as HTMLElement;
     });
     expect(within(favorites).getByText('Pinned worker')).toBeInTheDocument();
     // Still nested under its parent: the shortcut adds a route, it does not
     // move the child out of the tree.
-    expect(container.querySelectorAll('.disc-orchestration-child')).toHaveLength(1);
+    expect(container.querySelectorAll(EXEC_CHILD_ROWS)).toHaveLength(1);
   });
 
   it('renders one org header per distinct org, "Local" sorts last', async () => {
@@ -374,7 +376,7 @@ describe('DiscussionSidebar — grouping', () => {
 
     // Three distinct orgs → three org headers. The `t('disc.local')` mock
     // returns the key "disc.local" for the no-repo group.
-    const orgHeaders = document.querySelectorAll('.disc-org-header');
+    const orgHeaders = document.querySelectorAll('[data-section-id^="org::"] > .collection-section-header');
     expect(orgHeaders).toHaveLength(3);
     const orgTexts = Array.from(orgHeaders).map(h => h.textContent ?? '');
     expect(orgTexts.some(t => t.includes('acme-org'))).toBe(true);
@@ -485,7 +487,7 @@ describe('DiscussionSidebar — grouping', () => {
     // keyboard activation (the browser synthesizes click for Enter/Space).
     // KT-464 — the row's favorite toggle also carries "Click me" in its own
     // label; only the open button's name has the em dash + count.
-    const row = screen.getByRole('button', { name: /Click me — \d+ messages/ });
+    const row = screen.getByRole('button', { name: /^Click me — / });
     fireEvent.click(row);
     expect(onSelect).toHaveBeenCalledWith('d1', 7);
   });
@@ -504,13 +506,13 @@ describe('DiscussionSidebar — pinned / favorites section', () => {
     // Favorites header renders with the pinned count.
     const favHeader = screen.getByText('disc.favorites');
     expect(favHeader).toBeInTheDocument();
-    expect(favHeader.closest('button')).toHaveClass('collection-favorites-header');
+    expect(favHeader.closest('button')).toHaveClass('collection-section-toggle');
 
     // Scope to the favorites <div> (header + its pinned items). The same
     // pinned disc also renders in its project/global group via a `pin-<id>`
     // vs plain key, so a global getByText would match twice — we query
     // within the favorites container instead.
-    const favSection = favHeader.closest('.disc-group-btn')!.parentElement as HTMLElement;
+    const favSection = favHeader.closest('.collection-section') as HTMLElement;
     const newer = within(favSection).getByText('Pinned newer');
     const older = within(favSection).getByText('Pinned older');
     expect(newer).toBeInTheDocument();
@@ -566,7 +568,7 @@ describe('DiscussionSidebar — global search entry point', () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const input = document.querySelector('.disc-search-input') as HTMLInputElement;
+    const input = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'banana' } });
 
     // The field searches the backend on Enter. It must not remount/filter the
@@ -587,7 +589,7 @@ describe('DiscussionSidebar — global search entry point', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     fireEvent.keyDown(window, { key: '/' });
-    expect(document.querySelector('.disc-search-input')).toHaveFocus();
+    expect(document.querySelector('.collection-shell-search-input')).toHaveFocus();
   });
 
   it('keeps grouped discussion rows in the shared arrow-key navigation', async () => {
@@ -613,12 +615,13 @@ describe('DiscussionSidebar — global search entry point', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const quickInput = document.querySelector('.disc-search-input') as HTMLInputElement;
+    const quickInput = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
     fireEvent.change(quickInput, { target: { value: 'banana' } });
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
     const advancedSearch = screen.getByTestId('disc-open-global-search');
     expect(advancedSearch).toBeVisible();
-    expect(advancedSearch.querySelector('span')).toBeNull();
+    // An icon only: the name lives in its label and tooltip.
+    expect(advancedSearch.textContent).toBe('');
     expect(advancedSearch.querySelector('.lucide-funnel')).toBeInTheDocument();
     fireEvent.keyDown(quickInput, { key: 'Enter' });
     expect(onOpenGlobalSearch).toHaveBeenCalledTimes(1);
@@ -637,7 +640,8 @@ describe('DiscussionSidebar — global search entry point', () => {
 
     const advancedInput = screen.getByTestId('global-search-input') as HTMLInputElement;
     expect(advancedInput.value).toBe('banana');
-    expect(document.querySelector('.disc-search-input')).not.toBeVisible();
+    // The panel takes the search field's place: one field, never two.
+    expect(document.querySelector('.collection-shell-search-input')).toBeNull();
   });
 
   it('clears the shared query when advanced search is closed', async () => {
@@ -651,7 +655,7 @@ describe('DiscussionSidebar — global search entry point', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const quickInput = document.querySelector('.disc-search-input') as HTMLInputElement;
+    const quickInput = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
     fireEvent.change(quickInput, { target: { value: 'banana' } });
 
     rerender(
@@ -703,9 +707,9 @@ describe('DiscussionSidebar — high-volume smart sections', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const followUp = document.querySelector('.disc-sidebar-follow-up') as HTMLElement;
-    const favorites = document.querySelector('.disc-sidebar-favorites') as HTMLElement;
-    const recent = document.querySelector('.disc-sidebar-recent') as HTMLElement;
+    const followUp = document.querySelector('[data-section-id="__follow_up__"]') as HTMLElement;
+    const favorites = document.querySelector('[data-section-id="__favorites__"]') as HTMLElement;
+    const recent = document.querySelector('[data-section-id="__recent__"]') as HTMLElement;
     expect(followUp).not.toBeNull();
     expect(favorites).not.toBeNull();
     expect(recent).not.toBeNull();
@@ -743,7 +747,7 @@ describe('DiscussionSidebar — high-volume smart sections', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const favorites = document.querySelector('.disc-sidebar-favorites') as HTMLElement;
+    const favorites = document.querySelector('[data-section-id="__favorites__"]') as HTMLElement;
     expect(favorites).not.toBeNull();
     const titles = ['Fav running', 'Fav queued', 'Fav sending', 'Fav idle'];
     for (const title of titles) {
@@ -757,7 +761,7 @@ describe('DiscussionSidebar — high-volume smart sections', () => {
     }
 
     // Follow up keeps unpinned live work only: one shortcut row per discussion.
-    const followUp = document.querySelector('.disc-sidebar-follow-up') as HTMLElement;
+    const followUp = document.querySelector('[data-section-id="__follow_up__"]') as HTMLElement;
     expect(within(followUp).getByText('Plain running')).toBeInTheDocument();
     for (const title of titles) {
       expect(within(followUp).queryByText(title)).toBeNull();
@@ -776,10 +780,9 @@ describe('DiscussionSidebar — high-volume smart sections', () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const followUp = document.querySelector('.disc-sidebar-follow-up') as HTMLElement;
-    // KT-464 — each row's favorite toggle also carries the discussion title
-    // in its own label now; only the open button's name has the count.
-    const openRowName = /Unread discussion \d+ — \d+ messages/;
+    const followUp = document.querySelector('[data-section-id="__follow_up__"]') as HTMLElement;
+    // KT-464 — each star also carries the title; only the open button has the em dash.
+    const openRowName = /^Unread discussion \d+ — /;
     expect(within(followUp).getAllByRole('button', { name: openRowName })).toHaveLength(5);
     fireEvent.click(within(followUp).getByText(/15 disc\.showMore/));
     expect(within(followUp).getAllByRole('button', { name: openRowName })).toHaveLength(20);
@@ -799,10 +802,10 @@ describe('DiscussionSidebar — archive paging', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('disc.archived'));
-    expect(document.querySelectorAll('.disc-item-title-text')).toHaveLength(50);
+    expect(document.querySelectorAll('.collection-row-title-text')).toHaveLength(50);
 
     fireEvent.click(screen.getByText('+ 5 disc.showMore'));
-    expect(document.querySelectorAll('.disc-item-title-text')).toHaveLength(55);
+    expect(document.querySelectorAll('.collection-row-title-text')).toHaveLength(55);
   });
 });
 
@@ -823,7 +826,7 @@ describe('DiscussionSidebar — loose-disc cap (+N more)', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     // 10 of 12 mounted initially.
-    expect(document.querySelectorAll('.disc-item-title-text')).toHaveLength(10);
+    expect(document.querySelectorAll('.collection-row-title-text')).toHaveLength(10);
     const more = screen.getByText(/disc\.showMore/);
     // Hidden count = 2.
     expect(more.textContent).toContain('2');
@@ -831,7 +834,7 @@ describe('DiscussionSidebar — loose-disc cap (+N more)', () => {
     fireEvent.click(more);
     // After expand: all 12 mount.
     await waitFor(() => {
-      expect(document.querySelectorAll('.disc-item-title-text')).toHaveLength(12);
+      expect(document.querySelectorAll('.collection-row-title-text')).toHaveLength(12);
     });
   });
 });
@@ -843,9 +846,11 @@ describe('DiscussionSidebar — batch groups', () => {
     mkDisc({ id: 'b2', project_id: 'p1', workflow_run_id: runId, title: 'EW-100 — agent B', message_count: 4 }),
   ];
   const projects = [mkProject('p1', 'ProjectAlpha')];
+  // KT-1892 — the run's "…" is the design-system menu: a trigger, then menuitems.
   const openBatchMenu = () => {
     fireEvent.click(screen.getByRole('button', { name: 'disc.batchMoreActions' }));
   };
+  const runMeta = () => document.querySelector(`${RUN} > .collection-section-header .collection-section-meta`) as HTMLElement;
 
   it('renders a batch folder with a done status pastille', async () => {
     const summaries = [mkBatchSummary({
@@ -864,27 +869,22 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     // The hierarchy is stable even for one run: QP → run → discussions.
-    const campaign = document.querySelector('[data-batch-campaign-key="batch-only::run-123"]');
-    const wrap = document.querySelector('[data-batch-key="batch::run-123"]');
+    const campaign = document.querySelector('[data-section-id="batch-only::run-123"]');
+    const wrap = document.querySelector(RUN);
     expect(campaign).not.toBeNull();
     expect(wrap).not.toBeNull();
-    expect(campaign!.textContent).toContain('Compare agents');
+    expect(campaign!.contains(wrap)).toBe(true);
     expect(within(campaign as HTMLElement).getAllByText('Compare agents')).toHaveLength(1);
     expect(wrap!.textContent).not.toContain('Compare agents');
-    expect(screen.getByLabelText('disc.batchCampaignStats:1,2')).toBeInTheDocument();
-    const runHeader = wrap!.querySelector<HTMLElement>('.disc-batch-header')!;
-    expect(runHeader).toHaveAttribute('data-compact', 'true');
-    // The campaign tree already owns the indentation. An extra inline margin
-    // squeezed the timestamp/status row and made it wrap on narrow sidebars.
-    expect(runHeader.style.marginLeft).toBe('');
+    // The campaign counts its discussions and says what the number is.
+    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:1,2')).toHaveClass('ui-visually-hidden');
     // 2/2 messages ≥ 2 and none sending → "✓ 2/2" done pill.
-    const pill = wrap!.querySelector('[data-batch-status]');
-    expect(pill).not.toBeNull();
-    expect(pill!.getAttribute('data-batch-status')).toBe('done');
-    expect(pill!.textContent).toContain('2/2');
+    expect(runMeta()).toHaveAttribute('data-tone', 'success');
+    expect(runMeta()).toHaveTextContent('2/2');
+    expect(wrap!.textContent).toContain('disc.batchRunId:run123');
   });
 
-  it('copies the complete run id without toggling the run folder', async () => {
+  it('copies the complete run id from the run menu without toggling the run folder', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -902,9 +902,11 @@ describe('DiscussionSidebar — batch groups', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: `disc.batchCopyRunId:${runId}` }));
+    openBatchMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: `disc.batchCopyRunId:${runId}` }));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(runId));
+    expect(baseProps.toast).toHaveBeenCalledWith('disc.idCopied', 'success');
     expect(onToggleBatchRun).not.toHaveBeenCalled();
   });
 
@@ -928,8 +930,8 @@ describe('DiscussionSidebar — batch groups', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const pill = document.querySelector('[data-batch-key="batch::run-123"] [data-batch-status]')!;
-    expect(pill).toHaveAttribute('data-batch-status', 'partial');
+    const pill = runMeta();
+    expect(pill).toHaveAttribute('data-tone', 'warning');
     expect(pill).toHaveTextContent('4/6');
     expect(pill).toHaveTextContent('1✕');
     expect(pill).toHaveTextContent('1∅');
@@ -948,12 +950,11 @@ describe('DiscussionSidebar — batch groups', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const wrap = document.querySelector('[data-batch-key="batch::run-123"]')!;
-    const pill = wrap.querySelector('[data-batch-status]')!;
-    expect(pill.getAttribute('data-batch-status')).toBe('running');
+    expect(runMeta()).toHaveAttribute('data-tone', 'info');
+    expect(runMeta()).toHaveTextContent('⏳');
   });
 
-  it('parent-workflow pill navigates via onNavigateWorkflow', async () => {
+  it('parent-workflow entry navigates via onNavigateWorkflow', async () => {
     const onNavigateWorkflow = vi.fn();
     const summaries = [mkBatchSummary({
       run_id: runId,
@@ -974,11 +975,11 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: /Nightly Audit/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Nightly Audit/ }));
     expect(onNavigateWorkflow).toHaveBeenCalledWith('wf-99');
   });
 
-  it('parent-workflow pill opens the workflow in a new tab on Ctrl-click, without navigating here', async () => {
+  it('parent-workflow entry opens the workflow in a new tab on Ctrl-click, without navigating here', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const onNavigateWorkflow = vi.fn();
     const summaries = [mkBatchSummary({
@@ -1000,13 +1001,13 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: /Nightly Audit/ }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Nightly Audit/ }), { ctrlKey: true });
     expect(open).toHaveBeenCalledWith(`${window.location.origin}/workflows/wf-99`, '_blank', 'noopener,noreferrer');
     expect(onNavigateWorkflow).not.toHaveBeenCalled();
     open.mockRestore();
   });
 
-  it('delete-batch button confirms then calls onDeleteBatch with run id + count', async () => {
+  it('delete-batch entry confirms then calls onDeleteBatch with run id + count', async () => {
     const onDeleteBatch = vi.fn();
     // happy-dom has no window.confirm — assign a stub rather than spyOn.
     const confirmStub = vi.fn(() => true);
@@ -1024,12 +1025,15 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.batchDeleteAction' }));
+    const remove = screen.getByRole('menuitem', { name: 'disc.batchDeleteAction' });
+    // The one destructive entry closes the menu.
+    expect(screen.getAllByRole('menuitem').at(-1)).toBe(remove);
+    fireEvent.click(remove);
     expect(confirmStub).toHaveBeenCalled();
     expect(onDeleteBatch).toHaveBeenCalledWith(runId, 2);
   });
 
-  it('retry-batch button (with quick_prompt_id) confirms then calls onRetryBatch', async () => {
+  it('retry-batch entry (with quick_prompt_id) confirms then calls onRetryBatch', async () => {
     const onRetryBatch = vi.fn();
     const confirmStub = vi.fn(() => true);
     window.confirm = confirmStub;
@@ -1050,12 +1054,12 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: /disc\.batchRetryAction/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /disc\.batchRetryAction/ }));
     expect(confirmStub).toHaveBeenCalled();
     expect(onRetryBatch).toHaveBeenCalledWith(runId, 'qp-7', ['b1', 'b2']);
   });
 
-  it('review-batch button calls onReviewBatch with run id, label, and child ids', async () => {
+  it('review-batch entry calls onReviewBatch with run id, label, and child ids', async () => {
     const onReviewBatch = vi.fn();
     const summaries = [mkBatchSummary({
       run_id: runId,
@@ -1073,11 +1077,11 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.batchReviewAction' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.batchReviewAction' }));
     expect(onReviewBatch).toHaveBeenCalledWith(runId, 'Analyse tickets', ['b1', 'b2']);
   });
 
-  it('compare-batch button opens the side-by-side workspace for any existing batch', async () => {
+  it('compare-batch entry opens the side-by-side workspace for any existing batch', async () => {
     const onCompareBatch = vi.fn();
     render(
       <DiscussionSidebar
@@ -1091,11 +1095,11 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.compare.action' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.compare.action' }));
     expect(onCompareBatch).toHaveBeenCalledWith(runId, 'Compare agents', ['b1', 'b2']);
   });
 
-  it('moves focus into the action disclosure and restores it on Escape', async () => {
+  it('moves focus into the run menu and restores it on Escape', async () => {
     render(
       <DiscussionSidebar
         {...baseProps}
@@ -1109,12 +1113,12 @@ describe('DiscussionSidebar — batch groups', () => {
 
     const trigger = screen.getByRole('button', { name: 'disc.batchMoreActions' });
     fireEvent.click(trigger);
-    const action = screen.getByRole('button', { name: 'disc.batchReviewAction' });
+    const action = screen.getByRole('menuitem', { name: 'disc.batchReviewAction' });
     await waitFor(() => expect(action).toHaveFocus());
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(action, { key: 'Escape' });
     await waitFor(() => expect(trigger).toHaveFocus());
-    expect(screen.queryByRole('group', { name: 'disc.batchMoreActions' })).toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('cancelling the delete confirm does NOT call onDeleteBatch', async () => {
@@ -1133,12 +1137,13 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.batchDeleteAction' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.batchDeleteAction' }));
     expect(onDeleteBatch).not.toHaveBeenCalled();
   });
 
   it('toggling a batch folder uses the non-persisted run expansion callback', async () => {
     const onToggleBatchRun = vi.fn();
+    const onToggleGroup = vi.fn();
     const summaries = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })];
     render(
       <DiscussionSidebar
@@ -1147,14 +1152,16 @@ describe('DiscussionSidebar — batch groups', () => {
         discussions={batchDiscs}
         batchSummaries={summaries}
         onToggleBatchRun={onToggleBatchRun}
+        onToggleGroup={onToggleGroup}
       />
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const wrap = document.querySelector('[data-batch-key="batch::run-123"]')!;
-    const folderBtn = wrap.querySelector<HTMLButtonElement>('button[data-variant="batch"]')!;
+    const folderBtn = document.querySelector<HTMLButtonElement>(`${RUN} > .collection-section-header .collection-section-toggle`)!;
+    expect(folderBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(folderBtn);
     expect(onToggleBatchRun).toHaveBeenCalledWith('run-123');
+    expect(onToggleGroup).not.toHaveBeenCalled();
   });
 
   it('groups repeated runs of one Quick Prompt under a single compact heading', async () => {
@@ -1189,15 +1196,13 @@ describe('DiscussionSidebar — batch groups', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const campaign = document.querySelector('[data-batch-campaign-key="qp-batches::qp-review"]')!;
+    const campaign = document.querySelector('[data-section-id="qp-batches::qp-review"]')!;
     expect(campaign).not.toBeNull();
     expect(within(campaign as HTMLElement).getAllByText('PR Review 3.3 shadow')).toHaveLength(1);
-    expect(within(campaign as HTMLElement).getByLabelText('disc.batchCampaignStats:2,4')).toBeInTheDocument();
-    expect(campaign.textContent).toContain('🔀 2');
-    expect(campaign.textContent).toContain('💬 4');
-    const runRows = campaign.querySelectorAll('.disc-batch-header[data-compact="true"]');
-    expect(runRows).toHaveLength(2);
-    for (const row of runRows) expect(row.textContent).not.toContain('PR Review 3.3 shadow');
+    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:2,4')).toBeInTheDocument();
+    const runs = campaign.querySelectorAll('[data-section-id^="batch::"]');
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run.textContent).not.toContain('PR Review 3.3 shadow');
     expect(campaign.textContent).toContain('disc.batchRunId:run123');
     expect(campaign.textContent).toContain('disc.batchRunId:run456');
     // Individual conversations are lazy-mounted: four historical runs no
@@ -1264,9 +1269,10 @@ describe('DiscussionSidebar — queued (awaiting_agent) indicator', () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} queuedMap={{}} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const dot = document.querySelector('.disc-item-queued');
+    const dot = document.querySelector('[data-testid="disc-queued-status"]');
     expect(dot).not.toBeNull();
-    expect(dot!.textContent).toContain('⏳');
+    expect(dot!.textContent).toContain('disc.row.queued');
+    expect(dot).toHaveAttribute('title', 'disc.queued');
   });
 
   it('running wins over queued: no hourglass when sendingMap is set', async () => {
@@ -1284,7 +1290,7 @@ describe('DiscussionSidebar — queued (awaiting_agent) indicator', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    expect(document.querySelector('.disc-item-queued')).toBeNull();
+    expect(document.querySelector('[data-testid="disc-queued-status"]')).toBeNull();
   });
 
   // The reload case. `awaiting_agent` stays set for the WHOLE run, so alone it
@@ -1307,7 +1313,7 @@ describe('DiscussionSidebar — queued (awaiting_agent) indicator', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    expect(document.querySelector('.disc-item-queued')).toBeNull();
+    expect(document.querySelector('[data-testid="disc-queued-status"]')).toBeNull();
   });
 
   it('still shows the hourglass after a reload when the job is only queued', async () => {
@@ -1328,6 +1334,6 @@ describe('DiscussionSidebar — queued (awaiting_agent) indicator', () => {
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    expect(document.querySelector('.disc-item-queued')).not.toBeNull();
+    expect(document.querySelector('[data-testid="disc-queued-status"]')).not.toBeNull();
   });
 });

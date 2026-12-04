@@ -47,7 +47,7 @@ const baseProps = {
 };
 
 const openJoinAndType = (code: string) => {
-  const toggle = document.querySelector('button[title="contacts.joinByCode"]') as HTMLButtonElement;
+  const toggle = document.querySelector('button[aria-label="contacts.joinByCode"]') as HTMLButtonElement;
   expect(toggle).not.toBeNull();
   act(() => { fireEvent.click(toggle); });
   const input = document.querySelector('.disc-contact-add-input') as HTMLInputElement;
@@ -104,6 +104,6 @@ describe('DiscussionSidebar — join by code', () => {
 
   it('hides the join button entirely when onJoinByCode is not provided', () => {
     render(<DiscussionSidebar {...baseProps} />);
-    expect(document.querySelector('button[title="contacts.joinByCode"]')).toBeNull();
+    expect(document.querySelector('button[aria-label="contacts.joinByCode"]')).toBeNull();
   });
 });

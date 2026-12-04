@@ -4,10 +4,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ locale: 'fr', setLocale: () => {}, t: (k: string) => k }),
+  useT: () => ({ locale: 'fr', setLocale: () => {}, t: (k: string) => k, tp: (k: string, n: number) => `${k}:${n}` }),
 }));
+vi.mock('../../lib/api', async () => {
+  const { buildApiMock } = await import('../../test/apiMock');
+  return buildApiMock();
+});
 
-import { SwipeableDiscItem } from '../SwipeableDiscItem';
+import { DiscussionSidebar } from '../DiscussionSidebar';
 import { useToast } from '../../hooks/useToast';
 import { archiveDiscussionWithUndo } from '../../lib/archiveDiscussion';
 import type { Discussion } from '../../types/generated';
@@ -15,11 +19,12 @@ import type { Discussion } from '../../types/generated';
 const disc = {
   id: 'disc-alpha', project_id: null, title: 'DiscAlpha', agent: 'ClaudeCode',
   language: 'fr', participants: [], archived: false, pinned: false,
-  workspace_mode: 'Direct', created_at: '2026-01-01T00:00:00Z',
+  workspace_mode: 'Direct', created_at: '2026-01-01T00:00:00Z', awaiting_agent: false,
   updated_at: '2026-01-01T00:00:00Z', messages: [], message_count: 0, non_system_message_count: 0,
 } as unknown as Discussion;
 
 const t = (key: string) => key;
+const noop = () => {};
 
 function Harness({ update, onArchived, onRestored }: {
   update: (id: string, patch: { archived: boolean }) => Promise<unknown>;
@@ -29,16 +34,13 @@ function Harness({ update, onArchived, onRestored }: {
   const { toast, ToastContainer } = useToast();
   return (
     <>
-      <SwipeableDiscItem
-        disc={disc}
-        isActive={false}
-        lastSeenCount={0}
-        isSending={false}
-        onSelect={() => {}}
+      <DiscussionSidebar
+        discussions={[disc]} projects={[]} activeId={null} sendingMap={{}} lastSeenMsgCount={{}}
+        contacts={[]} contactsOnline={{}} wsConnected isMobile={false}
+        onSelect={noop} onUnarchive={noop} onDelete={noop} onTogglePin={noop} onNewDiscussion={noop}
+        onClose={noop} onContactAdd={async () => {}} onContactDelete={async () => {}}
         onArchive={id => void archiveDiscussionWithUndo(id, { update, toast, t, onArchived, onRestored })}
-        onDelete={() => {}}
-        onStop={() => {}}
-        t={t}
+        toast={toast} t={t} collapsedGroups={new Set()} onToggleGroup={noop}
       />
       <ToastContainer />
     </>
@@ -50,7 +52,7 @@ function setup() {
   const onArchived = vi.fn();
   const onRestored = vi.fn();
   render(<Harness update={update} onArchived={onArchived} onRestored={onRestored} />);
-  const row = screen.getByRole('button', { name: /DiscAlpha — \d+ messages/ });
+  const row = screen.getByRole('button', { name: /^DiscAlpha — / });
   return { update, onArchived, onRestored, row };
 }
 
@@ -81,7 +83,7 @@ afterEach(() => {
 describe('archiving a discussion offers Undo', () => {
   it('from the row menu', async () => {
     const { update, onArchived, onRestored } = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.actions · DiscAlpha' }));
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
     });
@@ -92,8 +94,8 @@ describe('archiving a discussion offers Undo', () => {
     const { update, onArchived, onRestored, row } = setup();
     fireEvent.pointerDown(row, { clientX: 0, pointerId: 1 });
     fireEvent.pointerMove(row, { clientX: 200, pointerId: 1 });
-    const background = (row.closest('.disc-swipe-wrap') as HTMLElement)
-      .querySelector('.disc-swipe-bg') as HTMLElement;
+    const background = (row.closest('.collection-row') as HTMLElement)
+      .querySelector('.collection-row-swipe') as HTMLElement;
     expect(background.style.background).toContain('--kr-info-rgb');
     expect(background.style.background).not.toContain('--kr-error');
     await act(async () => {
@@ -102,10 +104,12 @@ describe('archiving a discussion offers Undo', () => {
     await undoRestores(update, onArchived, onRestored);
   });
 
-  it('keeps the archive menu entry out of the destructive style', () => {
+  it('keeps archive out of the destructive entry: delete alone is last and red', () => {
     setup();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.actions' }));
-    expect(screen.getByRole('menuitem', { name: 'disc.archive' })).not.toHaveClass('disc-item-action-danger');
-    expect(screen.getByRole('menuitem', { name: 'disc.delete' })).toHaveClass('disc-item-action-danger');
+    fireEvent.click(screen.getByRole('button', { name: 'disc.actions · DiscAlpha' }));
+    expect(screen.getByRole('menuitem', { name: 'disc.archive' })).not.toHaveAttribute('data-destructive');
+    const items = screen.getAllByRole('menuitem');
+    expect(items.at(-1)).toHaveAccessibleName('disc.delete');
+    expect(items.at(-1)).toHaveAttribute('data-destructive', 'true');
   });
 });

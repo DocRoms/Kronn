@@ -1,0 +1,152 @@
+/* KT-1892 — the shell's sections: one heading style at every depth, indented by depth. */
+
+.collection-section {
+  --collection-section-indent: calc(var(--collection-section-depth, 0) * var(--kr-space-2));
+  display: flex;
+  flex-direction: column;
+}
+
+.collection-section-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding: 0 var(--kr-space-2) 0 calc(var(--kr-space-2) + var(--collection-section-indent));
+}
+
+.collection-section[data-depth="0"] > .collection-section-header {
+  padding-top: var(--kr-space-2);
+}
+
+.collection-section-toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--kr-control-h-sm);
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding: 0 var(--kr-space-1);
+  border: 0;
+  border-radius: var(--kr-radius-control);
+  background: transparent;
+  color: var(--kr-text-muted);
+  font: inherit;
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  text-align: left;
+}
+
+button.collection-section-toggle {
+  cursor: pointer;
+}
+
+button.collection-section-toggle:hover {
+  background: var(--kr-bg-hover);
+  color: var(--kr-text-primary);
+}
+
+button.collection-section-toggle:focus-visible,
+.collection-section-more:focus-visible {
+  outline: 2px solid var(--kr-accent-ink);
+  outline-offset: -2px;
+}
+
+/* Top-level sections read as list headings, nested ones as groups. */
+.collection-section[data-depth="0"] > .collection-section-header .collection-section-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.collection-section-chevron {
+  flex: 0 0 auto;
+  transition: transform var(--kr-duration-fast);
+}
+
+.collection-section-chevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+.collection-section-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.collection-section-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-section-count {
+  flex: 0 0 auto;
+  font-weight: var(--kr-weight-medium);
+}
+
+.collection-section-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-bg-hover);
+  color: var(--kr-text-secondary);
+  font-weight: var(--kr-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-section-meta[data-tone="info"] { background: rgba(var(--kr-info-rgb), 0.14); }
+.collection-section-meta[data-tone="success"] { background: rgba(var(--kr-success-rgb), 0.14); }
+.collection-section-meta[data-tone="warning"] { background: rgba(var(--kr-warning-rgb), 0.16); }
+.collection-section-meta[data-tone="danger"] { background: rgba(var(--kr-danger-rgb), 0.14); }
+
+.collection-section-badge {
+  flex: 0 0 auto;
+  min-width: var(--kr-space-4);
+  padding: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-accent);
+  color: var(--kr-text-on-accent);
+  font-weight: var(--kr-weight-semibold);
+  text-align: center;
+}
+
+.collection-section-status {
+  flex: 0 0 auto;
+  width: var(--kr-space-2);
+  height: var(--kr-space-2);
+  margin: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-pill);
+  background: var(--kr-status-neutral);
+}
+
+.collection-section-status[data-tone="success"] { background: var(--kr-status-success); }
+.collection-section-status[data-tone="danger"] { background: var(--kr-status-danger); }
+
+.collection-section-rows {
+  margin: 0;
+  padding: 0 0 0 var(--collection-section-indent);
+  list-style: none;
+}
+
+.collection-section-nested {
+  list-style: none;
+}
+
+.collection-section-more {
+  align-self: flex-start;
+  margin: 0 0 var(--kr-space-1) calc(var(--kr-space-6) + var(--collection-section-indent));
+  padding: var(--kr-space-1);
+  border: 0;
+  border-radius: var(--kr-radius-control);
+  background: transparent;
+  color: var(--kr-text-muted);
+  font: inherit;
+  font-size: var(--kr-type-sm);
+  cursor: pointer;
+}
+
+.collection-section-more:hover {
+  color: var(--kr-text-primary);
+}
