@@ -7,7 +7,7 @@ import type { PluginKind } from '../../lib/pluginKind';
  * - `label` / `tooltip` — the short badge of a registry card in the
  *   « add a plugin » form (`mcp.kind.*`), with its `Icon`.
  * - `rowLabel` / `rowTooltip` — the badge of a Plugins overview row
- *   (`mcp.pluginKindBadge.*`, see `PluginKindBadge`).
+ *   (`mcp.pluginKindBadge.*`, in the row's meta line).
  *
  * Typed as a `Record` over `PluginKind`: a new kind that has no entry here
  * fails the type check instead of falling back to the MCP badge (the bug

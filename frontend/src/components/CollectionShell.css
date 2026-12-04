@@ -146,3 +146,22 @@
   background: var(--kr-accent-bg);
   color: var(--kr-accent-text);
 }
+/* KT-1893 — a group of settings in the bar's menu ("Sort by"), radio or toggle. */
+.collection-shell-menu-group {
+  display: grid;
+  margin-bottom: var(--kr-space-1);
+  padding-bottom: var(--kr-space-1);
+  border-bottom: 1px solid var(--kr-border);
+}
+.collection-shell-menu-group-title {
+  padding: var(--kr-space-1) var(--kr-space-2);
+  color: var(--kr-text-muted);
+  font-size: var(--kr-type-sm);
+  font-weight: 600;
+}
+.collection-shell-menu-check {
+  display: inline-grid;
+  flex: 0 0 14px;
+  width: 14px;
+  place-items: center;
+}

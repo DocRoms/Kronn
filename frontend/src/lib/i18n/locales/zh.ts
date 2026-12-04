@@ -5461,6 +5461,8 @@ const zh: TranslationDict = {
   "mcp.allPlugins": "所有插件",
   "mcp.allProjects": "所有项目",
   "mcp.recentlyTested": "最近测试",
+  "mcp.row.keys.one": "{0} 个密钥",
+  "mcp.row.keys.other": "{0} 个密钥",
   "mcp.projectOverviewTitle": "{0} 的智能体收到的插件",
   "mcp.projectSummary": "插件健康摘要",
   "mcp.summary.plugins": " 个插件",

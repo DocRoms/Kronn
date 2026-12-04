@@ -1,7 +1,7 @@
-import { KeyRound, RefreshCw, SearchCheck, Star } from 'lucide-react';
+import { KeyRound, RefreshCw, Star } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
-import { accessHealth, isAvailableLocally, visibleToPluginProject } from './pluginHealth';
+import { accessHealth, isAvailableLocally } from './pluginHealth';
 import { PluginHealthBadge } from './PluginHealthBadge';
 import type { McpPageState } from './useMcpPageState';
 
@@ -14,7 +14,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
   const {
     t, projects, configs, matchingConfigs, selectedProjectId, setSelectedConfigId,
     probeByConfig, probeTestedAtByConfig, driftBySlug, mcpOverview, healthFor,
-    testingProjectId, handleTestProject, syncing, handlePreviewRescan,
+    syncing, handlePreviewRescan,
     rescanPreview, setRescanPreview, handleApplyRescan,
     checkingAllTokens, handleCheckAllTokens,
   } = state;
@@ -26,7 +26,6 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
       : selectedProject?.name ?? t('mcp.allProjects');
   // `matchingConfigs` already carries the Project filter (usePluginListState).
   const scopedConfigs = matchingConfigs;
-  const testTargets = configs.filter(config => visibleToPluginProject(config, selectedProjectId));
   const healthContext = (config: McpConfigDisplay) => ({
     liveProbe: probeByConfig[config.id],
     liveTestedAt: probeTestedAtByConfig[config.id],
@@ -38,7 +37,6 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
   const warningCount = states.filter(stateValue => stateValue === 'warning').length;
   const mcpCount = scopedConfigs.filter(config => config.interfaces.includes('mcp')).length;
   const localCount = scopedConfigs.filter(isAvailableLocally).length;
-  const isTesting = testingProjectId === selectedProjectId;
 
   return <section className="mcp-project-overview" data-testid="mcp-project-overview">
     <header className="mcp-project-overview-header collection-detail-header">
@@ -53,17 +51,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
         </div>
       </div>
       <div className="mcp-project-actions">
-        {/* KT-1899 — the list's Add is this screen's one solid action: the bar is neutral. */}
-        <Button
-          icon={<SearchCheck />}
-          disabled={isTesting || testTargets.length === 0}
-          onClick={() => handleTestProject(selectedProjectId, testTargets)}
-          data-testid="mcp-test-project"
-        >
-          {t(isTesting
-            ? 'mcp.testingProject'
-            : selectedProjectId === '__all__' ? 'mcp.testAll' : 'mcp.testProject')}
-        </Button>
+        {/* KT-1893 — Test all lives in the list bar; KT-1899 — the list's Add is this screen's one solid action. */}
         {configs.some(config => config.token_probe) && (
           <Button
             icon={<KeyRound className={checkingAllTokens ? 'spin' : undefined} />}

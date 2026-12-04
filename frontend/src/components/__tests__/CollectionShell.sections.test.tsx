@@ -236,3 +236,46 @@ describe('CollectionShell — CollectionRow', () => {
     expect(screen.getByRole('button', { name: 'Item 1' })).toHaveFocus();
   });
 });
+
+describe('CollectionShell — list settings (KT-1893)', () => {
+  it('draws a grouped choice as menuitemradio under its heading, before "select", and a toggle as menuitemcheckbox', () => {
+    const onKind = vi.fn();
+    const onReverse = vi.fn();
+    render(<Fixture menuActions={[
+      { id: 'export', label: 'Export', onSelect: () => {} },
+      { id: 'by-name', group: 'Sort by', label: 'Name', checked: true, onSelect: () => {} },
+      { id: 'by-kind', group: 'Sort by', label: 'Kind', checked: false, onSelect: onKind },
+      { id: 'reverse', group: 'Sort by', label: 'Reverse', toggle: true, checked: false, onSelect: onReverse },
+    ]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const menu = screen.getByRole('menu');
+    const group = within(menu).getByRole('group', { name: 'Sort by' });
+    expect(within(group).getByRole('menuitemradio', { name: 'Name' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(group).getByRole('menuitemradio', { name: 'Kind' })).toHaveAttribute('aria-checked', 'false');
+    expect(within(group).getByRole('menuitemcheckbox', { name: 'Reverse' })).toHaveAttribute('aria-checked', 'false');
+    // Settings, then "select", then the page's actions.
+    const order = Array.from(menu.querySelectorAll('[role^="menuitem"]'), item => item.textContent);
+    expect(order).toEqual(['Name', 'Kind', 'Reverse', 'Select several', 'Export']);
+    // The arrows walk the settings with the actions.
+    expect(within(group).getByRole('menuitemradio', { name: 'Name' })).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(within(group).getByRole('menuitemradio', { name: 'Kind' })).toHaveFocus();
+    fireEvent.click(within(group).getByRole('menuitemradio', { name: 'Kind' }));
+    expect(onKind).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('draws the filter panel under the search field, and hands the "+" button to the page', () => {
+    const triggerRef = { current: null as HTMLButtonElement | null };
+    render(<Fixture
+      createAction={{ label: 'New thing', onSelect: () => {} }}
+      createActionRef={triggerRef}
+      filterAction={{ label: 'Filter', onSelect: () => {}, expanded: true, active: true }}
+      filterPanel={<div data-testid="panel">Filters</div>}
+    />);
+    const header = screen.getByRole('textbox', { name: 'Search' }).closest('.collection-shell-header');
+    expect(header?.nextElementSibling).toBe(screen.getByTestId('panel'));
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-expanded', 'true');
+    expect(triggerRef.current).toBe(screen.getByRole('button', { name: 'New thing' }));
+  });
+});

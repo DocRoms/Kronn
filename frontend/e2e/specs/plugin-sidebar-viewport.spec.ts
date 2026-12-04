@@ -19,7 +19,7 @@ test.describe('Plugins sidebar viewport containment', () => {
         const nav = document.querySelector('.dash-nav')?.getBoundingClientRect();
         const titlebar = document.querySelector('.mcp-page .collection-shell-titlebar')?.getBoundingClientRect();
         const actionBoxes = [...document.querySelectorAll<HTMLElement>(
-          '.mcp-page .collection-shell-titlebar button, .mcp-page .mcp-collection-toolbar button',
+          '.mcp-page .collection-shell-titlebar button',
         )].map(element => {
           const box = element.getBoundingClientRect();
           return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };

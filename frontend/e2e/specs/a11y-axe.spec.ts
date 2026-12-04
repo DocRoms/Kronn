@@ -178,12 +178,13 @@ const ROUTES: PageRoute[] = [
     name: 'Plugins', navTourId: 'nav-mcps', readySelector: 'aside.collection-shell-sidebar',
     states: [
       {
-        // PluginPortabilityModal.tsx in import mode. Its toolbar button is
-        // always rendered (PluginToolbar.tsx); the export one only once a
-        // plugin is configured, which a fresh backend has not.
+        // PluginPortabilityModal.tsx in import mode. Its entry of the list's
+        // "…" menu is always there; the export one only once a plugin is
+        // configured, which a fresh backend has not.
         name: 'import dialog', kind: ['dialog'],
         open: async page => {
-          await page.locator('.mcp-collection-toolbar-actions').getByRole('button', { name: 'Importer', exact: true }).click();
+          await page.locator('.mcp-page .collection-shell-titlebar').getByRole('button', { name: 'Plus d’actions' }).click();
+          await page.getByRole('menuitem', { name: 'Importer des plugins' }).click();
           await expect(page.getByRole('dialog', { name: 'Importer des plugins' })).toBeVisible();
           return '.mcp-portability-modal[role="dialog"]';
         },
