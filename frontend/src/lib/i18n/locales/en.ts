@@ -3971,7 +3971,7 @@ const en: TranslationDict = {
   'tour.replayHint': 'Replay guided tour',
   'tour.replay': 'Replay guided tour',
   'tour.progress.title': 'Guided tour',
-  'tour.progress.start': 'Discover Kronn in 3 to 4 minutes',
+  'tour.progress.start': 'Discover Kronn in 5 to 7 minutes',
   'tour.progress.resume': 'Resume from the interrupted step',
   'tour.progress.begin': 'Start',
   'tour.progress.continue': 'Continue',
