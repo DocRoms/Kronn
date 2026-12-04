@@ -56,7 +56,7 @@ export function CopyAssetButton({ file, kind, t, env = browserCopyEnv() }: {
         data-testid="attachment-copy"
         data-state={state}
       >
-        {state === 'copying' ? <Loader2 size={18} /> : state === 'copied' ? <Check size={18} /> : <Copy size={18} />}
+        {state === 'copying' ? <Loader2 size={18} className="spin" /> : state === 'copied' ? <Check size={18} /> : <Copy size={18} />}
       </button>
       {error && (
         <p className="disc-image-lightbox-error" role="alert" data-testid="attachment-copy-error">

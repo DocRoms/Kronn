@@ -90,7 +90,7 @@ export function QuickExecActivationCard({ card }: CardProps) {
       data-phase={phase}
       aria-label={t('qeActivation.aria', card.name)}
     >
-      {phase === 'loading' && <Loader2 size={12} aria-hidden="true" />}
+      {phase === 'loading' && <Loader2 size={12} className="spin" aria-hidden="true" />}
       {phase === 'waiting' && exec && (
         <>
           <p className="qe-activation-card__title">

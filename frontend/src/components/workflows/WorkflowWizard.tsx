@@ -5935,7 +5935,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             onClick={handleSave}
             disabled={saveDisabled}
           >
-            {saving ? <Loader2 size={12} /> : <Check size={12} />}
+            {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
             {isEdit ? t('wiz.save') : t('wiz.create')}
           </button>
         )}
