@@ -200,6 +200,42 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: a question waiting for your answer is drawn in the attention
+  colour (the card, the pinned banner and the list's decision badge), no longer
+  in red. Red stays for failures: a refused question fence is the one red card
+  (KT-1867).
+- Discussions: archiving a discussion, from its menu or with a swipe, shows a
+  toast with Undo. Undo restores it, and reopens it if it was the open one
+  (KT-1875).
+- Discussions: a message footer draws its tier with the header's icon (🎯 for
+  the default tier) and no longer repeats the model name (KT-1871).
+- Narrow and touch screens: a prompt variable's options keep their move and
+  delete buttons under 760 px, a diff line's comment button stays visible on a
+  touch screen, and a discussion title keeps at least ten characters under
+  640 px (KT-1870).
+- Lists: every list bar reads `+`, `…`, then the collapse control. On a phone,
+  Escape now closes the Discussions list like the other lists, except while the
+  message search or a batch menu is open (KT-1866).
+- Lists: an empty list says there is nothing yet and names the `+` button; "no
+  result for this search or these filters" shows only when a search or a filter
+  narrows it, on Tasks, Plugins, Automation, Projects and Discussions (KT-1868).
+- Plurals: counts use each language's own plural instead of a French "s"
+  (Chinese no longer shows a trailing "s"; English writes "1 AI file")
+  (KT-1869).
+- Text: the composer's Enter hint, its send button, the new-discussion shortcut
+  (Cmd on macOS, Ctrl elsewhere), the sidebar title, the Settings page title and
+  the French setup wizard now come from the locale files. The Config tab is
+  named Settings (« Réglages »), like its page, and every hint that pointed to
+  « Config › … » names it so (KT-1872).
+- Guided tour: it announces 5 to 7 minutes everywhere (KT-1874).
+- Busy spinners turn on Save in the workflow editor, Launch on a workflow, a
+  command activation card and media actions (KT-1873).
+- Dialogs: the test-mode dialog closes with Escape, keeps focus inside and shows
+  Cancel before its main action. In Add a plugin, « Retour » on the Custom API
+  step goes back to the catalogue and keeps what was typed (KT-1876).
+- Plugins: opening a plugin's detail no longer squeezes the overview into a
+  word-wide column; when they share less than 900 px the detail takes the full
+  width (KT-1877).
 - Docs audit: the post-step audit inspects only the lines the step added. A
   line already in the document, or one the remote's tips hold (read from
   Kronn's private upstream mirror, never from a ref of the checkout), no longer
