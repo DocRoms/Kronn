@@ -329,10 +329,10 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       };
 
       const controls = [
-        '.project-detail-actions > .project-status-chip',
-        '.project-detail-actions > .project-audit-primary',
-        '.project-detail-actions > .doc-state-summary',
-        '.project-detail-actions > .project-audit-details > summary',
+        '.project-detail-header .ui-status-badge',
+        '.project-detail-header [data-testid="project-audit-next-action"], .project-detail-header [data-testid="project-revalidate"]',
+        '.project-detail-header .doc-state-summary',
+        '.project-detail-header [data-testid="project-details-toggle"]',
         '.dash-card-header .project-status-chip',
         '.dash-card-header .project-audit-primary',
         '.dash-card-header .doc-state-summary',
@@ -342,11 +342,11 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       expectNoOverlap(await measure(controls));
 
       // Opening « Détails » reveals the rest without colliding with the essentials.
-      await page.locator('.project-detail-actions > .project-audit-details > summary').click();
-      await expect(page.locator('.project-detail-actions .project-audit-details-content')).toBeVisible();
+      await page.locator('.project-detail-header [data-testid="project-details-toggle"]').click();
+      await expect(page.locator('.project-detail-extra .project-audit-details-content')).toBeVisible();
       expectNoOverlap(await measure([
         controls,
-        '.project-detail-actions .project-audit-details-content > *',
+        '.project-detail-extra .project-audit-details-content > *',
       ].join(', ')));
     });
   }

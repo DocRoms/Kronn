@@ -23,6 +23,9 @@ import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { userError } from '../lib/userError';
 import { CopyIdPill } from '../components/CopyIdPill';
+import { DetailHeader } from '../components/ui/DetailHeader';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
 import { CollectionShell } from '../components/CollectionShell';
 import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
@@ -628,16 +631,18 @@ function PlanningPageView({
               }
               return (
                 <aside className="planning-detail" aria-label={t('planning.taskActions')}>
-                  <header className="collection-detail-header">
-                    {detail && (
-                      <CopyIdPill
-                        id={detail.id}
-                        label={detail.reference}
-                        title={t('planning.copyTaskId', detail.reference)}
-                      />
-                    )}
-                    <button type="button" className="planning-detail-close" onClick={() => setSelectedId(null)} aria-label={t('common.close')}><X size={16} /></button>
-                  </header>
+                  {/* KT-1898 — the shared detail header; no cross: Escape leaves the task.
+                      A task has no delete in the API yet, so it has no « … » menu. */}
+                  {detail && (
+                    <DetailHeader
+                      className="collection-detail-header"
+                      icon={<Target size={18} />}
+                      title={detail.title}
+                      idChip={<CopyIdPill id={detail.id} label={detail.reference} title={t('planning.copyTaskId', detail.reference)} />}
+                      status={<StatusBadge tone={TASK_STATUS_TONE[detail.status]}>{t(`planning.status.${detail.status}`)}</StatusBadge>}
+                      onClose={() => setSelectedId(null)}
+                    />
+                  )}
                   {detailLoading && <div className="planning-state"><LoadingState message={t('common.loading')} /></div>}
                   {detail && (
                     <PlanningDetailForm
@@ -836,6 +841,10 @@ interface DetailProps {
   /** Opens a discussion; with a workspace, its Git panel on that workspace. */
   onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string }) => void;
 }
+
+const TASK_STATUS_TONE: Record<PlanningTaskStatus, StatusTone> = {
+  idea: 'neutral', todo: 'neutral', in_progress: 'info', blocked: 'warning', done: 'success', archived: 'neutral',
+};
 
 function PlanningDetailForm({
   task,

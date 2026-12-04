@@ -57,6 +57,7 @@ function renderHeader(
       sending={false}
       onOpenDetails={noop}
       onToggleSidebar={noop}
+      onDelete={noop}
       onDiscussionUpdated={noop}
       onAgentSwitch={noop}
       toast={vi.fn()}
@@ -81,14 +82,9 @@ describe('ChatHeader — pending files badge', () => {
     expect(screen.getByText('contextHelp.discussion.mcp')).toBeInTheDocument();
   });
 
-  // KT-581 — the pending-file badge, its cap and its tooltip moved with the
-  // panels themselves: the badge rendering is asserted in SidePanelShell's spec.
-  // What stays here is what the header still owns.
-  // KT-1530 capture 1/2 — the pending-learnings badge used to sit after the
-  // shell, to the right of « Détails » and lower. It joins the button group,
-  // before the pair, so « Détails » is the rightmost control at the same right
-  // edge as on the Artifact header.
-  it('puts the pending-learnings badge before the button pair, Détails staying last', async () => {
+  // KT-1530 / KT-1898 — the pending-learnings badge is the header's status, on
+  // the title row; « Détails » and the "…" menu end the actions.
+  it('puts the pending-learnings badge in the status slot, the actions ending with Details and "…"', async () => {
     vi.mocked(learningsApi.pending).mockResolvedValue({ count: 3 });
     const { container } = renderHeader(0);
     const badge = await waitFor(() => {
@@ -96,15 +92,10 @@ describe('ChatHeader — pending files badge', () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    const group = screen.getByTestId('detail-header-buttons');
-    const details = screen.getByTestId('disc-header-details-btn');
-    expect(group).toContainElement(badge as HTMLElement);
-    expect(group.lastElementChild).toBe(details);
-    const children = [...group.children];
-    expect(children.indexOf(badge as Element)).toBeLessThan(children.indexOf(details));
-    // Nothing is left after the info column: no strip pushes Détails inwards.
-    const header = container.querySelector('.disc-chat-header')!;
-    expect(header.lastElementChild).toBe(header.querySelector('.disc-chat-header-info'));
+    expect(badge.closest('.ui-header-status')).not.toBeNull();
+    const actions = container.querySelector('.ui-header-actions')!;
+    const buttons = [...actions.querySelectorAll('button')];
+    expect(buttons.slice(-2)).toEqual([screen.getByTestId('disc-header-details-btn'), screen.getByTestId('disc-header-menu-btn')]);
   });
 
   it('carries no panel buttons at all', () => {
@@ -117,11 +108,8 @@ describe('ChatHeader — pending files badge', () => {
     expect(screen.queryByRole('button', { name: 'planning.openPlan' })).toBeNull();
   });
 
-  it('carries no action either — export and delete moved with the panels', () => {
+  it('acts on the discussion only through its "…" menu: export there, not as a button', () => {
     renderHeader(0);
-    // The header describes the discussion; it no longer performs anything on
-    // it. Export and delete live in the panel column's strip; the in-room
-    // search is gone, the discussion search covers the whole content.
     expect(screen.queryByRole('button', { name: 'disc.portability.export' })).toBeNull();
   });
 });

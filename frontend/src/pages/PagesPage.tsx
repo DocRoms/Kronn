@@ -18,7 +18,10 @@ import { formatBytes, pageHtmlWeight } from '../lib/live-page-weight';
 import { replayQueue } from '../lib/live-page-replay';
 import { HtmlWeightBadge } from '../components/HtmlWeightBadge';
 import { DatasetWeightBadge } from '../components/DatasetWeightBadge';
-import { DetailHeaderShell } from '../components/DetailHeaderShell';
+import { DetailHeader } from '../components/ui/DetailHeader';
+import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import {
   buildSandboxDocument,
   hostTheme,
@@ -1346,80 +1349,60 @@ export function PagesPage({
           && <div className="live-pages-notice" role="status" data-testid="artifact-export-redacted">{exportNotice.text}</div>}
         {detail ? (
           <>
-            {/* KT-1344 / KT-1530 — the discussion header's shell: the id next to
-                the title, « Synchroniser » (green) in the invite's slot and
-                « Détails » at the far right, both opening the side panel. */}
-            <DetailHeaderShell
-              className="live-pages-viewer-header"
-              detailsId="live-page-side-panel"
-              detailsLabel={t('pages.headerDetails')}
-              detailsShowTitle={t('pages.headerDetailsShow')}
-              detailsHideTitle={t('pages.headerDetailsHide')}
-              toggleTestId="live-page-header-details-toggle"
-              detailsButtonRef={detailsTriggerRef}
-              onOpenDetails={() => toggleSidePanel('details')}
-              detailsPanelOpen={sidePanel === 'details'}
-              idPill={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
+            {/* KT-1898 — the shared detail header: Open is the primary action, Sync and
+                Export the secondary ones, the rest in « … » with Delete last. */}
+            <DetailHeader
+              className="live-pages-viewer-header collection-detail-header"
+              icon={<PanelsTopLeft size={18} />}
               title={editingTitle ? (
-                <form
-                  className="live-pages-title-editor"
-                  onSubmit={(event) => { event.preventDefault(); saveTitle(); }}
-                >
+                // Phrasing content only inside the h1: Enter saves, Escape cancels.
+                <span className="live-pages-title-editor">
                   <input
                     value={titleDraft}
                     onChange={(event) => { setTitleDraft(event.target.value); setTitleError(null); }}
-                    onKeyDown={(event) => { if (event.key === 'Escape') cancelTitleEdit(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') { event.preventDefault(); saveTitle(); }
+                      if (event.key === 'Escape') { event.preventDefault(); cancelTitleEdit(); }
+                    }}
                     aria-label={t('pages.titleInput')}
                     maxLength={201}
                     autoFocus
                     disabled={savingTitle}
                   />
-                  <button type="submit" disabled={savingTitle} aria-label={t('pages.saveTitle')} title={t('pages.saveTitle')}>
+                  <button type="button" onClick={saveTitle} disabled={savingTitle} aria-label={t('pages.saveTitle')} title={t('pages.saveTitle')}>
                     {savingTitle ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
                   </button>
                   <button type="button" onClick={cancelTitleEdit} disabled={savingTitle} aria-label={t('pages.cancelTitle')} title={t('pages.cancelTitle')}>
                     <X size={14} />
                   </button>
                   {titleError && <small role="alert">{titleError}</small>}
-                </form>
-              ) : (
-                <div className="live-pages-title-display">
-                  <h1>{detail.title}</h1>
-                  <button type="button" onClick={startTitleEdit} aria-label={t('pages.renameTitle', detail.title)} title={t('pages.renameTitle', detail.title)}>
-                    <Pencil size={13} />
-                  </button>
-                </div>
+                </span>
+              ) : detail.title}
+              favorite={(
+                <IconButton
+                  label={detail.pinned ? t('pages.unfavorite') : t('pages.favorite')}
+                  icon={<Star fill={detail.pinned ? 'currentColor' : 'none'} />}
+                  aria-pressed={detail.pinned}
+                  size="sm"
+                  onClick={() => void updatePage(detail, { pinned: !detail.pinned })}
+                />
               )}
-              status={(
+              idChip={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
+              status={<>
                 <span
                   className="live-pages-sync-fresh"
                   data-testid="live-page-sync-freshness"
                   data-state={lastRefreshAt ? 'synced' : 'waiting'}
                 >
-                  {lastRefreshAt
-                    ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
-                    : t('pages.refreshWaiting')}
+                  <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
+                    {lastRefreshAt
+                      ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
+                      : t('pages.refreshWaiting')}
+                  </StatusBadge>
                 </span>
-              )}
-              primaryAction={(
-                <button
-                  type="button"
-                  className="disc-chat-header-btn disc-chat-header-btn--primary"
-                  data-testid="live-page-refresh-menu"
-                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
-                  title={lastRefreshAt
-                    ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
-                    : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
-                  aria-expanded={sidePanel === 'sync'}
-                  aria-controls="live-page-side-panel"
-                  onClick={() => toggleSidePanel('sync')}
-                  ref={syncTriggerRef}
-                >
-                  <RefreshCw size={13} />
-                  <span>{t('pages.syncAction')}</span>
-                </button>
-              )}
-              sub={(
+                {detail.archived && <StatusBadge tone="neutral" icon={<Archive />}>{t('pages.archived')}</StatusBadge>}
+              </>}
+              description={(
                 <>
                   <button
                     type="button"
@@ -1438,50 +1421,87 @@ export function PagesPage({
                     <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                   )}
                   <DatasetWeightBadge bytes={totalDatasetSize} variant="header" />
-                  {detail.archived && <span className="live-pages-archived-badge"><Archive size={11} />{t('pages.archived')}</span>}
-                  <div className="live-pages-header-actions">
-                    <a
-                      className="live-pages-open-tab"
-                      href={standaloneLivePageUrl(detail.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={t('pages.openInNewTab', detail.title)}
-                      title={t('pages.openInNewTab', detail.title)}
-                    >
-                      <ExternalLink size={13} />
-                      <span className="live-pages-open-tab-label">{t('pages.openInNewTabLabel')}</span>
-                    </a>
-                    <button type="button" className="live-pages-header-icon" onClick={() => void updatePage(detail, { pinned: !detail.pinned })} title={detail.pinned ? t('pages.unfavorite') : t('pages.favorite')}>
-                      <Star size={14} fill={detail.pinned ? 'currentColor' : 'none'} />
-                    </button>
-                    <details className="live-pages-export-menu" data-testid="live-page-export-menu" ref={exportMenuRef}>
-                      <summary aria-label={t('pages.export')}><Download size={13} /><span className="live-pages-action-label">{t('pages.export')}</span><ChevronDown size={12} /></summary>
-                      <div className="live-pages-export-popover">
-                        <button type="button" onClick={() => void exportArtifact()} disabled={exportBusy !== null}>
-                          {exportBusy === 'json' ? <Loader2 size={13} className="spin" /> : <Braces size={13} />}{t('pages.exportArtifact')}
-                        </button>
-                        <button type="button" onClick={() => void exportPage('pdf')} disabled={exportBusy !== null}>
-                          {exportBusy === 'pdf' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} PDF
-                        </button>
-                        <button type="button" onClick={() => void exportPage('docx')} disabled={exportBusy !== null}>
-                          {exportBusy === 'docx' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} DOCX
-                        </button>
-                        {exportResult && <a href={exportResult.url} download={exportResult.filename} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} />{exportResult.filename}</a>}
-                      </div>
-                    </details>
-                    <button
-                      type="button"
-                      className="live-pages-editor-toggle"
-                      data-active={editingHtml}
-                      aria-label={editingHtml ? t('pages.closeEditor') : t('pages.editHtml')}
-                      onClick={toggleHtmlEditor}
-                    >
-                      {editingHtml ? <X size={13} /> : <Pencil size={13} />}
-                      <span className="live-pages-action-label">{editingHtml ? t('pages.closeEditor') : t('pages.editHtml')}</span>
-                    </button>
-                  </div>
                 </>
               )}
+              primaryAction={(
+                <a
+                  className="ui-button"
+                  data-variant="primary"
+                  data-size="md"
+                  href={standaloneLivePageUrl(detail.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={t('pages.openInNewTab', detail.title)}
+                  title={t('pages.openInNewTab', detail.title)}
+                >
+                  <span className="ui-button-icon" aria-hidden="true"><ExternalLink /></span>
+                  <span className="ui-button-label">{t('pages.openInNewTabLabel')}</span>
+                </a>
+              )}
+              secondaryActions={[
+                // Sync opens the side panel's sync tab, so it stays a toggle button.
+                <Button
+                  key="sync"
+                  icon={<RefreshCw />}
+                  data-testid="live-page-refresh-menu"
+                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
+                  title={lastRefreshAt
+                    ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
+                    : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
+                  aria-expanded={sidePanel === 'sync'}
+                  aria-controls="live-page-side-panel"
+                  onClick={() => toggleSidePanel('sync')}
+                  ref={syncTriggerRef}
+                >
+                  {t('pages.syncAction')}
+                </Button>,
+                <details key="export" className="live-pages-export-menu" data-testid="live-page-export-menu" ref={exportMenuRef}>
+                  <summary aria-label={t('pages.export')}><Download size={13} /><span className="live-pages-action-label">{t('pages.export')}</span><ChevronDown size={12} /></summary>
+                  <div className="live-pages-export-popover">
+                    <button type="button" onClick={() => void exportArtifact()} disabled={exportBusy !== null}>
+                      {exportBusy === 'json' ? <Loader2 size={13} className="spin" /> : <Braces size={13} />}{t('pages.exportArtifact')}
+                    </button>
+                    <button type="button" onClick={() => void exportPage('pdf')} disabled={exportBusy !== null}>
+                      {exportBusy === 'pdf' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} PDF
+                    </button>
+                    <button type="button" onClick={() => void exportPage('docx')} disabled={exportBusy !== null}>
+                      {exportBusy === 'docx' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} DOCX
+                    </button>
+                    {exportResult && <a href={exportResult.url} download={exportResult.filename} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} />{exportResult.filename}</a>}
+                  </div>
+                </details>,
+              ]}
+              details={{
+                onToggle: () => toggleSidePanel('details'),
+                expanded: sidePanel === 'details',
+                controls: 'live-page-side-panel',
+                testId: 'live-page-header-details-toggle',
+                buttonRef: detailsTriggerRef,
+              }}
+              menu={{
+                triggerTestId: 'live-page-header-menu',
+                items: [
+                  {
+                    id: 'edit-html',
+                    label: editingHtml ? t('pages.closeEditor') : t('pages.editHtml'),
+                    icon: editingHtml ? <X size={14} /> : <FileCode2 size={14} />,
+                    onSelect: toggleHtmlEditor,
+                  },
+                  { id: 'rename', label: t('pages.rename'), icon: <Pencil size={14} />, onSelect: startTitleEdit },
+                  {
+                    id: detail.archived ? 'restore' : 'archive',
+                    label: t(detail.archived ? 'pages.restore' : 'pages.archive'),
+                    icon: detail.archived ? <RotateCcw size={14} /> : <Archive size={14} />,
+                    onSelect: () => { void runBulkAction(detail.archived ? 'restore' : 'archive', [detail.id]); },
+                  },
+                ],
+                destructiveItem: {
+                  id: 'delete',
+                  label: t('pages.delete'),
+                  icon: <Trash2 size={14} />,
+                  onSelect: () => { void runBulkAction('delete', [detail.id]); },
+                },
+              }}
             />
             <div className="live-pages-relations">
               <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />

@@ -64,43 +64,43 @@
       "breakpoint": 2
     },
     "components/AiDocViewer.css": {
-      "breakpoint": 1,
-      "radius": 3,
       "font-size": 6,
-      "colour": 1
+      "radius": 3,
+      "colour": 1,
+      "breakpoint": 1
     },
     "components/ArtifactImportDialog.css": {
-      "colour": 2,
-      "radius": 5,
       "font-size": 6,
+      "radius": 5,
+      "colour": 2,
       "breakpoint": 1
     },
     "components/AuditRecapPanel.css": {
       "radius": 7
     },
     "components/AuditTimeline.css": {
-      "breakpoint": 2,
-      "radius": 3
+      "radius": 3,
+      "breakpoint": 2
     },
     "components/AutomationSidebarControls.css": {
       "radius": 2
     },
     "components/BatchComparePanel.css": {
-      "colour": 1,
-      "radius": 3,
       "font-size": 1,
+      "radius": 3,
+      "colour": 1,
       "breakpoint": 1
     },
     "components/CollectionShell.css": {
-      "radius": 1,
-      "font-size": 1
+      "font-size": 1,
+      "radius": 1
     },
     "components/ContextHelp.css": {
       "breakpoint": 1
     },
     "components/CopyIdPill.css": {
-      "radius": 1,
-      "font-size": 1
+      "font-size": 1,
+      "radius": 1
     },
     "components/DecisionModelPicker.css": {
       "font-size": 3
@@ -110,13 +110,13 @@
       "radius": 1
     },
     "components/DiscussionActionCard.css": {
-      "colour": 1,
       "radius": 1,
+      "colour": 1,
       "breakpoint": 2
     },
     "components/DiscussionPlanPanel.css": {
-      "radius": 5,
       "font-size": 14,
+      "radius": 5,
       "colour": 1,
       "breakpoint": 1
     },
@@ -131,8 +131,8 @@
       "breakpoint": 1
     },
     "components/DiscussionWeightBadge.css": {
-      "radius": 2,
       "font-size": 2,
+      "radius": 2,
       "colour": 1
     },
     "components/DocPreviewArtifact.css": {
@@ -148,26 +148,26 @@
     "components/GitPanel.css": {
       "font-size": 4,
       "radius": 2,
-      "breakpoint": 1,
-      "colour": 14
+      "colour": 14,
+      "breakpoint": 1
     },
     "components/ImportantMessageCard.css": {
       "breakpoint": 1
     },
     "components/LearningsBadge.css": {
-      "radius": 1,
-      "font-size": 1
+      "font-size": 1,
+      "radius": 1
     },
     "components/LearningsModal.css": {
-      "radius": 7,
-      "font-size": 9
+      "font-size": 9,
+      "radius": 7
     },
     "components/ListControls.css": {
       "breakpoint": 1
     },
     "components/LivePageActionOverlay.css": {
-      "radius": 1,
-      "font-size": 2
+      "font-size": 2,
+      "radius": 1
     },
     "components/LivePageResources.css": {
       "breakpoint": 1
@@ -184,18 +184,18 @@
       "radius": 1
     },
     "components/MediaPlayer.css": {
+      "font-size": 4,
       "radius": 3,
-      "colour": 14,
-      "font-size": 4
+      "colour": 14
     },
     "components/MermaidDiagram.css": {
+      "font-size": 4,
       "radius": 9,
-      "colour": 2,
-      "font-size": 4
+      "colour": 2
     },
     "components/PlanAllTasksView.css": {
-      "radius": 3,
-      "font-size": 2
+      "font-size": 2,
+      "radius": 3
     },
     "components/ProjectCodePanel.css": {
       "radius": 2,
@@ -217,8 +217,8 @@
       "breakpoint": 1
     },
     "components/QPHistoryDrawer.css": {
-      "radius": 11,
       "font-size": 10,
+      "radius": 11,
       "breakpoint": 1
     },
     "components/RepositoryResourceSheets.css": {
@@ -232,8 +232,8 @@
       "radius": 1
     },
     "components/SidePanelShell.css": {
-      "colour": 1,
       "font-size": 2,
+      "colour": 1,
       "breakpoint": 1
     },
     "components/SkillSheet.css": {
@@ -250,8 +250,8 @@
       "breakpoint": 1
     },
     "components/TrustLevel.css": {
-      "radius": 3,
       "font-size": 2,
+      "radius": 3,
       "colour": 1
     },
     "components/WorkflowScope.css": {
@@ -286,27 +286,27 @@
     },
     "pages/Dashboard.css": {
       "font-size": 6,
-      "colour": 9,
       "radius": 16,
+      "colour": 9,
       "breakpoint": 5
     },
     "pages/DiscussionsPage.css": {
-      "radius": 42,
       "font-size": 86,
-      "breakpoint": 9,
-      "colour": 12
+      "radius": 42,
+      "colour": 12,
+      "breakpoint": 7
     },
     "pages/McpPage.css": {
-      "colour": 3,
-      "breakpoint": 7,
+      "font-size": 4,
       "radius": 5,
-      "font-size": 4
+      "colour": 3,
+      "breakpoint": 7
     },
     "pages/PagesPage.css": {
-      "font-size": 38,
+      "font-size": 37,
       "radius": 12,
       "colour": 23,
-      "breakpoint": 4
+      "breakpoint": 3
     },
     "pages/PlanningPage.css": {
       "font-size": 6,
@@ -317,8 +317,8 @@
     "pages/SettingsPage.css": {
       "font-size": 13,
       "radius": 32,
-      "breakpoint": 11,
-      "colour": 7
+      "colour": 7,
+      "breakpoint": 11
     },
     "pages/SetupWizard.css": {
       "font-size": 4,
@@ -335,10 +335,10 @@
       "breakpoint": 1
     },
     "pages/WorkflowsPage.css": {
-      "radius": 80,
       "font-size": 58,
-      "breakpoint": 18,
-      "colour": 21
+      "radius": 80,
+      "colour": 21,
+      "breakpoint": 18
     },
     "styles/components.css": {
       "font-size": 12,

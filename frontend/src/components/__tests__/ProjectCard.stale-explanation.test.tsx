@@ -141,7 +141,7 @@ beforeEach(() => {
 describe('KT-1218 — the stale-section explanation is reachable everywhere', () => {
   it('opens from the compact header summary', async () => {
     render(card({ view: 'overview' }));
-    const header = document.querySelector('.project-detail-actions') as HTMLElement;
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
     const summary = await within(header).findByTestId('project-doc-state-summary');
     await waitFor(() => expect(summary).toHaveTextContent('docState.summaryAttention 2'));
     expect(screen.queryByTestId('revalidate-panel')).toBeNull();
@@ -152,7 +152,7 @@ describe('KT-1218 — the stale-section explanation is reachable everywhere', ()
 
   it('opens from the compact header primary action', async () => {
     render(card({ view: 'overview' }));
-    const header = document.querySelector('.project-detail-actions') as HTMLElement;
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
     fireEvent.click(await within(header).findByTestId('project-revalidate'));
     await expectStaleExplanation();
   });

@@ -332,7 +332,8 @@ describe('McpPage', () => {
     vi.mocked(mcpsApi.updateConfig).mockRejectedValueOnce(new Error('save unavailable'));
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('GitHub');
-    fireEvent.click(screen.getByRole('heading', { name: /GitHub/ }));
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Renommer' }));
     const input = screen.getByDisplayValue('GitHub');
     fireEvent.change(input, { target: { value: 'GitHub renamed' } });
     await act(async () => { fireEvent.blur(input); });
@@ -1167,7 +1168,9 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Alpha — Voir les détails' }));
     expect(document.querySelector('[data-testid="mcp-plugin-detail"]')).toHaveAttribute('aria-label', 'Alpha');
-    expect(document.querySelector('.mcp-detail-header')).toHaveClass('collection-detail-header');
+    // KT-1898 — the plugin is a centre detail: its name is the page h1, the overview gives way.
+    expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
+    expect(document.querySelector('.mcp-project-overview')).toBeNull();
 
     // No close step: the second card is reachable because nothing blocks it.
     fireEvent.click(screen.getByRole('button', { name: 'Bravo — Voir les détails' }));
@@ -1929,8 +1932,8 @@ describe('McpPage', () => {
     expect(container.textContent).toContain('Redis Ltd');
   });
 
-  // ─── Delete confirmation in the Advanced danger zone ──────
-  it('danger-zone cancel keeps the plugin sheet open without deleting', async () => {
+  // ─── KT-1898 — Delete is the last item of the header's "…" menu ──────
+  it('ends the header menu with Delete; Cancel keeps the plugin open without deleting', async () => {
     const servers = [makeServer('mcp-redis', 'Redis')];
     const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];
     const overview: McpOverview = { servers, configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
@@ -1938,16 +1941,23 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('Redis');
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['État', 'Accès', 'Identifiants', 'Avancé']);
+    // Delete left the Advanced tab: it lives in the menu only.
     fireEvent.click(screen.getByRole('tab', { name: 'Avancé' }));
+    expect(screen.queryByText(/Supprimer cette config/)).toBeNull();
 
-    const deleteBtn = screen.getByText(/Supprimer cette config/);
-    await act(async () => { fireEvent.click(deleteBtn); });
-    expect(screen.getByText(/Cette action est irréversible/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['Renommer', 'Vue d’ensemble des plugins', 'Supprimer cette config']);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    // Every entry has its icon, so the labels line up.
+    for (const item of items) expect(item.querySelector('.ui-menu-item-icon svg'), item.textContent ?? '').not.toBeNull();
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    expect(screen.getByRole('alertdialog', { name: /Cette action est irréversible/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
 
     expect(mcpsApi.deleteConfig).not.toHaveBeenCalled();
     expect(screen.getByTestId('mcp-plugin-detail')).toBeInTheDocument();
-    expect(screen.queryByText(/Cette action est irréversible/)).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('Delete confirmed → API called + success toast', async () => {
@@ -1959,16 +1969,28 @@ describe('McpPage', () => {
 
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('Redis');
-    fireEvent.click(screen.getByRole('tab', { name: 'Avancé' }));
-
-    const deleteBtn = screen.getByText(/Supprimer cette config/);
-    fireEvent.click(deleteBtn);
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer cette config' })); });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
       await Promise.resolve();
     });
 
     expect(mcpsApi.deleteConfig).toHaveBeenCalledWith('c1');
+  });
+
+  it('opens a plugin as a centre detail: h1, Test in the header, no cross, Escape back to the overview', () => {
+    const servers = [makeServer('mcp-redis', 'Redis')];
+    const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];
+    const overview: McpOverview = { servers, configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('Redis');
+    expect(screen.getByRole('heading', { level: 1, name: 'Redis' })).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-header-probe')).toHaveTextContent('Tester');
+    expect(within(screen.getByTestId('mcp-plugin-detail')).queryByRole('button', { name: 'Fermer' })).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('mcp-plugin-detail')).toBeNull();
+    expect(document.querySelector('.mcp-project-overview')).not.toBeNull();
   });
 
   it('Incomplete-config banner lists each broken plugin with its missing keys', async () => {
@@ -2339,7 +2361,7 @@ describe('McpPage', () => {
     // Click "Modifier le plugin" (FR). The label appears in 3 places
     // (button text, button title, helper sentence), so target the
     // actual <button> via title to be unambiguous.
-    const editBtn = screen.getByTitle('Modifier le plugin');
+    const editBtn = screen.getByRole('button', { name: 'Modifier le plugin' });
     await act(async () => {
       fireEvent.click(editBtn);
     });
@@ -2397,7 +2419,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Notion — Voir les détails' }));
-    await act(async () => { fireEvent.click(screen.getByTitle('Modifier le plugin')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier le plugin' })); });
     await screen.findByText(/Enregistrer les modifications/, undefined, { timeout: 2000 });
 
     expect(screen.getByDisplayValue('Notion-Version')).toBeTruthy();
@@ -2428,7 +2450,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Notion — Voir les détails' }));
-    await act(async () => { fireEvent.click(screen.getByTitle('Modifier le plugin')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier le plugin' })); });
     await screen.findByText(/Enregistrer les modifications/, undefined, { timeout: 2000 });
   };
   const saveAndReadTestEndpoint = async () => {
@@ -2682,7 +2704,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Chartbeat — Voir les détails' }));
-    expect(screen.queryByTitle('Modifier le plugin')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Modifier le plugin' })).toBeNull();
   });
 
   // ─── 0.8.6 (#29) — Endpoints autodiscovery banner ─────────────────────

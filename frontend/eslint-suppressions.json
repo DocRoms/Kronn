@@ -36,13 +36,7 @@
     }
   },
   "src/components/ChatHeader.tsx": {
-    "ui-guards/control-has-name": {
-      "count": 1
-    },
     "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     }
   },
@@ -74,11 +68,6 @@
   },
   "src/components/CustomApiAiHelper.tsx": {
     "ui-guards/control-has-name": {
-      "count": 1
-    }
-  },
-  "src/components/DetailHeaderShell.tsx": {
-    "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     }
   },
@@ -250,9 +239,6 @@
     "no-restricted-properties": {
       "count": 2
     },
-    "ui-guards/control-has-name": {
-      "count": 1
-    },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
@@ -410,7 +396,7 @@
   },
   "src/components/plugins/PluginDetailPanel.tsx": {
     "ui-guards/control-has-name": {
-      "count": 3
+      "count": 2
     },
     "ui-guards/no-off-scale-style": {
       "count": 2
@@ -814,7 +800,7 @@
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
-      "count": 2
+      "count": 1
     },
     "ui-guards/no-off-scale-style": {
       "count": 6

@@ -8,6 +8,9 @@
  * and the menu entries opened under a view's own header. "Reachable" is read
  * the way a click lands: the element at the centre of the control is the
  * control (or inside it).
+ *
+ * KT-1898 — Delete left the panel's menu: it is the last item of the
+ * header's « … » menu, checked reachable there before the panel opens.
  */
 
 import { type Locator, type Page } from '@playwright/test';
@@ -62,6 +65,16 @@ for (const { width, height, theme } of [
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
     await dashboard.openDiscussion(discId);
+
+    const headerMenu = page.getByTestId('disc-header-menu-btn');
+    await expectReachable(headerMenu, 'header menu button');
+    await headerMenu.click();
+    const headerEntries = page.getByRole('menu').getByRole('menuitem');
+    await expect(headerEntries.last(), 'Delete is the header menu\'s last item').toHaveText(/Supprimer/);
+    for (let k = 0; k < await headerEntries.count(); k++) await expectReachable(headerEntries.nth(k), `header menu entry ${k}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+
     await page.getByTestId('disc-header-details-btn').click();
 
     const panel = page.getByTestId('panel-switcher');
@@ -93,8 +106,8 @@ for (const { width, height, theme } of [
       await menuButton.click();
       const entries = page.getByRole('menu').getByRole('menuitem');
       await expect(entries.first()).toBeVisible();
+      await expect(entries, `${name}: export, copy the id`).toHaveText(['Exporter la discussion', 'Copier l’identifiant']);
       const entryCount = await entries.count();
-      expect(entryCount, `${name}: export, copy the id, delete`).toBe(3);
       for (let k = 0; k < entryCount; k++) await expectReachable(entries.nth(k), `${name}: menu entry ${k}`);
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);

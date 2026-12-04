@@ -541,39 +541,6 @@
   animation: planning-panel-enter 180ms ease-out;
 }
 
-.planning-detail > header {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 56px;
-  padding: var(--kr-sp-5) var(--kr-sp-7);
-  color: var(--kr-accent-ink);
-  font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-detail > header button {
-  border: 0;
-  background: transparent;
-  color: var(--kr-text-muted);
-  cursor: pointer;
-}
-
-.planning-detail > header .planning-detail-close {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--kr-r-md);
-  transition: background 0.15s, color 0.15s;
-}
-
-.planning-detail > header .planning-detail-close:hover {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-
 .planning-detail-form {
   display: grid;
   flex: 1;

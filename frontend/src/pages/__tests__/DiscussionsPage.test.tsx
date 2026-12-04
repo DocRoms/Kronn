@@ -1027,6 +1027,13 @@ describe('DiscussionsPage', () => {
       expect(within(rail()).getAllByRole('tab'), label).toHaveLength(tabs.length);
       expect(within(header).getByTestId('side-panel-menu-btn'), label).toBeInTheDocument();
     }
+    // KT-1898 — Delete is the last item of the header's "…" menu, and nowhere else.
+    fireEvent.click(within(shell).getByTestId('side-panel-menu-btn'));
+    expect(document.querySelector('[role="menuitem"][data-destructive]')).toBeNull();
+    fireEvent.click(within(shell).getByTestId('side-panel-menu-btn'));
+    fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+    const items = screen.getAllByRole('menuitem');
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
   });
 
   it('keeps the side panel out from under the full-screen mobile sidebar', async () => {
@@ -3733,14 +3740,11 @@ describe('DiscussionsPage', () => {
         refused: (index: number, error: unknown) => act(async () => { answers[index].reject(error); }),
       };
     };
-    /** Delete the open discussion from its side panel, the `count`-th delete asked. */
+    /** Delete the open discussion from its header's "…" menu (KT-1898), the `count`-th delete asked. */
     const clickDelete = async (count: number) => {
-      if (!screen.queryByTestId('side-panel-menu-btn')) {
-        fireEvent.click(await screen.findByTestId('disc-header-details-btn'));
-      }
-      fireEvent.click(await screen.findByTestId('side-panel-menu-btn'));
+      fireEvent.click(await screen.findByTestId('disc-header-menu-btn'));
       await act(async () => {
-        // The panel menu's one destructive item is the delete.
+        // The menu's one destructive item, last, is the delete.
         fireEvent.click(document.querySelector('[role="menuitem"][data-destructive]') as HTMLElement);
       });
       await waitFor(() => expect(discussionsApi.delete).toHaveBeenCalledTimes(count));

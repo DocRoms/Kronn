@@ -39,20 +39,14 @@ const participantStatus = () =>
   document.querySelector('.disc-participant-details dd')?.textContent;
 
 describe('DiscParticipantsHeader — 0.8.6 phase 2', () => {
-  /// KT-581 — the title row carries the invite beside it, and the chip strip
-  /// moved down to share row 2. Both rows must hold their content on one line:
-  /// a wrap in either is the third header line coming back.
-  it('keeps the title and the invite on one row, and the chip strip scrollable', () => {
-    const headerCss = readFileSync('src/pages/DiscussionsPage.css', 'utf8');
+  /// KT-581 / KT-1898 — the chip strip shares the agent line, which scrolls on a
+  /// wide screen (the header layout itself is DetailHeader's).
+  it('keeps the chip strip scrollable', () => {
     const participantCss = readFileSync('src/styles/components.css', 'utf8');
-    const headerTop = headerCss.match(/\.disc-chat-header-top\s*\{([^}]*)\}/)?.[1] ?? '';
     const lineCss = readFileSync('src/components/HeaderScrollLine.css', 'utf8');
     const scroller = lineCss.match(/\.kr-header-line-scroller\s*\{([^}]*)\}/)?.[1] ?? '';
     const participantList = participantCss.match(/\.disc-participants-list\s*\{([^}]*)\}/)?.[1] ?? '';
 
-    expect(headerTop).toContain('display: grid');
-    // Two columns: title, then the invite pinned right on the same line.
-    expect(headerTop).toContain('grid-template-columns: minmax(0, 1fr) auto');
     // KT-1936 review round 2 — in the room header the whole agent line
     // scrolls sideways (HeaderScrollLine), the strip with it.
     expect(scroller).toContain('overflow-x: auto');

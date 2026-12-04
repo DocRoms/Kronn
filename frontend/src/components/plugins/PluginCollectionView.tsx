@@ -189,9 +189,10 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
           </div>;
         },
         sidebarFooter: <CollectionSidebarFooter label={t('mcp.sidebar.hint')} navigateLabel={t('disc.sidebar.navigate')} searchLabel={t('disc.sidebar.searchShortcut')} />,
-        renderDetail: config => <div className="mcp-project-detail-layout" data-sheet-open={Boolean(config)}>
-          <PluginProjectOverview state={state} />
-          {config && <PluginDetailPanel key={config.id} cfg={config} state={state} />}
+        // KT-1898 (variant A) — a plugin opens in the centre like every detail;
+        // the overview shows when none is selected.
+        renderDetail: config => <div className="mcp-project-detail-layout">
+          {config ? <PluginDetailPanel key={config.id} cfg={config} state={state} /> : <PluginProjectOverview state={state} />}
         </div>,
         renderEmpty: () => <div className="mcp-filter-empty">{t(totalConfigs > 0 ? 'mcp.filter.empty' : 'mcp.emptyList')}</div>,
       }}

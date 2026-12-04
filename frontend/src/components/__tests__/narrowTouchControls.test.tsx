@@ -102,10 +102,12 @@ describe('a diff line on a touch screen', () => {
   });
 });
 
+// KT-1898 — the discussion header is a DetailHeader: its title wraps whole
+// (DetailHeader.test.tsx) and the agent line under it wraps instead of scrolling.
 describe('the discussion header at 400 px', () => {
-  it('keeps a floor for the title and wraps the controls beside it', () => {
-    const narrow = allMaxWidthBlocks(DISCUSSIONS_CSS, 640);
-    expect(narrow).toMatch(/\.disc-chat-header-title\s*\{[^}]*flex-wrap:\s*wrap/);
-    expect(narrow).toMatch(/\.disc-chat-header-title-text\s*\{[^}]*min-width:\s*min\(10ch, 100%\)/);
+  // The line scrolls sideways as on a wide screen: wrapping it made the header 540 px high.
+  it('keeps the agent line on one row', () => {
+    const narrow = allMaxWidthBlocks(DISCUSSIONS_CSS, 639);
+    expect(narrow).not.toMatch(/\.disc-room-header-line \.kr-header-line-track\s*\{/);
   });
 });

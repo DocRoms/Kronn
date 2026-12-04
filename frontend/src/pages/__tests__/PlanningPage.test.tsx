@@ -885,7 +885,13 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('task-1'));
     expect(await screen.findByText('Move the runtime forward.')).toBeInTheDocument();
     const panel = screen.getByRole('complementary', { name: 'planning.taskActions' });
-    expect(panel.querySelector(':scope > header')).toHaveClass('collection-detail-header');
+    const header = panel.querySelector(':scope > .ui-detail-header');
+    expect(header).toHaveClass('collection-detail-header');
+    // KT-1898 — the task is the page h1, its reference copyable, its state a badge, no cross.
+    expect(within(panel).getByRole('heading', { level: 1, name: 'Upgrade PHP' })).toBeInTheDocument();
+    expect(header!.querySelector('.ui-header-meta .copy-id-pill')).toHaveTextContent('KT-1');
+    expect(header!.querySelector('.ui-header-status')).toHaveTextContent('planning.status.');
+    expect(within(panel).queryByRole('button', { name: 'common.close' })).toBeNull();
     expect(panel.querySelector('.planning-detail-form')).not.toBeNull();
     expect(container.querySelector('.collection-shell-detail > .planning-detail')).toBe(panel);
   });
@@ -1086,7 +1092,8 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('task-1'));
     expect(await screen.findByText('Move the runtime forward.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
+    // KT-1898 — no cross on a centre detail: Escape leaves it.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onSelectedTaskChange).toHaveBeenLastCalledWith(null);
   });
 

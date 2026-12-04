@@ -836,8 +836,8 @@ select.input option {
   color: var(--kr-text-muted);
 }
 
-/* The invite button is styled by `.disc-chat-header-btn--primary`
-   (DiscussionsPage.css); `.disc-participants-invite-btn` is only a selector hook. */
+/* The invite button is a neutral ui Button; `.disc-participants-invite-btn`
+   is only a selector hook. */
 
 .disc-invite-modal-overlay {
   position: fixed;

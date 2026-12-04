@@ -731,36 +731,9 @@
   border: 1px solid var(--kr-border-light);
 }
 
-.wf-detail-header {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--kr-sp-6);
+/* KT-1898 — the workflow's DetailHeader opens the panel, above its content. */
+.wf-detail-panel > .ui-detail-header {
   margin: calc(-1 * var(--kr-sp-8)) calc(-1 * var(--kr-sp-9)) var(--kr-sp-8);
-  padding: 18px 20px;
-  border-radius: var(--kr-r-xl) var(--kr-r-xl) 0 0;
-}
-
-.wf-detail-heading {
-  display: flex;
-  flex: 1 1 260px;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-  min-width: 0;
-}
-
-.wf-detail-heading h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.wf-detail-actions {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
 }
 
 .wf-info-row {
@@ -1285,22 +1258,6 @@
   width: 100%;
   font-family: inherit;
   text-align: left;
-}
-
-/* ── Back button (mobile) ──────────────────────────────── */
-.wf-back-btn {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-3) var(--kr-sp-5);
-  background: var(--kr-bg-hover-strong);
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-md);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-base);
-  cursor: pointer;
-  margin-bottom: var(--kr-sp-4);
-  font-family: inherit;
 }
 
 /* Copyable workflow-id pill — twin of .disc-id-pill (duplicated here:
@@ -5268,22 +5225,8 @@
     padding: var(--kr-sp-6);
   }
 
-  .wf-detail-header {
-    flex-direction: column;
-  }
-
-  .wf-detail-heading,
-  .wf-detail-actions {
-    width: 100%;
-  }
-
-  /* In a column its 260px basis became a height the wrapped lines spread over. */
-  .wf-detail-heading {
-    flex: none;
-  }
-
-  .wf-detail-actions {
-    justify-content: flex-start;
+    .wf-detail-panel > .ui-detail-header {
+    margin: calc(-1 * var(--kr-sp-6)) calc(-1 * var(--kr-sp-6)) var(--kr-sp-6);
   }
 
   .wf-steps-section {
@@ -7021,6 +6964,13 @@
 
 .qp-card[data-detail='true'] > .qp-card-header {
   flex: 1 1 220px;
+}
+
+/* KT-1898 — the detail header fills the command bar; the card draws the frame. */
+.qp-card[data-detail='true'] > .ui-detail-header {
+  flex: 1 0 100%;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .qp-card[data-detail='true'] > .qp-card-desc {
