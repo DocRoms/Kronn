@@ -221,7 +221,7 @@ project path never reuses that identifier.
   implementation limit, not a claim that no vendor interface supports callbacks.
   [src: file: backend/src/acp/permission_broker.rs:559-573#decide_tool_call_permission]
   [src: file: backend/src/acp/permission_broker.rs:868-895#session_policy]
-  [src: file: backend/src/acp/claude_adapter.rs:418-420#claude_skip_permissions]
+  [src: file: backend/src/acp/claude_adapter.rs:429-431#claude_skip_permissions]
   [src: file: backend/src/acp/codex_adapter.rs:502-513#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
   identify either an authorized MCP server/tool or at least one path wholly
@@ -306,7 +306,7 @@ project path never reuses that identifier.
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
   [src: file: backend/src/agents/runner.rs:6842-6915#acp_project_mcp_servers]
-  [src: file: backend/src/acp/claude_adapter.rs:171-296#initialize]
+  [src: file: backend/src/acp/claude_adapter.rs:182-307#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:139-245#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
   is a limit of Kronn's current event mapping, not a claim that the protocol
@@ -333,7 +333,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   only `kronn-internal` started with `--step-tools=<list>`, with one
   `--allowedTools mcp__kronn-internal__<tool>` per tool and
   `ENABLE_TOOL_SEARCH=false` in the CLI's environment; no Kronn tool means
-  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:212-244#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:433-442#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:259-272#allowed_tools]
+  `{"mcpServers":{}}`. [src: file: backend/src/acp/claude_adapter.rs:212-244#bridge_declared] [src: file: backend/src/acp/claude_adapter.rs:444-453#ENABLE_TOOL_SEARCH] [src: file: backend/src/acp/claude_adapter.rs:259-272#allowed_tools]
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
   [src: file: backend/src/acp/codex_adapter.rs:139-168#codex_project_mcp_override]
