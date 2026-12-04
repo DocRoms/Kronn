@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } f
 import { AppLink } from '../AppLink';
 import { HeaderScrollLine } from '../HeaderScrollLine';
 import { HeaderScrollLineContext } from '../headerScrollLineContext';
-import { DetailHeader } from '../ui/DetailHeader';
+import { CardHeader } from '../ui/CardHeader';
 import { SectionHeader } from '../ui/SectionHeader';
 import { useT } from '../../lib/I18nContext';
 import { settingsSectionPath, type SettingsSectionDef, type SettingsSubPage } from '../../lib/routes';
@@ -76,7 +76,8 @@ export function SettingsSubPageHead({ page, sections, active, onSection }: Setti
   return (
     <>
       <div ref={head} className="set-subpage-head">
-        <DetailHeader
+        {/* KT-1898 — an h2 under the Settings h1: the detail kind is now a page's h1. */}
+        <CardHeader
           titleId={`settings-subpage-${page}-title`}
           title={t(`settings.pages.${page}.title`)}
           description={t(`settings.pages.${page}.hint`)}

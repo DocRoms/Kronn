@@ -21,9 +21,10 @@
  * alignment by line index — not perfect for large reorderings but
  * correct for the typical "tighten wording" refactor.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { registerLayer } from '../hooks/useDialogFocus';
 import { useConfirm } from './ui/useConfirm';
 import { useT } from '../lib/I18nContext';
 import { quickPrompts as quickPromptsApi } from '../lib/api';
@@ -188,12 +189,18 @@ export default function QPHistoryDrawer({ qpId, qpName, refreshTrigger }: Props)
     return () => { cancelled = true; };
   }, [drawerOpen, qpId, requestKey]);
 
-  // Close on Escape.
+  // Close on Escape. KT-1898 — on the layer stack, so this Escape does not
+  // also leave the Quick Prompt detail under it.
+  const drawerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!drawerOpen) return;
+    const unregister = drawerRef.current ? registerLayer(drawerRef.current) : undefined;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      unregister?.();
+      window.removeEventListener('keydown', onKey);
+    };
   }, [drawerOpen]);
 
   // Index metrics by version_index for O(1) lookup when rendering.
@@ -246,6 +253,7 @@ export default function QPHistoryDrawer({ qpId, qpName, refreshTrigger }: Props)
             onClick={() => setDrawerOpen(false)}
           />
           <aside
+            ref={drawerRef}
             className="qph-drawer"
             data-testid="qp-history-drawer"
             role="dialog"

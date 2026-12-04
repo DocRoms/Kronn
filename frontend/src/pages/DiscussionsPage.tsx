@@ -97,7 +97,6 @@ import {
   Settings,
   ListTodo,
   Download,
-  Trash2,
   Copy,
 } from 'lucide-react';
 import { useIsMobile } from '../hooks/useMediaQuery';
@@ -466,8 +465,8 @@ export function DiscussionsPage({
     return () => window.clearInterval(interval);
   }, [allDiscussions.length, refreshExecutionDiscussionLinks]);
 
-  // Export and delete moved out of the header with the panel buttons: the
-  // header now carries nothing a discussion does, only what it is.
+  // KT-1898 — export, archive and delete are in the header's "…" menu; export
+  // stays in the side panel's menu too.
   const [exportingDiscussion, setExportingDiscussion] = useState(false);
   const exportInFlight = useRef(false);
   const exportActiveDiscussion = useCallback(async (discId: string) => {
@@ -4376,6 +4375,10 @@ export function DiscussionsPage({
               accessPanelOpen={showAccessPanel}
               onOpenAccess={() => openOnlyPanel('access', openPanels)}
               onToggleSidebar={() => setSidebarOpen(true)}
+              onExport={() => { void exportActiveDiscussion(activeDiscussion.id); }}
+              exporting={exportingDiscussion}
+              onArchive={() => { void handleDiscArchive(activeDiscussion.id); }}
+              onDelete={() => { void handleDiscDelete(activeDiscussion.id); }}
               onDiscussionUpdated={handleDiscussionUpdated}
               onNativeAgentModeChange={handleNativeAgentModeChange}
               onAgentSwitch={handleAgentSwitch}
@@ -5419,13 +5422,7 @@ export function DiscussionsPage({
                     );
                   },
                 },
-                {
-                  id: 'delete',
-                  label: t('disc.panelRail.delete'),
-                  icon: <Trash2 size={14} />,
-                  danger: true,
-                  onSelect: () => { void handleDiscDelete(activeDiscussion.id); },
-                },
+                // KT-1898 — Delete lives in the header's "…" menu only, as its last item.
               ]}
               items={[
                 {

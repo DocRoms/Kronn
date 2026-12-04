@@ -45,7 +45,7 @@ fails if a component lacks one of the three.
 | `StatTile`, `StatGrid` | `label`, `value` (null: "—" and `unknownReason`), `unit`, `icon`, `hint`, `delta` (`text`, `direction`, `tone`), `loading`, `onClick` (a button) with `selected` (`aria-pressed`), `size` md / lg. `StatGrid` (`label` names the group) wraps its tiles by its own width. | native, when a button |
 | `ProgressBar` | Required `label` (`hideLabel`); `value`, `max`, `valueText`; no value is indeterminate; `tone` accent / success / warning / danger / info; `size` sm / md. Stacked: `segments` (`id`, `label`, `value`, `tone`), `max`, `legend`. | — |
 | `AgentIdentity` | An agent named the same way everywhere (KT-1936): `name` in its `color` (`agentTextColor`), `model` (a concrete id or an unknown state, always written), `role` as a neutral `StatusBadge`, optional `tier` icon, `size` full / inline / compact, `truncateModel` (17 characters). See below. | none: inline markup, it sits inside the caller's button |
-| `ListHeader`, `DetailHeader`, `TabHeader`, `SectionHeader`, `DrawerHeader`, `CardHeader` | One header per kind, one heading each at a fixed level (h1; h2 for detail, drawer, card; h3 for tab, section), slots `leading` / `title` / `meta` / `status` / `description` / `actions`, `compact`; `DrawerHeader` adds `onClose` + `closeLabel` (the last control), `titleId` names a drawer or a card. Which goes where: [header-kinds.md](header-kinds.md). | native |
+| `ListHeader`, `DetailHeader`, `TabHeader`, `SectionHeader`, `DrawerHeader`, `CardHeader` | One header per kind, one heading each at a fixed level (h1 for list and detail; h2 for drawer, card; h3 for tab, section); `DetailHeader` adds the detail slots (`icon`, `favorite`, `idChip`, `primaryAction`, `secondaryActions`, `details`, `menu` with Delete last, `onBack`, `onClose`), slots `leading` / `title` / `meta` / `status` / `description` / `actions`, `compact`; `DrawerHeader` adds `onClose` + `closeLabel` (the last control), `titleId` names a drawer or a card. Which goes where: [header-kinds.md](header-kinds.md). | native |
 
 `Menu` and `Tooltip` render into `document.body` at a fixed position
 (`anchor.ts`), so a container with `overflow: hidden` does not clip them.
@@ -443,7 +443,7 @@ A new section, a moved one or a new setting starts there.
   no hit is an `EmptyState` of kind `noResult`. A hit is a link to the
   section's address.
   `[src: file: frontend/src/lib/settingsSearch.ts:72#searchSettings]`
-- **A sub-page** opens on a `DetailHeader` (its name, its sentence) and a row
+- **A sub-page** opens on a `CardHeader` (its name as an `h2`, its sentence) and a row
   of links to its sections (`SettingsSubPageHead`). A section that used to
   sit inside another, or that folds, is a `SettingsListedSection` (a card
   with its anchor and a `SectionHeader`).

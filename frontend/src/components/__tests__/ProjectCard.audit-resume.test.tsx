@@ -261,6 +261,8 @@ describe('ProjectCard — audit resume after refresh (0.8.3 #280-fix)', () => {
     // resolved promise directly instead of using findBy*, which polls using
     // those frozen timers and can therefore time out.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // KT-1898 — the outcome chip sits behind the header's « Details », as in the old folded disclosure.
+    fireEvent.click(screen.getByTestId('project-details-toggle'));
     const outcome = screen.getByTestId('project-audit-outcome');
     expect(outcome.textContent).toContain(label);
 

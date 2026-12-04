@@ -12,7 +12,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 | Kind | Component | Heading | Goes | Normal / compact title |
 |---|---|---|---|---|
 | list | `ListHeader` | `h1` | top of a list page (and of Settings): the page title, its count under it, the page actions (create, import) | `--kr-type-2xl` / `-xl` |
-| detail | `DetailHeader` | `h2` | top of the object a list opens: its name, its id (`meta`), its state (`status`), what it is (`description`), the actions on it | `-xl` / `-lg` |
+| detail | `DetailHeader` | `h1` | top of the object a list opens (KT-1898): back (under 640 px), icon, name, favourite, copyable id, state, what it is; then the primary action, two secondary ones, « Details » and the « … » menu, Delete last | `-xl` / `-lg` |
 | drawer | `DrawerHeader` | `h2` | top of a side panel or a drawer: names the layer (`titleId` → `aria-labelledby`), carries its status badges, ends with its one close button | `-xl` / `-lg` |
 | card | `CardHeader` | `h2` | top of one card of a grid or a list: names the card (`titleId`), its state as `StatusBadge`s, one action or a menu | `-lg` / `-md` |
 | tab | `TabHeader` | `h3` | under the tab bar of a detail: what the tab holds, its count, the actions on the whole tab | `-lg` / `-md` |
@@ -23,8 +23,9 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 - **One heading, one level.** Each kind renders exactly one heading, at the
   level of the table; there is no prop to change it. The levels follow where
   a kind sits, so a page read heading by heading never skips one:
-  list (1) > detail, drawer, card (2) > tab, section (3). A card is an `h2`
-  because it most often sits right under the page's `h1`.
+  list, detail (1) > drawer, card (2) > tab, section (3). A detail is the
+  page's `h1` (owner, KT-1898): the list beside it has no heading of its own.
+  A card is an `h2` because it most often sits right under the page's `h1`.
 - **Never stacked.** One header per surface. A view inside a side panel draws
   no header of its own: it hands its count and its actions to the panel's
   header (below). Two headers on top of each other are a bug.
@@ -41,8 +42,17 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 - **Plain content.** A header is never fixed, sticky or above the page; where
   it sits is its container's layout. The stylesheets hold no `position` and no
   `z-index`, which the shared test reads. A gallery demo is plain content.
-- **Long titles ellipsize.** The identity shrinks to nothing before the
-  actions do: the actions stay on screen at 400 px.
+- **Long titles ellipsize** on a wide screen: the identity shrinks before the
+  actions do. A detail header keeps its identity at least `min(16rem, 100%)`
+  wide: short of room (a side panel open beside it) its actions wrap under
+  the identity, its id, favourite and status chips under the title, and a
+  chip never wraps inside its pill. Under 640 px it wraps fully (owner,
+  variant A): the full title, then the identity and status, then every
+  action; nothing is clipped
+  `[src: file: frontend/src/components/ui/DetailHeader.css:46]`. The
+  discussion's header stays compact there: one scrolling agent line (the
+  role read, not shown), no empty-participants hint, its actions folded to
+  their icon and their name.
 - **Not a landmark.** The header is a `div`, so a page keeps its one banner.
 - **A sub-page of Settings is a page.** It opens on a `ListHeader` (its one
   `h1`), its way back in `leading`, pointing at the Settings section that
@@ -85,11 +95,22 @@ instead
   and checks the shell's rule wins
   `[src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:245]`.
 
-## Moving later
+## The detail header (KT-1898)
 
-`DetailHeaderShell` (the discussion and the artifact pages) and the other
-details, tabs and list pages move to these kinds in lots 2-5; no other screen
-changes in KT-1884. `DetailHeaderShell` is `@deprecated` for `DetailHeader`,
-and a test fails when a file other than its two current users
-(`ChatHeader.tsx`, `pages/PagesPage.tsx`) imports it
-`[src: file: frontend/src/components/ui/DetailHeader.test.tsx:25]`.
+The eight details (discussion, workflow, plugin, project, task, Artifact,
+Quick Prompt, quick action) draw one `DetailHeader`
+`[src: file: frontend/src/components/ui/DetailHeader.tsx:81#DetailHeader]`:
+
+- **Slots, left to right:** `onBack` (an arrow drawn under 640 px only),
+  `icon`, `title` (the `h1`), `favorite`, `idChip`, `status`; then
+  `primaryAction` (the screen's one solid button), `secondaryActions` (two at
+  most), `details` (opens the side panel, `aria-expanded` / `aria-controls`)
+  and `menu`.
+- **Delete is the last item of the « … » menu**, in the danger colour, on
+  every detail that can be deleted: `menu.destructiveItem` is required, and
+  no other Delete button sits on these screens. The existing confirmation of
+  each object still guards it.
+- **No cross on a centre detail:** `onClose` makes Escape leave it, unless a
+  field, a menu or a dialog owns the key.
+- `DetailHeaderShell` is gone; a test fails if a file imports it again
+  `[src: file: frontend/src/components/ui/DetailHeader.test.tsx:28]`.

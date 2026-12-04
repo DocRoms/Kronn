@@ -6,7 +6,10 @@
  *   Artifact:   « Synchroniser » (green) + « Détails » (panel icon)
  *
  * The id is one click away at all times (people paste it to an agent), so it is
- * asserted while NO panel is open. « Détails » opens the vertical side panel;
+ * asserted while NO panel is open. KT-1898: both headers are the shared
+ * DetailHeader — the title is the page's h1 and the id sits on its row, right
+ * after it; « Détails » comes after the actions and before « … », which is
+ * last, flush right. « Détails » opens the vertical side panel;
  * on an Artifact its « Détails » tab holds the metadata the third row used to
  * fold. KT-1532: that panel is ONE component on both pages — full window
  * height, about 490px wide, a vertical rail, a single close button — and its
@@ -72,13 +75,41 @@ async function expectSharedPanel(page: Page, panel: Locator, closeName: string, 
   expect(lines.every(count => count === 1), `every tab label is one line: ${lines}`).toBe(true);
 }
 
-/** « Détails » is the rightmost control, at the header's own right padding — the same edge on both pages. */
-async function expectFlushRight(header: Locator, details: Locator) {
+/**
+ * KT-1898 — « … » is the rightmost control, at the header's own right padding
+ * (the same edge on both pages), and « Détails » is the control right before it.
+ */
+async function expectFlushRight(header: Locator, details: Locator, menu: Locator) {
   const h = await header.boundingBox();
   const d = await details.boundingBox();
-  if (!h || !d) throw new Error('the header and « Détails » must both be on screen');
+  const m = await menu.boundingBox();
+  if (!h || !d || !m) throw new Error('the header, « Détails » and « … » must all be on screen');
   const padding = await header.evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
-  expect(Math.abs(h.x + h.width - padding - (d.x + d.width)), 'Détails sits on the header right padding edge').toBeLessThanOrEqual(1);
+  expect(Math.abs(h.x + h.width - padding - (m.x + m.width)), '« … » sits on the header right padding edge').toBeLessThanOrEqual(1);
+  expect(Math.abs(d.y + d.height / 2 - (m.y + m.height / 2)), '« Détails » and « … » share a row').toBeLessThanOrEqual(1);
+  expect(d.x + d.width, '« Détails » sits left of « … »').toBeLessThanOrEqual(m.x + 1);
+  const between = await details.evaluate((node, menuNode) => {
+    const all = [...(node.closest('.ui-header-actions')?.querySelectorAll('button, a[href], summary') ?? [])]
+      .filter(el => (el as HTMLElement).offsetParent !== null);
+    return all.indexOf(menuNode as Element) - all.indexOf(node) - 1;
+  }, await menu.elementHandle());
+  expect(between, 'nothing between « Détails » and « … »').toBe(0);
+}
+
+/** The copyable id is on the title's row, right after the h1. */
+async function expectIdNextToTitle(header: Locator, pill: Locator, title: string) {
+  const heading = header.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText(title);
+  await expect(pill, 'the id is visible with no panel open').toBeVisible();
+  const row = header.locator('.ui-header-title-row');
+  await expect(row.locator('[data-tour-id="discussion-id-pill"], .copy-id-pill'), 'the id is on the title row').toHaveCount(1);
+  const h = await heading.boundingBox();
+  const p = await pill.boundingBox();
+  if (!h || !p) throw new Error('the title and the id must both be on screen');
+  // On the title's line, or — the title row wraps when room runs short — right under it.
+  const sameLine = h.x + h.width <= p.x + 1 && Math.abs(h.y + h.height / 2 - (p.y + p.height / 2)) <= 4;
+  const underIt = p.y >= h.y + h.height - 1 && p.y <= h.y + h.height + 2 * p.height;
+  expect(sameLine || underIt, `the id follows the title: title ${JSON.stringify(h)}, id ${JSON.stringify(p)}`).toBe(true);
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -98,17 +129,16 @@ for (const theme of ['light', 'dark'] as const) {
       await dashboard.openDiscussion(discId);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
-      const header = page.locator('[data-tour-id="disc-header-controls"]');
-      const title = header.locator('.disc-chat-header-title');
-      const pill = title.locator('[data-tour-id="discussion-id-pill"]');
-      await expect(pill, 'the id is visible with no panel open').toBeVisible();
+      const header = page.getByTestId('disc-room-header');
+      const pill = header.locator('[data-tour-id="discussion-id-pill"]');
+      await expectIdNextToTitle(header, pill, `Header pair PW ${stamp} ${theme}`);
       await expect(pill).toContainText(`#${discId.slice(0, 8)}`);
       await expect(page.getByRole('tablist', { name: 'Panneaux de la discussion' })).toHaveCount(0);
 
       const invite = header.locator('.disc-participants-invite-btn');
       const details = page.getByTestId('disc-header-details-btn');
       await expectPair(invite, details);
-      await expectFlushRight(header, details);
+      await expectFlushRight(header, details, page.getByTestId('disc-header-menu-btn'));
       await expect(header.locator('.disc-chat-header-details')).toHaveCount(0);
 
       await page.screenshot({ path: `test-results/kt1530-discussion-${theme}.png` });
@@ -137,15 +167,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
       const header = page.locator('.live-pages-viewer-header');
-      const pill = header.locator('.disc-chat-header-title .copy-id-pill');
-      await expect(pill, 'the id is visible with no panel open').toBeVisible();
+      const pill = header.locator('.copy-id-pill');
+      await expectIdNextToTitle(header, pill, `Header pair Artifact PW ${stamp} ${theme}`);
       await expect(pill).toContainText(`#${pageId.slice(0, 8)}`);
       await expect(page.locator('#live-page-side-panel')).toHaveCount(0);
 
       const sync = page.getByTestId('live-page-refresh-menu');
       const details = page.getByTestId('live-page-header-details-toggle');
       await expectPair(sync, details);
-      await expectFlushRight(header, details);
+      await expectFlushRight(header, details, page.getByTestId('live-page-header-menu'));
       // The freshness is visible text right before « Synchroniser », not only a tooltip.
       const fresh = page.getByTestId('live-page-sync-freshness');
       await expect(fresh).toBeVisible();
@@ -218,7 +248,8 @@ test.describe('side panel in a narrow window (KT-1532)', () => {
     await page.getByTestId('panel-open-toggle').click();
     await expect(panel).toHaveCount(0);
     // The sidebar is reachable again, and opening it leaves no panel under it.
-    await page.getByRole('button', { name: 'Open sidebar' }).click();
+    // KT-1898 — under 640 px the header's back arrow is the way to the list.
+    await page.getByTestId('disc-room-header').getByRole('button', { name: 'Retour à la liste' }).click();
     await expect(page.locator('.disc-sidebar')).toBeVisible();
     await expect(page.getByTestId('panel-switcher')).toHaveCount(0);
   });

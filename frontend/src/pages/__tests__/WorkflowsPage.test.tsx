@@ -247,6 +247,30 @@ const wrap = async (ui: React.ReactElement) => {
   return result!;
 };
 
+/** KT-1898 — opens the workflow detail of `workflow` and its header's « … » menu. */
+const openWorkflowMenu = async (workflow: Workflow, summary: WorkflowSummary, toast?: (msg: string, type?: 'success' | 'error' | 'info') => void) => {
+  mockWorkflowsApi.list.mockResolvedValue([summary]);
+  mockWorkflowsApi.get.mockResolvedValue(workflow);
+  await wrap(
+    <WorkflowsPage
+      projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+      selection={{ tab: 'workflows', resourceId: workflow.id, runId: null }} toast={toast}
+    />,
+  );
+  const pane = await screen.findByTestId('workflow-detail-pane');
+  await screen.findByRole('heading', { level: 1, name: workflow.name });
+  await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Plus d’actions' })); });
+  return screen.getAllByRole('menuitem');
+};
+
+const workflowOf = (summary: WorkflowSummary): Workflow => ({
+  id: summary.id, name: summary.name, project_id: null, trigger: { type: 'Manual' },
+  steps: [{ name: 'jeu', agent: 'ClaudeCode', prompt_template: 'x', mode: { type: 'Normal' } }],
+  actions: [], safety: { sandbox: false, max_files: null, max_lines: null, require_approval: false },
+  workspace_config: null, concurrency_limit: null, enabled: true,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+} as unknown as Workflow);
+
 const openAutomationActions = () => {
   fireEvent.click(screen.getByRole('button', { name: 'Créer ou importer' }));
   return screen.getByRole('dialog', { name: 'Créer ou importer' });
@@ -496,7 +520,7 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-alpha'));
     const detailPane = screen.getByTestId('workflow-detail-pane');
     expect(detailPane).toBeInTheDocument();
-    expect(detailPane.querySelector('.wf-detail-header')).toHaveClass('collection-detail-header');
+    expect(within(detailPane).getByRole('heading', { level: 1, name: 'Alpha report' })).toBeInTheDocument();
     expect(document.querySelector('.automation-page-header')).toBeNull();
 
   });
@@ -1008,7 +1032,7 @@ describe('WorkflowsPage', () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir CloudWatch errors' }));
     });
 
-    expect(screen.getByRole('heading', { name: 'CloudWatch errors' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'CloudWatch errors' })).toBeInTheDocument();
     const card = document.querySelector('.automation-viewer .qe-card');
     expect(card).not.toBeNull();
     expect(card).toHaveAttribute('data-detail', 'true');
@@ -1020,8 +1044,9 @@ describe('WorkflowsPage', () => {
       'title',
       expect.stringContaining('filter status >= 500'),
     );
+    // KT-1898 — its run is the header's one primary action.
     expect(within(card as HTMLElement).getByRole('button', { name: 'Tester' }))
-      .toHaveClass('qp-launch-btn');
+      .toHaveAttribute('data-variant', 'primary');
     expect(screen.getByRole('region', { name: 'Éditeur Quick Exec' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('CloudWatch errors')).toBeInTheDocument();
   });
@@ -1740,42 +1765,27 @@ describe('WorkflowsPage', () => {
     expect(mockWorkflowsApi.get).not.toHaveBeenCalled();
   });
 
-  it('Delete workflow button arms before calling the API', async () => {
-    // Pre-fix: the red trash button on each workflow card called
-    // `workflowsApi.delete` instantly. A mis-click destroyed the
-    // workflow + every run + every child discussion.
-    //
-    // KT-561 — the gate is no longer a native `confirm()`: some contexts never
-    // show it and answer `false`, so the click did nothing at all and the
-    // deletion looked broken. The button arms itself instead.
+  it('deletes a workflow from the last item of its detail menu, after a confirmation (KT-1898)', async () => {
+    // A mis-click must destroy nothing: the menu item opens a confirmation first.
     const summary: WorkflowSummary = {
-      id: 'wf-del',
-      name: 'DeleteMe',
-      project_id: null,
-      project_name: null,
-      trigger_type: 'manual',
-      step_count: 1,
-      misconfigured_step_count: 0, unsafe_step_count: 0,
-      enabled: true,
-      pinned: false,
-      last_run: null,
-      created_at: '2026-01-01T00:00:00Z',
+      id: 'wf-del', name: 'DeleteMe', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false,
+      last_run: null, created_at: '2026-01-01T00:00:00Z',
     };
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
-    mockWorkflowsApi.delete.mockClear();
     mockWorkflowsApi.delete.mockResolvedValue(undefined);
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+    const items = await openWorkflowMenu(workflowOf(summary), summary);
+    const last = items[items.length - 1];
+    expect(last).toHaveTextContent('Supprimer…');
+    expect(last).toHaveAttribute('data-destructive', 'true');
+    expect(items.map(item => item.textContent)).toEqual(['Exporter', 'Rafraîchir', 'Supprimer…']);
+    // No other Delete on the screen: the card grid and the header carry none.
+    expect(screen.queryByTestId('wf-delete-wf-del')).toBeNull();
 
-    await wrap(
-      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
-    );
-
-    const deleteBtn = screen.getByTestId('wf-delete-wf-del');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    // First click arms and destroys nothing.
+    await act(async () => { fireEvent.click(last); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « DeleteMe » ?' });
     expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
-    expect(deleteBtn).toHaveAttribute('data-armed', 'true');
-
-    await act(async () => { fireEvent.click(deleteBtn); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-del');
   });
 
@@ -1855,37 +1865,22 @@ describe('WorkflowsPage', () => {
   });
 
   it('keeps a workflow on screen when the server refuses to delete it', async () => {
-    // The old handler swallowed the rejection into a console line, so a
-    // refusal was indistinguishable from a click that did nothing.
     const summary: WorkflowSummary = {
-      id: 'wf-busy',
-      name: 'BusyOne',
-      project_id: null,
-      project_name: null,
-      trigger_type: 'manual',
-      step_count: 1,
-      misconfigured_step_count: 0, unsafe_step_count: 0,
-      enabled: true,
-      pinned: false,
-      last_run: null,
-      created_at: '2026-01-01T00:00:00Z',
+      id: 'wf-busy', name: 'BusyOne', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false,
+      last_run: null, created_at: '2026-01-01T00:00:00Z',
     };
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
-    mockWorkflowsApi.delete.mockClear();
     mockWorkflowsApi.delete.mockRejectedValue(new Error('a run is still in flight'));
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+    const toast = vi.fn();
+    const items = await openWorkflowMenu(workflowOf(summary), summary, toast);
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
 
-    await wrap(
-      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
-    );
-
-    const deleteBtn = screen.getByTestId('wf-delete-wf-busy');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    await act(async () => { fireEvent.click(deleteBtn); });
-
-    expect(await screen.findByTestId('wf-delete-wf-busy-error'))
-      .toHaveTextContent('a run is still in flight');
-    // The card is still there: nothing may look deleted that was not.
-    expect(screen.getByTestId('wf-delete-wf-busy')).toBeInTheDocument();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('a run is still in flight', 'error'));
+    // The detail is still there: nothing may look deleted that was not.
+    expect(screen.getByRole('heading', { level: 1, name: 'BusyOne' })).toBeInTheDocument();
   });
 });
 
@@ -2031,16 +2026,13 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     vi.unstubAllGlobals();
   });
 
-  it('deleting the workflow states its runs and the Artifacts made from them before the second click', async () => {
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
+  it('deleting the workflow states its runs and the Artifacts made from them before it is confirmed', async () => {
     mockWorkflowsApi.countRuns.mockResolvedValue(4);
     mockWorkflowsApi.stepArtifactCount.mockResolvedValue({ count: 2 });
-    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
-    const deleteBtn = screen.getByTestId('wf-delete-wf-games');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    await waitFor(() => expect(
-      screen.getByText('4 run(s) et 2 Artifact(s) de la bibliothèque supprimés avec lui ; leurs discussions restent'),
-    ).toBeInTheDocument());
+    const items = await openWorkflowMenu(workflow, summary);
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('4 run(s) et 2 Artifact(s) de la bibliothèque supprimés avec lui ; leurs discussions restent');
     expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
   });
 });
@@ -3526,5 +3518,117 @@ describe('WorkflowsPage loading and re-renders', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'poll 0' })); });
     expect(screen.getByRole('button', { name: 'poll 1' })).toBeInTheDocument();
     expect(useWebSocketSpy.mock.calls.length).toBe(renders);
+  });
+});
+
+// ── KT-1898 — one detail header on the Quick items ──────────────────────────
+// The title is the page's h1, every action of the old command bar is still
+// reachable, and Delete is the last item of the « … » menu, confirmed first.
+describe('Quick item details share the detail header (KT-1898)', () => {
+  const quickPrompt: QuickPrompt = {
+    id: 'qp-head', name: 'Head prompt', icon: '✍️', description: '', pinned: false,
+    prompt_template: 'Résume {{changes}}', project_id: null, agent: 'Codex', tier: 'default',
+    variables: [{ name: 'changes', label: 'Changements', placeholder: '', description: null, required: true, source: 'user_input', source_ref: null, allow_manual_override: false }],
+    skill_ids: [], profile_ids: [], directive_ids: [],
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  const quickApi: QuickApi = {
+    id: 'qa-head', name: 'Head API', icon: '🔌', description: '', project_id: null,
+    api_plugin_slug: 'demo', api_config_id: 'cfg', api_endpoint_path: '/items',
+    variables: [], profile_ids: [], directive_ids: [], pinned: false,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  const quickExec: QuickExec = {
+    id: 'qe-head', name: 'Head exec', icon: '⌘', description: '', project_id: null,
+    command: 'git', args: ['status'], timeout_secs: 30, output_format: 'text',
+    variables: [], pinned: false,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+
+  const open = async (name: string) => {
+    vi.mocked(quickPromptsApi.list).mockResolvedValue([quickPrompt]);
+    vi.mocked(quickApisApi.list).mockResolvedValue([quickApi]);
+    vi.mocked(quickExecsApi.list).mockResolvedValue([quickExec]);
+    mockWorkflowsApi.list.mockResolvedValue([]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: `Ouvrir ${name}` })); });
+    expect(screen.getByRole('heading', { level: 1, name })).toBeInTheDocument();
+    const card = document.querySelector('.automation-viewer .qp-card[data-detail="true"]') as HTMLElement;
+    expect(card.querySelector('.ui-detail-header')).not.toBeNull();
+    return card;
+  };
+  const menuOf = async (card: HTMLElement) => {
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Plus d’actions' })); });
+    return screen.getAllByRole('menuitem');
+  };
+
+  it('Quick Prompt: Run, Compare, versions in the header; batch, improve, export, then Delete in the menu', async () => {
+    vi.mocked(quickPromptsApi.delete).mockResolvedValue(undefined);
+    const card = await open('Head prompt');
+    expect(within(card).getByRole('button', { name: 'Lancer' })).toHaveAttribute('data-variant', 'primary');
+    expect(within(card).getByRole('button', { name: 'Comparer' })).toBeInTheDocument();
+    expect(within(card).getByTestId('qp-history-toggle')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Ajouter aux favoris · Head prompt' })).toBeInTheDocument();
+    expect(card.querySelector('.copy-id-pill')).not.toBeNull();
+    expect(card.querySelector('.kr-agent-switch-btn, .qp-card-agent-static')).not.toBeNull();
+    // The trash left the middle of the bar.
+    expect(screen.queryByTestId('qp-delete-qp-head')).toBeNull();
+
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual([
+      'Lancer en batch', 'Améliorer ce QP avec l\'IA', 'Exporter ce Quick Prompt', 'Supprimer…',
+    ]);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « Head prompt » ?' });
+    // The usage count is not mocked here: an unreadable count is said, never read as « nothing ».
+    expect(dialog).toHaveTextContent('Impact inconnu');
+    expect(quickPromptsApi.delete).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
+    expect(quickPromptsApi.delete).toHaveBeenCalledWith('qp-head');
+  });
+
+  it('Quick API: Run in the header; export, then Delete in the menu', async () => {
+    const card = await open('Head API');
+    expect(within(card).getByRole('button', { name: 'Lancer (en direct)' })).toHaveAttribute('data-variant', 'primary');
+    expect(within(card).getByRole('button', { name: 'Ajouter aux favoris · Head API' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('/items');
+    expect(screen.queryByTestId('qa-delete-qa-head')).toBeNull();
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual(['Exporter (JSON)', 'Supprimer…']);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+  });
+
+  it('Quick Exec: Run in the header; export, then Delete in the menu', async () => {
+    vi.mocked(quickExecsApi.delete).mockResolvedValue(undefined);
+    const card = await open('Head exec');
+    expect(within(card).getByRole('button', { name: 'Tester' })).toHaveAttribute('data-variant', 'primary');
+    expect(screen.queryByTestId('qe-delete-qe-head')).toBeNull();
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual(['Exporter', 'Supprimer…']);
+    await act(async () => { fireEvent.click(items[1]); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « Head exec » ?' });
+    // Cancel keeps it: nothing is deleted.
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' })); });
+    expect(quickExecsApi.delete).not.toHaveBeenCalled();
+  });
+
+  it('Escape closes the versions drawer first, and leaves the Quick Prompt only after', async () => {
+    const card = await open('Head prompt');
+    await act(async () => { fireEvent.click(within(card).getByTestId('qp-history-toggle')); });
+    expect(screen.getByTestId('qp-history-drawer')).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByTestId('qp-history-drawer')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Head prompt' })).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Head prompt' })).toBeNull();
+  });
+
+  it('Escape leaves an open Quick item; the detail has no cross', async () => {
+    const card = await open('Head exec');
+    expect(within(card).queryByRole('button', { name: /Fermer/ })).toBeNull();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Head exec' })).toBeNull();
   });
 });

@@ -57,6 +57,8 @@ test.beforeAll(async ({ request }) => {
 });
 
 const current = (page: Page, tourId: string) => page.locator(`[data-tour-id="${tourId}"]`);
+/** The open discussion's title: the h1 of its detail header (KT-1898). */
+const discussionTitle = (page: Page) => page.getByTestId('disc-room-header').getByRole('heading', { level: 1 });
 
 /**
  * Where Projects ends up, read from the backend now: other specs share it and
@@ -149,29 +151,29 @@ test.describe('Routing — addresses', () => {
 
   test('a discussion address opens the discussion, and a reload keeps it', async ({ page }) => {
     await page.goto(`/discussions/${discA.id}`);
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
 
     await page.reload();
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
     expect(new URL(page.url()).pathname).toBe(`/discussions/${discA.id}`);
   });
 
   test('picking a discussion writes its address, a step Back undoes', async ({ page }) => {
     await page.goto(`/discussions/${discA.id}`);
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
 
     await page.locator(`[data-tour-disc-id="${discB.id}"] .disc-item-open`).first().click();
     await page.waitForURL(new RegExp(`/discussions/${discB.id}$`));
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discB.title);
+    await expect(discussionTitle(page)).toContainText(discB.title);
 
     await page.goBack();
     await page.waitForURL(new RegExp(`/discussions/${discA.id}$`));
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
   });
 
   test('a modified or middle click opens a page or a row in a new tab, and leaves this one where it is', async ({ page }) => {
     await page.goto(`/discussions/${discA.id}`);
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
 
     // A nav tab is a link: Ctrl/Cmd-click is the browser's own new tab.
     await expectOpensInNewTab(page, '/planning', () => current(page, 'nav-planning').click({ modifiers: ['ControlOrMeta'] }));
@@ -183,7 +185,7 @@ test.describe('Routing — addresses', () => {
 
     // This tab never moved.
     expect(new URL(page.url()).pathname).toBe(`/discussions/${discA.id}`);
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
   });
 
   test('an Artifact\'s related discussion is a link: a plain click follows it here, a modified or middle click opens it beside', async ({ page }) => {
@@ -200,7 +202,7 @@ test.describe('Routing — addresses', () => {
 
     await link.click();
     await page.waitForURL(new RegExp(`/discussions/${discB.id}$`));
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discB.title);
+    await expect(discussionTitle(page)).toContainText(discB.title);
     await page.goBack();
     await page.waitForURL(new RegExp(`/pages/${artifactId}$`));
     await expect(link).toContainText(discB.title);
@@ -246,7 +248,7 @@ test.describe('Routing — addresses', () => {
     await page.goto(`/#discussion-${discA.id}`);
     await page.waitForURL(new RegExp(`/discussions/${discA.id}$`));
     expect(new URL(page.url()).hash).toBe('');
-    await expect(page.locator('.disc-chat-header-title')).toContainText(discA.title);
+    await expect(discussionTitle(page)).toContainText(discA.title);
 
     await page.goto('/planning#config');
     await page.waitForURL(/\/config\/you$/);

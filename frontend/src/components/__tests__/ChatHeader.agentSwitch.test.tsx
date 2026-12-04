@@ -73,6 +73,11 @@ function renderHeader(options: {
   modelTiers?: ModelTiersConfig;
   discussion?: Discussion;
   externalConnections?: ExternalApiConnectionView[];
+  isMobile?: boolean;
+  onToggleSidebar?: () => void;
+  onExport?: () => void;
+  onArchive?: () => void;
+  onDelete?: () => void;
 } = {}) {
   const sending = options.sending ?? false;
   const onAgentSwitch = options.onAgentSwitch ?? vi.fn<(agent: AgentType) => void>();
@@ -88,11 +93,14 @@ function renderHeader(options: {
       ]}
       modelTiers={options.modelTiers}
       externalConnections={options.externalConnections}
-      isMobile={false}
+      isMobile={options.isMobile ?? false}
       sending={sending}
       onOpenDetails={options.onOpenDetails ?? noop}
       settingsPanelOpen={options.settingsPanelOpen}
-      onToggleSidebar={noop}
+      onToggleSidebar={options.onToggleSidebar ?? noop}
+      onExport={options.onExport}
+      onArchive={options.onArchive}
+      onDelete={options.onDelete ?? noop}
       onDiscussionUpdated={onDiscussionUpdated}
       onAgentSwitch={onAgentSwitch}
       toast={toast}
@@ -118,16 +126,24 @@ describe('ChatHeader — shared agent switcher', () => {
     vi.useRealTimers();
   });
 
-  it('keeps the title edit action immediately beside the visible title', () => {
-    renderHeader();
+  // KT-1898 — the title is the page's h1; Rename moved from a pencil beside it to
+  // the "…" menu, and a double click on the title still renames in place.
+  it('names the discussion as the h1 and renames it from the menu or a double click', async () => {
+    const onDiscussionUpdated = vi.fn();
+    renderHeader({ onDiscussionUpdated });
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent('Agent picker');
+    expect(screen.queryByRole('button', { name: 'disc.editTitle' })).toBeNull();
 
-    expect(document.querySelector('.disc-chat-header')).toHaveClass('collection-detail-header');
-    const title = document.querySelector('.disc-chat-header-title-text');
-    const edit = screen.getByRole('button', { name: 'disc.editTitle' });
+    fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.editTitle' }));
+    const input = within(heading).getByRole('textbox', { name: 'disc.editTitle' });
+    fireEvent.change(input, { target: { value: 'Renamed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(discussionsApi.update).toHaveBeenCalledWith('disc-agent-switch', { title: 'Renamed' }));
 
-    expect(title?.nextElementSibling).toBe(edit);
-    expect(edit.closest('.disc-chat-header-title')).not.toBeNull();
-    expect(edit.closest('.disc-chat-header-invite')).toBeNull();
+    fireEvent.doubleClick(screen.getByText('Agent picker'));
+    expect(within(heading).getByRole('textbox', { name: 'disc.editTitle' })).toBeInTheDocument();
   });
 
   it('renders the durable OpenRouter alias instead of the Custom wire type', async () => {
@@ -653,47 +669,52 @@ describe('ChatHeader — shared agent switcher', () => {
     );
     expect(onAgentSwitch).not.toHaveBeenCalled();
   });
-  /// KT-581 — the header was reading as three rows. KT-1344 — it is two now:
-  /// the third row was a fold repeating the side panel, so "Details" opens that
-  /// panel instead. These pin the placement, because a later change that
-  /// quietly puts a control back on its own row is exactly the regression the
-  /// rework was for.
-  describe('two-row layout', () => {
-    it('puts the invite on the title row, not on a row of its own', () => {
+  /// KT-1898 — the discussion header is the shared DetailHeader: identity on
+  /// the title row, the agent line under it, then Invite (neutral), Details and
+  /// the "…" menu whose last item is Delete.
+  describe('detail header slots (KT-1898)', () => {
+    it('keeps the favourite, the id and the help on the title row', () => {
       renderHeader();
-      const invite = document.querySelector('.disc-participants-invite-btn');
-      expect(invite).not.toBeNull();
-      expect(invite!.closest('.disc-chat-header-top')).not.toBeNull();
+      const row = document.querySelector('.ui-header-title-row')!;
+      expect(within(row as HTMLElement).getByRole('button', { name: 'disc.pin' })).toHaveAttribute('aria-pressed', 'false');
+      const pill = row.querySelector('.disc-id-pill');
+      expect(pill).toHaveAttribute('data-tour-id', 'discussion-id-pill');
+      expect(within(row as HTMLElement).getByRole('button', { name: 'contextHelp.discussion.title' })).toBeInTheDocument();
+      expect(document.querySelector('.disc-chat-context-project')).toBeNull();
+      expect(document.querySelector('.disc-worktree-badge')).toBeNull();
     });
 
-    it('pairs Invite (green, primary) and Details side by side, Details at the far right (KT-1530)', () => {
+    it('pins the discussion from the star', async () => {
+      const onDiscussionUpdated = vi.fn();
+      renderHeader({ onDiscussionUpdated });
+      fireEvent.click(screen.getByRole('button', { name: 'disc.pin' }));
+      await waitFor(() => expect(discussionsApi.update).toHaveBeenCalledWith('disc-agent-switch', { pinned: true }));
+      expect(onDiscussionUpdated).toHaveBeenCalled();
+    });
+
+    it('orders the actions Invite, Details, "…" with no solid primary button', () => {
       renderHeader();
-      const group = document.querySelector('.disc-chat-header-top .disc-chat-header-buttons')!;
+      const actions = document.querySelector('.ui-header-actions')!;
+      const buttons = [...actions.querySelectorAll('button')];
       const invite = document.querySelector('.disc-participants-invite-btn')!;
       const details = screen.getByTestId('disc-header-details-btn');
-      expect([...group.children]).toEqual([invite, details]);
-      expect(invite).toHaveClass('disc-chat-header-btn', 'disc-chat-header-btn--primary');
-      expect(details).toHaveClass('disc-chat-header-btn');
-      expect(details).not.toHaveClass('disc-chat-header-btn--primary');
+      const menu = screen.getByTestId('disc-header-menu-btn');
+      expect(buttons).toEqual([invite, details, menu]);
+      expect(invite).toHaveAttribute('data-variant', 'neutral');
+      expect(actions.querySelector('[data-variant="primary"]')).toBeNull();
     });
 
-    it('gives the agent on/off control the first position on row 2', async () => {
+    it('gives the agent on/off control the first position on the line under the title', async () => {
       renderHeader();
-      const sub = document.querySelector('.disc-chat-header-sub')!;
-      // KT-1936 review round 2 — row 2 is one HeaderScrollLine: what scrolls
-      // starts with the main agent's control, then the participants, then the
-      // access chip; the end slot (the « +N » counter) is outside what scrolls.
-      const line = sub.firstElementChild!;
-      expect(line).toHaveClass('kr-header-line');
+      const line = document.querySelector('.ui-header-description > .kr-header-line')!;
+      expect(line).toHaveClass('disc-room-header-line');
       const track = line.querySelector('.kr-header-line-scroller > .kr-header-line-track')!;
       await waitFor(() => {
         expect(track.firstElementChild?.classList.contains('disc-native-agent-control')).toBe(true);
       });
-      // (The access chip, last, shows once the room's level is read: not in this room.)
       const order = Array.from(track.children).map(child => child.className);
       expect(order.indexOf('disc-participants-row')).toBeGreaterThan(0);
       expect(line.lastElementChild).toHaveClass('kr-header-line-end');
-      expect(line.querySelector('.kr-header-line-scroller')!.contains(line.lastElementChild)).toBe(false);
     });
 
     it('shows ONE access chip pinned at the line end: the level in force and the requests waiting (KT-2103)', async () => {
@@ -716,11 +737,9 @@ describe('ChatHeader — shared agent switcher', () => {
       renderHeader({ onOpenDetails });
       const chips = await screen.findAllByTestId('access-chip');
       expect(chips).toHaveLength(1);
-      // Pinned in the end slot, outside what scrolls: never faded or cut off.
       expect(chips[0].closest('.kr-header-line-end')).not.toBeNull();
       expect(within(chips[0]).getByText('trust.level.trusted')).toBeTruthy();
       expect((await within(chips[0]).findByTestId('access-chip-pending')).textContent).toBe('access.chip.pending:1');
-      // The scope chip and the separate trust badge are gone.
       expect(screen.queryByTestId('disc-scope-chip')).toBeNull();
       expect(screen.queryByTestId('trust-badge-room')).toBeNull();
       fireEvent.click(chips[0]);
@@ -729,14 +748,15 @@ describe('ChatHeader — shared agent switcher', () => {
       vi.mocked(discussionsApi.scope).mockReset().mockResolvedValue(null as never);
     });
 
-    it('has one Details button, on the title row, with the open-side-panel icon', () => {
+    it('has one Details button, among the actions, with the open-side-panel icon', () => {
       renderHeader();
       const buttons = screen.getAllByTestId('disc-header-details-btn');
       expect(buttons).toHaveLength(1);
       const button = buttons[0];
-      expect(button.closest('.disc-chat-header-top')).not.toBeNull();
-      expect(button.closest('.disc-chat-header-sub')).toBeNull();
-      expect(button).toHaveTextContent('disc.headerDetails');
+      expect(button.closest('.ui-header-actions')).not.toBeNull();
+      expect(button.closest('.ui-header-description')).toBeNull();
+      expect(button).toHaveTextContent('ui.detail.details');
+      expect(button).toHaveAttribute('aria-controls', 'disc-settings-panel');
       expect(button.querySelector('svg.lucide-panel-right-open')).not.toBeNull();
     });
 
@@ -746,7 +766,6 @@ describe('ChatHeader — shared agent switcher', () => {
       fireEvent.click(screen.getByTestId('disc-header-details-btn'));
       expect(onOpenDetails).toHaveBeenCalledTimes(1);
       expect(document.querySelector('.disc-chat-header-details')).toBeNull();
-      expect(screen.queryByTestId('disc-header-details-toggle')).toBeNull();
     });
 
     it('reads as expanded while the panel is showing', () => {
@@ -754,28 +773,107 @@ describe('ChatHeader — shared agent switcher', () => {
       expect(screen.getByTestId('disc-header-details-btn')).toHaveAttribute('aria-expanded', 'true');
     });
 
-    it('keeps the id next to the title, and the other details out of the header', () => {
-      renderHeader();
-      const pill = document.querySelector('.disc-id-pill');
-      expect(pill).not.toBeNull();
-      expect(pill!.closest('.disc-chat-header-title')).not.toBeNull();
-      expect(pill).toHaveAttribute('data-tour-id', 'discussion-id-pill');
-      expect(document.querySelector('.disc-chat-context-project')).toBeNull();
-      expect(document.querySelector('.disc-worktree-badge')).toBeNull();
+    it('ends the "…" menu with Delete: Rename, Export, Archive, then Delete in danger', () => {
+      const onExport = vi.fn();
+      const onArchive = vi.fn();
+      const onDelete = vi.fn();
+      renderHeader({ onExport, onArchive, onDelete });
+      fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).toEqual([
+        'disc.editTitle', 'disc.portability.export', 'disc.archive', 'disc.panelRail.delete',
+      ]);
+      expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+      fireEvent.click(items[1]);
+      expect(onExport).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
+      expect(onArchive).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'disc.panelRail.delete' }));
+      expect(onDelete).toHaveBeenCalledTimes(1);
     });
 
-    it('gives both header buttons one size, the primary one in the green success tokens', () => {
-      const css = readFileSync('src/pages/DiscussionsPage.css', 'utf8');
-      const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[.\\-]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
-      const base = rule('.disc-chat-header-btn');
-      expect(base).toContain('min-height: 30px');
-      expect(base).toContain('border: 1px solid');
-      // Not a per-button size: the details button adds colours only.
-      expect(rule('.disc-chat-header-details-btn')).toBe('');
-      const primary = rule('.disc-chat-header-btn--primary');
-      expect(primary).toContain('var(--kr-success)');
-      expect(primary).toContain('var(--kr-on-success)');
-      expect(primary).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
+    it('offers no Rename on a validation discussion, Delete still last', () => {
+      renderHeader({ discussion: { ...makeDiscussion(), title: 'Validation audit AI' } });
+      fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).not.toContain('disc.editTitle');
+      expect(items[items.length - 1]).toHaveTextContent('disc.panelRail.delete');
+    });
+
+    it('opens the sidebar from the back arrow and, from 640 to 767 px, from the sidebar button', () => {
+      const onToggleSidebar = vi.fn();
+      renderHeader({ isMobile: true, onToggleSidebar });
+      fireEvent.click(screen.getByRole('button', { name: 'ui.detail.back' }));
+      fireEvent.click(screen.getByRole('button', { name: 'disc.openSidebar' }));
+      expect(onToggleSidebar).toHaveBeenCalledTimes(2);
+    });
+
+    it('draws neither on a wide screen', () => {
+      renderHeader();
+      expect(screen.queryByRole('button', { name: 'ui.detail.back' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'disc.openSidebar' })).toBeNull();
+    });
+  });
+
+  /// KT-1898 — at 400 px the header stays compact (it grew to 540 px when the
+  /// agent line wrapped): the full title, one scrolling agent line, icon-only
+  /// actions. jsdom does not lay out, so the narrow rules are read from the stylesheet.
+  describe('at 400 px (KT-1898)', () => {
+    const css = readFileSync('src/pages/DiscussionsPage.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const narrow = (() => {
+      const blocks: string[] = [];
+      for (let at = css.indexOf('@media (max-width: 639px)'); at >= 0; at = css.indexOf('@media (max-width: 639px)', at + 1)) {
+        let depth = 0;
+        for (let i = css.indexOf('{', at); i < css.length; i += 1) {
+          if (css[i] === '{') depth += 1;
+          if (css[i] === '}' && --depth === 0) { blocks.push(css.slice(at, i)); break; }
+        }
+      }
+      return blocks.join('\n');
+    })();
+    const rule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return narrow.match(new RegExp(`${escaped}\\s*[,{][^}]*\\}`))?.[0] ?? '';
+    };
+
+    it('keeps the agent line one line that scrolls sideways, as on a wide screen', () => {
+      expect(rule('.kr-header-line.disc-room-header-line .kr-header-line-scroller')).toBe('');
+      expect(rule('.kr-header-line.disc-room-header-line .kr-header-line-track')).toBe('');
+      expect(narrow).not.toMatch(/flex-wrap:\s*wrap/);
+    });
+
+    it('draws the agent on one row: its role is read, not shown, and its model keeps the wide floor', () => {
+      const role = rule('.kr-header-line.disc-room-header-line .kr-agent-switch-identity.ui-agent-identity .ui-agent-identity-role');
+      expect(role).toMatch(/position:\s*absolute/);
+      expect(role).toMatch(/clip-path:\s*inset\(50%\)/);
+      expect(rule('.kr-header-line.disc-room-header-line .kr-agent-switch-identity.ui-agent-identity .ui-agent-identity-model')).toBe('');
+    });
+
+    it('hides the empty-participants hint and the icon tile, and folds the actions to their icon', () => {
+      expect(rule('.disc-room-header .disc-participants-empty')).toMatch(/display:\s*none/);
+      expect(rule('.disc-room-header .ui-detail-header-icon')).toMatch(/display:\s*none/);
+      const label = rule('.disc-room-header .ui-header-actions .ui-button-label');
+      expect(label).toMatch(/position:\s*absolute/);
+      expect(label).toMatch(/clip-path:\s*inset\(50%\)/);
+    });
+
+    it('renders the full title, the agent, its role and its model, and names every action', async () => {
+      const long = 'Migration of the blog to Astro with every article and its images';
+      renderHeader({ isMobile: true, discussion: { ...makeDiscussion(), title: long, model: 'claude-sonnet-4-5-20250929' } });
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(long);
+      const trigger = screen.getByRole('button', { name: /^disc\.switchAgentAndTier( — |$)/ });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      expect(trigger).toHaveTextContent('@claude');
+      expect(within(trigger).getByText('disc.targetDiscussionAgent', { selector: '.ui-agent-identity-role span' })).toBeVisible();
+      expect(trigger.querySelector('[data-testid="agent-identity-model"]')).toHaveTextContent('claude-sonnet-4-5-20250929');
+      expect(trigger.closest('.ui-visually-hidden')).toBeNull();
+      // Folded to their icon, the actions keep their name and their tooltip.
+      for (const name of ['disc.invitePeer', 'ui.detail.details']) {
+        expect(screen.getByRole('button', { name })).toHaveAttribute('title');
+      }
+      expect(screen.getByRole('button', { name: 'ui.detail.more' })).toBeInTheDocument();
     });
   });
 });

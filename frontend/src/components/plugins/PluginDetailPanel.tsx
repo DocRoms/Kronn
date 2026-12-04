@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import {
   Puzzle, Pencil, X, Trash2, Info, Plug, Check, Minus, RefreshCw,
-  Sparkles, Key, Terminal, ExternalLink, Save, Eye, FileText, Download,
+  Sparkles, Key, Terminal, ExternalLink, Save, Eye, FileText, Download, LayoutGrid,
 } from 'lucide-react';
+import { CopyIdPill } from '../CopyIdPill';
+import { Button } from '../ui/Button';
+import { DetailHeader } from '../ui/DetailHeader';
+import type { MenuItem } from '../ui/Menu';
+import { StatusBadge } from '../ui/StatusBadge';
+import type { StatusTone } from '../ui/statusTones';
+import { useConfirm } from '../ui/useConfirm';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
 import { linkify } from '../../lib/linkify';
 import { pluginCredentialKeys } from '../../lib/pluginCredentials';
@@ -41,10 +48,10 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     handleStartEditSecrets, handleSaveSecrets, toggleFieldVisibility,
     handleToggleConfigGlobal, handleToggleConfigGeneral, handleToggleConfigProject, handleSetHostSync,
     handleSaveAccessPolicy,
-    handleOpenContext,
+    handleOpenContext, healthFor,
   } = state;
   const [activeTab, setActiveTab] = useState<'status' | 'access' | 'credentials' | 'advanced'>('status');
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   // KT-828 — `effective_kind` is computed once server-side so it can't
   // drift from what the agent actually uses; hides host-sync UI on
@@ -146,51 +153,65 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     && cfgServer?.api_spec
     && (cfgServer.api_spec.endpoints?.length ?? 0) === 0;
 
+  const health = healthFor(cfg);
+  const startRename = () => { setEditingLabelId(cfg.id); setEditingLabelText(cfg.label); };
+  const deletePlugin = async () => {
+    const ok = await confirm({
+      title: t('mcp.deleteConfigConfirm', cfg.label),
+      message: t('mcp.deleteDangerHint'),
+      confirmLabel: t('mcp.deleteDefinitely'),
+      cancelLabel: t('mcp.cancel'),
+    });
+    if (ok && await handleDeleteMcpConfig(cfg.id)) setSelectedConfigId(null);
+  };
+  const menuItems: MenuItem[] = [
+    ...(cfgServer?.api_spec ? [{ id: 'check-token', label: t('mcp.tokenCheck.check'), icon: <Key size={14} />, onSelect: () => void handleCheckToken(cfg.id) }] : []),
+    { id: 'rename', label: t('mcp.rename'), icon: <Pencil size={14} />, onSelect: startRename },
+    { id: 'overview', label: t('mcp.showOverview'), icon: <LayoutGrid size={14} />, onSelect: closePluginModal },
+  ];
+
   return (
-    <aside
+    <section
       key={`detail-${cfg.id}`}
       className="mcp-detail-inline"
       aria-label={cfg.label}
       data-testid="mcp-plugin-detail"
     >
-      <div className="mcp-detail-header collection-detail-header">
-        <div className="mcp-registry-card-icon" style={{ width: 40, height: 40 }}><Puzzle size={20} /></div>
-        <div className="flex-1">
-          {isEditingLabel ? (
-            <input className="input mcp-detail-name-input" value={editingLabelText} onChange={e => setEditingLabelText(e.target.value)} onBlur={() => handleSaveLabel(cfg.id)} onKeyDown={e => { if (e.key === 'Enter') handleSaveLabel(cfg.id); if (e.key === 'Escape') setEditingLabelId(null); }} autoFocus />
-          ) : (
-            <h2 className="mcp-detail-name" onClick={() => { setEditingLabelId(cfg.id); setEditingLabelText(cfg.label); }}>{cfg.label} <Pencil size={11} className="text-ghost" /></h2>
-          )}
-          {def?.description && <p className="mcp-detail-desc">{def.description}</p>}
-          {def && <span className={`mcp-origin-badge ${def.official ? 'mcp-origin-official' : 'mcp-origin-community'}`}>
-            {def.official ? t('mcp.official') : t('mcp.community')} — {def.publisher}
-          </span>}
+      {confirmDialog}
+      <DetailHeader
+        className="collection-detail-header"
+        icon={<Puzzle size={18} />}
+        title={isEditingLabel ? (
+          <input className="input mcp-detail-name-input" aria-label={t('mcp.rename')} value={editingLabelText} onChange={e => setEditingLabelText(e.target.value)} onBlur={() => handleSaveLabel(cfg.id)} onKeyDown={e => { if (e.key === 'Enter') handleSaveLabel(cfg.id); if (e.key === 'Escape') { e.preventDefault(); setEditingLabelId(null); } }} autoFocus />
+        ) : (
+          // A click on the name still renames it; the menu's Rename is the keyboard way.
+          <span className="mcp-detail-name" onClick={startRename}>{cfg.label}</span>
+        )}
+        idChip={<CopyIdPill id={cfg.id} />}
+        status={<>
+          <StatusBadge tone={HEALTH_TONE[health]}>{t(`mcp.health.${health}`)}</StatusBadge>
+          {def && <StatusBadge tone="neutral">{def.official ? t('mcp.official') : t('mcp.community')} — {def.publisher}</StatusBadge>}
+        </>}
+        description={(def?.description || serverIncomp.length > 0) && <>
+          {def?.description && <span className="mcp-detail-desc">{def.description}</span>}
           {serverIncomp.length > 0 && <span className="mcp-server-incompat">{serverIncomp.map(i => `⚠ ${i.agent}: ${i.reason}`).join(' · ')}</span>}
-        </div>
-        <div className="flex-row gap-3">
-          {/* Refonte 2b — header actions hidden while EDITING:
-              the body holds the form (with its own Save/Back);
-              a bare header + X keeps the edit surface focused. */}
-          {!isEditingThisCustom && (
-            <>
-              {/* Edit spec+credentials button. Only on Custom API
-                  plugins (`custom-{slug}-{nano}` ids). Swaps the
-                  modal body to the same form as create, pre-filled
-                  from the server's api_spec — IN PLACE. */}
-              {cfg.server_id.startsWith('custom-') && cfgServer?.api_spec && (
-                <button
-                  className="mcp-btn-action"
-                  onClick={openEditCustomPlugin}
-                  title={t('mcp.custom.editSpec')}
-                >
-                  <Pencil size={12} /> {t('mcp.custom.editSpec')}
-                </button>
-              )}
-            </>
-          )}
-          <button className="mcp-icon-btn" onClick={closePluginModal} aria-label={t('common.close')}><X size={14} /></button>
-        </div>
-      </div>
+        </>}
+        // While the spec is edited in place the form holds Save and Back: no header action.
+        primaryAction={!isEditingThisCustom && (
+          <Button variant="primary" icon={<RefreshCw size={14} className={isProbing ? 'spin' : undefined} />} onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing} data-testid="mcp-header-probe">
+            {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+          </Button>
+        )}
+        secondaryActions={[!isEditingThisCustom && cfg.server_id.startsWith('custom-') && cfgServer?.api_spec && (
+          <Button icon={<Pencil size={14} />} onClick={openEditCustomPlugin}>{t('mcp.custom.editSpec')}</Button>
+        )]}
+        menu={isEditingThisCustom ? undefined : {
+          items: menuItems,
+          destructiveItem: { id: 'delete', label: t('mcp.deleteConfig'), icon: <Trash2 size={14} />, onSelect: () => void deletePlugin() },
+          triggerTestId: 'mcp-detail-menu',
+        }}
+        onClose={closePluginModal}
+      />
       {!isEditingThisCustom && <div className="mcp-detail-tabs" role="tablist" aria-label={t('mcp.detailTabs')}>
         {(['status', 'access', 'credentials', 'advanced'] as const).map(tab => <button
           type="button"
@@ -592,24 +613,11 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
               <button type="button" className="mcp-btn-action" onClick={() => setPortabilityMode('export')}><Download size={12} />{t('mcp.portability.export')}</button>
             </div>
           </div>
-          <div className="mcp-danger-zone">
-            <h3>{t('mcp.dangerZone')}</h3>
-            {!confirmingDelete ? <>
-              <p>{t('mcp.deleteDangerHint')}</p>
-              <button type="button" className="mcp-btn-action mcp-btn-danger" onClick={() => setConfirmingDelete(true)}><Trash2 size={12} />{t('mcp.deleteConfig')}</button>
-            </> : <>
-              <p>{t('mcp.deleteConfigConfirm', cfg.label)}</p>
-              <div className="mcp-advanced-actions">
-                <button type="button" className="mcp-btn-action mcp-btn-danger" onClick={async () => {
-                  if (await handleDeleteMcpConfig(cfg.id)) setSelectedConfigId(null);
-                }}>{t('mcp.deleteDefinitely')}</button>
-                <button type="button" className="mcp-btn-action" onClick={() => setConfirmingDelete(false)}>{t('mcp.cancel')}</button>
-              </div>
-            </>}
-          </div>
         </section>
         </>)}
       </div>
-    </aside>
+    </section>
   );
 }
+
+const HEALTH_TONE: Record<ReturnType<McpPageState['healthFor']>, StatusTone> = { ok: 'success', warning: 'warning', error: 'danger' };

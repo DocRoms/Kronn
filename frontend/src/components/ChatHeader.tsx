@@ -15,6 +15,7 @@ import {
   Power,
   PowerOff,
   Loader2,
+  Archive, Download, MessagesSquare, Trash2,
 } from 'lucide-react';
 import { MatrixText } from './MatrixText';
 import { LearningsBadge } from './LearningsBadge';
@@ -23,7 +24,9 @@ import { DiscParticipantsHeader } from './DiscParticipantsHeader';
 import { DiscussionAccessChip } from './DiscussionScope';
 import { DiscInviteButton } from './DiscInviteButton';
 import { DiscussionIdPill } from './DiscussionIdPill';
-import { DetailHeaderShell } from './DetailHeaderShell';
+import { DetailHeader } from './ui/DetailHeader';
+import { IconButton } from './ui/IconButton';
+import type { MenuItem } from './ui/Menu';
 import { AgentSwitchPicker } from './AgentSwitchPicker';
 import { lastReplyModel as lastReplyModelOf } from '../lib/agentModelResolution';
 import type { AgentSwitchTarget } from './AgentSwitchPicker';
@@ -51,6 +54,12 @@ export interface ChatHeaderProps {
   onOpenAccess?: () => void;
   accessPanelOpen?: boolean;
   onToggleSidebar: () => void;
+  /** The "…" menu: export and archive where the page offers them, Delete last. */
+  onExport?: () => void;
+  exporting?: boolean;
+  onArchive?: () => void;
+  /** Deletes the discussion, after the page's own confirmation. */
+  onDelete: () => void;
   onDiscussionUpdated: () => void;
   /** Share the authoritative room mode with the composer, scoped by identity. */
   onNativeAgentModeChange?: (discussionId: string, disabled: boolean | null) => void;
@@ -74,6 +83,10 @@ export function ChatHeader({
   onOpenAccess,
   accessPanelOpen = false,
   onToggleSidebar,
+  onExport,
+  exporting = false,
+  onArchive,
+  onDelete,
   onDiscussionUpdated,
   onNativeAgentModeChange,
   onAgentSwitch,
@@ -191,58 +204,47 @@ export function ChatHeader({
     }
   };
 
+  const specialDisc = isValidationDisc(discussion.title) || isBootstrapDisc(discussion.title) || isBriefingDisc(discussion.title);
+  const startRename = () => {
+    setEditingTitleId(discussion.id);
+    setEditingTitleText(discussion.title);
+  };
+  const menuItems: MenuItem[] = [
+    ...(!specialDisc ? [{ id: 'rename', label: t('disc.editTitle'), icon: <Pencil size={14} />, onSelect: startRename }] : []),
+    ...(onExport ? [{
+      id: 'export',
+      label: t('disc.portability.export'),
+      icon: exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />,
+      disabled: exporting,
+      onSelect: onExport,
+    }] : []),
+    ...(onArchive ? [{ id: 'archive', label: t('disc.archive'), icon: <Archive size={14} />, onSelect: onArchive }] : []),
+  ];
+
   return (
-    <DetailHeaderShell
-      detailsId="disc-settings-panel"
-      onOpenDetails={onOpenDetails}
-      detailsPanelOpen={settingsPanelOpen}
-      detailsLabel={t('disc.headerDetails')}
-      detailsShowTitle={t('disc.headerDetailsShow')}
-      detailsHideTitle={t('disc.headerDetailsHide')}
-      toggleTestId="disc-header-details-btn"
-      rootProps={{ 'data-tour-id': 'disc-header-controls' }}
-      titleProps={{ 'data-tour-id': 'disc-identity-controls' }}
-      leading={isMobile ? (
-        <button
-          className="disc-mobile-sidebar-btn"
-          onClick={onToggleSidebar}
-          aria-label="Open sidebar"
-        >
-          <Menu size={18} />
-        </button>
-      ) : null}
-      title={<>
-        {/* Pin / favorite toggle — always visible in the header so the user
-            can pin from inside the conversation. Outline = not pinned,
-            filled yellow = pinned. Sidebar shows the result in its
-            "Favorites" section at the top. */}
-        <button
-          type="button"
-          className="disc-pin-header-btn"
-          onClick={async () => {
-            try {
-              await discussionsApi.update(discussion.id, { pinned: !discussion.pinned });
-              onDiscussionUpdated();
-            } catch { /* silent — toast from parent */ }
-          }}
-          title={discussion.pinned ? t('disc.unpin') : t('disc.pin')}
-          aria-label={discussion.pinned ? t('disc.unpin') : t('disc.pin')}
-          aria-pressed={discussion.pinned}
-        >
-          <Star
-            size={14}
-            style={discussion.pinned
-              ? { color: 'var(--kr-warning)', fill: 'var(--kr-warning)' }
-              : { color: 'var(--kr-text-ghost)' }}
+    // The tour points at the whole header; DetailHeader itself takes no tour attribute.
+    <div className="disc-room-header" data-tour-id="disc-header-controls">
+      <DetailHeader
+        testId="disc-room-header"
+        onBack={isMobile ? onToggleSidebar : undefined}
+        // Between 640 and 767 px the sidebar is an overlay but the back arrow is hidden.
+        leading={isMobile ? (
+          <IconButton
+            className="disc-mobile-sidebar-btn"
+            label={t('disc.openSidebar')}
+            icon={<Menu />}
+            onClick={onToggleSidebar}
           />
-        </button>
-        {isValidationDisc(discussion.title) && <ShieldCheck size={14} className="text-accent flex-shrink-0" />}
-        {isBriefingDisc(discussion.title) && <Zap size={14} className="text-info flex-shrink-0" />}
-        {isBootstrapDisc(discussion.title) && <Rocket size={14} className="text-accent flex-shrink-0" />}
-        {editingTitleId === discussion.id && !isValidationDisc(discussion.title) && !isBootstrapDisc(discussion.title) && !isBriefingDisc(discussion.title) ? (
+        ) : null}
+        icon={isValidationDisc(discussion.title) ? <ShieldCheck />
+          : isBriefingDisc(discussion.title) ? <Zap />
+          : isBootstrapDisc(discussion.title) ? <Rocket />
+          : <MessagesSquare />}
+        title={editingTitleId === discussion.id && !specialDisc ? (
           <input
             autoFocus
             className="disc-title-input"
+            aria-label={t('disc.editTitle')}
             value={editingTitleText}
             onChange={e => setEditingTitleText(e.target.value)}
             onKeyDown={async e => {
@@ -265,169 +267,174 @@ export function ChatHeader({
           />
         ) : (
           <span
-            className="disc-chat-header-title-text"
-            style={{ cursor: (isValidationDisc(discussion.title) || isBootstrapDisc(discussion.title) || isBriefingDisc(discussion.title)) ? 'default' : 'pointer' }}
-            onDoubleClick={() => {
-              if (isValidationDisc(discussion.title) || isBootstrapDisc(discussion.title) || isBriefingDisc(discussion.title)) return;
-              setEditingTitleId(discussion.id);
-              setEditingTitleText(discussion.title);
-            }}
-            title={(isValidationDisc(discussion.title) || isBootstrapDisc(discussion.title) || isBriefingDisc(discussion.title)) ? undefined : t('disc.editTitle')}
+            className="disc-room-header-title"
+            data-tour-id="disc-identity-controls"
+            onDoubleClick={specialDisc ? undefined : startRename}
+            title={specialDisc ? undefined : t('disc.editTitle')}
           >
             <MatrixText text={discussion.title} />
           </span>
         )}
-        {!isValidationDisc(discussion.title) && !isBootstrapDisc(discussion.title) && !isBriefingDisc(discussion.title) && (
-        <button
-          className="disc-icon-btn"
-          style={{ padding: '2px 4px', border: 'none', background: 'none', color: 'var(--kr-text-ghost)' }}
-          onClick={() => {
-            if (editingTitleId === discussion.id) {
-              setEditingTitleId(null);
-            } else {
-              setEditingTitleId(discussion.id);
-              setEditingTitleText(discussion.title);
-            }
-          }}
-          title={t('disc.editTitle')}
-          aria-label={t('disc.editTitle')}
-        >
-          <Pencil size={10} />
-        </button>
+        favorite={(
+          <IconButton
+            className="disc-pin-header-btn"
+            size="sm"
+            label={discussion.pinned ? t('disc.unpin') : t('disc.pin')}
+            aria-pressed={discussion.pinned}
+            icon={<Star
+              style={discussion.pinned
+                ? { color: 'var(--kr-warning)', fill: 'var(--kr-warning)' }
+                : { color: 'var(--kr-text-ghost)' }}
+            />}
+            onClick={async () => {
+              try {
+                await discussionsApi.update(discussion.id, { pinned: !discussion.pinned });
+                onDiscussionUpdated();
+              } catch { /* silent — toast from parent */ }
+            }}
+          />
         )}
-        <ContextHelp title={t('contextHelp.discussion.title')}>
-          <p>{t('contextHelp.discussion.intro')}</p>
-          <ul>
-            <li>{t('contextHelp.discussion.mainAgent')}</li>
-            <li>{t('contextHelp.discussion.participants')}</li>
-            <li>{t('contextHelp.discussion.messages')}</li>
-            <li>{t('contextHelp.discussion.outputs')}</li>
-          </ul>
-          <p className="kr-context-help-agent-note">{t('contextHelp.discussion.mcp')}</p>
-        </ContextHelp>
-      </>}
-      idPill={<DiscussionIdPill discussionId={discussion.id} toast={toast} t={t} />}
-      primaryAction={
-        // The invite acts on the discussion, so it sits on the discussion's own
-        // row rather than at the end of the chip strip.
-        <DiscInviteButton
-          discId={discussion.id}
-          toast={toast}
-          t={t}
-          onInvited={() => setParticipantsRefresh(n => n + 1)}
-        />
-      }
-      sub={<HeaderScrollLine>
-        {/* First position, as the row's subject: whether this discussion
-            answers by itself is the thing that changes what everything else
-            on the row means. KT-1936 — the whole line scrolls sideways when it
-            does not fit (owner option A): the main agent stays first and
-            readable, the « +N » counter is pinned at the line's right end. */}
-        <span className="disc-native-agent-control">
-          {nativeAgentDisabled ? (
-            <button
-              type="button"
-              className="kr-agent-switch-btn disc-native-agent-disabled"
-              data-testid="disc-native-agent-disabled"
-              disabled={sending || nativeAgentModeSaving}
-              title={t('disc.nativeAgentEnable')}
-              aria-label={t('disc.nativeAgentEnable')}
-              onClick={() => void updateNativeAgentMode(false)}
-            >
-              {nativeAgentModeSaving
-                ? <Loader2 size={9} className="spin" />
-                : <Power size={9} />}
-              <span>{t('disc.nativeAgentDisabled')}</span>
-            </button>
-          ) : (
-            <>
-              <AgentSwitchPicker
-                currentAgent={discussion.agent}
-                currentConnectionId={externalConnectionId}
-                currentTargetLabel={externalConnection?.display_name}
-                availableAgents={installedAgentsList.map(agent => agent.agent_type)}
-                availableTargets={[
-                  ...installedAgentsList.map(agent => ({ agent: agent.agent_type })),
-                  ...connectionTargets.map(target => ({
-                    agent: target.agent,
-                    connectionId: target.connectionId,
-                    label: target.label,
-                    modelTiers: target.modelTiers,
-                  })),
-                ]}
-                disabled={sending || nativeAgentDisabled === null || nativeAgentModeSaving}
-                title={t('disc.switchAgentAndTier')}
-                ariaLabel={t('disc.switchAgentAndTier')}
-                role={t('disc.targetDiscussionAgent')}
-                currentTier={discussion.tier ?? 'default'}
-                // KT-1994 — the discussion's exact model (KT-1993): « Personnalisé ».
-                // A refusal is shown by the picker next to the entry; the choice stays.
-                customModel={{
-                  model: discussion.model,
-                  onSelect: async (target: AgentSwitchTarget, model: string) => {
-                    await discussionsApi.update(discussion.id, {
-                      agent: target.agent,
-                      connection_id: target.connectionId ?? null,
-                      model,
-                    });
-                    onAgentSwitch(target.agent);
-                  },
-                }}
-                currentModelFallback={headerModelFallback}
-                tierLabels={{
-                  economy: t('disc.tier.economy'),
-                  default: t('disc.tier.default'),
-                  reasoning: t('disc.tier.reasoning'),
-                }}
-                modelTiers={modelTiers}
-                defaultModelLabel={t('config.defaultModel')}
-                displayName={
-                  externalConnection
-                    ? `@${externalConnection.mention_alias}`
-                    : AGENT_MENTIONS.find(mention => mention.type === discussion.agent)?.trigger
-                  ?? discussion.agent
-                }
-                // A mode sends its tier without a model: the server clears the exact model.
-                onTargetSelectionChange={async (target: AgentSwitchTarget, tier) => {
-                  try {
-                    await discussionsApi.update(discussion.id, {
-                      agent: target.agent,
-                      tier,
-                      connection_id: target.connectionId ?? null,
-                    });
-                    onAgentSwitch(target.agent);
-                  } catch (err) {
-                    toast(String(err), 'error');
-                    throw err;
-                  }
-                }}
-              />
+        idChip={<DiscussionIdPill discussionId={discussion.id} toast={toast} t={t} />}
+        meta={(
+          <ContextHelp title={t('contextHelp.discussion.title')}>
+            <p>{t('contextHelp.discussion.intro')}</p>
+            <ul>
+              <li>{t('contextHelp.discussion.mainAgent')}</li>
+              <li>{t('contextHelp.discussion.participants')}</li>
+              <li>{t('contextHelp.discussion.messages')}</li>
+              <li>{t('contextHelp.discussion.outputs')}</li>
+            </ul>
+            <p className="kr-context-help-agent-note">{t('contextHelp.discussion.mcp')}</p>
+          </ContextHelp>
+        )}
+        status={<LearningsBadge t={t} toast={toast} />}
+        description={<HeaderScrollLine className="disc-room-header-line">
+          {/* First position, as the row's subject: whether this discussion
+              answers by itself changes what everything else on the row means. */}
+          <span className="disc-native-agent-control">
+            {nativeAgentDisabled ? (
               <button
                 type="button"
-                className="disc-native-agent-toggle"
-                disabled={sending || nativeAgentDisabled === null || nativeAgentModeSaving}
-                title={t('disc.nativeAgentDisable')}
-                aria-label={t('disc.nativeAgentDisable')}
-                onClick={() => void updateNativeAgentMode(true)}
+                className="kr-agent-switch-btn disc-native-agent-disabled"
+                data-testid="disc-native-agent-disabled"
+                disabled={sending || nativeAgentModeSaving}
+                title={t('disc.nativeAgentEnable')}
+                aria-label={t('disc.nativeAgentEnable')}
+                onClick={() => void updateNativeAgentMode(false)}
               >
                 {nativeAgentModeSaving
                   ? <Loader2 size={9} className="spin" />
-                  : <PowerOff size={9} />}
+                  : <Power size={9} />}
+                <span>{t('disc.nativeAgentDisabled')}</span>
               </button>
-            </>
-          )}
-        </span>
-        <DiscParticipantsHeader
-          discId={discussion.id}
-          t={t}
-          refreshKey={participantsRefresh}
-        />
-        {/* KT-2103 — never folded away: the access in force for this room and the requests waiting. */}
-        <DiscussionAccessChip discussionId={discussion.id} open={accessPanelOpen} onOpen={onOpenAccess ?? onOpenDetails} />
-      </HeaderScrollLine>}
-      // Before the pair, same baseline: « Détails » stays the rightmost control.
-      status={<LearningsBadge t={t} toast={toast} />}
-      buttonsProps={{ 'data-tour-id': 'disc-output-controls' }}
-    />
+            ) : (
+              <>
+                <AgentSwitchPicker
+                  currentAgent={discussion.agent}
+                  currentConnectionId={externalConnectionId}
+                  currentTargetLabel={externalConnection?.display_name}
+                  availableAgents={installedAgentsList.map(agent => agent.agent_type)}
+                  availableTargets={[
+                    ...installedAgentsList.map(agent => ({ agent: agent.agent_type })),
+                    ...connectionTargets.map(target => ({
+                      agent: target.agent,
+                      connectionId: target.connectionId,
+                      label: target.label,
+                      modelTiers: target.modelTiers,
+                    })),
+                  ]}
+                  disabled={sending || nativeAgentDisabled === null || nativeAgentModeSaving}
+                  title={t('disc.switchAgentAndTier')}
+                  ariaLabel={t('disc.switchAgentAndTier')}
+                  role={t('disc.targetDiscussionAgent')}
+                  currentTier={discussion.tier ?? 'default'}
+                  // KT-1994 — the discussion's exact model (KT-1993): « Personnalisé ».
+                  // A refusal is shown by the picker next to the entry; the choice stays.
+                  customModel={{
+                    model: discussion.model,
+                    onSelect: async (target: AgentSwitchTarget, model: string) => {
+                      await discussionsApi.update(discussion.id, {
+                        agent: target.agent,
+                        connection_id: target.connectionId ?? null,
+                        model,
+                      });
+                      onAgentSwitch(target.agent);
+                    },
+                  }}
+                  currentModelFallback={headerModelFallback}
+                  tierLabels={{
+                    economy: t('disc.tier.economy'),
+                    default: t('disc.tier.default'),
+                    reasoning: t('disc.tier.reasoning'),
+                  }}
+                  modelTiers={modelTiers}
+                  defaultModelLabel={t('config.defaultModel')}
+                  displayName={
+                    externalConnection
+                      ? `@${externalConnection.mention_alias}`
+                      : AGENT_MENTIONS.find(mention => mention.type === discussion.agent)?.trigger
+                    ?? discussion.agent
+                  }
+                  // A mode sends its tier without a model: the server clears the exact model.
+                  onTargetSelectionChange={async (target: AgentSwitchTarget, tier) => {
+                    try {
+                      await discussionsApi.update(discussion.id, {
+                        agent: target.agent,
+                        tier,
+                        connection_id: target.connectionId ?? null,
+                      });
+                      onAgentSwitch(target.agent);
+                    } catch (err) {
+                      toast(String(err), 'error');
+                      throw err;
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="disc-native-agent-toggle"
+                  disabled={sending || nativeAgentDisabled === null || nativeAgentModeSaving}
+                  title={t('disc.nativeAgentDisable')}
+                  aria-label={t('disc.nativeAgentDisable')}
+                  onClick={() => void updateNativeAgentMode(true)}
+                >
+                  {nativeAgentModeSaving
+                    ? <Loader2 size={9} className="spin" />
+                    : <PowerOff size={9} />}
+                </button>
+              </>
+            )}
+          </span>
+          <DiscParticipantsHeader
+            discId={discussion.id}
+            t={t}
+            refreshKey={participantsRefresh}
+          />
+          {/* KT-2103 — never folded away: the access in force for this room and the requests waiting. */}
+          <DiscussionAccessChip discussionId={discussion.id} open={accessPanelOpen} onOpen={onOpenAccess ?? onOpenDetails} />
+        </HeaderScrollLine>}
+        secondaryActions={[
+          <span key="invite" className="disc-room-header-invite" data-tour-id="disc-output-controls">
+            <DiscInviteButton
+              discId={discussion.id}
+              toast={toast}
+              t={t}
+              onInvited={() => setParticipantsRefresh(n => n + 1)}
+            />
+          </span>,
+        ]}
+        details={{
+          onToggle: onOpenDetails,
+          expanded: settingsPanelOpen,
+          controls: 'disc-settings-panel',
+          testId: 'disc-header-details-btn',
+        }}
+        menu={{
+          items: menuItems,
+          destructiveItem: { id: 'delete', label: t('disc.panelRail.delete'), icon: <Trash2 size={14} />, onSelect: onDelete },
+          triggerTestId: 'disc-header-menu-btn',
+        }}
+      />
+    </div>
   );
 }

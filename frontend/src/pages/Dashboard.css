@@ -2698,71 +2698,22 @@ button.dash-badge-tech-debt {
   flex-direction: column;
 }
 
-.project-detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--kr-sp-5);
-  padding: 18px 20px;
-}
-
-.project-detail-heading,
-.project-detail-title-row,
-.project-detail-actions {
-  display: flex;
-  align-items: center;
-}
-
-.project-detail-heading {
-  min-width: 0;
-  gap: var(--kr-sp-4);
-}
-
-.project-detail-icon {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--kr-accent) 28%, var(--kr-border-light));
-  border-radius: var(--kr-r-lg);
-  background: color-mix(in srgb, var(--kr-accent) 9%, var(--kr-bg-hover));
-  color: var(--kr-accent-ink);
-}
-
-.project-detail-title-block {
-  min-width: 0;
-}
-
-.project-detail-title-row {
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-}
-
-.project-detail-title-row h2 {
-  margin: 0;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-lg);
-}
-
+/* KT-1898 — the header itself is DetailHeader; only the path and the strip
+   « Details » opens are the project's own. */
 .project-detail-path {
-  max-width: min(620px, 54vw);
-  margin-top: 4px;
-  overflow: hidden;
-  color: var(--kr-text-faint);
+  overflow-wrap: anywhere;
   font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--kr-type-sm);
 }
 
-.project-detail-actions {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: min(100%, 720px);
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--kr-sp-3);
+.project-detail-extra {
+  padding: var(--kr-space-2) var(--kr-space-4);
+  border-bottom: 1px solid var(--kr-border);
+}
+
+.project-detail-extra .project-audit-details-content {
+  justify-content: flex-start;
+  padding-top: 0;
 }
 
 .project-audit-primary {
@@ -3821,35 +3772,14 @@ button.dash-badge-tech-debt {
 }
 
 @media (max-width: 900px) {
-  .project-detail-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .project-detail-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
   .project-audit-details > summary,
   .project-audit-details-content {
     justify-content: flex-start;
     float: none;
   }
-
-  .project-detail-path {
-    max-width: 75vw;
-  }
 }
 
 @media (max-width: 560px) {
-  .project-detail-actions > .project-status-chip,
-  .project-detail-actions > .project-audit-primary,
-  .project-detail-actions > .doc-state-summary {
-    max-width: 100%;
-    flex: 1 1 auto;
-  }
-
   .dash-card-header {
     align-items: flex-start;
     gap: var(--kr-sp-3);

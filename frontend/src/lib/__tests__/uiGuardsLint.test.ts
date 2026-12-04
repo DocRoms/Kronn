@@ -252,7 +252,7 @@ describe('ui-guards/no-adhoc-agent-identity', () => {
 });
 
 describe('the baseline of the guards (eslint-suppressions.json)', () => {
-  it('records the guards on files that exist, the fourteen DiscussionsPage.css imports among them', () => {
+  it('records the guards on files that exist, the thirteen DiscussionsPage.css imports among them', () => {
     const imports: string[] = [];
     for (const [file, rules] of Object.entries(BASELINE)) {
       expect(existsSync(join(FRONTEND, file)), file).toBe(true);
@@ -260,7 +260,7 @@ describe('the baseline of the guards (eslint-suppressions.json)', () => {
         && readFileSync(join(FRONTEND, file), 'utf8').includes('DiscussionsPage.css')
         && !file.endsWith('pages/DiscussionsPage.tsx')) imports.push(file);
     }
-    expect(imports).toHaveLength(14);
+    expect(imports).toHaveLength(13);
     for (const rule of RULES) expect(Object.values(BASELINE).some(r => r[rule]), rule).toBe(true);
   });
 

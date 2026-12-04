@@ -104,6 +104,14 @@ afterEach(() => {
   mockWorkflowsApi.exportWorkflow.mockReset();
 });
 
+/** KT-1898 — Export is an item of the detail header's « … » menu. */
+const clickExport = async () => {
+  const pane = await screen.findByTestId('workflow-detail-pane');
+  const more = await within(pane).findByRole('button', { name: 'Plus d’actions' });
+  await act(async () => { fireEvent.click(more); });
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Exporter' })); });
+};
+
 const openAndExport = async (envelope: object) => {
   mockSkillsApi.list.mockResolvedValue([]);
   mockProjectsApi.usedSkills.mockResolvedValue([]);
@@ -119,8 +127,7 @@ const openAndExport = async (envelope: object) => {
       </I18nProvider>,
     );
   });
-  const button = await screen.findByText('Exporter');
-  await act(async () => { fireEvent.click(button); });
+  await clickExport();
   await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id));
   return toast;
 };
@@ -185,7 +192,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
       .mockReturnValueOnce(new Promise(resolve => { first = resolve; }))
       .mockReturnValueOnce(new Promise(resolve => { second = resolve; }));
     await openAndExport({ cited: CITED });
-    await act(async () => { fireEvent.click(screen.getByText('Exporter')); });
+    await clickExport();
     expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(2);
     const latest = file({});
     await act(async () => { second(latest); });

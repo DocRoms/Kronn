@@ -91,21 +91,8 @@
 
 .live-pages-viewer-header {
   flex: 0 0 auto;
-  min-height: 42px;
   margin: calc(-1 * var(--kr-sp-4)) calc(-1 * var(--kr-sp-4)) 0;
 }
-
-.live-pages-viewer-header h1 { margin: 0; font-size: var(--kr-fs-xl); }
-.live-pages-viewer-header span { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
-.live-pages-viewer-header .disc-chat-header-btn span { color: inherit; font-size: inherit; }
-/* The id pill sits right after the title and keeps its size (CopyIdPill's span is
-   muted by the rule above, which is what the pill wants). */
-.live-pages-viewer-header .live-pages-id-pill { flex: 0 0 auto; }
-/* Sync freshness: small muted text right before « Synchroniser » (KT-1530). */
-.live-pages-viewer-header .live-pages-sync-fresh { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); white-space: nowrap; }
-/* The shared header's rows do not wrap (the discussion's chip strip scrolls);
-   this one's controls do. */
-.live-pages-viewer-header .disc-chat-header-sub { flex-wrap: wrap; row-gap: 4px; }
 /* Side panel tabs (KT-1530): Sync / Details, like the discussion's panel tabs. */
 .live-pages-panel-tabs { display: flex; min-width: 0; align-items: center; gap: 2px; }
 .live-pages-panel-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-muted); font-size: var(--kr-fs-sm); font-weight: 600; cursor: pointer; }
@@ -115,60 +102,18 @@
 .live-pages-details-body { display: flex; flex-direction: column; overflow-x: hidden; }
 .live-pages-details-section { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; }
 .live-pages-details-section .live-page-slug-pill { min-width: 0; max-width: 100%; }
-.live-pages-title-display { display: flex; min-width: 0; align-items: center; gap: 6px; }
-.live-pages-title-display h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-pages-title-display button,
 .live-pages-title-editor button { display: inline-grid; width: 27px; height: 27px; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-muted); cursor: pointer; }
-.live-pages-title-display button:hover,
 .live-pages-title-editor button:hover:not(:disabled) { border-color: var(--kr-border-medium); background: var(--kr-bg-hover); color: var(--kr-accent); }
-.live-pages-title-editor { display: grid; grid-template-columns: minmax(180px, 420px) auto auto; align-items: center; gap: 5px; }
+.live-pages-title-editor { display: inline-grid; font-size: var(--kr-type-md); white-space: normal; grid-template-columns: minmax(180px, 420px) auto auto; align-items: center; gap: 5px; }
 .live-pages-title-editor input { min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--kr-accent); border-radius: var(--kr-r-sm); outline: none; background: var(--kr-bg-surface); color: var(--kr-text-primary); font: 600 var(--kr-fs-lg) var(--kr-font-sans); box-shadow: 0 0 0 2px rgba(var(--kr-accent-rgb), .1); }
 .live-pages-title-editor button[type='submit'] { color: var(--kr-success); }
 .live-pages-title-editor button:disabled { cursor: not-allowed; opacity: .55; }
 .live-pages-title-editor small { grid-column: 1 / -1; color: var(--kr-danger); font-size: 11px; }
-.live-pages-header-actions { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px; }
 .live-pages-id-pill { min-width: 0; max-width: 100%; }
 .live-pages-id-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-pages-header-actions { position: relative; flex: 0 1 auto; justify-content: flex-start; }
-.live-pages-header-actions > * { flex: 0 0 auto; }
-.live-pages-header-actions :is(a, button, summary, .live-pages-revision) { white-space: nowrap; }
-.live-pages-open-tab {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 9px;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  text-decoration: none;
-}
-.live-pages-open-tab:hover { border-color: rgba(var(--kr-accent-rgb), .45); background: var(--kr-bg-hover); color: var(--kr-accent); }
-.live-pages-open-tab:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
-.live-pages-open-tab span { color: inherit; font-size: inherit; }
-.live-pages-header-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-sm);
-  color: var(--kr-text-secondary);
-  background: transparent;
-  cursor: pointer;
-}
-.live-pages-header-icon:hover { color: var(--kr-warning); background: var(--kr-bg-hover); }
-.live-pages-editor-toggle,
 .live-pages-restore-revision,
 .live-pages-create-revision { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--kr-border-medium); border-radius: var(--kr-r-sm); background: var(--kr-bg-surface); color: var(--kr-text-secondary); font-size: 11px; font-weight: 600; cursor: pointer; }
-.live-pages-editor-toggle:hover,
 .live-pages-restore-revision:hover { border-color: rgba(var(--kr-accent-rgb), .45); background: var(--kr-bg-hover); color: var(--kr-text-primary); }
-.live-pages-editor-toggle[data-active='true'] { border-color: rgba(var(--kr-accent-rgb), .45); background: rgba(var(--kr-accent-rgb), .12); color: var(--kr-accent); }
 .live-pages-create-revision { border-color: var(--kr-accent); background: var(--kr-accent); color: var(--kr-text-on-accent); box-shadow: 0 4px 12px rgba(var(--kr-accent-rgb), .18); }
 .live-pages-create-revision:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
 .live-pages-create-revision:disabled { cursor: not-allowed; opacity: .55; }
@@ -365,26 +310,15 @@ a.live-pages-refresh-row:hover { background: var(--kr-bg-hover); }
   .live-pages-html-preview-diff > section + section { border-top: 1px solid var(--kr-border-subtle); border-left: 0; }
 }
 
-/* The header follows the viewer's own width, which the library sidebar and the open
-   Sync panel narrow: the text labels fold to their icons (each keeps its aria-label)
-   and row 2 stays on one line instead of wrapping under the Details toggle. */
+/* A viewer narrowed by the library or the side panel folds Export to its icon
+   (the summary keeps its aria-label). */
 @container live-page-viewer (max-width: 640px) {
-  .live-pages-open-tab { width: 30px; justify-content: center; padding: 0; }
-  .live-pages-open-tab-label { display: none; }
   .live-pages-action-label { display: none; }
-  .live-pages-editor-toggle { width: 30px; padding: 0; }
   .live-pages-export-menu summary { padding: 0 7px; }
-  .live-pages-viewer-header .disc-chat-header-sub { flex-wrap: nowrap; }
-  .live-pages-viewer-header .disc-chat-header-sub > .live-pages-header-actions { flex-wrap: nowrap; }
 }
 /* Below that the size figure goes too: the dataset count stays, its size is in the title. */
 @container live-page-viewer (max-width: 480px) {
   .live-pages-data-size { display: none; }
-}
-/* A viewer this narrow cannot hold the whole row: wrap rather than overlap the Details toggle. */
-@container live-page-viewer (max-width: 360px) {
-  .live-pages-viewer-header .disc-chat-header-sub,
-  .live-pages-viewer-header .disc-chat-header-sub > .live-pages-header-actions { flex-wrap: wrap; }
 }
 
 /* Content-sized Page: the frame is as tall as its document and this shell scrolls it,

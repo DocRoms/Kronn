@@ -5,13 +5,14 @@ into the side panel and the owner reverted that). It sits right after the title
 on the discussion, automation (workflow) and Artifact headers, so people can
 click it to mention the object to an agent.
 
-- Discussion: `DetailHeaderShell` renders the `idPill` slot after the title;
-  `ChatHeader` fills it with `DiscussionIdPill`, which carries the
-  `data-tour-id="discussion-id-pill"` anchor.
-  [src: file: frontend/src/components/ChatHeader.tsx:262] [src: file: frontend/src/components/DiscussionIdPill.tsx:18]
+- Discussion: `DetailHeader` renders the `idChip` slot after the title (and
+  its favourite); `ChatHeader` fills it with `DiscussionIdPill`, which carries
+  the `data-tour-id="discussion-id-pill"` anchor.
+  [src: file: frontend/src/components/ChatHeader.tsx:297] [src: file: frontend/src/components/DiscussionIdPill.tsx:18]
 - Artifact: the same slot holds a `CopyIdPill`.
-  [src: file: frontend/src/pages/PagesPage.tsx:1120]
-- Workflow: `.wf-id-pill` next to the `<h2>` in `WorkflowDetail`.
+  [src: file: frontend/src/pages/PagesPage.tsx:1390]
+- Workflow: `.wf-id-pill` in the same slot of `WorkflowDetail`.
+  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1977]
 
 The required `copyable-ids` guided-tour step therefore opens nothing: the anchor
 is already on screen, and `revealCopyableIds` only brings the latest message id
@@ -22,11 +23,12 @@ records a missing required selector as skipped, not as content that was shown.
 Do not move the id back into the « Détails » panel: `DiscussionDetailsSection`
 and the Artifact « Détails » tab deliberately do not render it.
 
-## Header button pair
+## Header actions
 
-Both detail headers share `DetailHeaderShell`: the page's primary action (green,
-`disc-chat-header-btn--primary`: « Inviter » / « Synchroniser ») and « Détails »
-(`PanelRightOpen` icon) sit side by side at the far right of the title row, same
-size (`.disc-chat-header-btn`), `--kr-` tokens only. « Détails » opens the
-page's vertical side panel; on an Artifact that panel has two tabs (Sync /
-Details), there is no folded third row and no `localStorage` memory.
+Every detail header is `DetailHeader` (KT-1898): the screen's one primary
+action, at most two neutral secondary ones, « Détails » (`PanelRightOpen`
+icon, opens the page's vertical side panel) and the « … » menu, Delete last.
+The discussion has no solid button (Send is its primary action) and Invite is
+neutral; on an Artifact, Open is primary, Sync and Export are secondary, and
+the side panel has two tabs (Sync / Details), with no folded third row and no
+`localStorage` memory.

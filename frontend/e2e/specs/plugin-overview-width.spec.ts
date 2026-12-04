@@ -1,6 +1,7 @@
 /**
- * KT-1877 — with a plugin's detail open, the Plugins overview beside it either
- * keeps a readable width or gives way: no heading wraps one word per line.
+ * KT-1877 — with a plugin's detail open, no heading wraps one word per line.
+ * KT-1898 — the plugin opens in the centre like every detail: the overview
+ * gives way to it, and the detail takes the whole width the overview had.
  * Every API call is stubbed, so the spec needs no backend.
  */
 import type { Page, Route } from '@playwright/test';
@@ -63,13 +64,17 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/');
       await page.locator('[data-tour-id="nav-mcps"]').click();
       await expect(page.getByTestId('mcp-project-overview')).toBeVisible();
+      const overviewBox = await page.getByTestId('mcp-project-overview').boundingBox();
+      if (!overviewBox) throw new Error('the overview must be on screen before a plugin opens');
       await page.getByRole('button', { name: 'GitHub — Voir les détails', exact: true }).click();
       await expect(page.getByTestId('mcp-plugin-detail')).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
-      const overviewBox = await page.getByTestId('mcp-project-overview').boundingBox();
-      // Gone, or at least as wide as the title block it must hold (20rem).
-      if (overviewBox) expect(overviewBox.width).toBeGreaterThanOrEqual(320);
+      // The overview gives way; the detail is not squeezed beside it.
+      await expect(page.getByTestId('mcp-project-overview')).toHaveCount(0);
+      const detailBox = await page.getByTestId('mcp-plugin-detail').boundingBox();
+      if (!detailBox) throw new Error('the plugin detail must be on screen');
+      expect(detailBox.width, 'the detail takes the centre width').toBeGreaterThanOrEqual(overviewBox.width - 1);
       expect(await wordPerLineHeadings(page)).toEqual([]);
       await expect(page.locator('#kronn-boot')).toHaveCount(0);
       await page.screenshot({ path: `test-results/kt1877-plugin-detail-${width}-${theme}.png` });

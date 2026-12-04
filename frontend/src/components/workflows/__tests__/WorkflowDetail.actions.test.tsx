@@ -203,18 +203,18 @@ describe('WorkflowDetail — header actions', () => {
 
   it('keeps the workflow ID pill right next to the title, never behind a fold (KT-1530)', () => {
     const { container } = renderDetail({ workflow: mkWorkflow({ id: '12345678-90ab-cdef-1234-567890abcdef' }) });
-    const heading = container.querySelector('.wf-detail-heading')!;
-    expect(heading.querySelector('h2')).not.toBeNull();
-    const pill = heading.querySelector('.wf-id-pill');
+    // KT-1898 — the title is the page's h1, the pill in the slot right after it.
+    const heading = screen.getByRole('heading', { level: 1, name: 'Ticket Autopilot' });
+    const pill = container.querySelector('.wf-id-pill');
     expect(pill).toHaveTextContent('#12345678');
-    expect(pill!.previousElementSibling).toBe(heading.querySelector('h2'));
+    expect(pill!.closest('.ui-header-meta')!.previousElementSibling).toBe(heading);
   });
 
   it('renders the workflow name and the Manual trigger label', () => {
     const { container } = renderDetail();
     expect(screen.getByText('Ticket Autopilot')).toBeInTheDocument();
     expect(screen.getByText('wf.manual')).toBeInTheDocument();
-    expect(container.querySelector('.wf-detail-header')).toHaveClass('collection-detail-header');
+    expect(container.querySelector('.ui-detail-header')).not.toBeNull();
   });
 
   it('shows a Cron trigger label with the schedule', () => {
@@ -267,9 +267,10 @@ describe('WorkflowDetail — header actions', () => {
     expect(entry).toHaveAccessibleName(expect.stringContaining('wf.shadow.entryTitleOn'));
   });
 
-  it('fires onRefresh when the refresh button is clicked', () => {
+  it('fires onRefresh from the header menu', () => {
     const { props } = renderDetail();
-    fireEvent.click(screen.getByText('wf.refresh'));
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'wf.refresh' }));
     expect(props.onRefresh).toHaveBeenCalledTimes(1);
   });
 
@@ -313,15 +314,50 @@ describe('WorkflowDetail — header actions', () => {
     expect(launch.disabled).toBe(true);
   });
 
-  it('renders the export button only when onExport is supplied and wires it', () => {
+  it('offers Export in the menu only when onExport is supplied and wires it', () => {
     const onExport = vi.fn();
     const { rerender } = render(<WorkflowDetail {...baseProps()} />);
-    expect(screen.queryByText('wf.export')).toBeNull();
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: 'wf.export' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     rerender(<WorkflowDetail {...baseProps()} onExport={onExport} />);
-    fireEvent.click(screen.getByText('wf.export'));
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'wf.export' }));
     expect(onExport).toHaveBeenCalledTimes(1);
   });
+
+  // KT-1898 — one header: primary Run, Edit, Details, then the menu whose last item is Delete.
+  it('lays the header out in its slots, Delete last in the menu', () => {
+    const onDelete = vi.fn();
+    const { container } = renderDetail({ onDelete, onExport: vi.fn() });
+    const actions = container.querySelector('.ui-detail-header .ui-header-actions')!;
+    expect([...actions.querySelectorAll('button')].map(b => b.textContent || b.getAttribute('aria-label')))
+      .toEqual(['wf.launch', 'wf.edit', 'ui.detail.details', 'ui.detail.more']);
+    expect(screen.getByText('wf.launch').closest('button')).toHaveAttribute('data-variant', 'primary');
+    openMenu();
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['wf.export', 'wf.refresh', 'automation.deleteMenuItem']);
+    expect(items[2]).toHaveAttribute('data-destructive', 'true');
+    fireEvent.click(items[2]);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the access side panel from Details, and Escape leaves the detail only once it is closed', () => {
+    const onClose = vi.fn();
+    renderDetail({ onClose });
+    const details = screen.getByRole('button', { name: 'ui.detail.details' });
+    fireEvent.click(details);
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('wf-access-panel')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
+
+const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'ui.detail.more' }));
 
 // ---- runs list --------------------------------------------------------
 

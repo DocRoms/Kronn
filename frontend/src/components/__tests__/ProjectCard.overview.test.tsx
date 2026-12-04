@@ -204,6 +204,10 @@ describe('ProjectCard — repository overview', () => {
 
     const first = renderCard(PROJECT);
     expect(document.querySelector('.project-detail-header')).toHaveClass('collection-detail-header');
+    // KT-1898 — the audit chips sit behind « Details », under the header.
+    expect(screen.queryByText('projects.master.dockerUp')).toBeNull();
+    fireEvent.click(screen.getByTestId('project-details-toggle'));
+    expect(screen.getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('projects.master.dockerUp')).toBeInTheDocument();
     const auditTab = screen.getByRole('button', { name: 'projects.master.tab.audit' });
     const docsTab = screen.getByRole('button', { name: 'projects.master.tab.docs' });
@@ -326,9 +330,17 @@ describe('ProjectCard — repository overview', () => {
     fireEvent.click(mcpShortcut);
     expect(onNavigate).toHaveBeenCalledWith('mcps');
 
-    const deleteZone = screen.getByTestId('project-overview-delete-zone');
-    fireEvent.click(within(deleteZone).getByRole('button', { name: 'projects.delete' }));
-    fireEvent.click(within(deleteZone).getByRole('button', { name: 'projects.deleteSoft' }));
+    // KT-1898 — no delete zone at the bottom of the overview any more: Delete is the header menu's last item.
+    expect(screen.queryByRole('button', { name: /projects\.delete/ })).toBeNull();
+    fireEvent.click(screen.getByTestId('project-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['disc.newTitle', 'projects.master.deleteMenu']);
+    expect(items[1]).toHaveAttribute('data-destructive', 'true');
+    fireEvent.click(items[1]);
+    const dialog = screen.getByRole('alertdialog', { name: /projects\.master\.deleteTitle/ });
+    // The hard delete still waits for the typed name.
+    expect(within(dialog).getByRole('button', { name: 'projects.deleteHard' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'projects.deleteSoft' }));
     await waitFor(() => expect(projectsApi.delete).toHaveBeenCalledWith(PROJECT.id, false));
     expect(onRefetch).toHaveBeenCalled();
   });
@@ -882,5 +894,49 @@ describe('ProjectCard — repository overview', () => {
     );
     expect(onOpenDiscussion).not.toHaveBeenCalled();
     open.mockRestore();
+  });
+
+  it('KT-1898 — names the project in the page h1 and keeps every header action reachable, Delete last', async () => {
+    const onSetDiscPrefill = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <ProjectCard
+        project={PROJECT}
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={onNavigate}
+        onSetDiscPrefill={onSetDiscPrefill}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+      />,
+    );
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent(PROJECT.name);
+    // The id chip, the next audit step, the doc state, Details and the menu: all in the header.
+    expect(within(header).getByRole('button', { name: /projects\.master\.copyId/ })).toBeInTheDocument();
+    expect(within(header).getByTestId('project-audit-next-action')).toBeInTheDocument();
+    expect(within(header).getByTestId('project-doc-state-summary')).toBeInTheDocument();
+    expect(within(header).getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(within(header).getByTestId('project-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items[items.length - 1]).toHaveTextContent('projects.master.deleteMenu');
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    // « New discussion » left the folded chips for the menu.
+    fireEvent.click(items[0]);
+    expect(onSetDiscPrefill).toHaveBeenCalledWith({ projectId: PROJECT.id, title: '', prompt: '' });
+    expect(onNavigate).toHaveBeenCalledWith('discussions');
   });
 });

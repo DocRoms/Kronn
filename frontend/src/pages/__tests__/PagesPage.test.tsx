@@ -96,6 +96,12 @@ import { PagesPage } from '../PagesPage';
 import { triggerDownload } from '../../lib/downloadBlob';
 
 
+/** KT-1898 — picks an action of the header's « … » menu. */
+function headerAction(label: string) {
+  fireEvent.click(screen.getByTestId('live-page-header-menu'));
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }));
+}
+
 function openHeaderDetails() {
   const toggle = screen.getByTestId('live-page-header-details-toggle');
   if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
@@ -176,7 +182,7 @@ describe('PagesPage', () => {
       : Promise.resolve(archivedRevision));
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByText('pages.editHtml'));
+    headerAction('pages.editHtml');
     const picker = screen.getByLabelText('pages.compareRevision');
     fireEvent.change(picker, { target: { value: 'rev-1' } });
     fireEvent.change(picker, { target: { value: 'rev-0' } });
@@ -194,7 +200,7 @@ describe('PagesPage', () => {
     });
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByText('pages.editHtml'));
+    headerAction('pages.editHtml');
     const picker = screen.getByLabelText('pages.compareRevision');
     fireEvent.change(picker, { target: { value: 'rev-1' } });
     expect(await screen.findByTestId('live-page-html-diff')).toHaveTextContent('Adobe legacy');
@@ -478,30 +484,25 @@ describe('PagesPage', () => {
     expect(screen.getByRole('complementary', { name: 'pages.title' }))
       .toHaveClass('disc-sidebar', 'live-pages-list');
     expect(document.querySelector('.live-pages-viewer-header'))
-      .toHaveClass('collection-detail-header');
+      .toHaveClass('ui-detail-header', 'collection-detail-header');
   });
 
-  it('keeps the Page id next to the title, apart from the header buttons, with wrapping rules (KT-1141, KT-1530)', async () => {
+  it('keeps the Page id next to the title, apart from the header buttons (KT-1141, KT-1530, KT-1898)', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     const header = document.querySelector('.live-pages-viewer-header')!;
     // Visible without opening anything: right after the title, never behind Details.
-    const idPill = header.querySelector('.disc-chat-header-title .copy-id-pill');
+    const idPill = header.querySelector('.ui-header-title-row .copy-id-pill');
     expect(idPill).not.toBeNull();
     expect(document.getElementById('live-page-side-panel')).toBeNull();
     expect(idPill).toHaveClass('live-pages-id-pill');
     expect(idPill).toHaveAttribute('title', expect.stringContaining('pages.copyId'));
-    expect(idPill!.closest('.live-pages-header-actions')).toBeNull();
-    expect(header.querySelector('.live-pages-header-actions .live-pages-open-tab-label')).not.toBeNull();
+    expect(idPill!.closest('.ui-header-actions')).toBeNull();
 
     const css = readFileSync(resolve(__dirname, '../PagesPage.css'), 'utf8');
-    // Joins every unindented block whose selector line ends with this selector.
     const rule = (selector: string) => [...css.matchAll(new RegExp(`(?:^|\\n)${selector.replace(/[.*]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g'))]
       .map(match => match[1]).join(';');
-    expect(rule('.live-pages-viewer-header .disc-chat-header-sub')).toContain('flex-wrap: wrap');
-    expect(rule('.live-pages-header-actions')).toContain('flex: 0 1 auto');
     expect(rule('.live-pages-id-pill span')).toContain('text-overflow: ellipsis');
-    expect(css).toMatch(/@container live-page-viewer \(max-width: 640px\)[^@]*\.live-pages-open-tab-label \{ display: none; \}/);
   });
 
   it('uses the shared Discussions-style search with shortcut and inline clear', async () => {
@@ -699,7 +700,7 @@ describe('PagesPage', () => {
 
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Second' })).toBeInTheDocument());
       // What the editor saves is the Page shown, with its own HTML.
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       expect(screen.getByLabelText('pages.htmlTitle')).toHaveValue('<h1>Second</h1>');
       fireEvent.click(screen.getByText('pages.saveRevision'));
       await waitFor(() => expect(pagesApi.updateHtml).toHaveBeenCalledTimes(1));
@@ -723,7 +724,8 @@ describe('PagesPage', () => {
       await act(async () => { first.resolve(otherDetail); });
 
       // Whatever Page the editor is on, the HTML saved is that Page's own.
-      fireEvent.click(await screen.findByText('pages.editHtml'));
+      await screen.findByTestId('live-page-header-menu');
+    headerAction('pages.editHtml');
       fireEvent.click(screen.getByText('pages.saveRevision'));
       await waitFor(() => expect(pagesApi.updateHtml).toHaveBeenCalledTimes(1));
 
@@ -807,7 +809,7 @@ describe('PagesPage', () => {
       vi.mocked(pagesApi.updateHtml).mockReturnValue(saved.promise);
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       fireEvent.click(screen.getByText('pages.saveRevision'));
       await waitFor(() => expect(pagesApi.updateHtml).toHaveBeenCalledTimes(1));
       fireEvent.click(getCanonicalPageRow('Second'));
@@ -865,7 +867,7 @@ describe('PagesPage', () => {
       await screen.findByTestId('live-page-frame');
       await agentSavesHtml();
 
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
 
       await waitFor(() => expect(screen.getByLabelText('pages.htmlTitle')).toHaveValue(agentHtml));
     });
@@ -873,7 +875,7 @@ describe('PagesPage', () => {
     it('keeps what the user typed when the Page is reloaded under the open editor', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       fireEvent.change(screen.getByLabelText('pages.htmlTitle'), { target: { value: '<h1>typed</h1>' } });
       vi.mocked(pagesApi.get).mockClear();
 
@@ -901,7 +903,7 @@ describe('PagesPage', () => {
       await waitFor(() => expect(screen.getByText('pages.htmlOverwrite')).toBeEnabled());
     };
     const typeHtml = async (html = '<h1>typed</h1>') => {
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       fireEvent.change(screen.getByLabelText('pages.htmlTitle'), { target: { value: html } });
     };
     const savedWith = () => vi.mocked(pagesApi.updateHtml).mock.calls.map(([, request]) => request);
@@ -1009,8 +1011,8 @@ describe('PagesPage', () => {
       fireEvent.click(screen.getByText('pages.saveRevision'));
       await screen.findByText('pages.htmlChangedElsewhere');
 
-      fireEvent.click(screen.getByText('pages.closeEditor'));
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.closeEditor');
+      headerAction('pages.editHtml');
 
       expect(screen.queryByText('pages.htmlChangedElsewhere')).toBeNull();
     });
@@ -1096,14 +1098,14 @@ describe('PagesPage', () => {
       // The read of the first Page lands late: the second one stays as it is.
       await act(async () => { arrive(agentDetail); });
       expect(screen.getByRole('heading', { name: 'Second' })).toBeInTheDocument();
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       expect(screen.getByLabelText('pages.htmlTitle')).toHaveValue('<h1>Second</h1>');
       expect(screen.queryByText('pages.htmlChangedElsewhere')).toBeNull();
 
       // Back on the first Page, the editor opens on its HTML with no notice left.
       fireEvent.click(getCanonicalPageRow(page.title));
       await waitFor(() => expect(screen.getByRole('heading', { name: page.title })).toBeInTheDocument());
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       expect(screen.getByLabelText('pages.htmlTitle')).toHaveValue(agentHtml);
       expect(screen.queryByText('pages.htmlChangedElsewhere')).toBeNull();
       expect(screen.getByText('pages.saveRevision')).toBeEnabled();
@@ -1156,9 +1158,9 @@ describe('PagesPage', () => {
       vi.mocked(pagesApi.get).mockImplementation(async id => (id === other.id ? otherDetail : detail));
       const view = render(<PagesPage selectedPageId={page.id} />);
       await screen.findByTestId('live-page-frame');
-      fireEvent.click(screen.getByLabelText('pages.renameTitle:Adobe Signals'));
+      headerAction('pages.rename');
       fireEvent.change(screen.getByLabelText('pages.titleInput'), { target: { value: 'Renamed' } });
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
 
       // The address moves to another Page (Back, a link).
       view.rerender(<PagesPage selectedPageId={other.id} />);
@@ -1176,13 +1178,13 @@ describe('PagesPage', () => {
       vi.mocked(pagesApi.update).mockReturnValue(renamed.promise);
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      fireEvent.click(screen.getByLabelText('pages.renameTitle:Adobe Signals'));
+      headerAction('pages.rename');
       fireEvent.change(screen.getByLabelText('pages.titleInput'), { target: { value: 'Adobe renamed' } });
       fireEvent.click(screen.getByLabelText('pages.saveTitle'));
       await waitFor(() => expect(pagesApi.update).toHaveBeenCalledTimes(1));
       fireEvent.click(getCanonicalPageRow('Second'));
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Second' })).toBeInTheDocument());
-      fireEvent.click(screen.getByLabelText('pages.renameTitle:Second'));
+      headerAction('pages.rename');
       fireEvent.change(screen.getByLabelText('pages.titleInput'), { target: { value: 'Second typed' } });
 
       await act(async () => { renamed.resolve({ ...detail, title: 'Adobe renamed' }); });
@@ -1202,7 +1204,7 @@ describe('PagesPage', () => {
       fireEvent.click(getCanonicalPageRow('Adobe Signals'));
       await waitFor(() => expect(pagesApi.get).toHaveBeenCalledWith(page.id));
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-      fireEvent.click(screen.getByText('pages.editHtml'));
+      headerAction('pages.editHtml');
       expect(screen.getByLabelText('pages.htmlTitle')).toBeInTheDocument();
 
       await act(async () => { slow.resolve(otherDetail); });
@@ -1507,7 +1509,7 @@ describe('PagesPage', () => {
   it('creates an immutable HTML revision from the Page editor', async () => {
     const { container } = render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByText('pages.editHtml'));
+    headerAction('pages.editHtml');
     const editor = screen.getByLabelText('pages.htmlTitle');
     expect(container.querySelectorAll('.live-pages-code-gutter > span')).toHaveLength(3);
     expect(container.querySelector('.live-pages-code-highlight .hljs-tag')).toBeInTheDocument();
@@ -1526,7 +1528,7 @@ describe('PagesPage', () => {
   it('renames a Page, normalizes the title and restores it after a reload', async () => {
     const view = render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByLabelText('pages.renameTitle:Adobe Signals'));
+    headerAction('pages.rename');
     const input = screen.getByLabelText('pages.titleInput');
     fireEvent.change(input, { target: { value: '  Production health  ' } });
     fireEvent.click(screen.getByLabelText('pages.saveTitle'));
@@ -1548,7 +1550,7 @@ describe('PagesPage', () => {
   it('refuses empty and overlong Page titles before calling the backend', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByLabelText('pages.renameTitle:Adobe Signals'));
+    headerAction('pages.rename');
     const input = screen.getByLabelText('pages.titleInput');
     const updateCallsBeforeValidation = vi.mocked(pagesApi.update).mock.calls.length;
 
@@ -1567,7 +1569,7 @@ describe('PagesPage', () => {
     vi.mocked(pagesApi.update).mockRejectedValueOnce(new Error('Backend unavailable'));
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByLabelText('pages.renameTitle:Adobe Signals'));
+    headerAction('pages.rename');
     const input = screen.getByLabelText('pages.titleInput');
     fireEvent.change(input, { target: { value: 'Unsaved title' } });
     fireEvent.click(screen.getByLabelText('pages.saveTitle'));
@@ -1655,7 +1657,7 @@ describe('PagesPage', () => {
     vi.mocked(pagesApi.revisions).mockResolvedValue([detail.revision, legacyRevision, archivedRevision].map(summarize));
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    fireEvent.click(screen.getByText('pages.editHtml'));
+    headerAction('pages.editHtml');
 
     fireEvent.change(screen.getByLabelText('pages.htmlTitle'), { target: { value: '<h1>Current draft</h1>' } });
     fireEvent.change(screen.getByLabelText('pages.compareRevision'), { target: { value: 'rev-1' } });
@@ -2359,39 +2361,47 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
   });
 
   describe('header shared with the discussion (KT-1344, KT-1530)', () => {
-    it('puts Sync (green) and Details side by side at the far right of the title row, same size', async () => {
+    it('puts Open (primary), Sync, Export, Details and « … » in that order at the end of the header (KT-1898)', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
       const header = document.querySelector('.live-pages-viewer-header')!;
-      expect(header).toHaveClass('disc-chat-header', 'collection-detail-header');
-      const top = header.querySelector('.disc-chat-header-top')!;
-      const group = top.querySelector('.disc-chat-header-buttons')!;
+      const actions = header.querySelector('.ui-header-actions')!;
+      const open = within(actions as HTMLElement).getByRole('link', { name: 'pages.openInNewTab:Adobe Signals' });
       const sync = screen.getByTestId('live-page-refresh-menu');
+      const exportMenu = screen.getByTestId('live-page-export-menu');
       const details = screen.getByTestId('live-page-header-details-toggle');
-      // Freshness, then Sync, then Details last: the panel opener is the rightmost control.
-      expect([...group.children]).toEqual([screen.getByTestId('live-page-sync-freshness'), sync, details]);
-      expect(sync).toHaveClass('disc-chat-header-btn', 'disc-chat-header-btn--primary');
-      expect(details).toHaveClass('disc-chat-header-btn');
-      expect(details).not.toHaveClass('disc-chat-header-btn--primary');
+      const menu = screen.getByTestId('live-page-header-menu');
+      expect([...actions.children]).toEqual([open, sync, exportMenu, details, menu.closest('.ui-header-actions > *')]);
+      expect(open).toHaveAttribute('data-variant', 'primary');
+      expect(sync).toHaveAttribute('data-variant', 'neutral');
+      expect(details).toHaveAttribute('data-variant', 'neutral');
       expect(sync).toHaveTextContent('pages.syncAction');
-      // Title first, the button group after it.
-      const children = [...top.children];
-      expect(children.indexOf(top.querySelector('.disc-chat-header-title')!)).toBeLessThan(children.indexOf(group));
-      // Neither is left among the row-2 actions, and there is no third row.
-      expect(header.querySelector('.disc-chat-header-sub')).not.toContainElement(sync);
-      expect(header.querySelector('.disc-chat-header-sub')).not.toContainElement(details);
-      expect(header.querySelector('.disc-chat-header-details')).toBeNull();
     });
 
-    it('shows the sync freshness next to Sync as visible text, before the pair (capture 3)', async () => {
+    it('ends the « … » menu with Delete; every former header action stays reachable (KT-1898)', async () => {
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      const fresh = await screen.findByText(/^pages\.refreshSynced · /);
-      expect(fresh).toBe(screen.getByTestId('live-page-sync-freshness'));
+      expect(screen.getByRole('heading', { level: 1, name: 'Adobe Signals' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'pages.favorite' })).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(screen.getByTestId('live-page-header-menu'));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).toEqual(['pages.editHtml', 'pages.rename', 'pages.archive', 'pages.delete']);
+      expect(items[3]).toHaveAttribute('data-destructive', 'true');
+      fireEvent.click(items[3]);
+      // The existing confirmation still guards it.
+      expect(confirm).toHaveBeenCalledWith('pages.bulk.confirmDelete:1');
+      expect(pagesApi.delete).not.toHaveBeenCalled();
+    });
+
+    it('shows the sync freshness as a status badge beside the title', async () => {
+      render(<PagesPage />);
+      await screen.findByTestId('live-page-frame');
+      const fresh = screen.getByTestId('live-page-sync-freshness');
+      await waitFor(() => expect(fresh).toHaveTextContent(/^pages\.refreshSynced · /));
       expect(fresh).toHaveAttribute('data-state', 'synced');
-      const group = screen.getByTestId('detail-header-buttons');
-      expect(fresh.nextElementSibling).toBe(screen.getByTestId('live-page-refresh-menu'));
-      expect(group.lastElementChild).toBe(screen.getByTestId('live-page-header-details-toggle'));
+      expect(fresh.closest('.ui-header-status')).not.toBeNull();
     });
 
     it('dates the sync from the last refresh, even one that changed nothing and left no journal entry', async () => {
@@ -2399,8 +2409,8 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, last_published_at: refreshedAt });
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      const fresh = await screen.findByText(/^pages\.refreshSynced · /);
-      expect(fresh).toHaveTextContent(`pages.refreshSynced · ${formatRelativeTime(refreshedAt, 'fr')}`);
+      const fresh = screen.getByTestId('live-page-sync-freshness');
+      await waitFor(() => expect(fresh).toHaveTextContent(`pages.refreshSynced · ${formatRelativeTime(refreshedAt, 'fr')}`));
       expect(screen.getByTestId('live-page-refresh-menu').title).toContain(formatRelativeTime(refreshedAt, 'fr'));
     });
 
@@ -2417,7 +2427,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     it('keeps the id next to the title, in the title block', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
-      const title = document.querySelector('.live-pages-viewer-header .disc-chat-header-title')!;
+      const title = document.querySelector('.live-pages-viewer-header .ui-header-title-row')!;
       expect(title.querySelector('h1')).toHaveTextContent('Adobe Signals');
       expect(title.querySelector('.copy-id-pill')).not.toBeNull();
     });
@@ -2428,13 +2438,13 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       const toggle = screen.getByTestId('live-page-header-details-toggle');
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(toggle).toHaveAttribute('aria-controls', 'live-page-side-panel');
-      expect(toggle).toHaveAttribute('title', 'pages.headerDetailsShow');
+      expect(toggle).toHaveAttribute('title', 'ui.detail.detailsShow');
       expect(document.getElementById('live-page-side-panel')).toBeNull();
 
       fireEvent.click(toggle);
       const panel = document.getElementById('live-page-side-panel')!;
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      expect(toggle).toHaveAttribute('title', 'pages.headerDetailsHide');
+      expect(toggle).toHaveAttribute('title', 'ui.detail.detailsHide');
       expect(screen.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
       expect(panel).toHaveTextContent('data r3 · HTML r2');
       expect(panel.querySelector('.live-page-slug-pill')).not.toBeNull();
@@ -2488,7 +2498,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
       const warning = await screen.findByLabelText(/pages\.htmlWeight\.veryHeavy/);
-      expect(warning.closest('.disc-chat-header-sub')).not.toBeNull();
+      expect(warning.closest('.ui-header-description')).not.toBeNull();
     });
 
     it('returns focus to the Sync trigger when the panel closes from its close button', async () => {
