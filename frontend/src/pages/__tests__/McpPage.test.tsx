@@ -387,7 +387,7 @@ describe('McpPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fermer la liste' }));
     expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'Ouvrir la liste' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Sélection multiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
     expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
   });
@@ -419,10 +419,15 @@ describe('McpPage', () => {
     expect(favoritesHeader).toHaveAttribute('aria-expanded', 'false');
     expect(within(favoritesSection).queryByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Sélection multiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Supprimer la sélection' }));
+    // KT-1895 — the ConfirmDialog names the count and the plugins first.
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer 2 plugins ?' });
+    expect(dialog).toHaveAccessibleDescription('« GitHub Main » et « Slack Main »\nCette action est irréversible.');
+    expect(mcpsApi.deleteConfig).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 2 plugins' }));
     await act(async () => {});
     expect(mcpsApi.deleteConfig).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: 'Fermer la liste' }));
@@ -1092,7 +1097,7 @@ describe('McpPage', () => {
 
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Sélection multiple' })).toBeTruthy();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })).toBeTruthy();
   });
 
   it('shows real plugin capabilities and persists only selectable preferences', async () => {
@@ -3115,7 +3120,7 @@ describe('Plugins list row (KT-1893 inventory)', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Sélection multiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
     const search = screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' });
     fireEvent.change(search, { target: { value: 'Slack' } });
@@ -3184,7 +3189,7 @@ describe('Plugins list row (KT-1893 inventory)', () => {
     const menu = screen.getByRole('menu');
     expect(Array.from(menu.querySelectorAll('[role^="menuitem"]'), item => item.textContent)).toEqual([
       'Nom', 'Type de plugin', 'Portée', 'Ordre inversé',
-      'Sélection multiple', 'Exporter des plugins', 'Importer des plugins', 'Rescanner les .mcp.json des projets',
+      'Sélectionner', 'Exporter des plugins', 'Importer des plugins', 'Rescanner les .mcp.json des projets',
     ]);
   });
 });

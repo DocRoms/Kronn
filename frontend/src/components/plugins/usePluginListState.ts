@@ -291,7 +291,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   };
 
   const handleDeleteSelectedMcpConfigs = async (selected: McpConfigDisplay[]) => {
-    if (selected.length === 0 || !confirm(t('collection.deleteConfirm', selected.length))) return;
     try {
       await Promise.all(selected.map(config => mcpsApi.deleteConfig(config.id)));
       if (selectedConfigId && selected.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);

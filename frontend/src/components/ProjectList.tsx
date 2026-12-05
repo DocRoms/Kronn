@@ -286,7 +286,6 @@ export function ProjectList({
   };
 
   const deleteSelectedProjects = async (selected: Project[]) => {
-    if (selected.length === 0 || !confirm(t('collection.deleteConfirm', selected.length))) return;
     try {
       await Promise.all(selected.map(project => projectsApi.delete(project.id)));
       if (expandedId && selected.some(project => project.id === expandedId)) onSetExpandedId(null);
@@ -459,6 +458,11 @@ export function ProjectList({
             icon: <Trash2 size={15} />,
             danger: true,
             disabled: selected => selected.length === 0,
+            confirm: selected => ({
+              title: tp('projects.bulk.deleteTitle', selected.length),
+              confirmLabel: tp('projects.bulk.deleteAction', selected.length),
+              message: t('collection.confirm.irreversible'),
+            }),
             onSelect: deleteSelectedProjects,
           }]}
           isMobile={isMobile}
@@ -472,9 +476,6 @@ export function ProjectList({
             openCollection: t('collection.openCollection'),
             closeCollection: t('collection.closeCollection'),
             selectItem: t('collection.selectItem'),
-            selectMultiple: t('collection.selectMultiple'),
-            cancelSelection: t('collection.cancelSelection'),
-            selectedCount: count => t('collection.selectedCount', count),
             rowActions: t('collection.moreActions'),
             addFavorite: t('wf.pin'),
             removeFavorite: t('wf.unpin'),

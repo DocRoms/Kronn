@@ -114,6 +114,12 @@ function chooseListMenu(name: string) {
   fireEvent.click(screen.getByRole('menuitem', { name }));
 }
 
+/** KT-1895 — "…" > Select, the one way into the bulk selection. */
+function enterSelection() {
+  fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+}
+
 function getCanonicalPageRow(title: string): HTMLElement {
   const section = document.querySelector('[data-section-id="projects"]') as HTMLElement;
   return within(section).getByLabelText(new RegExp(`pages\\.(?:open|select):${title}`));
@@ -1403,7 +1409,7 @@ describe('PagesPage', () => {
   it('uses checkbox semantics for transient Page bulk selection', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    chooseListMenu('pages.bulk.start');
+    enterSelection();
     const row = screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' });
     expect(row).not.toBeChecked();
     fireEvent.click(row);
@@ -1425,12 +1431,12 @@ describe('PagesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-sidebar-rail');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
-    chooseListMenu('pages.bulk.start');
+    enterSelection();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Audience collection.selectItem' }));
     expect(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' })).toBeChecked();
-    fireEvent.click(screen.getByLabelText('pages.mosaic.open:2'));
-    expect(screen.getByLabelText('pages.mosaic.open:2').closest('details')).toHaveAttribute('open');
+    fireEvent.click(screen.getByRole('button', { name: 'pages.mosaic.open:2' }));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
   it('opens selected Pages in one external mosaic tab with count-specific presets', async () => {
@@ -1440,41 +1446,30 @@ describe('PagesPage', () => {
 
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
-    chooseListMenu('pages.bulk.start');
+    enterSelection();
     fireEvent.click(getCanonicalPageRow('Adobe Signals'));
     fireEvent.click(getCanonicalPageRow('Audience'));
     fireEvent.click(getCanonicalPageRow('Acquisition'));
 
-    const mosaicMenu = screen.getByLabelText('pages.mosaic.open:3');
-    const mosaicDetails = mosaicMenu.closest('details') as HTMLDetailsElement;
-    const mosaicPopover = mosaicDetails.querySelector('.live-pages-mosaic-popover') as HTMLElement;
-    vi.stubGlobal('innerWidth', 360);
-    vi.stubGlobal('innerHeight', 180);
-    vi.spyOn(mosaicMenu, 'getBoundingClientRect').mockReturnValue({
-      x: 300, y: 140, top: 140, right: 328, bottom: 168, left: 300,
-      width: 28, height: 28, toJSON: () => ({}),
-    });
-    Object.defineProperty(mosaicPopover, 'scrollHeight', { configurable: true, value: 240 });
-    expect(mosaicMenu).toHaveAttribute('aria-disabled', 'false');
+    // KT-1895 — the mosaic is a bulk action whose menu lists the layouts for the count.
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const mosaicMenu = screen.getByRole('button', { name: 'pages.mosaic.open:3' });
+    expect(mosaicMenu).toHaveAttribute('aria-haspopup', 'menu');
     fireEvent.click(mosaicMenu);
-    await waitFor(() => expect(mosaicDetails).toHaveAttribute('data-placement', 'up'));
-    expect(mosaicDetails.style.getPropertyValue('--mosaic-popover-top')).toBe('8px');
-    expect(mosaicDetails.style.getPropertyValue('--mosaic-popover-left')).toBe('104px');
-    expect(mosaicDetails.style.getPropertyValue('--mosaic-popover-max-height')).toBe('126px');
-
-    const auto = screen.getByRole('link', { name: 'pages.mosaic.layout.auto' });
-    expect(auto).toHaveAttribute(
-      'href',
+    const layouts = within(screen.getByRole('menu')).getAllByRole('menuitem').map(item => item.textContent);
+    expect(layouts).toEqual([
+      'pages.mosaic.layout.auto', 'pages.mosaic.layout.threeTop', 'pages.mosaic.layout.threeBottom',
+      'pages.mosaic.layout.threeLeft', 'pages.mosaic.layout.threeRight',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'pages.mosaic.layout.auto' }));
+    expect(open).toHaveBeenCalledWith(
       `${window.location.origin}/standalone/pages/mosaic?page=page-1&page=page-2&page=page-3&layout=auto`,
+      '_blank',
+      'noopener,noreferrer',
     );
-    expect(auto).toHaveAttribute('target', '_blank');
-    expect(auto).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(screen.getByRole('link', { name: 'pages.mosaic.layout.threeTop' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'pages.mosaic.layout.threeBottom' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'pages.mosaic.layout.threeLeft' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'pages.mosaic.layout.threeRight' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'pages.mosaic.layout.twoColumns' })).toBeNull();
-    vi.unstubAllGlobals();
+    // Opening a mosaic in another tab keeps the selection for a next action.
+    expect(screen.getByRole('checkbox', { name: 'Acquisition collection.selectItem' })).toBeChecked();
+    open.mockRestore();
   });
 
   it('renders authored HTML in a script-only opaque sandbox', async () => {
@@ -2136,10 +2131,12 @@ describe('PagesPage', () => {
       expect(rows.every(row => row.querySelectorAll('.lucide-star').length === 1)).toBe(true);
     });
 
-    chooseListMenu('pages.bulk.start');
+    enterSelection();
     fireEvent.click(getCanonicalPageRow('Adobe Signals'));
-    vi.stubGlobal('confirm', vi.fn(() => true));
-    fireEvent.click(screen.getByTitle('pages.archive'));
+    fireEvent.click(within(screen.getByRole('group', { name: 'collection.selection.label' })).getByRole('button', { name: 'pages.archive' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'pages.bulk.archiveTitle:1' });
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Adobe Signals');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'pages.bulk.archiveAction:1' }));
     await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith(page.id, { archived: true }));
   });
 
@@ -2196,7 +2193,6 @@ describe('PagesPage', () => {
   it('uses the shared row menu and complete keyboard footer', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    vi.stubGlobal('confirm', vi.fn(() => true));
     const { container } = render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
 
@@ -2206,6 +2202,10 @@ describe('PagesPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(page.id));
     fireEvent.click(within(row).getByRole('button', { name: 'collection.moreActions · Adobe Signals' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'pages.archive' }));
+    // KT-1895 — a row's archive asks in a ConfirmDialog naming the Artifact.
+    const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.archiveTitle:1' });
+    expect(pagesApi.update).not.toHaveBeenCalledWith(page.id, { archived: true });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'pages.bulk.archiveAction:1' }));
     await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith(page.id, { archived: true }));
 
     const footer = container.querySelector('.disc-sidebar-footer') as HTMLElement;
@@ -2442,8 +2442,6 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     });
 
     it('ends the « … » menu with Delete; every former header action stays reachable (KT-1898)', async () => {
-      const confirm = vi.fn(() => false);
-      vi.stubGlobal('confirm', confirm);
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
       expect(screen.getByRole('heading', { level: 1, name: 'Adobe Signals' })).toBeInTheDocument();
@@ -2453,8 +2451,10 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(items.map(item => item.textContent)).toEqual(['pages.editHtml', 'pages.rename', 'pages.archive', 'pages.delete']);
       expect(items[3]).toHaveAttribute('data-destructive', 'true');
       fireEvent.click(items[3]);
-      // The existing confirmation still guards it.
-      expect(confirm).toHaveBeenCalledWith('pages.bulk.confirmDelete:1');
+      // KT-1895 — a ConfirmDialog naming the Artifact still guards it.
+      const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.deleteTitle:1' });
+      expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Adobe Signals\ncollection.confirm.irreversible');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
       expect(pagesApi.delete).not.toHaveBeenCalled();
     });
 
@@ -2672,7 +2672,6 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     });
 
     it('deleting one Artifact of the folder deletes it and the folder no longer lists it', async () => {
-      vi.stubGlobal('confirm', vi.fn(() => true));
       render(<PagesPage />);
       const folderNode = await findRunFolder();
       fireEvent.click(within(folderNode).getByText('pages.runFolders.folder:Jeux,4'));
@@ -2681,6 +2680,8 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       vi.mocked(pagesApi.runFolders).mockResolvedValue([folder([link('render-main', '', 'main', 'opus')])]);
       fireEvent.click(within(folderNode).getByRole('button', { name: 'collection.moreActions · Jeux · jeu · Qwen' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'pages.delete' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.deleteTitle:1' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'pages.bulk.deleteAction:1' }));
       await waitFor(() => expect(pagesApi.delete).toHaveBeenCalledWith('render-qwen'));
       await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('Qwen · qwen3')).toBeNull());
       expect(within(runFolder() as HTMLElement).getByText('wf.shadow.compare.main · opus')).toBeInTheDocument();
@@ -2812,7 +2813,6 @@ describe('Artifacts list row (KT-1893 inventory)', () => {
   it('keeps every row action, badge, section and list-bar entry', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    vi.stubGlobal('confirm', vi.fn(() => true));
     const favorite: LivePage = { ...page, id: 'fav', title: 'Fav board', slug: 'fav-board', pinned: true, html_size_bytes: 5 * 1024 * 1024 };
     const archived: LivePage = { ...page, id: 'old', title: 'Old board', slug: 'old-board', archived: true };
     const inProject: LivePage = { ...page, id: 'alpha-page', title: 'Alpha board', slug: 'alpha-board', project_id: 'p-alpha' };
@@ -2870,8 +2870,8 @@ describe('Artifacts list row (KT-1893 inventory)', () => {
     // List bar, footer offer.
     expect(screen.getByRole('button', { name: 'pages.import.title' })).toHaveAttribute('data-size', 'sm');
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-    expect(Array.from(screen.getByRole('menu').querySelectorAll('[role="menuitem"]'), item => item.textContent))
-      .toEqual(['pages.bulk.start', 'pages.refresh']);
+    expect(Array.from(screen.getByRole('menu').querySelectorAll('[role^="menuitem"]'), item => item.textContent))
+      .toEqual(['collection.select', 'pages.refresh']);
     expect(await screen.findByTestId('default-todo-offer')).toBeInTheDocument();
   });
 });

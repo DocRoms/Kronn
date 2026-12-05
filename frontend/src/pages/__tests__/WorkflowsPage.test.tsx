@@ -921,13 +921,16 @@ describe('WorkflowsPage', () => {
       choose('État', 'Désactivés');
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       // Every row still on screen is selectable, and only those.
       const checkboxes = within(sidebar).getAllByRole('checkbox');
       expect(checkboxes).toHaveLength(1);
       for (const checkbox of checkboxes) await act(async () => { fireEvent.click(checkbox); });
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+      // KT-1895 — nothing goes before the ConfirmDialog is answered.
+      expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
       expect(mockWorkflowsApi.delete).toHaveBeenCalledTimes(1);
       expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-beta');
     });
@@ -947,7 +950,7 @@ describe('WorkflowsPage', () => {
       expect(within(within(menu).getByRole('group', { name: 'Trier par' })).getAllByRole('menuitemradio').map(item => item.textContent))
         .toEqual(['Nom', 'Dernière modification', 'Dernière ouverture']);
       expect(within(menu).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'true');
-      expect(within(menu).getByRole('menuitem', { name: /Sélection multiple/ })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitemcheckbox', { name: 'Sélectionner' })).toBeInTheDocument();
       expect(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' })).toHaveAttribute('aria-checked', 'false');
       fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
       expect(screen.queryByRole('menu', { name: 'Autres actions' })).toBeNull();
@@ -1027,11 +1030,14 @@ describe('WorkflowsPage', () => {
       fireEvent.click(toggle('Favoris seulement'));
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       const boxes = screen.getAllByRole('checkbox');
       expect(boxes).toHaveLength(1);
       await act(async () => { fireEvent.click(boxes[0]); });
       await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+      // KT-1895 — nothing goes before the ConfirmDialog is answered.
+      expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
       expect(mockWorkflowsApi.delete).toHaveBeenCalledTimes(1);
       expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-alpha');
     });
@@ -1041,7 +1047,7 @@ describe('WorkflowsPage', () => {
       fireEvent.click(automationSectionToggle('kind:workflows'));
       expect(rows(sidebar)).toHaveLength(3);
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
     });
 
@@ -1141,7 +1147,11 @@ describe('WorkflowsPage', () => {
 
         fireEvent.click(within(row('One api')).getByRole('button', { name: 'Plus d’actions · One api' }));
         await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' })); });
-        expect(confirm).toHaveBeenCalled();
+        // KT-1895 — a ConfirmDialog naming the row, never the native confirm.
+        const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer 1 élément ?' });
+        expect(dialog).toHaveAccessibleDescription('« One api »\nCette action est irréversible.');
+        expect(quickApisApi.delete).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 1 élément' })); });
         expect(quickApisApi.delete).toHaveBeenCalledWith('qa-one');
       });
 
@@ -1150,7 +1160,7 @@ describe('WorkflowsPage', () => {
         chooseAutomationGroupBy('Aucun');
         expect(within(row('One prompt')).getByText('Quick Prompts · Claude Code')).toBeInTheDocument();
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Autres actions' })); });
-        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+        await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
         expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
         expect(within(sidebar).getByRole('checkbox', { name: 'One api sélectionné' })).toBeInTheDocument();
       });
@@ -1164,7 +1174,7 @@ describe('WorkflowsPage', () => {
         const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
         expect(items.slice(0, 3).map(item => [item.getAttribute('role'), item.textContent, item.getAttribute('aria-checked')]))
           .toEqual([['menuitemradio', 'Type', 'true'], ['menuitemradio', 'Projet', 'false'], ['menuitemradio', 'Aucun', 'false']]);
-        expect(items[items.length - 1]).toHaveTextContent('Sélection multiple');
+        expect(items[items.length - 1]).toHaveTextContent('Sélectionner');
 
         // The menu opens on its first entry, and the arrows walk it without
         // moving the list's row focus.
@@ -2010,6 +2020,9 @@ describe('WorkflowsPage', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: /Supprimer/ }));
     });
+    await act(async () => {
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Supprimer 1 élément' }));
+    });
 
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-row');
   });
@@ -2042,7 +2055,7 @@ describe('WorkflowsPage', () => {
 
     // Selection mode is one click away, in the sidebar's own menu.
     await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
 
     const checkbox = screen.getAllByRole('checkbox')
       .find(node => node.getAttribute('aria-label')?.includes('BulkOne'));
@@ -2050,6 +2063,7 @@ describe('WorkflowsPage', () => {
     await act(async () => { fireEvent.click(checkbox!); });
 
     await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-bulk');
   });
 

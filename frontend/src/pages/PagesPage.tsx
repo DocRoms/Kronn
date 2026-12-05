@@ -223,7 +223,7 @@ export function PagesPage({
   onNavigateWorkflow,
   onNavigateDiscussion,
 }: PagesPageProps) {
-  const { locale, t } = useT();
+  const { locale, t, tp } = useT();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const isMobile = useIsMobile();
   const [initialPageNavigation] = useState(readPageNavigation);
@@ -327,7 +327,6 @@ export function PagesPage({
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
   };
   const exportMenuRef = useDismissibleDetails<HTMLDetailsElement>();
-  const mosaicMenuRef = useDismissibleDetails<HTMLDetailsElement>();
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const [datasetUsage, setDatasetUsage] = useState<LivePageDatasetUsage[]>([]);
   const [datasetExportBusy, setDatasetExportBusy] = useState(false);
@@ -859,14 +858,11 @@ export function PagesPage({
   }, [detail]);
 
   // Returns whether the action actually applied — the shell only leaves its
-  // own selection mode when this resolves `true` (a cancelled confirm or a
-  // failed request must leave the selection exactly as the user left it).
+  // own selection mode when this resolves `true` (a failed request must leave
+  // the selection exactly as the user left it). KT-1895 — the shell asks
+  // before an archive or a delete.
   const runBulkAction = useAsyncGuard(async (action: 'archive' | 'restore' | 'delete', ids: string[]): Promise<boolean> => {
     if (ids.length === 0) return false;
-    const confirmationKey = action === 'delete'
-      ? 'pages.bulk.confirmDelete'
-      : action === 'archive' ? 'pages.bulk.confirmArchive' : null;
-    if (confirmationKey && !window.confirm(t(confirmationKey, ids.length))) return false;
     try {
       if (action === 'delete') {
         await Promise.all(ids.map(id => pagesApi.delete(id)));
@@ -881,6 +877,22 @@ export function PagesPage({
       return false;
     }
   });
+
+  // KT-1895 — one Artifact, from its row or its header: archiving and
+  // deleting ask in a ConfirmDialog that names it, as the bulk actions do.
+  const runOneAction = useCallback(async (action: 'archive' | 'restore' | 'delete', target: { id: string; title: string }) => {
+    if (action !== 'restore') {
+      const named = t('collection.confirm.itemName', target.title);
+      const confirmed = await confirm({
+        title: tp(action === 'delete' ? 'pages.bulk.deleteTitle' : 'pages.bulk.archiveTitle', 1),
+        message: action === 'delete' ? `${named}\n${t('collection.confirm.irreversible')}` : named,
+        confirmLabel: tp(action === 'delete' ? 'pages.bulk.deleteAction' : 'pages.bulk.archiveAction', 1),
+        tone: action === 'delete' ? 'danger' : 'primary',
+      });
+      if (!confirmed) return false;
+    }
+    return runBulkAction(action, [target.id]);
+  }, [confirm, runBulkAction, t, tp]);
 
   // KT-1990 — « Delete the folder »: the run's Artifacts go, the run stays.
   const deleteRunFolder = useAsyncGuard(async (folder: StepArtifactFolder): Promise<boolean> => {
@@ -959,12 +971,12 @@ export function PagesPage({
       rowActions: page => [
         { id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(page.id) },
         page.archived
-          ? { id: 'restore', label: t('pages.restore'), icon: <RotateCcw />, onSelect: () => { void runBulkAction('restore', [page.id]); } }
-          : { id: 'archive', label: t('pages.archive'), icon: <Archive />, onSelect: () => { void runBulkAction('archive', [page.id]); } },
+          ? { id: 'restore', label: t('pages.restore'), icon: <RotateCcw />, onSelect: () => { void runOneAction('restore', page); } }
+          : { id: 'archive', label: t('pages.archive'), icon: <Archive />, onSelect: () => { void runOneAction('archive', page); } },
       ],
-      destructiveRowAction: page => ({ id: 'delete', label: t('pages.delete'), icon: <Trash2 />, onSelect: () => { void runBulkAction('delete', [page.id]); } }),
+      destructiveRowAction: page => ({ id: 'delete', label: t('pages.delete'), icon: <Trash2 />, onSelect: () => { void runOneAction('delete', page); } }),
     };
-  }, [runBulkAction, runLinks, t, toast]);
+  }, [runOneAction, runLinks, t, toast]);
 
   // KT-2033 — once the question closes, the focus comes back to the folders:
   // the folder's « … » when nothing was deleted, else the next or the previous
@@ -1136,50 +1148,6 @@ export function PagesPage({
       default: return t('pages.mosaic.layout.auto');
     }
   }, [t]);
-  const positionMosaicMenu = useCallback(() => {
-    const menu = mosaicMenuRef.current;
-    const trigger = menu?.querySelector('summary');
-    const popover = menu?.querySelector<HTMLElement>('.live-pages-mosaic-popover');
-    if (!menu || !trigger || !popover) return;
-
-    const viewportMargin = 8;
-    const triggerGap = 6;
-    const preferredWidth = 224;
-    const triggerRect = trigger.getBoundingClientRect();
-    const width = Math.min(preferredWidth, Math.max(0, window.innerWidth - viewportMargin * 2));
-    const desiredHeight = Math.min(
-      popover.scrollHeight || 260,
-      Math.max(0, window.innerHeight - viewportMargin * 2),
-    );
-    const availableBelow = Math.max(
-      0,
-      window.innerHeight - viewportMargin - triggerRect.bottom - triggerGap,
-    );
-    const availableAbove = Math.max(0, triggerRect.top - viewportMargin - triggerGap);
-    const opensUp = desiredHeight > availableBelow && availableAbove > availableBelow;
-    const maxHeight = opensUp ? availableAbove : availableBelow;
-    const renderedHeight = Math.min(desiredHeight, maxHeight);
-    const left = Math.min(
-      Math.max(viewportMargin, triggerRect.right - width),
-      Math.max(viewportMargin, window.innerWidth - viewportMargin - width),
-    );
-    const top = opensUp
-      ? Math.max(viewportMargin, triggerRect.top - triggerGap - renderedHeight)
-      : triggerRect.bottom + triggerGap;
-
-    menu.dataset.placement = opensUp ? 'up' : 'down';
-    menu.style.setProperty('--mosaic-popover-left', `${left}px`);
-    menu.style.setProperty('--mosaic-popover-top', `${top}px`);
-    menu.style.setProperty('--mosaic-popover-width', `${width}px`);
-    menu.style.setProperty('--mosaic-popover-max-height', `${maxHeight}px`);
-  }, [mosaicMenuRef]);
-  useEffect(() => {
-    const reposition = () => {
-      if (mosaicMenuRef.current?.open) positionMosaicMenu();
-    };
-    window.addEventListener('resize', reposition);
-    return () => window.removeEventListener('resize', reposition);
-  }, [mosaicMenuRef, positionMosaicMenu]);
   const document = useMemo(
     () => revisionHtml ? buildSandboxDocument(revisionHtml, bridgeChannel, hostTheme(), hostThemeTokens()) : '',
     [bridgeChannel, revisionHtml],
@@ -1322,10 +1290,31 @@ export function PagesPage({
         sections={pageSections}
         actions={[
           {
+            // KT-1895 — a mosaic of the selection, in the layout chosen from its menu.
+            id: 'mosaic',
+            label: t('pages.mosaic.open', selectedIds.size),
+            icon: <PanelsTopLeft size={14} />,
+            disabled: items => items.length < 2,
+            disabledTitle: () => t('pages.mosaic.minimum'),
+            choices: items => {
+              const ids = items.map(page => page.id);
+              return livePageMosaicLayouts(ids.length).map(layout => ({
+                id: layout,
+                label: mosaicLayoutLabel(layout),
+                icon: <span className="live-pages-mosaic-layout-preview" data-layout={layout}><i /><i /><i /></span>,
+                onSelect: () => { window.open(standaloneLivePageMosaicUrl(ids, layout), '_blank', 'noopener,noreferrer'); },
+              }));
+            },
+          },
+          {
             id: 'archive',
             label: t('pages.archive'),
             icon: <Archive size={14} />,
             disabled: items => items.length === 0,
+            confirm: items => ({
+              title: tp('pages.bulk.archiveTitle', items.length),
+              confirmLabel: tp('pages.bulk.archiveAction', items.length),
+            }),
             onSelect: async items => {
               if (!await runBulkAction('archive', items.map(p => p.id))) throw new Error('archive not applied');
             },
@@ -1345,6 +1334,11 @@ export function PagesPage({
             icon: <Trash2 size={14} />,
             danger: true,
             disabled: items => items.length === 0,
+            confirm: items => ({
+              title: tp('pages.bulk.deleteTitle', items.length),
+              confirmLabel: tp('pages.bulk.deleteAction', items.length),
+              message: t('collection.confirm.irreversible'),
+            }),
             onSelect: async items => {
               if (!await runBulkAction('delete', items.map(p => p.id))) throw new Error('delete not applied');
             },
@@ -1357,53 +1351,11 @@ export function PagesPage({
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
           selectItem: t('collection.selectItem'),
-          selectMultiple: t('pages.bulk.start'),
-          cancelSelection: t('pages.bulk.cancel'),
-          selectedCount: count => t('pages.bulk.selected', count),
           rowActions: t('collection.moreActions'),
           addFavorite: t('pages.favorite'),
           removeFavorite: t('pages.unfavorite'),
         }}
         slots={{
-          selectionActionsExtra: ({ items }) => {
-            const ids = items.map(p => p.id);
-            return <details
-              className="live-pages-mosaic-menu"
-              ref={mosaicMenuRef}
-              onToggle={event => { if (event.currentTarget.open) positionMosaicMenu(); }}
-            >
-              <summary
-                aria-label={ids.length >= 2 ? t('pages.mosaic.open', ids.length) : t('pages.mosaic.minimum')}
-                aria-disabled={ids.length < 2}
-                title={ids.length >= 2 ? t('pages.mosaic.open', ids.length) : t('pages.mosaic.minimum')}
-                onClick={event => { if (ids.length < 2) event.preventDefault(); }}
-              >
-                <PanelsTopLeft size={14} />
-              </summary>
-              {ids.length >= 2 && (
-                <div className="live-pages-mosaic-popover">
-                  <strong>{t('pages.mosaic.chooseLayout')}</strong>
-                  {livePageMosaicLayouts(ids.length).map(layout => (
-                    <a
-                      key={layout}
-                      href={standaloneLivePageMosaicUrl(ids, layout)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        if (mosaicMenuRef.current) mosaicMenuRef.current.open = false;
-                        setSelectedIds(new Set());
-                      }}
-                    >
-                      <span className="live-pages-mosaic-layout-preview" data-layout={layout} aria-hidden="true">
-                        <i /><i /><i />
-                      </span>
-                      <span>{mosaicLayoutLabel(layout)}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </details>;
-          },
           // The offer of Kronn's own todo board is no row: it sits above the shortcut hints.
           sidebarFooter: <>
             <DefaultTodoOffer refreshKey={pages} onInstalled={pageId => { void refresh(pageId); }} />
@@ -1538,14 +1490,14 @@ export function PagesPage({
                     id: detail.archived ? 'restore' : 'archive',
                     label: t(detail.archived ? 'pages.restore' : 'pages.archive'),
                     icon: detail.archived ? <RotateCcw size={14} /> : <Archive size={14} />,
-                    onSelect: () => { void runBulkAction(detail.archived ? 'restore' : 'archive', [detail.id]); },
+                    onSelect: () => { void runOneAction(detail.archived ? 'restore' : 'archive', detail); },
                   },
                 ],
                 destructiveItem: {
                   id: 'delete',
                   label: t('pages.delete'),
                   icon: <Trash2 size={14} />,
-                  onSelect: () => { void runBulkAction('delete', [detail.id]); },
+                  onSelect: () => { void runOneAction('delete', detail); },
                 },
               }}
             />

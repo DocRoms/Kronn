@@ -2588,8 +2588,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     refetchQE();
     refetchSkills();
   };
+  // KT-1895 — a delete asks first, from the selection bar or a row's menu.
+  const automationDeleteConfirm = (items: AutomationResource[]) => ({
+    title: tp('automation.bulk.deleteTitle', items.length),
+    confirmLabel: tp('automation.bulk.deleteAction', items.length),
+    message: t('collection.confirm.irreversible'),
+  });
   const deleteOneAutomation = async (resource: AutomationResource) => {
-    if (!confirm(t('collection.deleteConfirm', 1))) return;
+    const request = automationDeleteConfirm([resource]);
+    const confirmed = await askConfirm({ ...request, message: `${t('collection.confirm.itemName', resource.name)}\n${request.message}` });
+    if (!confirmed) return;
     try {
       await deleteAutomationResource(resource);
     } catch (e) {
@@ -2726,8 +2734,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           icon: <Trash2 size={15} />,
           danger: true,
           disabled: items => items.length === 0,
+          confirm: automationDeleteConfirm,
           onSelect: async items => {
-            if (!confirm(t('collection.deleteConfirm', items.length))) return;
             // Each one is deleted on its own: a failure on the third must not
             // hide that the first two are gone, and the list is reloaded from
             // the server rather than guessed at.
@@ -2765,9 +2773,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
           selectItem: t('collection.selectItem'),
-          selectMultiple: t('automation.selectMultiple'),
-          cancelSelection: t('automation.cancelSelection'),
-          selectedCount: count => t('automation.selectedCount', count),
           rowActions: t('collection.moreActions'),
           addFavorite: t('wf.pin'),
           removeFavorite: t('wf.unpin'),

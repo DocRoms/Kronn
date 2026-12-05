@@ -7,14 +7,11 @@
 /* KT-1888 — the mobile list is a drawer: a dialog one of its actions opens must show above it. */
 .collection-shell[data-mobile="true"] .collection-shell-sidebar { position: absolute; inset: 0; z-index: var(--kr-z-drawer); width: 100%; min-width: 0; }
 .collection-shell-titlebar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 12px 10px; border-bottom: 1px solid var(--kr-border-light); background: var(--kr-bg-surface); }
-.collection-shell-titlebar[data-selection-mode="true"] { background: rgba(var(--kr-accent-rgb), 0.06); }
 .collection-shell-title { min-width: 0; flex: 1; overflow: hidden; display: flex; align-items: center; gap: var(--kr-sp-1); color: var(--kr-text-primary); font-size: var(--kr-fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.collection-shell-titlebar[data-selection-mode="true"] .collection-shell-title { color: var(--kr-accent-ink); font-size: var(--kr-fs-sm); }
 .collection-shell-title-count { color: var(--kr-text-tertiary); font-size: inherit; font-weight: 500; }
 .collection-shell-title-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
 .collection-shell-title-menu { position: relative; }
 .collection-shell-title-menu .collection-shell-menu { z-index: 20; }
-.collection-shell-actions { display: flex; align-items: center; gap: var(--kr-sp-2); }
 /* KT-1894 — the list bar: the search field and the Filter button, the hint,
    the Filter popover and the chips of the filters in force. */
 .collection-shell-header { position: relative; display: flex; flex-direction: column; gap: var(--kr-space-2); padding: 10px 12px 8px; border-bottom: 1px solid var(--kr-border-ghost); background: var(--kr-bg-surface); }
@@ -35,7 +32,6 @@
 .collection-shell-icon, .collection-shell-open { width: 30px; height: 30px; padding: 0; }
 .collection-shell-titlebar .collection-shell-icon { width: 34px; height: 34px; border: 1px solid var(--kr-border); }
 .collection-shell-titlebar .kr-context-help-trigger { width: 34px; height: 34px; padding: 0; border: 1px solid var(--kr-border); border-radius: var(--kr-r-sm); }
-.collection-shell-icon[data-danger="true"] { color: var(--kr-error); }
 .collection-shell-icon:hover, .collection-shell-icon:focus-visible, .collection-shell-clear:hover, .collection-shell-clear:focus-visible { background: var(--kr-bg-hover); color: var(--kr-text-primary); }
 .collection-shell-icon:focus-visible, .collection-shell-clear:focus-visible, .collection-shell-open:focus-visible, .collection-shell-menu button:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
 .collection-shell-list { flex: 1; margin: 0; overflow-y: auto; padding: var(--kr-sp-2); list-style: none; }
@@ -51,7 +47,6 @@
   justify-content: center;
   color: var(--kr-text-faint);
 }
-.collection-shell-actions { position: absolute; top: var(--kr-sp-3); right: var(--kr-sp-3); }
 .collection-shell-menu { position: absolute; top: calc(100% + var(--kr-sp-1)); right: 0; display: grid; min-width: 240px; max-width: min(320px, calc(100vw - 32px)); padding: var(--kr-sp-1); border: 1px solid var(--kr-border-strong); border-radius: var(--kr-r-md); background: var(--kr-bg-elevated); box-shadow: var(--kr-shadow-lg); }
 .collection-shell-menu button { display: flex; align-items: center; gap: var(--kr-sp-2); min-height: 34px; padding: 6px var(--kr-sp-2); border: 0; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-primary); font: inherit; font-size: var(--kr-fs-md); line-height: 1.3; text-align: left; white-space: nowrap; cursor: pointer; }
 .collection-shell-menu button > svg { flex-shrink: 0; }
@@ -158,4 +153,31 @@
   flex: 0 0 14px;
   width: 14px;
   place-items: center;
+}
+
+/* KT-1895 — the selection bar, pinned under the list: the count, the bulk
+   actions and Cancel. */
+.collection-shell-selection-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-2) var(--kr-space-3);
+  border-top: 1px solid var(--kr-accent-border);
+  background: var(--kr-accent-bg);
+}
+.collection-shell-selection-count {
+  color: var(--kr-text-primary);
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  white-space: nowrap;
+}
+.collection-shell-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--kr-space-1);
 }

@@ -101,6 +101,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
+import { useConfirm } from '../components/ui/useConfirm';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import {
   composerMentions,
@@ -337,6 +338,8 @@ export function DiscussionsPage({
     try { return localStorage.getItem('kronn:sidebarCollapsed') === 'true'; } catch { return false; }
   });
   const [focusCollapsedSidebarRail, setFocusCollapsedSidebarRail] = useState(false);
+  // KT-1895 — the deletes started from the list ask through a ConfirmDialog.
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   const [activeDiscussionId, setActiveDiscussionId] = useState<string | null>(initialActiveDiscussionId ?? null);
   // KT-1902 — the messages unfolded in the open thread; opening another
   // discussion (or reloading) starts folded again.
@@ -3338,7 +3341,13 @@ export function DiscussionsPage({
     if (keptWorktree) toast(t('disc.deleteWorktreeKept', keptWorktree), 'info');
   }, [abortControllers, cleanupStreamBase, t, toast]);
   const handleDiscDelete = useCallback(async (discId: string) => {
-    if (!confirm(t('disc.confirmDelete'))) return;
+    const title = allDiscussions.find(disc => disc.id === discId)?.title;
+    const confirmed = await askConfirm({
+      title: t('disc.confirmDelete'),
+      message: [title && t('collection.confirm.itemName', title), t('collection.confirm.irreversible')].filter(Boolean).join('\n'),
+      confirmLabel: t('disc.deleteConfirmLabel'),
+    });
+    if (!confirmed) return;
     const [refusal] = await deleteDiscussions(
       [discId], discussionsApi.delete, forgetDeletedDiscussion, deletingDiscussionsRef.current,
     );
@@ -3348,7 +3357,7 @@ export function DiscussionsPage({
     }
     setActiveDiscussionId(prev => prev === discId ? null : prev);
     refetchDiscussions();
-  }, [refetchDiscussions, forgetDeletedDiscussion, t, toast]);
+  }, [allDiscussions, askConfirm, refetchDiscussions, forgetDeletedDiscussion, t, toast]);
   const handleDiscUnarchive = useCallback(async (discId: string) => {
     await discussionsApi.update(discId, { archived: false });
     refetchDiscussions();
@@ -3517,11 +3526,16 @@ export function DiscussionsPage({
     // delete with no confirmation. Removing a contact tears down the
     // shared-discussion bridge and revokes every shared message —
     // costly to recreate. Now a confirm is required.
-    if (!confirm(t('contacts.deleteConfirm'))) return;
+    const confirmed = await askConfirm({
+      title: t('contacts.deleteTitle'),
+      message: t('contacts.deleteConfirm'),
+      confirmLabel: t('contacts.deleteConfirmLabel'),
+    });
+    if (!confirmed) return;
     await contactsApi.delete(id);
     setContactsList(prev => prev.filter(x => x.id !== id));
     toast(t('contacts.deleted'), 'success');
-  }, [toast, t]);
+  }, [askConfirm, toast, t]);
 
   const handleEditMessage = async () => {
     if (!activeDiscussionId || !activeDiscussion || !editingMsgId || !editingText.trim()) return;
@@ -4034,6 +4048,7 @@ export function DiscussionsPage({
 
   return (
     <div className="disc-root">
+      {confirmDialog}
       {/* Sidebar — collapsed mode shows a thin rail with expand button */}
       {!isMobile && (sidebarCollapsed || gitPanelExpanded) ? (
         <CollectionSidebarRail

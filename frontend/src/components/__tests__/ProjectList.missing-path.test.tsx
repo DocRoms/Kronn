@@ -89,7 +89,6 @@ describe('ProjectList — missing-path banner', () => {
     deleteProject.mockClear();
     dockerRunning.mockClear();
     dockerRunning.mockResolvedValue({ project_ids: [], checked_at: '2026-08-30T08:00:00Z' });
-    vi.stubGlobal('confirm', () => true);
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   });
 
@@ -151,7 +150,7 @@ describe('ProjectList — missing-path banner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ }));
     expect(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ })).toBeChecked();
   });
@@ -293,10 +292,15 @@ describe('ProjectList — missing-path banner', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.deleteSelected' }));
+    // KT-1895 — a ConfirmDialog names the count and the projects; nothing is deleted before it.
+    const dialog = screen.getByRole('alertdialog', { name: 'projects.bulk.deleteTitle 2' });
+    expect(dialog).toHaveAccessibleDescription(/collection\.confirm\.itemName Alpha.*collection\.confirm\.itemName Beta/);
+    expect(deleteProject).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'projects.bulk.deleteAction 2' }));
     await waitFor(() => expect(deleteProject).toHaveBeenCalledTimes(2));
     expect(onRefetch).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
@@ -600,7 +604,7 @@ describe('Projects list row (KT-1893 inventory)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
     expect([...screen.getByRole('group', { name: 'collection.sort.label' }).querySelectorAll('[role^="menuitem"]')].map(entry => entry.textContent))
       .toEqual(['projects.master.sort.name', 'projects.master.sort.updated', 'projects.master.sort.status', 'projects.master.sort.techDebt', 'collection.sort.reverse']);
-    expect(screen.getByRole('menuitem', { name: 'collection.selectMultiple' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'collection.select' })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     // The hidden project waits behind its filter, with its marker.

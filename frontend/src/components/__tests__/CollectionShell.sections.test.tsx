@@ -18,7 +18,7 @@ type Item = { id: string; name: string; favorite?: boolean; group: 'a' | 'b' };
 const items: Item[] = Array.from({ length: 7 }, (_, i) => ({ id: `i${i}`, name: `Item ${i}`, group: i < 5 ? 'a' : 'b', favorite: i === 0 }));
 const labels = {
   search: 'Search', favorites: 'Favorites', moreActions: 'More actions',
-  openCollection: 'Open', closeCollection: 'Close', selectItem: 'selected', selectMultiple: 'Select several',
+  openCollection: 'Open', closeCollection: 'Close', selectItem: 'selected',
   rowActions: 'Actions', addFavorite: 'Add to favorites', removeFavorite: 'Remove from favorites',
   showMore: (count: number) => `Show ${count} more`,
 };
@@ -42,6 +42,7 @@ function Fixture(props: Partial<CollectionShellProps<Item>> & { onToggleSection?
       sort, onSortChange: setSort, sortReversed, onSortReversedChange: setSortReversed,
     }}
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
+    actions={[{ id: 'delete', label: 'Delete', icon: <span />, onSelect: () => {} }]}
     labels={labels}
     slots={{ renderDetail: () => null, renderEmpty: () => <>Nothing</> }}
     sidebarOnly
@@ -77,7 +78,7 @@ describe('CollectionShell — list bar', () => {
     expect(screen.getByRole('button', { name: 'New thing' })).toHaveAttribute('data-variant', 'neutral');
   });
 
-  it('lists "select several" first, then the page entries after a separator, with an announced count', () => {
+  it('lists "Select" first, then the page entries after a separator, with an announced count', () => {
     const onImport = vi.fn();
     render(<Fixture menuActions={[
       { id: 'import', label: 'Import', onSelect: onImport },
@@ -86,8 +87,8 @@ describe('CollectionShell — list bar', () => {
     ]} />);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const menu = screen.getByRole('menu', { name: 'More actions' });
-    expect(within(menu).getAllByRole('menuitem').map(item => item.getAttribute('aria-label') ?? item.textContent))
-      .toEqual(['Select several', 'Import', 'Mark all read', 'Unavailable']);
+    expect(Array.from(menu.querySelectorAll('[role^="menuitem"]'), item => item.getAttribute('aria-label') ?? item.textContent))
+      .toEqual(['collection.select', 'Import', 'Mark all read', 'Unavailable']);
     expect(within(menu).getByRole('separator')).toBeInTheDocument();
     const read = within(menu).getByRole('menuitem', { name: 'Mark all read' });
     expect(read).toHaveAttribute('title', '3 unread messages');
@@ -328,7 +329,7 @@ describe('CollectionShell — CollectionRow', () => {
     expect(document.querySelector('[data-row-id="i1"]')).toHaveAttribute('data-selected', 'true');
     expect(screen.getByRole('button', { name: 'Item 1' })).toHaveAttribute('aria-current', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Select several' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     expect(screen.queryByRole('button', { name: 'Actions · Item 1' })).toBeNull();
     // In selection mode the row toggles its checkbox instead of opening.
     fireEvent.click(screen.getByRole('button', { name: 'Item 2' }));
@@ -364,7 +365,7 @@ describe('CollectionShell — list settings (KT-1893)', () => {
     expect(within(group).getByRole('menuitemcheckbox', { name: 'Reverse' })).toHaveAttribute('aria-checked', 'false');
     // Settings, then "select", then the page's actions.
     const order = Array.from(menu.querySelectorAll('[role^="menuitem"]'), item => item.textContent);
-    expect(order).toEqual(['Name', 'Kind', 'Reverse', 'Select several', 'Export']);
+    expect(order).toEqual(['Name', 'Kind', 'Reverse', 'collection.select', 'Export']);
     // The arrows walk the settings with the actions.
     expect(within(group).getByRole('menuitemradio', { name: 'Name' })).toHaveFocus();
     fireEvent.keyDown(menu, { key: 'ArrowDown' });

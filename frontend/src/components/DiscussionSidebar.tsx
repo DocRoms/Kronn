@@ -15,6 +15,7 @@ import { CollectionShell, type CollectionMenuAction, type CollectionSectionsCont
 import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
 import type { CollectionSection, CollectionSectionTool } from './CollectionSection';
 import type { MenuItem } from './ui/Menu';
+import { useConfirm } from './ui/useConfirm';
 import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink } from '../types/generated';
 import type { MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
@@ -222,6 +223,7 @@ export function DiscussionSidebar({
   onOpenGlobalSearchResult,
 }: DiscussionSidebarProps) {
   const { t: tUi, tp } = useT();
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   // KT-1894 — typing filters the rows by title; Enter also runs the bounded
   // backend search over the messages, for the query it was pressed on.
   const [discSearchFilter, setDiscSearchFilter] = useState('');
@@ -701,7 +703,14 @@ export function DiscussionSidebar({
         if (onRetryBatch && qpId) {
           actions.push({
             id: 'retry', label: t('disc.batchRetryAction'), icon: <RotateCcw />,
-            onSelect: () => { if (confirm(t('disc.batchRetryConfirm', bg.total, campaign.label))) onRetryBatch(bg.runId, qpId, discIds); },
+            onSelect: () => {
+              void askConfirm({
+                title: t('disc.batchRetryTitle'),
+                message: t('disc.batchRetryConfirm', bg.total, campaign.label),
+                confirmLabel: t('disc.batchRetryConfirmLabel'),
+                tone: 'primary',
+              }).then(ok => { if (ok) onRetryBatch(bg.runId, qpId, discIds); });
+            },
           });
         }
         actions.push({ id: 'copy-run-id', label: t('disc.batchCopyRunId', bg.runId), icon: <Copy />, onSelect: () => copyId(bg.runId) });
@@ -721,7 +730,13 @@ export function DiscussionSidebar({
           actions,
           destructiveAction: onDeleteBatch ? {
             id: 'delete', label: t('disc.batchDeleteAction'), icon: <Trash2 />,
-            onSelect: () => { if (confirm(t('disc.batchDeleteConfirm', bg.total, campaign.label))) onDeleteBatch(bg.runId, bg.total); },
+            onSelect: () => {
+              void askConfirm({
+                title: t('disc.batchDeleteTitle', bg.total),
+                message: t('disc.batchDeleteConfirm', bg.total, campaign.label),
+                confirmLabel: t('disc.batchDeleteConfirmLabel'),
+              }).then(ok => { if (ok) onDeleteBatch(bg.runId, bg.total); });
+            },
           } : undefined,
         };
       });
@@ -1171,8 +1186,11 @@ export function DiscussionSidebar({
             label: t('disc.bulk.archive'),
             icon: <Archive size={14} />,
             disabled: items => items.length === 0 || !onBulkArchive,
+            confirm: items => ({
+              title: tp('disc.bulk.archiveTitle', items.length),
+              confirmLabel: tp('disc.bulk.archiveAction', items.length),
+            }),
             onSelect: async items => {
-              if (!confirm(t('disc.bulk.confirmArchive', items.length))) throw new Error('cancelled');
               try {
                 await onBulkArchive?.(items.map(disc => disc.id));
               } catch {
@@ -1187,8 +1205,12 @@ export function DiscussionSidebar({
             icon: <Trash2 size={14} />,
             danger: true,
             disabled: items => items.length === 0 || !onBulkDelete,
+            confirm: items => ({
+              title: tp('disc.bulk.deleteTitle', items.length),
+              confirmLabel: tp('disc.bulk.deleteAction', items.length),
+              message: t('collection.confirm.irreversible'),
+            }),
             onSelect: async items => {
-              if (!confirm(t('disc.bulk.confirmDelete', items.length))) throw new Error('cancelled');
               try {
                 await onBulkDelete?.(items.map(disc => disc.id));
               } catch (error) {
@@ -1212,9 +1234,6 @@ export function DiscussionSidebar({
           openCollection: t('disc.openSidebar'),
           closeCollection: t('disc.closeSidebar'),
           selectItem: t('disc.select'),
-          selectMultiple: t('disc.bulk.start'),
-          cancelSelection: t('disc.bulk.cancel'),
-          selectedCount: count => t('disc.bulk.selected', count),
           rowActions: t('disc.actions'),
           addFavorite: t('disc.pin'),
           removeFavorite: t('disc.unpin'),
@@ -1230,6 +1249,7 @@ export function DiscussionSidebar({
           />,
         }}
       />
+      {confirmDialog}
     </>
   );
 }
