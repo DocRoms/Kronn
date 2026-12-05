@@ -900,6 +900,7 @@ If a referenced field doesn't resolve, the placeholder stays literal (`{{steps.X
 ### ConditionAction (in `on_result`)
 
 - `{ "type": "Stop" }` — halt the workflow (e.g., no results found)
+- `{ "type": "Guard" }` — a gate refused on purpose (PR not approved yet, ticket not in To Deploy): the run ends `StoppedByGuard`, not `Failed`, with the step output as the reason, even when the step itself failed (an Exec `exit 2` → `contains: "exit_2"`); no `on_failure` rollback. Use it instead of a `BLOCAGE:` text contract
 - `{ "type": "Skip" }` — skip the next step
 - `{ "type": "Goto", "step_name": "step-name", "max_iterations": 5 }` — jump to a specific step. **`max_iterations` is a per-edge cap**: after N fires of THIS Goto, the runner falls through (doesn't jump anymore), the run continues past the loop. `null`/omitted = no per-edge limit (only the workflow-level `loop_detection_max_revisits` guard applies). Use for self-correcting loops (review → implement, max 5 attempts).
 

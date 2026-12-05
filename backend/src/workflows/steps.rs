@@ -465,6 +465,9 @@ pub async fn execute_step(
                 ConditionAction::Stop => {
                     "the workflow will stop (no further steps needed)".to_string()
                 }
+                ConditionAction::Guard => {
+                    "the workflow will stop here: a precondition is not met".to_string()
+                }
                 ConditionAction::Skip => "the next step will be skipped".to_string(),
                 ConditionAction::Goto { step_name, .. } => {
                     format!("the workflow will jump to step '{}'", step_name)
@@ -1054,11 +1057,7 @@ pub async fn execute_step(
                     }
                 }
 
-                let condition_result = condition_action.as_ref().map(|a| match a {
-                    ConditionAction::Stop => "Stop".to_string(),
-                    ConditionAction::Skip => "Skip".to_string(),
-                    ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-                });
+                let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
                 // Record whether the structured contract was actually met.
                 // Downstream code (UI badge, SuccessDegraded status, health

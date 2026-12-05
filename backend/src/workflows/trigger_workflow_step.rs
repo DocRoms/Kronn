@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use crate::models::{ConditionAction, RunStatus, StepResult, Workflow, WorkflowStep};
+use crate::models::{RunStatus, StepResult, Workflow, WorkflowStep};
 
 use super::steps::StepOutcome;
 use super::template::TemplateContext;
@@ -200,11 +200,9 @@ fn outcome(
     child_run_id: Option<String>,
 ) -> StepOutcome {
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|action| match action {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action
+        .as_ref()
+        .map(|action| action.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),
@@ -238,6 +236,7 @@ fn outcome(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+    use crate::models::ConditionAction;
 
     fn workflow(id: &str, value: serde_json::Value) -> Workflow {
         let mut base = json!({
