@@ -752,7 +752,10 @@ async fn a_short_rate_limit_is_waited_after_another_retry_of_the_same_turn() {
     .await
     .unwrap();
     let retried = claim_when_due(&db, &job.id).await;
-    assert_eq!(retried.turn_attempts, 2, "the overload retry ran the turn again");
+    assert_eq!(
+        retried.turn_attempts, 2,
+        "the overload retry ran the turn again"
+    );
 
     assert!(intercept_failed_turn_among(&state, &retried, SHORT_RATE_LIMIT, Some(usable())).await);
 
@@ -805,7 +808,10 @@ async fn a_restart_during_the_wait_keeps_the_wait_on_the_replacement_dispatch() 
         replacement.available_at,
         waiting.available_at
     );
-    assert_eq!(replacement.last_error, waiting.last_error, "the wait is still said");
+    assert_eq!(
+        replacement.last_error, waiting.last_error,
+        "the wait is still said"
+    );
     assert_eq!(wait_notices(&db, &was).await.len(), 1, "no second notice");
 
     // The reset has passed, the provider still refuses: the wait was spent.
@@ -846,7 +852,10 @@ async fn a_wait_that_ended_during_the_restart_is_not_carried() {
         .unwrap();
     let replacement = dispatch_of(
         &db,
-        exec_of(&db, &was.id).await.dispatch_job_id.expect("a dispatch"),
+        exec_of(&db, &was.id)
+            .await
+            .dispatch_job_id
+            .expect("a dispatch"),
     )
     .await;
     assert!(replacement.available_at <= before + chrono::Duration::seconds(1));

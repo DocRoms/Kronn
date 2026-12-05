@@ -703,7 +703,9 @@ async fn wait_for_announced_reset(
     let after = if target.has_chain {
         "If it is refused again, the fallback chain applies.".to_string()
     } else {
-        format!("If it is refused again, the turn ends: no fallback chain can take it from {agent}.")
+        format!(
+            "If it is refused again, the turn ends: no fallback chain can take it from {agent}."
+        )
     };
     let worker_notice = system_notice(
         format!(
