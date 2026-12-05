@@ -58,7 +58,7 @@ holds the same 4.5:1 as the added and removed text.
   media query. A breakpoint is the first width of the wider layout, as in
   `useIsMobile(bp)`: a stylesheet writes `@media (max-width: <bp - 1>px)`,
   a script uses `BREAKPOINTS`; `useIsMobile()` defaults to `BREAKPOINTS.md`.
-  `[src: file: frontend/src/styles/designTokens.ts:138#BREAKPOINTS]`
+  `[src: file: frontend/src/styles/designTokens.ts:147#BREAKPOINTS]`
   `[src: file: frontend/src/hooks/useMediaQuery.ts:5#useIsMobile]`
 - **Why 640 / 768 / 900** (count of 2026-11-21, all `@media (max-width)`, no `min-width`; `useIsMobile` arguments): small widths — 640 px ×13 + `useIsMobile(641)` ×1, 560 ×11, 700 ×12, 720 ×6, 680 ×4; middle — 760 px ×15 and the `useIsMobile()` default 768 ×8 call sites + 767 px ×1; large — 900 px ×10 + `useIsMobile(900)` ×1, then 980/1050 ×2, `useIsMobile(1024/1100)` ×1.
   640 and 900 are the most used in their range. 760 and 768 are one threshold 8 px apart (24 uses); 768 is kept because the hook default can then read the token with no behaviour change, while 760 would leave CSS and JS split.

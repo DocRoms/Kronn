@@ -79,7 +79,7 @@ entry is an arrival like any other.
   `[src: file: frontend/src/routes/appRoutes.tsx:14-31]`
   `[src: file: frontend/src/routes/dashboardRoutes.tsx:19-41#dashboardRoutes]`
   `[src: file: frontend/src/App.tsx:209-210#Outlet]`
-  `[src: file: frontend/src/pages/Dashboard.tsx:1242-1244#Outlet]`
+  `[src: file: frontend/src/pages/Dashboard.tsx:1245-1247#Outlet]`
 - **Paths** — spelled out once, in `lib/routes.ts`. Components navigate with
   `useKronnNavigate()`, never with a literal path.
   `[src: file: frontend/src/lib/routes.ts:1-8]`
@@ -190,7 +190,7 @@ the owner**: its badge counts the rows in « Vous attend » only. Its accessible
 name states the counts. It owns its polling (3 s while something moves, 15 s idle,
 once more on open and when the tab returns), so a refresh re-renders the bell and
 its panel, not the dashboard.
-[src: file: frontend/src/pages/Dashboard.tsx:789#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:792#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:45#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:78#waitingOnOwnerCount]
 [src: file: frontend/src/components/activity/ActivityBell.css:14-44#data-running]
@@ -328,7 +328,7 @@ separator; each page keeps ownership of its header layout and spacing. The
 content pane sits inside the full-bleed page shell with the shared compact inset,
 border and radius; Discussions and Artifacts apply that frame directly to their
 long-lived right pane so their internal scroll areas remain stable.
-`[src: file: frontend/src/pages/DiscussionsPage.css:641-654#disc-chat-area]`
+`[src: file: frontend/src/pages/DiscussionsPage.css:638-651#disc-chat-area]`
 `[src: file: frontend/src/pages/PagesPage.css:38-51#live-pages-viewer]`
 `[src: file: frontend/src/components/CollectionShell.css:2-5#collection-detail-header]`
 Automation has no additional page-title band: the selected workflow, Quick
@@ -344,7 +344,7 @@ mounted. The page passes `loadState` to the list shell, which shows its loader
 inside the sidebar list, and the detail slot shows its own loader, so
 asynchronous fleet loading cannot shift the page structure.
 `[src: file: frontend/src/components/ProjectList.tsx:464#loadState]`
-`[src: file: frontend/src/components/CollectionShell.tsx:768-769#loadState]`
+`[src: file: frontend/src/components/CollectionShell.tsx:770-771#loadState]`
 `[src: file: frontend/src/components/ProjectList.tsx:498-503#project-detail-loading]`
 `[src: file: frontend/src/routes/ProjectsRoute.tsx:37#projectsLoading]`
 
@@ -456,7 +456,7 @@ adapted to light and dark themes in aliases, message attribution, comparisons,
 workflow summaries and the shared agent selector.
 `[src: file: frontend/src/lib/constants.ts:207-223#agentTextColor]`
 `[src: file: frontend/src/styles/tokens.css:86-88#kr-agent-nvidia-text]`
-`[src: file: frontend/src/styles/tokens.css:391-392#kr-agent-nvidia-text]`
+`[src: file: frontend/src/styles/tokens.css:397-398#kr-agent-nvidia-text]`
 
 **Quick Prompt Compare details:** a completed or live Compare opens a dedicated
 multi-column workspace whose columns can be reordered without losing their
