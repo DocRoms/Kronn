@@ -159,6 +159,23 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Details: every detail screen (discussion, workflow, Quick Prompt, quick
+  action, quick exec, Artifact, project, task, plugin) shares one header. The
+  title is the page's h1; then one main action, up to two others, « Details »,
+  and a « … » menu whose last entry is Delete, behind a confirmation. A plugin
+  opens in the centre like the others. Under 640 px the header wraps and the
+  actions of a discussion show as icons (KT-1898).
+- Details: « Details » opens the same side panel everywhere. It sits beside
+  the page from 640 px and full screen below, and closes with Escape. The audit
+  history, a Quick Prompt's versions and a task's activity moved into it; the
+  four hand-made drawers are gone. Notes close with Escape too and keep their
+  unsent draft per discussion (KT-1900).
+- Tasks: the task header starts, finishes, unblocks or reopens the task, and
+  « Hand to an agent » opens the launch dialog through a linked discussion; with
+  none, it says why and offers to link one (KT-1901).
+- One solid button per screen: only the screen's main action is filled, and
+  green is used for a status only. A running workflow's Stop takes Launch's
+  place; Plugins' « Test all » becomes a plain button (KT-1899).
 - Workflows: a BatchApiCall item keeps its JSON type when it is the lone
   placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
   sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a
