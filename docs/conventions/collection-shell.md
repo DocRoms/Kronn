@@ -2,33 +2,40 @@
 
 Projects, Discussions, Plugins, Artifacts, Planning, and Automations compose the
 shared collection shell, while retaining their domain data and detail actions.
+The shell draws the list bar, the rows and the sections from the data each page
+gives; no page renders its own list.
 [src: file: frontend/src/components/ProjectList.tsx:414-440#CollectionShell]
-[src: file: frontend/src/components/DiscussionSidebar.tsx:1166-1181#CollectionShell]
-[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:31-53]
-[src: file: frontend/src/pages/PagesPage.tsx:1007-1245#CollectionShell]
-[src: file: frontend/src/pages/PlanningPage.tsx:543-571#CollectionShell]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2574-2595#CollectionShell]
+[src: file: frontend/src/components/DiscussionSidebar.tsx:1106-1131#CollectionShell]
+[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:159-205#CollectionShell]
+[src: file: frontend/src/pages/PagesPage.tsx:1254-1270#CollectionShell]
+[src: file: frontend/src/pages/PlanningPage.tsx:540-568#CollectionShell]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2686-2719#CollectionShell]
 
 ## Shared interaction contract
 
 | Concern | Rule and source |
 | --- | --- |
-| Keyboard and focus | `/` targets search outside editable controls; arrows, Home, and End move between enabled visible rows. [src: file: frontend/src/components/CollectionShell.tsx:353-363#handleGlobalSearchShortcut] [src: file: frontend/src/components/CollectionShell.tsx:390-412#onSidebarKeyDown] |
-| Accessible state | The sidebar and search have labels; the search declares `/`, selected rows expose `aria-current`, and the default multi-select control is a checkbox. [src: file: frontend/src/components/CollectionShell.tsx:451-452#sidebar] [src: file: frontend/src/components/CollectionShell.tsx:502-507#aria-keyshortcuts] [src: file: frontend/src/components/CollectionShell.tsx:435-440#getRowProps] [src: file: frontend/src/components/CollectionShell.tsx:524-526#aria-current] |
-| Selection | Opt-in `selectedIds` are pruned against refreshed item identifiers. [src: file: frontend/src/components/CollectionShell.tsx:274-279#pruneCollectionSelection] |
-| Dismissal | The action menu focuses its first enabled item; Escape and outside dismissal restore its trigger. Mobile Escape and item selection use the same collapse path, which restores focus to the opener. [src: file: frontend/src/components/CollectionShell.tsx:281-284#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:231-248#CollectionSidebarRail] [src: file: frontend/src/components/CollectionShell.tsx:335-351#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:365-374#closeMobileSidebar] [src: file: frontend/src/components/CollectionShell.tsx:376-379#selectItem] [src: file: frontend/src/components/CollectionShell.tsx:288-292#collapseSidebar] |
-| Empty state | KT-1897: the page gives the words of `empty` (first use, no result, nothing selected); the shell draws each with `EmptyState` and its action (`createAction`, or clear the search and filters), a loader while `loadState` is loading, and nothing once it failed. A `sidebarOnly` page draws the nothing-selected state itself. [src: file: frontend/src/components/CollectionShell.tsx:519-531#renderEmpty] |
+| List bar | Title and count, the page's own actions (`headerActions`), the `+` (`createAction`, never solid), the "…" menu and the collapse button; under it the search with the Filter button. [src: file: frontend/src/components/CollectionShell.tsx:776-812#createAction] [src: file: frontend/src/components/CollectionShell.tsx:815-844#SearchField] |
+| Rows | One `CollectionRow` per item, drawn from the page's `row` getters: title, markers, badges, one meta line, a status, an accessory, the star, and a "…" menu whose one destructive entry comes last. `isSelectable` false keeps a row out of a bulk selection. [src: file: frontend/src/components/CollectionRow.tsx:53-75#CollectionRowModel] [src: file: frontend/src/components/CollectionShell.tsx:588-609#renderRow] |
+| Sections | `sections` builds the groups from the filtered items: counted, collapsible, nested, capped with a "show more". The collapsed state goes through `persistence.collapsedSections` / `onToggleSection`, or a section's own `collapsed` / `onToggle`; without either, the shell keeps it for the session. [src: file: frontend/src/components/CollectionSection.tsx:22-61#CollectionSection] [src: file: frontend/src/components/CollectionShell.tsx:570-582#isSectionCollapsed] |
+| Search, filters, sort | The search matches `getSearchText` (the label by default), unless `filterQuery` is false because the page or the server searches itself. A filter is declared only in `filters`: a choice (`options`) or an on/off switch, in one Filter popover after "Favourites only"; a filter in force shows as a removable chip, with "Clear filters". The shell applies a filter's `matches`; without it the page applies it (`itemFilter`, a server query). `sorts` become a "Sort by" group of the "…" menu with a reverse toggle; the page orders `items`. [src: file: frontend/src/components/CollectionShell.tsx:28-50#CollectionFilterGroup] [src: file: frontend/src/components/CollectionShell.tsx:437-451#visibleItems] [src: file: frontend/src/components/CollectionShell.tsx:847-874#filtersOpen] [src: file: frontend/src/components/CollectionShell.tsx:682-695#sortActions] |
+| Persistence | The shell stores nothing: `persistence` carries the query, "Favourites only", the filter values, the sort and the collapsed sections. `useCollectionView(page)` keeps "Favourites only", the filters and the sort under `kronn:collection-view:<page>`, synced with the server UI preferences; the search text is not kept. [src: file: frontend/src/components/CollectionShell.tsx:52-71#CollectionPersistence] [src: file: frontend/src/hooks/useCollectionView.ts:6-12#CollectionView] [src: file: frontend/src/hooks/useCollectionView.ts:15#COLLECTION_VIEW_PREFIX] [src: file: frontend/src/lib/uiPreferences.ts:61#SYNCED_PREFIXES] |
+| Keyboard and focus | `/` targets search outside editable controls; arrows, Home, and End move between enabled visible rows. [src: file: frontend/src/components/CollectionShell.tsx:535-545#handleGlobalSearchShortcut] [src: file: frontend/src/components/CollectionShell.tsx:635-664#onSidebarKeyDown] |
+| Accessible state | The sidebar and search have labels; the search declares `/`, the open row exposes `aria-current`, and a row's selection control is a checkbox named after the row. [src: file: frontend/src/components/CollectionShell.tsx:774-775#sidebar] [src: file: frontend/src/components/CollectionShell.tsx:826-831#aria-keyshortcuts] [src: file: frontend/src/components/CollectionRow.tsx:186-199#aria-current] |
+| Selection | "…" > Select enters the one selection mode when the page passes `selectedIds`, `onSelectedIdsChange` and `actions`. The rows show their checkbox and a click toggles it (Shift+click selects a range); a bar under the list holds the live count, the actions and Cancel. The focus moves to the first box; Escape or Cancel leaves and gives it back to "…". An action with `confirm` asks in a `ConfirmDialog` naming the first three titles and how many more; `choices` makes it a menu. A failed action keeps the selection, and ids that leave `items` are pruned. [src: file: frontend/src/components/CollectionShell.tsx:385#canSelect] [src: file: frontend/src/components/CollectionShell.tsx:457-489#enterSelectionMode] [src: file: frontend/src/components/CollectionShell.tsx:612-642#toggleMultiSelection] [src: file: frontend/src/components/CollectionShell.tsx:750-759#confirmRequest] [src: file: frontend/src/components/CollectionShell.tsx:898-904#selectionMode] [src: file: frontend/src/components/CollectionShell.tsx:412-417#pruneCollectionSelection] |
+| Dismissal | The action menu focuses its first enabled item; Escape and outside dismissal restore its trigger. The Filter popover closes the same way and gives the focus back to its button. Mobile Escape and item selection use the same collapse path, which restores focus to the opener. [src: file: frontend/src/components/CollectionShell.tsx:419-422#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:320-337#CollectionSidebarRail] [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:509-533#filtersOpen] [src: file: frontend/src/components/CollectionShell.tsx:547-556#closeMobileSidebar] [src: file: frontend/src/components/CollectionShell.tsx:558-562#selectItem] [src: file: frontend/src/components/CollectionShell.tsx:426-430#collapseSidebar] |
+| Empty state | The page gives the words of `empty` (first use, no result, nothing selected); the shell draws each with `EmptyState` and its action (`createAction`, or clear the search and filters), a loader while `loadState` is loading, and nothing once it failed. A `sidebarOnly` page draws the nothing-selected state itself. [src: file: frontend/src/components/CollectionShell.tsx:761-772#emptyList] [src: file: frontend/src/components/CollectionShell.tsx:931-936#nothingSelected] |
 
 ## Six-family surface matrix
 
 | Surface | Keyboard / ARIA | Closure | Persistence | Selection |
 | --- | --- | --- | --- | --- |
-| Projects | Multi-select project rows use checkbox semantics and names. [src: file: frontend/src/components/ProjectList.tsx:442-443#selectedIds] | Shared menu/sidebar dismissal. [src: file: frontend/src/components/CollectionShell.tsx:335-351#closeMenu] | A favorite is the project's `pinned`; collapsed sections are stored locally. [src: file: frontend/src/components/ProjectList.tsx:133-142#useObjectPins] [src: file: frontend/src/components/ProjectList.tsx:131#collapsedSections] | Local state; shell-pruned. [src: file: frontend/src/components/ProjectList.tsx:130#selectedIds] |
-| Discussions | The shell receives selected identifiers and global keyboard search. [src: file: frontend/src/components/DiscussionSidebar.tsx:1193-1201#globalSearchShortcut] | Header and batch menus close on Escape and restore their triggers. [src: file: frontend/src/components/DiscussionSidebar.tsx:237-255#openBatchMenuRunId] | Search and grouping are domain-owned; favorites are not supplied to the shell. [src: file: frontend/src/components/DiscussionSidebar.tsx:1180-1186#persistence] | Local state; shell-pruned. [src: file: frontend/src/components/DiscussionSidebar.tsx:242#selectedIds] [src: file: frontend/src/components/DiscussionSidebar.tsx:1189-1190#onSelectedIdsChange] |
-| Plugins | The add-plugin panel is a modal dialog. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:116-123] | Its close button/backdrop invoke the page reset path; shared menu/sidebar dismissal also applies. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:108-131] [src: file: frontend/src/components/CollectionShell.tsx:335-351#closeMenu] | A favorite is the configuration's `pinned`; sort and collapsed groups are local. [src: file: frontend/src/components/plugins/usePluginListState.ts:95-104#useObjectPins] [src: file: frontend/src/components/plugins/usePluginListState.ts:92#collapsedMcpGroups] | Local state; shell-pruned. [src: file: frontend/src/components/plugins/usePluginListState.ts:93#selectedConfigIds] |
-| Artifacts | In selection mode, custom rows are named checkboxes using the select action, not the open action. [src: file: frontend/src/pages/PagesPage.tsx:1221#toggleMultiSelection] | Shared mobile/sidebar dismissal; page-specific dialogs own their closure. [src: file: frontend/src/components/CollectionShell.tsx:365-379#closeMobileSidebar] | Search and validated collapsed sections are local. [src: file: frontend/src/pages/PagesPage.tsx:128-136#readCollapsedPageSections] [src: file: frontend/src/pages/PagesPage.tsx:92#PAGE_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PagesPage.tsx:237#selectedIds] [src: file: frontend/src/pages/PagesPage.tsx:1094#onSelectedIdsChange] |
-| Planning | The shell receives task labels, selection and selection callbacks. [src: file: frontend/src/pages/PlanningPage.tsx:573#getLabel] | The create panel is modal and routes keyboard events to its handler. [src: file: frontend/src/pages/PlanningPage.tsx:337-345#handleCreateModalKeyDown] | A favorite is the task's `pinned`, so a filtered or paginated response cannot lose one; collapsed sections are local. [src: file: frontend/src/pages/PlanningPage.tsx:371-377#useObjectPins] [src: file: frontend/src/pages/PlanningPage.tsx:186#PLANNING_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PlanningPage.tsx:177#selectedIds] [src: file: frontend/src/pages/PlanningPage.tsx:590#onSelectedIdsChange] |
-| Automations | The shell receives its active resource selection. [src: file: frontend/src/pages/WorkflowsPage.tsx:2641-2649#selectedId] | The actions panel closes on Escape and is a modal dialog. [src: file: frontend/src/pages/WorkflowsPage.tsx:715-722#closeOnEscape] [src: file: frontend/src/pages/WorkflowsPage.tsx:2870-2876#aria-modal] | Navigation and valid collapsed-section state are restored locally. [src: file: frontend/src/pages/WorkflowsPage.tsx:271-281#readCollapsedAutomationSections] [src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit] | Local `automationSelection` state, shell-pruned; the bulk delete keeps the selection when a deletion fails. [src: file: frontend/src/pages/WorkflowsPage.tsx:1781#automationSelection] [src: file: frontend/src/pages/WorkflowsPage.tsx:2611-2612#onSelectedIdsChange] [src: file: frontend/src/pages/WorkflowsPage.tsx:1783-1815#deleteAutomationResource] |
+| Projects | Multi-select project rows use checkbox semantics and names. [src: file: frontend/src/components/ProjectList.tsx:442-443#selectedIds] | Shared menu/sidebar dismissal. [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] | A favorite is the project's `pinned`; `useCollectionView` keeps the filter and the sort; collapsed sections are stored locally. [src: file: frontend/src/components/ProjectList.tsx:133-142#useObjectPins] [src: file: frontend/src/components/ProjectList.tsx:124#useCollectionView] [src: file: frontend/src/components/ProjectList.tsx:131#collapsedSections] | Local state; shell-pruned. [src: file: frontend/src/components/ProjectList.tsx:130#selectedIds] |
+| Discussions | The shell receives selected identifiers and global keyboard search. [src: file: frontend/src/components/DiscussionSidebar.tsx:1139-1147#globalSearchShortcut] | The "…" menu and each batch run's section menu (`Menu`) close on Escape and restore their triggers. [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] [src: file: frontend/src/components/DiscussionSidebar.tsx:729-731#actionsLabel] [src: file: frontend/src/components/ui/Menu.tsx:48-53#Escape] | A favorite is the discussion's `pinned`; `useCollectionView` keeps "Favourites only" and the source filter; the page stores the collapsed groups and hands them to the shell; the search is local. [src: file: frontend/src/components/DiscussionSidebar.tsx:580-581#isFavorite] [src: file: frontend/src/components/DiscussionSidebar.tsx:233#useCollectionView] [src: file: frontend/src/components/DiscussionSidebar.tsx:1122-1131#collapsedSections] [src: file: frontend/src/pages/DiscussionsPage.tsx:971#collapsedDiscGroups] | Local state; shell-pruned. [src: file: frontend/src/components/DiscussionSidebar.tsx:255#selectedIds] [src: file: frontend/src/components/DiscussionSidebar.tsx:1135-1136#onSelectedIdsChange] |
+| Plugins | The add-plugin panel is a modal dialog. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:116-123] | Its close button/backdrop invoke the page reset path; shared menu/sidebar dismissal also applies. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:108-131] [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] | A favorite is the configuration's `pinned`; `useCollectionView` keeps the filters and the sort (the former keys are read once); collapsed groups are stored locally. [src: file: frontend/src/components/plugins/usePluginListState.ts:95-104#useObjectPins] [src: file: frontend/src/components/plugins/usePluginListState.ts:76-79#useCollectionView] [src: file: frontend/src/components/plugins/usePluginListState.ts:92#collapsedMcpGroups] | Local state; shell-pruned. [src: file: frontend/src/components/plugins/usePluginListState.ts:93#selectedConfigIds] |
+| Artifacts | In selection mode the shell's rows show a checkbox named after the Artifact, and a click toggles it instead of opening the Artifact. [src: file: frontend/src/components/CollectionRow.tsx:149-156#pickable] [src: file: frontend/src/components/CollectionRow.tsx:186-194#checkbox] | Shared mobile/sidebar dismissal; page-specific dialogs own their closure. [src: file: frontend/src/components/CollectionShell.tsx:547-556#closeMobileSidebar] | The search is local; `useCollectionView` keeps "Favourites only"; validated collapsed sections are stored locally. [src: file: frontend/src/pages/PagesPage.tsx:249-251#useCollectionView] [src: file: frontend/src/pages/PagesPage.tsx:130-138#readCollapsedPageSections] [src: file: frontend/src/pages/PagesPage.tsx:96#PAGE_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PagesPage.tsx:252#selectedIds] [src: file: frontend/src/pages/PagesPage.tsx:1270#onSelectedIdsChange] |
+| Planning | The shell receives task labels, selection and selection callbacks. [src: file: frontend/src/pages/PlanningPage.tsx:569#getLabel] | The create panel is modal and routes keyboard events to its handler. [src: file: frontend/src/pages/PlanningPage.tsx:334-342#handleCreateModalKeyDown] | A favorite is the task's `pinned`, so a filtered or paginated response cannot lose one; `useCollectionView` keeps the filters, which the server applies; collapsed sections are local. [src: file: frontend/src/pages/PlanningPage.tsx:368-374#useObjectPins] [src: file: frontend/src/pages/PlanningPage.tsx:145-146#useCollectionView] [src: file: frontend/src/pages/PlanningPage.tsx:185#PLANNING_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PlanningPage.tsx:176#selectedIds] [src: file: frontend/src/pages/PlanningPage.tsx:586#onSelectedIdsChange] |
+| Automations | The shell receives its open resource as `selectedId`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2749#openAutomationId] | The actions panel closes on Escape and is a modal dialog. [src: file: frontend/src/pages/WorkflowsPage.tsx:670-677#closeOnEscape] [src: file: frontend/src/pages/WorkflowsPage.tsx:2822-2828#aria-modal] | `useCollectionView` keeps the filters but the type, and the sort; navigation, "Group by" and valid collapsed-group state are restored locally. [src: file: frontend/src/pages/WorkflowsPage.tsx:311-315#useCollectionView] [src: file: frontend/src/pages/WorkflowsPage.tsx:200-210#readCollapsedAutomationSections] [src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit] | Local `automationSelection` state, shell-pruned; the bulk delete throws when a deletion fails, so the shell keeps the selection. [src: file: frontend/src/pages/WorkflowsPage.tsx:1762#automationSelection] [src: file: frontend/src/pages/WorkflowsPage.tsx:2719#onSelectedIdsChange] [src: file: frontend/src/pages/WorkflowsPage.tsx:2731-2745#failures] [src: file: frontend/src/components/CollectionShell.tsx:471-483#executeAction] |
 
 ## Visual review matrix
 
@@ -38,12 +45,12 @@ page suite. It does not use a source-text inspection or a generic
 
 | Surface | Desktop and narrow viewport | Empty state | Selection | Open menu |
 | --- | --- | --- | --- | --- |
-| Discussions | Desktop collapse: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:72-78]. Narrow sidebar and close path: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:81-96]. | Narrow empty list: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:84-89]. | Narrow bulk selection: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:91-96]. | Narrow header action disclosure: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:91-94]. |
-| Automations | Desktop collapse: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:275-285]. Narrow rail: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:247-273]. | Narrow empty resources: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:247-250]. | Narrow selected workflow: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:258-266]. | Narrow action dialog: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:269-270]. |
-| Artifacts | Desktop collapse: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:323-334]. Narrow rail: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:428-432]. | Narrow empty list: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:419-422]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:433-436]. | Narrow mosaic menu: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:437-438]. |
-| Projects | Desktop sidebar: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:84-94]. Narrow rail: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:113-135]. | Narrow empty renderer: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:113-116]. | Narrow checkbox selection: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:132-134]. | Narrow shared title menu: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:127-128]. |
-| Planning | Desktop sidebar: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:116-128]. Narrow rail: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:136-156]. | Narrow empty backlog: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:136-141]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:153-155]. | Narrow shared title menu: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:148-149]. |
-| Plugins | Desktop selected detail: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:786-793]. Narrow rail: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:329-350]. | Narrow empty overview: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:331-335]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:347-349]. | Narrow shared title menu: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:342-343]. |
+| Discussions | Desktop collapse: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:77-84]. Narrow sidebar and close path: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:109-124]. | Narrow empty list: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:112-122]. | Narrow bulk selection: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:126-131]. | Narrow header action disclosure: [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:126-128]. |
+| Automations | Desktop collapse: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:426-436]. Narrow rail: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:357-370]. | Narrow empty resources: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:346-348]. | Narrow selected workflow: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:358-364]. | Narrow action dialog: [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:365-368]. |
+| Artifacts | Desktop collapse: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:570-581]. Narrow rail: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:1439-1443]. | Narrow empty list: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:1430-1433]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:1444-1447]. | Narrow mosaic menu: [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:1448-1449]. |
+| Projects | Desktop sidebar: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:99-109]. Narrow rail: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:145-167]. | Narrow empty list: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:146-148]. | Narrow checkbox selection: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:163-166]. | Narrow shared title menu: [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:159-160]. |
+| Planning | Desktop sidebar: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:213-225]. Narrow rail: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:281-301]. | Narrow empty backlog: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:282-286]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:297-300]. | Narrow shared title menu: [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:293-294]. |
+| Plugins | Desktop selected detail: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:784-790]. Narrow rail: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:382-403]. | Narrow empty overview: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:383-388]. | Narrow checkbox selection: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:399-402]. | Narrow shared title menu: [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:395-396]. |
 
 ## KT-495 closure evidence chain
 
@@ -54,12 +61,12 @@ the Planning record. [src: user: 2026-08-30: KT-508 generation 2 reassignment]
 
 | KT-495 DoD | Linked child lots and repository evidence retained for principal review |
 | --- | --- |
-| 1. Responsive master/detail shell across the six surfaces | **KT-504 + KT-505 + KT-506/KT-523 + KT-508**. The shared shell owns selection, sidebar open/close, and mobile collapse; the six real-surface scenarios are listed in the executable matrix. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:274-279#pruneCollectionSelection] [src: file: frontend/src/components/CollectionShell.tsx:288-297#collapseSidebar] [src: file: frontend/src/components/CollectionShell.tsx:365-379#closeMobileSidebar] [src: file: docs/conventions/collection-shell.md:39-46] |
-| 2. Search, filters, favorites, selection, shortcuts, and persistence conventions | **KT-507 + KT-508**. The shell implements search and row keyboard navigation; the persistence and integration matrices retain the cross-family evidence. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:353-363#handleGlobalSearchShortcut] [src: file: frontend/src/components/CollectionShell.tsx:390-412#onSidebarKeyDown] [src: file: docs/conventions/collection-shell.md:154-200] |
-| 3. Shared components, menu, focus, and closure | **KT-504 + KT-507**. The shell opens and closes its action menu, restores its trigger focus, and applies the mobile Escape closure path. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:281-284#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:335-351#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:365-374#closeMobileSidebar] |
-| 4. Business slots and surface-specific behavior for Projects, Planning, and Plugins | **KT-506/KT-523**. Each surface supplies its own state and data to the common shell: Projects, Planning, and Plugins retain independent selected-id state. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/ProjectList.tsx:414-440#CollectionShell] [src: file: frontend/src/pages/PlanningPage.tsx:543-571#CollectionShell] [src: file: frontend/src/components/plugins/usePluginListState.ts:93#selectedConfigIds] |
-| 5. Keyboard, focus, accessible labels, and tests for all six families | **KT-507 + KT-508**. Keyboard handling is in the shared shell and every family has a rendered narrow-viewport regression in the visual matrix. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:390-412#onSidebarKeyDown] [src: file: frontend/src/components/CollectionShell.tsx:451-452#sidebar] [src: file: frontend/src/components/CollectionShell.tsx:502-507#aria-keyshortcuts] [src: file: docs/conventions/collection-shell.md:39-46] |
-| 6. Desktop and responsive visual parity | **KT-508**. The matrix cites the desktop behavior and the narrow rail/sidebar, empty, selection, and open-menu assertions for Discussions, Automations, Artifacts, Projects, Planning, and Plugins. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: docs/conventions/collection-shell.md:39-46] |
+| 1. Responsive master/detail shell across the six surfaces | **KT-504 + KT-505 + KT-506/KT-523 + KT-508**. The shared shell owns selection, sidebar open/close, and mobile collapse; the six real-surface scenarios are listed in the executable matrix. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:412-417#pruneCollectionSelection] [src: file: frontend/src/components/CollectionShell.tsx:426-435#collapseSidebar] [src: file: frontend/src/components/CollectionShell.tsx:547-556#closeMobileSidebar] [src: file: docs/conventions/collection-shell.md:46-53] |
+| 2. Search, filters, favorites, selection, shortcuts, and persistence conventions | **KT-507 + KT-508**. The shell implements search and row keyboard navigation; the persistence and integration matrices retain the cross-family evidence. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:535-545#handleGlobalSearchShortcut] [src: file: frontend/src/components/CollectionShell.tsx:635-657#onSidebarKeyDown] [src: file: docs/conventions/collection-shell.md:169-218] |
+| 3. Shared components, menu, focus, and closure | **KT-504 + KT-507**. The shell opens and closes its action menu, restores its trigger focus, and applies the mobile Escape closure path. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:419-422#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] [src: file: frontend/src/components/CollectionShell.tsx:547-557#closeMobileSidebar] |
+| 4. Business slots and surface-specific behavior for Projects, Planning, and Plugins | **KT-506/KT-523**. Each surface supplies its own state and data to the common shell: Projects, Planning, and Plugins retain independent selected-id state. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/ProjectList.tsx:414-440#CollectionShell] [src: file: frontend/src/pages/PlanningPage.tsx:540-568#CollectionShell] [src: file: frontend/src/components/plugins/usePluginListState.ts:93#selectedConfigIds] |
+| 5. Keyboard, focus, accessible labels, and tests for all six families | **KT-507 + KT-508**. Keyboard handling is in the shared shell and every family has a rendered narrow-viewport regression in the visual matrix. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: frontend/src/components/CollectionShell.tsx:635-657#onSidebarKeyDown] [src: file: frontend/src/components/CollectionShell.tsx:774-775#sidebar] [src: file: frontend/src/components/CollectionShell.tsx:826-831#aria-keyshortcuts] [src: file: docs/conventions/collection-shell.md:46-53] |
+| 6. Desktop and responsive visual parity | **KT-508**. The matrix cites the desktop behavior and the narrow rail/sidebar, empty, selection, and open-menu assertions for Discussions, Automations, Artifacts, Projects, Planning, and Plugins. [src: user: 2026-08-30: KT-508 generation 3 reassignment] [src: file: docs/conventions/collection-shell.md:46-53] |
 
 The six child lots are KT-504, KT-505, KT-506, KT-523, KT-507, and KT-508.
 The principal reviews the six rows above and performs the requested atomic epic
@@ -68,67 +75,75 @@ closure after integration.
 
 ## Automation sidebar (KT-904, moved to the sidebar by KT-912, regrouped by KT-916)
 
-The global Automation page puts its search, "Group by" and filters in the
-sidebar, from top to bottom: the title row (`Automatisation · N`, the `+`, help,
-the ⋯ menu and the collapse button), the search, a "Group by" control, the
-filter chips, then the list. The shell draws the title row and the search field
-(`globalSearchShortcut`, `showSearchClear`); the page fills three slots:
-`afterSidebarHeader` for the control and the chips, `moreActionsMenuExtra` for
-the sort, and `renderList` for the groups. The search has the row to itself: the
-old Filter and Sort icons, the panel of three `<select>` (KT-912) and
-`AutomationToolbar` are gone, as `AutomationFilterBar` was before them. Nothing
-sits above the list: the main column is the viewer only.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2654-2655#globalSearchShortcut]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2697-2709#afterSidebarHeader]
-[src: file: frontend/src/components/AutomationSidebarControls.tsx:44-49#AutomationSidebarControls]
+The global Automation page is a `sidebarOnly` collection shell beside its
+viewer. From top to bottom the sidebar holds the list bar (`Automatisation · N`,
+help, the `+` that opens the actions dialog, the "…" menu and the collapse
+button), the search with the Filter button, the chips of the filters in force,
+then the groups. The page gives data only: `filters`, `sorts`, a "Group by"
+entry of `menuActions`, `row` and `sections`. Nothing sits above the list: the
+main column is the viewer only.
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2686-2702#sidebarOnly]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2779-2782#menuActions]
 
-One filter set narrows the list (`itemFilter`, the search being applied by the
-shell). `/` focuses the search from anywhere on the page, sidebar included. The
-pure rules stay in `lib/automationFilters.ts`.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2600-2601#itemFilter]
-[src: file: frontend/src/lib/automationFilters.ts:118-130#matchesAutomationFilters]
+The page applies the filters and the search itself (`itemFilter` with
+`matchesAutomationFilters`, `filterQuery={false}`), so the search also reads the
+description, the project and the endpoint. `/` focuses the search from anywhere
+on the page, sidebar included. The pure rules stay in `lib/automationFilters.ts`.
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2696-2697#itemFilter]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2754#globalSearchShortcut]
+[src: file: frontend/src/lib/automationFilters.ts:106-118#matchesAutomationFilters]
 
-"Group by" is a segmented control, **Type / Project / None**, Type by default,
-remembered per user in this browser (`kronn:automationGroupBy`, every access
-guarded by try/catch). The groups come from `groupAutomations`; each header has
-a dot, the name, the count and a fold, and the rows under it are 44 px tall (name,
-then trigger, steps and the state of the last run for a workflow). A group's
-fold is kept like the old sections (`kronn:automationCollapsedSections`, keys
-namespaced by grouping: `kind:<type>`, `project:<id>`); a search and a multiple
-selection keep it open, but the group of the open automation folds like the
-others.
-[src: file: frontend/src/lib/automationFilters.ts:193-233#groupAutomations]
+"Group by" is a radio group of the "…" menu, above "Sort by": **Type / Project /
+None**, Type by default, remembered per user in this browser
+(`kronn:automationGroupBy`, every access guarded by try/catch). The groups come
+from `groupAutomations` and become the shell's sections; each header has the
+type's icon or the project's dot, the name, the count and a fold. A row shows the
+name, then one meta line (trigger, steps and the state of the last run for a
+workflow); a running or disabled workflow says so in its status. A group's fold
+is kept in `kronn:automationCollapsedSections` (keys namespaced by grouping:
+`kind:<type>`, `project:<id>`); a search and the selection mode keep every group
+open, but the group of the open automation folds like the others. The skills no
+project uses wait below the groups, folded, until asked for.
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2676-2682#automationMenuActions]
 [src: file: frontend/src/lib/automationSidebarPrefs.ts:12-32#AUTOMATION_GROUP_BY_STORAGE_KEY]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:271-281#readCollapsedAutomationSections]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2785-2790#isGroupCollapsed]
+[src: file: frontend/src/lib/automationFilters.ts:181-221#groupAutomations]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2615-2635#getMeta]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:200-210#readCollapsedAutomationSections]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2638-2674#unfolded]
 
 | Grouping | Rule |
 | --- | --- |
-| Type | One group per type, in the order Workflows / Quick Prompts / Quick APIs / Quick Execs / Skills, empty ones left out. The row no longer repeats its type. [src: file: frontend/src/lib/automationFilters.ts:12-13#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/lib/automationFilters.ts:191-198#AUTOMATION_KIND_FILTERS] |
-| Project | One group per project (by name), then "No project". A skill is attached to every project that lists it in `default_skill_ids`, so it sits under each of them (KT-914). Automations whose only projects are hidden from the page are not listed, as in the old project tree. [src: file: frontend/src/lib/automationSkills.ts:17-21#projectsUsingSkill] [src: file: frontend/src/lib/automationFilters.ts:222-232#automationProjectIds] |
-| None | One flat list, in the sort order. The row names its type again. |
+| Type | One group per type, in the order Workflows / Quick Prompts / Quick APIs / Quick Execs / Skills, empty ones left out. The row's meta line leaves out its type. [src: file: frontend/src/lib/automationFilters.ts:12-13#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/lib/automationFilters.ts:179-186#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/pages/WorkflowsPage.tsx:2618-2623#getMeta] |
+| Project | One group per project (by name), then "No project". A skill is attached to every project that lists it in `default_skill_ids`, so it sits under each of them (KT-914). Automations whose only projects are hidden from the page are not listed, as in the old project tree. [src: file: frontend/src/lib/automationSkills.ts:17-21#projectsUsingSkill] [src: file: frontend/src/lib/automationFilters.ts:210-220#automationProjectIds] |
+| None | One flat list, in the sort order. The row names its type in its meta line. |
 
-The filters are chips on two lines (Type and Project, then the toggles), each of which still wraps on a narrow sidebar:
+The filters sit in the shell's Filter popover, after "Favourites only"; each
+one in force shows as a removable chip under the search, and the chips wrap on a
+narrow sidebar:
 
-| Chip | Rule |
+| Filter | Rule |
 | --- | --- |
-| Type | Reads "All" until a type is picked. A click opens the list of types (All, then the five types), each with its count; choosing one also opens its list in the main column, "All" lifts the filter. It carries the tour anchor `automation-filter-type` (and `data-value`, the chosen type), which the four automation type steps of the tour target: they open the list and pick their type. [src: file: frontend/src/components/AutomationSidebarControls.tsx:143-157#kindChipRef] [src: file: frontend/src/pages/WorkflowsPage.tsx:2552-2555#selectAutomationKindFilter] [src: file: frontend/src/components/tour/tourSteps.ts:256-271#openAutomationKind] |
-| Pinned, Active, Disabled, Recent | Toggles on a second line, under the Type and Project chips. Pinned and Recent are independent and stack. "Active" leaves out only a disabled workflow: a Quick Prompt, API, Exec or Skill has no off switch, so it always counts as active. "Disabled" is its inverse and keeps only the disabled workflows (no Quick item or Skill is ever disabled); the two exclude each other, turning one on turns the other off, so the old workflows can be found, all ticked in "Select multiple" and deleted at once. They combine with the Project, Type and search filters. "Recent" keeps what was opened lately and orders it by last opening, favorites not pulled up. [src: file: frontend/src/lib/automationFilters.ts:79-81#matchesAutomationActive] [src: file: frontend/src/lib/automationSort.ts:66-95#sortAutomationResources] |
-| Project | "+ Project" opens the list of the projects that hold something (and "No project"), each with its count; the choice shows as a removable chip `name ×`, whose name reopens the list. [src: file: frontend/src/lib/automationFilters.ts:161-179#countAutomationProjects] |
-| Counts | Every count reads what choosing it would show given the other filters and the search. [src: file: frontend/src/lib/automationFilters.ts:146-159#countAutomationKinds] |
-| Clear | "Clear filters" shows only while a chip is set (a type other than "All" counts), resets every chip and leaves the search alone (it has its own ✕). The empty list offers it too. [src: file: frontend/src/lib/automationFilters.ts:132-143#activeAutomationFilterCount] [src: file: frontend/src/pages/WorkflowsPage.tsx:2562-2569#clearAutomationFilters] |
+| Type | A select: "All (n)", then the five types, each with its count. Choosing a type also switches the main column to it; "All" lifts the filter. The type is page state, not kept across reloads. It carries the tour anchor `automation-filter-type`, which the four automation type steps of the tour target: they open the Filter popover (`automation-filters`) when it is closed and pick their type. [src: file: frontend/src/pages/WorkflowsPage.tsx:2540-2545#automation-filter-type] [src: file: frontend/src/pages/WorkflowsPage.tsx:2532-2535#selectAutomationKindFilter] [src: file: frontend/src/pages/WorkflowsPage.tsx:2558-2563#setAutomationFilterValue] [src: file: frontend/src/components/tour/tourSteps.ts:266-281#openAutomationKind] |
+| Project | A select of the projects that hold something (and "No project"), each with its count; the current choice stays listed. [src: file: frontend/src/pages/WorkflowsPage.tsx:2546-2551#automationProjectCounts] [src: file: frontend/src/lib/automationFilters.ts:149-167#countAutomationProjects] |
+| State | A select, Active or Disabled, so the two exclude each other. "Active" leaves out only a disabled workflow: a Quick Prompt, API, Exec or Skill has no off switch, so it always counts as active. "Disabled" keeps only the disabled workflows (no Quick item or Skill is ever disabled), so the old workflows can be found, all ticked in the selection mode and deleted at once. [src: file: frontend/src/pages/WorkflowsPage.tsx:2553-2554#state] [src: file: frontend/src/lib/automationFilters.ts:79-85#matchesAutomationActive] |
+| Favourites only, Recent | Switches, independent of each other; every filter combines with the others and the search. "Recent" keeps what was opened lately and orders it by last opening, favorites not pulled up. [src: file: frontend/src/pages/WorkflowsPage.tsx:2556#recent] [src: file: frontend/src/pages/WorkflowsPage.tsx:1024-1028#pinnedFirst] [src: file: frontend/src/lib/automationSort.ts:66-95#sortAutomationResources] |
+| Counts | Every count reads what choosing it would show given the other filters and the search. [src: file: frontend/src/lib/automationFilters.ts:134-147#countAutomationKinds] |
+| Clear | The chips' "Clear filters" resets every filter and leaves the search alone (it has its own ✕); the no-result state's "Clear filters" empties both. [src: file: frontend/src/components/CollectionShell.tsx:395-405#clearSearchAndFilters] [src: file: frontend/src/components/CollectionShell.tsx:865-874#clearFilters] |
 
 The "Recent" history is this browser's (`kronn:automationLastOpened`): opening
 an automation from the sidebar stamps it, and only the latest 20 are kept.
 [src: file: frontend/src/lib/automationSidebarPrefs.ts:59-73#withAutomationOpened]
 
-The sort is set from the header's ⋯ menu, above "Select multiple": Name, Last
-modified, Last opened (`menuitemradio`) and a reverse toggle (`menuitemcheckbox`),
-which the shell's arrow keys walk like any menu item. Favorites stay first
-whatever the criterion; the direction only flips each side of that line.
-[src: file: frontend/src/components/AutomationSidebarControls.tsx:282-317#AutomationSortMenuItems]
+The sort is the "Sort by" group of the "…" menu, after "Group by" and above
+"Select": Name, Last modified, Last opened (`menuitemradio`) and "Reverse order"
+(`menuitemcheckbox`), which the shell's arrow keys walk like any menu item.
+Favorites stay first whatever the criterion; the direction only flips each side
+of that line.
+[src: file: frontend/src/pages/WorkflowsPage.tsx:186-190#AUTOMATION_SORT_LABEL_KEYS]
+[src: file: frontend/src/components/CollectionShell.tsx:682-695#sortActions]
+[src: file: frontend/src/components/CollectionShell.tsx:794-802#menuGroups]
 [src: file: frontend/src/lib/automationSort.ts:66-95#sortAutomationResources]
-[src: file: frontend/src/components/CollectionShell.tsx:414-426#onMenuKeyDown]
+[src: file: frontend/src/components/CollectionShell.tsx:666-680#onMenuKeyDown]
 
 Skills (KT-914) are read from the catalog, not created here: the row opens a
 read-only sheet (`SkillSheet`) whose `SKILL.md` reuses the safe Markdown of the
@@ -140,9 +155,9 @@ modification.
 [src: file: frontend/src/lib/automationSkills.ts:9-13#SKILL_UPDATED_AT] [src: file: frontend/src/lib/automationSkills.ts:23-33#readSkillFavorites] [src: file: frontend/src/components/SkillSheet.tsx:136-139#SkillSheet] [src: file: frontend/src/components/SkillSheet.tsx:217-219#FileText]
 
 At 400 px, where the sidebar is the usual drawer, nothing scrolls sideways: the
-chips wrap onto new lines, "Group by" takes the full width, and a list opens over
-the width of the controls instead of hanging off its chip. There is no "Filters
-(n)" fold on this page any more (`FilterFold` remains for the project tab below).
+Filter popover spans the sidebar and the chips wrap onto new lines. There is no
+"Filters (n)" fold on this page (`FilterFold` remains for the project tab below).
+[src: file: frontend/src/components/CollectionShell.css:22-24#collection-shell-filter-chips]
 
 The project tab's Automation sub-tab (`ProjectRepositoryResourcesPanel`) is
 unchanged: it keeps the fold and the tab's own `rr-chip` for a type filter, All
@@ -182,18 +197,22 @@ received sends it as pins and forgets it once every pin was answered.
 
 ## Executable regression matrix
 
-The shared shell suite exercises the reusable keyboard, checkbox, browser
-storage, filter-reset, and Escape-focus contract. Each family then exercises
-its own integration rather than six aliases of a generic fixture:
+The shared shell suites exercise the list bar, rows and sections, search,
+filters and sort, the selection mode, the empty states, and the keyboard and
+Escape-focus contract.
+[src: file: frontend/src/components/__tests__/CollectionShell.test.tsx:427-548]
+[src: file: frontend/src/components/__tests__/CollectionShell.sections.test.tsx:59-215]
+Each family then exercises its own integration rather than six aliases of a
+generic fixture:
 
 | Surface | Integration coverage |
 | --- | --- |
 | Projects | Favorite written to the project, favorites read from it with a refused pin put back, multi-selection, deletion, and sidebar collapse. [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:285-323] [src: file: frontend/src/components/__tests__/ProjectList.missing-path.test.tsx:325-346] |
-| Discussions | Real discussion bulk-selection, batch action, and Escape-trigger restoration. [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:150-172] [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:215-229] |
+| Discussions | Real discussion bulk-selection, batch action, and Escape-trigger restoration. [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:188-211] [src: file: frontend/src/components/__tests__/DiscussionSidebar.bulkActions.test.tsx:276-289] |
 | Plugins | Favorite written to the configuration, favorites read from it, checkbox selection, deletion, and collapse. [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:405-450] [src: file: frontend/src/pages/__tests__/McpPage.test.tsx:467-482] |
-| Artifacts | Search, pinning, custom checkbox rows, archive selection, and keyboard navigation. [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:874-901] [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:408-416] [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:973-991] |
-| Planning | Favorites read from the task, and a refused pin put back; the page separately exercises bulk archive and keyboard navigation. [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:303-315] [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:317-326] [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:531-557] |
-| Automations | Real workflow/quick-resource favorites, sidebar collapse, and action-dialog dismissal. [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:275-285] [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:301-314] [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:1147-1245] |
+| Artifacts | Search, pinning, checkbox rows, archive selection, and keyboard navigation. [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:2122-2151] [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:1419-1427] [src: file: frontend/src/pages/__tests__/PagesPage.test.tsx:2227-2245] |
+| Planning | Favorites read from the task, and a refused pin put back; the page separately exercises bulk archive and keyboard navigation. [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:303-315] [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:317-326] [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:531-558] [src: file: frontend/src/pages/__tests__/PlanningPage.test.tsx:585-604] |
+| Automations | Real workflow/quick-resource favorites, sidebar collapse, and action-dialog dismissal. [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:1137-1149] [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:426-436] [src: file: frontend/src/pages/__tests__/WorkflowsPage.test.tsx:466-475] |
 
 The hook suite covers the optimistic star, the rollback on a refusal and the
 ignored second click. [src: file: frontend/src/hooks/__tests__/useObjectPins.test.tsx:24-77]
