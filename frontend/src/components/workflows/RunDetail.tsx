@@ -19,6 +19,7 @@ import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { readableStepOutput, stepOutputPreview } from '../../lib/stepOutputText';
+import { runGuardStop } from '../../lib/guardStop';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { Notice } from '../ui/Notice';
 import { StatusBadge } from '../ui/StatusBadge';
@@ -719,6 +720,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
   const CONDITION_LABELS: Record<string, string> = {
     Stop: 'Stop',
     Skip: t('wf.skipNext'),
+    Guard: t('wf.run.conditionGuard'),
   };
 
   const conditionLabel = (cr: string): string => {
@@ -1057,6 +1059,29 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           this static `run.step_results` snapshot which would only update
           on page reload. Splitting the responsibility avoids two parallel
           step lists fighting for the user's attention. */}
+      {/* A run stopped on purpose says which guard stopped it and why,
+          instead of leaving it to the step list. */}
+      {(() => {
+        const stop = runGuardStop(run);
+        if (!stop) return null;
+        return (
+          <div className="wf-guard-stop" role="note" data-testid="wf-guard-stop">
+            <strong><Shield size={13} /> {t('wf.guards.stoppedBy.title')}</strong>
+            {stop.kind === 'timeout' && <p>{t('wf.guards.stoppedBy.timeout', stop.limitSecs)}</p>}
+            {stop.kind === 'maxLlmCalls' && <p>{t('wf.guards.stoppedBy.maxLlmCalls', stop.calls, stop.limit)}</p>}
+            {stop.kind === 'loopDetection' && <p>{t('wf.guards.stoppedBy.loopDetection', stop.stepName, stop.visits)}</p>}
+            {stop.kind === 'engine' && <p>{stop.message}</p>}
+            {stop.kind === 'step' && (
+              <>
+                <p>{t('wf.guards.stoppedBy.step', stop.stepName)}</p>
+                {stop.lines.length > 0 && <pre>{stop.lines.join('\n')}</pre>}
+                {stop.moreLines > 0 && <small>{tp('wf.guards.stoppedBy.moreLines', stop.moreLines)}</small>}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* KT-1524 — run level: which connection refuses its token, in plain
           words, instead of leaving it to the raw output of the failed step. */}
       {run.status !== 'Running' && (() => {
@@ -1245,7 +1270,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       {routedLabel(routed)}
                     </span>
                   ) : sr.condition_result && (
-                    <span className="wf-condition-badge" data-action={sr.condition_result === 'Stop' ? 'stop' : 'other'}>
+                    <span className="wf-condition-badge" data-action={sr.condition_result === 'Stop' || sr.condition_result === 'Guard' ? 'stop' : 'other'}>
                       {conditionLabel(sr.condition_result)}
                     </span>
                   )}
