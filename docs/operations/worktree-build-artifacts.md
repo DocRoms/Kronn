@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:9718-9775#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:9777-9873#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:9605-9622#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:10028-10090#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:9725-9782#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:9784-9880#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:9612-9629#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:10035-10097#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2597-2609#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:14934-14965#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:14941-14972#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1093,8 +1093,8 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2657-2665#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:631-633#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:14262-14267#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:15114-15117#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:14269-14274#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:15121-15124#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8511#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)

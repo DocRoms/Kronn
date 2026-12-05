@@ -5336,6 +5336,7 @@ const es: TranslationDict = {
   'orch.exec.roundsUnlimited': '(sin límite)',
   'orch.exec.queued': 'En cola: hay {0} de {1} workers de tarea locales en ejecución (Ajustes > Workers). Arranca cuando se libera un hueco.',
   'orch.exec.queuedPosition': 'Posición {0} en la cola.',
+  'orch.exec.rateLimitWait': 'Límite de tasa: el worker espera en su propio agente el levantamiento que anunció su proveedor. El turno se reanuda a las {0} (Ajustes > Workers).',
   'orch.extend.current': 'Rondas de revisión usadas: {0} de {1}.',
   'orch.extend.by': 'Rondas a añadir',
   'orch.extend.unlimited': 'Ilimitado (sin tope)',

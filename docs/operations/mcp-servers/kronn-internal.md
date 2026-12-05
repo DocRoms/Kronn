@@ -487,12 +487,12 @@ close the task.
 Delivery refuses a commit whose `Signed-off-by`, `Co-Authored-By` or similar
 identity trailer names anyone but the repository's git identity; a CLI worker
 commits with `git commit -s` and never writes such a line by hand.
-`[src: file: backend/src/api/orchestration.rs:11568-11608#validate_delivery_identity_trailers]`
+`[src: file: backend/src/api/orchestration.rs:11575-11615#validate_delivery_identity_trailers]`
 It also refuses a rework that hands back unchanged the delivery its review sent
 back: the same HEAD with the same claims (a reworded summary is not a change; a
 test run again or new Definition of Done evidence is). A delivery reassigned
 unreviewed, or sent back by the integration, may be handed back as it was.
-`[src: file: backend/src/api/orchestration.rs:11412-11438#unchanged_delivery_refusal]`
+`[src: file: backend/src/api/orchestration.rs:11419-11445#unchanged_delivery_refusal]`
 The principal is either a CLI session joined to the room or the room's own
 native agent during its turn. For the latter Kronn injects
 `KRONN_ROOM_AGENT_CONTEXT` (room, provider, running dispatch, trigger message)
@@ -581,7 +581,7 @@ after the worker delivered and the review passed. The contract is served by
 and a task header (reference, title, status, DoD items); the description and
 the history stay in `task_get`.
 `[src: file: backend/src/core/quick_exec.rs:56-72#ALLOWED_BINARIES]` `[src: file: backend/src/core/quick_exec.rs:400-447#check_command_line]`
-`[src: file: backend/src/api/orchestration.rs:16715-16725#validations_refusal]`
+`[src: file: backend/src/api/orchestration.rs:16722-16732#validations_refusal]`
 
 To correct the gates of an execution that already exists, the principal calls
 `task_exec_reassign({task_execution_id, validations, reason})` — `validations`
@@ -599,7 +599,7 @@ because that tool is already the principal's amendment of a live execution:
 principal-only, reason-journaled, room and evidence kept. `task_exec_review` would
 have let a self-reviewing worker weaken its own gates and ties the swap to the
 persisted `ReviewDecision v1`; `task_exec_prepare` is documented as mutation-free.
-`[src: file: backend/src/api/orchestration.rs:20038-20049#ExecutionAmendment]`
+`[src: file: backend/src/api/orchestration.rs:20045-20056#ExecutionAmendment]`
 
 **Review-round limit (KT-1345).** `task_exec_prepare` and `task_exec_launch` take an optional
 `max_review_rounds`: an integer from 1 to 1000, or `"unlimited"` (no cap; a worker looping on a review
@@ -612,7 +612,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:22660-22665#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:22786-22791#extend_execution_review_rounds]`
 
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
@@ -620,7 +620,7 @@ by Kronn at integration, and the worker commits and delivers in the same turn
 without ever waiting on a background command (its shell tool cuts a command at
 600 s, and a worker that hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
-`[src: file: backend/src/api/orchestration.rs:13648#can_run_shell]`
+`[src: file: backend/src/api/orchestration.rs:13655#can_run_shell]`
 
 `task_exec_status` returns `next_action.tool = task_exec_resume` for an
 integration hold (an Applying-origin checkpoint, a pending integration recovery
@@ -632,9 +632,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:21691-21785#compact_next_action]
-[src: file: backend/src/api/orchestration.rs:18096-18206#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:22249-22293#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:21698-21792#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:18103-18213#resume_blocked_apply]
+[src: file: backend/src/api/orchestration.rs:22375-22419#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6348-6426#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -643,7 +643,7 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:18358-18363#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:18365-18370#resume_execution_answering_within]
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
@@ -675,7 +675,7 @@ candidate are not run again. The relaunched worker is stood down first, and the
 call is refused once the worker committed or left changes since the send-back,
 or delivered again (that delivery is reviewed instead). Attempts stay monotonic:
 the re-validation does not rewind the attempt the send-back opened.
-[src: file: backend/src/api/orchestration.rs:8836-8973#send_back] [src: file: backend/src/api/orchestration.rs:18233-18335#revalidate_sent_back_execution]
+[src: file: backend/src/api/orchestration.rs:8843-8980#send_back] [src: file: backend/src/api/orchestration.rs:18240-18342#revalidate_sent_back_execution]
 [src: file: backend/src/db/orchestration.rs:6077-6150#reopen_approval_after_rework]
 
 `task_exec_status({view: "compact"})` returns id, task, status, attempt,
@@ -707,7 +707,7 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:21553-21608#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/api/orchestration.rs:21560-21615#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:6960-7002#pin_principal_cli_session]`
 
 When the worker identity is not already known, call `agent_list()` first and
@@ -839,8 +839,8 @@ event rows separately persist `actor_session_id` (the CLI session id, or
 of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:5860-5875#_task_exec_identity]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5953-5962#_task_exec_principal]`
-`[src: file: backend/src/api/orchestration.rs:20083-20093#principal_cli_is_authorized]`
-`[src: file: backend/src/api/orchestration.rs:20295-20333#room_agent_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:20090-20100#principal_cli_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:20302-20340#room_agent_is_authorized]`
 `[src: file: backend/src/api/agent_tools.rs:4261-4297#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
 
@@ -870,9 +870,9 @@ to the other executions it coordinates while it works on the accepted execution.
 Both identity values are derived by the trusted bridge and absent from the tool's
 input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
-[src: file: backend/src/api/orchestration.rs:10278-10649#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:10426-10430#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:22884-22885#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:10285-10656#accept_worker_offer_and_attach]
+[src: file: backend/src/api/orchestration.rs:10433-10437#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:23010-23011#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6482-6528#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -890,7 +890,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:22884-22885#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:23010-23011#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6470-6495#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in

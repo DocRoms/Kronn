@@ -3234,6 +3234,13 @@ pub async fn wake_recovered_worker(db: &Database, exec_id: &str) -> Result<Strin
                 );
             }
             crate::db::orchestration::attach_execution_dispatch(&tx, &id, &job.id)?;
+            // KT-2117 — a restart cancelled the dispatch that waited for its
+            // agent's announced reset: the replacement keeps that wait.
+            if let Some(cancelled) = execution.dispatch_job_id.as_deref() {
+                if cancelled != job.id {
+                    carry_rate_limit_wait(&tx, &id, cancelled, &job.id)?;
+                }
+            }
         }
         crate::db::orchestration::transition_execution(
             &tx,
@@ -21860,6 +21867,113 @@ pub fn lane_warming_reason(
     Some(text)
 }
 
+/// KT-2117 — the execution event that records a rate-limit wait. One per waiting
+/// dispatch: it is what makes the wait once per turn, apart from the other
+/// retries of the turn, and what a resume after a restart carries over.
+pub const RATE_LIMIT_WAIT_EVENT: &str = "rate_limit_wait";
+
+/// Whether `dispatch_id` already waited for a reset (or was given a wait to carry).
+pub fn dispatch_has_waited(
+    conn: &rusqlite::Connection,
+    execution_id: &str,
+    dispatch_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM task_execution_events
+              WHERE task_execution_id = ?1 AND action = ?2
+                AND json_extract(changes_json, '$.dispatch_job_id') = ?3
+         )",
+        rusqlite::params![execution_id, RATE_LIMIT_WAIT_EVENT, dispatch_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Records that `dispatch_id` waits until `redispatch_at`, with the `last_error`
+/// `marker` it carries meanwhile.
+pub fn record_rate_limit_wait(
+    conn: &rusqlite::Connection,
+    execution_id: &str,
+    dispatch_id: &str,
+    redispatch_at: chrono::DateTime<chrono::Utc>,
+    marker: &str,
+    carried_from: Option<&str>,
+) -> anyhow::Result<()> {
+    crate::db::orchestration::record_execution_event(
+        conn,
+        execution_id,
+        RATE_LIMIT_WAIT_EVENT,
+        None,
+        None,
+        &backend_actor(),
+        serde_json::json!({
+            "dispatch_job_id": dispatch_id,
+            "redispatch_at": redispatch_at.to_rfc3339(),
+            "marker": marker,
+            "carried_from": carried_from,
+        }),
+    )
+}
+
+/// KT-2117 — a restart cancels the dispatch that waits for a reset and the
+/// resume queues a replacement. The replacement keeps that wait: it is due
+/// when the cancelled one was, says so the same way, and counts as having
+/// waited (no second wait, no second notice). Nothing is carried once the
+/// redispatch time has passed. `Ok(true)`: the wait was carried.
+pub fn carry_rate_limit_wait(
+    conn: &rusqlite::Connection,
+    execution_id: &str,
+    cancelled_dispatch_id: &str,
+    replacement_id: &str,
+) -> anyhow::Result<bool> {
+    let changes: Option<String> = conn
+        .query_row(
+            "SELECT changes_json FROM task_execution_events
+              WHERE task_execution_id = ?1 AND action = ?2
+                AND json_extract(changes_json, '$.dispatch_job_id') = ?3
+              ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            rusqlite::params![execution_id, RATE_LIMIT_WAIT_EVENT, cancelled_dispatch_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(changes) = changes else {
+        return Ok(false);
+    };
+    let changes: serde_json::Value = serde_json::from_str(&changes)?;
+    let redispatch_at = changes["redispatch_at"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&chrono::Utc));
+    let (Some(redispatch_at), Some(marker)) = (redispatch_at, changes["marker"].as_str()) else {
+        return Ok(false);
+    };
+    if redispatch_at <= chrono::Utc::now() {
+        return Ok(false);
+    }
+    let held = conn.execute(
+        "UPDATE agent_dispatch_jobs SET available_at = ?2, last_error = ?3, updated_at = ?4
+          WHERE id = ?1 AND status = 'Pending'",
+        rusqlite::params![
+            replacement_id,
+            redispatch_at.to_rfc3339(),
+            marker,
+            chrono::Utc::now().to_rfc3339()
+        ],
+    )?;
+    if held == 0 {
+        return Ok(false);
+    }
+    record_rate_limit_wait(
+        conn,
+        execution_id,
+        replacement_id,
+        redispatch_at,
+        marker,
+        Some(cancelled_dispatch_id),
+    )?;
+    Ok(true)
+}
+
 /// The sentence a queued launch reports in place of a silent `Working`: the
 /// cap that holds it, how full it is and its place in the queue, or the
 /// announced reset its agent waits for.
@@ -21869,9 +21983,21 @@ fn task_worker_queue_reason(progress: &crate::models::TaskExecutionProgress) -> 
     }
     let reason = progress.reason.as_deref()?;
     if let Some(restart) = reason.strip_prefix(RATE_LIMIT_WAIT_PREFIX) {
+        // The marker carries the RFC 3339 instant (KT-2117); an agent reads the
+        // stamp the notices use.
+        let restart = restart.trim();
+        let restart = restart
+            .strip_prefix("redispatch at ")
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| {
+                format!(
+                    "redispatch at {}",
+                    crate::core::agent_fallback::stamp(at.with_timezone(&chrono::Utc))
+                )
+            })
+            .unwrap_or_else(|| restart.to_string());
         return Some(format!(
-            "waiting for the announced rate-limit reset on the same agent: {}",
-            restart.trim()
+            "waiting for the announced rate-limit reset on the same agent: {restart}"
         ));
     }
     let counts =

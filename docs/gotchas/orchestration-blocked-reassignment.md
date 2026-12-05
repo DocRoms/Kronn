@@ -45,8 +45,8 @@ existing `Interrupted | ChangesRequested | Escalated` resume match), while a
 CLI target reuses the pre-existing generic "not-Interrupted → Interrupted,
 then open a fresh `cli_reassignment` offer" path unchanged — no per-status
 branch was needed there.
-[src: file: backend/src/api/orchestration.rs:19590-19608#Provisioning]
-[src: file: backend/src/api/orchestration.rs:19769-19787#cli_reassignment]
+[src: file: backend/src/api/orchestration.rs:19597-19615#Provisioning]
+[src: file: backend/src/api/orchestration.rs:19776-19794#cli_reassignment]
 
 Regression coverage, and exactly what each layer proves:
 

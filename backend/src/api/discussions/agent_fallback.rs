@@ -375,6 +375,13 @@ pub async fn intercept_failed_turn_among(
         return requeue_named_connection(state, job, trigger).await;
     }
     let Some(plan) = plan(state, job, trigger, response, usable).await else {
+        // KT-2117 — with no chain nothing else can take the work: the wait is
+        // worth most there, and a second refusal ends the turn as before.
+        if trigger == Trigger::RateLimit {
+            if let Some(target) = lone_worker_wait_target(state, job, trigger, response).await {
+                return wait_if_short(state, job, &target).await;
+            }
+        }
         return false;
     };
     // Any other outage on a room gets its one retry here before the chain is
@@ -384,19 +391,11 @@ pub async fn intercept_failed_turn_among(
         return requeue_same_agent(state, job).await;
     }
     // KT-1992 — a reset the provider announced within the Workers wait limit
-    // costs less than a new agent rebuilding the context: one wait per turn.
-    if trigger == Trigger::RateLimit && job.turn_attempts < 2 {
-        if let (Surface::Worker { .. }, Some(reset)) = (&plan.surface, plan.announced) {
-            let limit_min = state
-                .config
-                .read()
-                .await
-                .workers
-                .effective_rate_limit_wait_max_min();
-            if limit_min > 0
-                && reset - Utc::now() <= chrono::Duration::minutes(i64::from(limit_min))
-                && wait_for_announced_reset(state, job, &plan, reset, limit_min).await
-            {
+    // costs less than a new agent rebuilding the context: one wait per turn,
+    // counted on its own (KT-2117: the other retries share `turn_attempts`).
+    if trigger == Trigger::RateLimit {
+        if let Some(target) = WaitTarget::of_plan(&plan) {
+            if wait_if_short(state, job, &target).await {
                 return true;
             }
         }
@@ -569,44 +568,216 @@ async fn requeue_same_agent(state: &AppState, job: &AgentDispatchJob) -> bool {
 /// provider's own clock may still refuse.
 const RESET_MARGIN_SECS: i64 = 60;
 
+/// KT-1992 — the task worker a wait is for: who refused, in which rooms, and the
+/// reset its provider announced.
+struct WaitTarget {
+    failing: AgentType,
+    from_model: Option<String>,
+    tier: ModelTier,
+    trigger: Trigger,
+    announced: Option<DateTime<Utc>>,
+    execution_id: String,
+    parent_room: String,
+    /// What a second refusal leads to (KT-2117: without a chain to walk, the turn
+    /// ends as before).
+    after: AfterRefusal,
+}
+
+/// KT-2117 — why a second refusal does or does not move the worker, as the
+/// notice says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterRefusal {
+    /// The fallback chain takes it.
+    Chain,
+    /// The agent has no fallback chain (or a custom agent, which has none).
+    NoChain,
+    /// The turn already moved [`fallback::MAX_CHAIN_DEPTH`] times.
+    HopLimit,
+    /// A chain exists but Kronn could not walk it for this turn (a failed read
+    /// or cooldown write): said as such, never as "no chain".
+    ChainUnavailable,
+}
+
+impl WaitTarget {
+    fn of_plan(plan: &Plan) -> Option<Self> {
+        let Surface::Worker {
+            execution_id,
+            parent_room,
+        } = &plan.surface
+        else {
+            return None;
+        };
+        Some(Self {
+            failing: plan.failing.clone(),
+            from_model: plan.from_model.clone(),
+            tier: plan.tier,
+            trigger: plan.trigger,
+            announced: plan.announced,
+            execution_id: execution_id.clone(),
+            parent_room: parent_room.clone(),
+            after: AfterRefusal::Chain,
+        })
+    }
+}
+
+/// KT-2117 — the task worker [`plan`] gave up on because its agent has no chain
+/// (or none it may walk): the same exclusions as [`plan`] for the execution
+/// (finished, or a delivery under review), and nothing recorded.
+async fn lone_worker_wait_target(
+    state: &AppState,
+    job: &AgentDispatchJob,
+    trigger: Trigger,
+    response: &str,
+) -> Option<WaitTarget> {
+    let lookup = job.clone();
+    let (execution, discussion, pin, targets, chain_override, worker_origin) = state
+        .db
+        .with_read_conn(move |conn| {
+            let Some(execution) =
+                crate::db::orchestration::get_execution_for_dispatch(conn, &lookup.id)?
+            else {
+                return Ok(None);
+            };
+            let Some(discussion) =
+                crate::db::discussions::get_discussion(conn, &lookup.discussion_id)?
+            else {
+                return Ok(None);
+            };
+            let pin = fallback::get_pin(conn, &lookup.id)?;
+            let targets =
+                crate::db::discussions::list_message_targets(conn, &lookup.trigger_message_id)?;
+            let chain_override = fallback::get_discussion_override(conn, &lookup.discussion_id)?;
+            let worker_origin = fallback::get_execution_origin(conn, &execution.id)?;
+            Ok(Some((
+                execution,
+                discussion,
+                pin,
+                targets,
+                chain_override,
+                worker_origin,
+            )))
+        })
+        .await
+        .ok()
+        .flatten()?;
+    if execution.status.is_terminal()
+        || execution.status == crate::models::TaskExecutionStatus::AwaitingReview
+    {
+        return None;
+    }
+    let failing = execution
+        .worker_agent_type
+        .as_deref()
+        .and_then(|agent| crate::db::orchestration::agent_type_from_db(agent).ok())?;
+    let tier = execution
+        .worker_model_tier
+        .as_deref()
+        .and_then(crate::api::orchestration::model_tier_from_db)
+        .unwrap_or_default();
+    // Why `plan` found nothing to walk, in the order it looks.
+    let mode = FallbackMode::from_tier(tier);
+    let origin = worker_origin.unwrap_or_else(|| failing.clone());
+    let chain = fallback::effective_chain(
+        &state.config.read().await.agents,
+        &origin,
+        mode,
+        fallback::override_for(chain_override.as_deref(), mode),
+    );
+    let after = if failing == AgentType::Custom || chain.is_empty() {
+        AfterRefusal::NoChain
+    } else if pin.as_ref().map_or(0, |pin| pin.hops) as usize >= fallback::MAX_CHAIN_DEPTH {
+        AfterRefusal::HopLimit
+    } else {
+        AfterRefusal::ChainUnavailable
+    };
+    Some(WaitTarget {
+        from_model: failing_turn_model(&discussion, &failing, job, &targets, pin.as_ref()),
+        failing,
+        tier,
+        trigger,
+        announced: fallback::announced_reset(response, Utc::now()),
+        execution_id: execution.id,
+        parent_room: execution.parent_discussion_id,
+        after,
+    })
+}
+
+/// KT-1992 — waits when the announced reset is within the Workers wait limit.
+async fn wait_if_short(state: &AppState, job: &AgentDispatchJob, target: &WaitTarget) -> bool {
+    let Some(reset) = target.announced else {
+        return false;
+    };
+    let limit_min = state
+        .config
+        .read()
+        .await
+        .workers
+        .effective_rate_limit_wait_max_min();
+    limit_min > 0
+        && reset - Utc::now() <= chrono::Duration::minutes(i64::from(limit_min))
+        && wait_for_announced_reset(state, job, target, reset, limit_min).await
+}
+
 /// KT-1992 — queues the SAME dispatch for the announced reset, on the same agent,
 /// and tells both rooms until when. `true`: the turn waits, nothing is left to settle.
 async fn wait_for_announced_reset(
     state: &AppState,
     job: &AgentDispatchJob,
-    plan: &Plan,
+    target: &WaitTarget,
     reset: DateTime<Utc>,
     limit_min: u32,
 ) -> bool {
-    let Surface::Worker {
-        execution_id,
-        parent_room,
-    } = &plan.surface
-    else {
-        return false;
-    };
+    let execution_id = &target.execution_id;
     let now = Utc::now();
     let wait_secs = (reset - now).num_seconds().max(0);
     let delay_secs = wait_secs + RESET_MARGIN_SECS;
     let minutes = ((wait_secs + 59) / 60).max(1);
     let reset_at = fallback::stamp(reset);
-    let restart = fallback::stamp(now + chrono::Duration::seconds(delay_secs));
-    let agent = fallback::display_name(&plan.failing);
-    let from = plan
+    let redispatch_at = now + chrono::Duration::seconds(delay_secs);
+    let restart = fallback::stamp(redispatch_at);
+    let agent = fallback::display_name(&target.failing);
+    let from = target
         .from_model
         .clone()
-        .unwrap_or_else(|| format!("{} mode", FallbackMode::from_tier(plan.tier).label()));
+        .unwrap_or_else(|| format!("{} mode", FallbackMode::from_tier(target.tier).label()));
+    let max_hops = fallback::MAX_CHAIN_DEPTH;
+    let (instead, after) = match target.after {
+        AfterRefusal::Chain => (
+            " instead of moving the worker to another agent",
+            "If it is refused again, the fallback chain applies.".to_string(),
+        ),
+        AfterRefusal::NoChain => (
+            "",
+            format!(
+                "If it is refused again, the turn ends: {agent} has no fallback chain to take it."
+            ),
+        ),
+        AfterRefusal::HopLimit => (
+            "",
+            format!(
+                "If it is refused again, the turn ends: it already moved {max_hops} times along \
+                 the fallback chain, the most allowed."
+            ),
+        ),
+        AfterRefusal::ChainUnavailable => (
+            "",
+            "If it is refused again, the turn ends: Kronn could not walk the fallback chain \
+             for this turn."
+                .to_string(),
+        ),
+    };
     let worker_notice = system_notice(
         format!(
             "**Rate limited — waiting for the announced reset.** {agent} refused this turn and \
              announced its reset at {reset_at}, {minutes} min from now, within the \
              {limit_min}-min wait limit (Settings > Workers > \"Wait for a rate-limit reset (min)\", \
              `workers.rate_limit_wait_max_min`). Kronn redispatches \
-             this turn on the same agent at {restart} instead of moving the worker to another \
-             agent. If it is refused again, the fallback chain applies."
+             this turn on the same agent at {restart}{instead}. {after} The refused run's reply \
+             is no longer in this room, but its changes are still in the worktree: check \
+             `git status` and `git log` before you go on."
         ),
-        &plan.failing,
-        plan.tier,
+        &target.failing,
+        target.tier,
         &job.trigger_message_id,
     );
     let parent_notice = crate::api::orchestration::orchestrator_message(
@@ -615,39 +786,56 @@ async fn wait_for_announced_reset(
             "Task worker execution {execution_id}: {agent} · {from}: {} until {reset_at} → \
              waiting for the reset on the same agent ({minutes} min, limit {limit_min} min); \
              the turn restarts at {restart}",
-            plan.trigger.reason()
+            target.trigger.reason()
         ),
     );
+    // The instant itself, so each reader shows it in its own zone (the card in
+    // the viewer's local time, `task_exec_status` as a UTC stamp).
     let marker = format!(
-        "{} redispatch at {restart}",
-        crate::api::orchestration::RATE_LIMIT_WAIT_PREFIX
+        "{} redispatch at {}",
+        crate::api::orchestration::RATE_LIMIT_WAIT_PREFIX,
+        redispatch_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
     );
     let id = job.id.clone();
     let discussion_id = job.discussion_id.clone();
-    let parent = parent_room.clone();
+    let parent = target.parent_room.clone();
+    let execution = execution_id.clone();
     let waiting = state
         .db
         .with_conn(move |conn| {
             let transaction = conn.unchecked_transaction()?;
+            // One wait per turn, whatever other retry ran it again.
+            if crate::api::orchestration::dispatch_has_waited(&transaction, &execution, &id)? {
+                return Ok(false);
+            }
             anyhow::ensure!(
                 crate::db::agent_dispatch::retry_after(&transaction, &id, delay_secs, &marker)?,
                 "dispatch is no longer running"
             );
+            crate::api::orchestration::record_rate_limit_wait(
+                &transaction,
+                &execution,
+                &id,
+                redispatch_at,
+                &marker,
+                None,
+            )?;
             crate::db::discussions::delete_dispatch_reply_messages(
                 &transaction,
                 &discussion_id,
                 &id,
             )?;
             crate::db::discussions::insert_message(&transaction, &discussion_id, &worker_notice)?;
-            // One line per dispatch: its id refuses a second wait of the same turn.
+            // One line per dispatch; the wait event is what refuses a second wait.
             crate::db::discussions::insert_message(&transaction, &parent, &parent_notice)?;
             crate::db::discussions::set_awaiting_agent(&transaction, &discussion_id, true)?;
             transaction.commit()?;
-            Ok(())
+            Ok(true)
         })
         .await;
     match waiting {
-        Ok(()) => {
+        Ok(false) => false,
+        Ok(true) => {
             tracing::info!(
                 dispatch_job_id = %job.id,
                 "rate limit waited out on the same agent: redispatch at {restart}"
