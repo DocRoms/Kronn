@@ -141,7 +141,7 @@ test.describe('Discussion chat — streamed agent reply renders in the browser',
     // Open the disc from the sidebar. The row's aria-label is a plain
     // attribute (not MatrixText-animated) so it matches immediately.
     await page
-      .locator('button.disc-item-open[aria-label^="E2E Stream Render —"]')
+      .locator('button.collection-row-open[aria-label^="E2E Stream Render —"]')
       .click();
 
     // The disc loaded: the seed user message is on screen.

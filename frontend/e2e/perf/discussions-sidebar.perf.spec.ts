@@ -53,8 +53,8 @@ test.describe('Discussion sidebar — perf', () => {
       }
       await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
       const elapsed = performance.now() - t0;
-      const rows = document.querySelectorAll('.disc-swipe-wrap').length;
-      const showMore = document.querySelectorAll('.disc-show-more-btn').length;
+      const rows = document.querySelectorAll('.collection-row').length;
+      const showMore = document.querySelectorAll('.collection-section-more').length;
       return { elapsed, rows, showMore, budget };
     }, COLD_RENDER_BUDGET_MS);
 

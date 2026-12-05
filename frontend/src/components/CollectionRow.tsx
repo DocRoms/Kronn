@@ -87,7 +87,11 @@ export interface CollectionRowViewProps<TItem> {
   id: string;
   binding: CollectionRowBinding<TItem>;
   selected: boolean;
+  /** The row shows its checkbox. */
   multiSelectMode: boolean;
+  /** Selection mode: a click toggles the row, its own actions step aside.
+   *  False for a list whose checkboxes are always on. */
+  selecting: boolean;
   multiSelected: boolean;
   sectionId: string | null;
   onActivate: (item: TItem) => void;
@@ -102,7 +106,7 @@ const SWIPE_THRESHOLD = 80;
 const SWIPE_REVEAL = 30;
 
 function CollectionRowView<TItem>({
-  item, id, binding, selected, multiSelectMode, multiSelected, sectionId, onActivate, onToggleMulti,
+  item, id, binding, selected, multiSelectMode, selecting, multiSelected, sectionId, onActivate, onToggleMulti,
   rowActionsLabel, selectItemLabel, addFavoriteLabel, removeFavoriteLabel,
 }: CollectionRowViewProps<TItem>) {
   const [offsetX, setOffsetX] = useState(0);
@@ -117,7 +121,7 @@ function CollectionRowView<TItem>({
   const badges = binding.getBadges?.(item, state) ?? [];
   const meta = binding.getMeta?.(item, state);
   const status = binding.getStatus?.(item) ?? null;
-  const swipe = multiSelectMode ? undefined : binding.swipe;
+  const swipe = selecting ? undefined : binding.swipe;
   const canSwipe = Boolean(swipe?.right || swipe?.left);
   const pickable = multiSelectMode && (binding.isSelectable?.(item) ?? true);
 
@@ -149,16 +153,16 @@ function CollectionRowView<TItem>({
       suppressNextClick.current = false;
       return;
     }
-    if (pickable) onToggleMulti(id);
+    if (selecting && pickable) onToggleMulti(id);
     else onActivate(item);
   };
 
   const swipeAction = offsetX > SWIPE_REVEAL ? swipe?.right : offsetX < -SWIPE_REVEAL ? swipe?.left : undefined;
   const swipeRgb = swipeAction?.tone === 'danger' ? '--kr-error-rgb' : '--kr-info-rgb';
-  const actions = multiSelectMode ? [] : binding.rowActions?.(item) ?? [];
-  const destructive = multiSelectMode ? null : binding.destructiveRowAction?.(item) ?? null;
-  const accessory = multiSelectMode ? null : binding.getAccessory?.(item);
-  const favorite = !multiSelectMode && binding.isFavorite && binding.onToggleFavorite
+  const actions = selecting ? [] : binding.rowActions?.(item) ?? [];
+  const destructive = selecting ? null : binding.destructiveRowAction?.(item) ?? null;
+  const accessory = selecting ? null : binding.getAccessory?.(item);
+  const favorite = !selecting && binding.isFavorite && binding.onToggleFavorite
     ? binding.isFavorite(item)
     : null;
 
@@ -193,9 +197,9 @@ function CollectionRowView<TItem>({
         <button
           type="button"
           className="collection-shell-row-button collection-row-open"
-          aria-current={!multiSelectMode && selected ? 'true' : undefined}
+          aria-current={!selecting && selected ? 'true' : undefined}
           aria-label={binding.getAccessibleLabel?.(item)}
-          {...newTabClickProps(multiSelectMode ? null : binding.getItemPath?.(item))}
+          {...newTabClickProps(selecting ? null : binding.getItemPath?.(item))}
           onClick={onClick}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}

@@ -91,10 +91,6 @@
       "colour": 1,
       "breakpoint": 1
     },
-    "components/CollectionShell.css": {
-      "font-size": 1,
-      "radius": 1
-    },
     "components/ContextHelp.css": {
       "breakpoint": 1
     },
@@ -289,10 +285,10 @@
       "breakpoint": 5
     },
     "pages/DiscussionsPage.css": {
-      "font-size": 86,
-      "radius": 42,
+      "font-size": 78,
+      "radius": 29,
       "colour": 12,
-      "breakpoint": 7
+      "breakpoint": 6
     },
     "pages/McpPage.css": {
       "font-size": 3,
