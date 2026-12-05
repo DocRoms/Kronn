@@ -1333,7 +1333,7 @@ pub async fn batch_run_qa(
     let shared_status = match &outcome.result.status {
         RunStatus::Success => crate::models::SharedRunStatus::Success,
         RunStatus::Cancelled => crate::models::SharedRunStatus::Cancelled,
-        RunStatus::StoppedByGuard => crate::models::SharedRunStatus::Timeout,
+        RunStatus::StoppedByGuard => crate::models::SharedRunStatus::StoppedByGuard,
         _ if status == "OK" => crate::models::SharedRunStatus::Success,
         _ => crate::models::SharedRunStatus::Failed,
     };

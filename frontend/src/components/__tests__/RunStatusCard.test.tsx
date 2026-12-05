@@ -113,6 +113,42 @@ describe('RunStatusCard', () => {
     expect(screen.getByText('publish')).toBeInTheDocument();
   });
 
+  it('reads a workflow stopped by a guard as stopped by a guard, not as timed out', () => {
+    const model = workflowRunStatusCardModel({
+      id: 'run-guard',
+      status: 'StoppedByGuard',
+      started_at: '2026-08-31T10:00:00Z',
+      finished_at: '2026-08-31T10:00:05Z',
+      step_results: [{ step_name: 'mergeable', status: 'StoppedByGuard' }],
+    });
+    expect(model.status).toBe('stopped_by_guard');
+
+    setUILocale('fr');
+    const { container } = render(<I18nProvider><RunStatusCard model={model} /></I18nProvider>);
+
+    const status = container.querySelector('.run-status-card-status');
+    expect(status).toHaveAttribute('data-status', 'stopped_by_guard');
+    expect(status).toHaveTextContent('Arrêté par une garde');
+    expect(status).not.toHaveTextContent('Délai dépassé');
+  });
+
+  it('marks the step a guard stopped with a shield, not a failure cross', () => {
+    const { container } = render(
+      <RunStatusCard
+        model={{
+          id: 'run-guard-steps',
+          kind: 'workflow',
+          status: 'stopped_by_guard',
+          durationMs: 19,
+          result: { steps: [{ step_name: 'mergeable', step_kind: 'Exec', status: 'StoppedByGuard', duration_ms: 19 }] },
+        }}
+      />,
+    );
+    const item = container.querySelector('.run-status-card-steps li');
+    expect(item).toHaveAttribute('data-status', 'stoppedbyguard');
+    expect(item?.querySelector('svg')?.getAttribute('class')).toMatch(/lucide-shield/);
+  });
+
   it('reads a finished workflow as its steps, never as a JSON dump', () => {
     render(
       <RunStatusCard
