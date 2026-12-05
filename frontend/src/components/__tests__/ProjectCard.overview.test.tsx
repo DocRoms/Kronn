@@ -123,7 +123,7 @@ const PROJECT: Project = {
   path_exists: true,
   write_access: { status: 'Writable' },
   mcp_sync_report: null,
-  created_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
 
@@ -758,7 +758,7 @@ describe('ProjectCard — repository overview', () => {
         tags: [],
         blocker_count: 0,
         assignees: [],
-        created_at: '2026-07-25T00:00:00Z',
+        pinned: false, created_at: '2026-07-25T00:00:00Z',
         updated_at: '2026-07-25T00:00:00Z',
       }],
       next_cursor: null,

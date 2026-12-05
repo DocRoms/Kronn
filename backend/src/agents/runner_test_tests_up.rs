@@ -11683,6 +11683,7 @@ fn catalogue_root(
 fn catalogue_project(path: &std::path::Path, linked: &[(&str, String)]) -> crate::models::Project {
     let now = chrono::Utc::now();
     crate::models::Project {
+        pinned: false,
         id: "p1".into(),
         name: "proj".into(),
         path: path.to_string_lossy().into_owned(),

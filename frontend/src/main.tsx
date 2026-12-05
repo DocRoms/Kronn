@@ -18,6 +18,7 @@ import {
   retryDesktopStartup,
 } from './lib/tauri';
 import { bootUiPreferences, startUiPreferencesSync } from './lib/uiPreferences';
+import { importLegacyFavoritesWithin } from './lib/legacyFavorites';
 
 // The packaged shell waits for its owned backend before loading the real UI.
 async function navigateToDesktopBackend(): Promise<boolean> {
@@ -33,7 +34,8 @@ async function bootstrap() {
   // Load exactly the active dictionary before first paint. Other locales stay
   // in their own Vite chunks until the user switches language. A new origin
   // (desktop port change) takes its preferences from the server first.
-  await Promise.all([loadInitialLocale(), bootUiPreferences()]);
+  // KT-1896 — favourites this browser alone still holds become pins first.
+  await Promise.all([loadInitialLocale(), bootUiPreferences(), importLegacyFavoritesWithin(1_500)]);
   const rootEl = document.getElementById('root');
   if (!rootEl) throw new Error('Missing #root element in index.html');
   const router = createAppRouter();

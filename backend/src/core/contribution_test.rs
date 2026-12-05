@@ -5,6 +5,7 @@ const REPO: &str = "acme/widgets";
 
 fn project(id: &str, name: &str, repo_url: Option<&str>) -> Project {
     Project {
+        pinned: false,
         id: id.into(),
         name: name.into(),
         path: format!("/work/{name}"),

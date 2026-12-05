@@ -7583,6 +7583,7 @@ const zh: TranslationDict = {
   "collection.removeFilter": "移除筛选“{0}”",
   "collection.activeFilters": "已启用的筛选",
   "collection.favoritesOnly": "仅收藏",
+  "collection.favoriteError": "无法更改收藏：{0}",
   "collection.filters": "筛选",
   "collection.moreActions": "更多操作",
   "collection.openCollection": "打开列表",

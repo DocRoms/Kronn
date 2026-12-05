@@ -60,6 +60,7 @@ function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSumm
     tags: ['platform'],
     blocker_count: 0,
     assignees: [],
+    pinned: false,
     created_at: '2026-07-25T00:00:00Z',
     updated_at: '2026-07-25T00:00:00Z',
     ...overrides,
@@ -299,34 +300,35 @@ describe('PlanningPage', () => {
     expect(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ })).toBeChecked();
   });
 
-  it('retains a favorite hidden by a filtered paginated response across remounts', async () => {
-    const favorite = summary({ id: 'task-later-page', title: 'Later-page favorite' });
-    const visible = summary({ id: 'task-visible', title: 'Visible task', status: 'done' });
-    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([favorite.id]));
-    // The saved favorite is not in the filtered answer, whatever the filter.
-    mocks.list.mockImplementation(async () => listPage([visible]));
+  it('reads favourites from the task, never from this browser', async () => {
+    const favorite = summary({ id: 'task-favorite', title: 'Pinned task', pinned: true });
+    const visible = summary({ id: 'task-visible', title: 'Visible task' });
+    // A set left by an older version names the other task: the list does not read it.
+    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([visible.id]));
+    mocks.list.mockImplementation(async () => listPage([favorite, visible]));
 
-    const props = { projects: [], discussions: [], toast: vi.fn(), onNavigateDiscussion: vi.fn() };
-    const first = render(<PlanningPage {...props} />);
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow(visible.title);
-    expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, limit: 100 }));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'visible' } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({
-      search: 'visible',
-      limit: 100,
-    })));
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:planning') ?? '[]')).toEqual([favorite.id]);
+    const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
+    expect(within(favoriteSection).getByText('Pinned task')).toBeInTheDocument();
+    expect(within(favoriteSection).queryByText('Visible task')).toBeNull();
+  });
 
-    first.unmount();
-    render(<PlanningPage {...props} />);
-    await findCanonicalTaskRow(visible.title);
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:planning') ?? '[]')).toEqual([favorite.id]);
+  it('puts the star back and says so when the task refuses the pin', async () => {
+    const toast = vi.fn();
+    mocks.update.mockRejectedValueOnce(new Error('offline'));
+    render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
+    const taskRow = await findCanonicalTaskRow('Upgrade PHP');
+    fireEvent.click(within(taskRow.closest('.collection-row') as HTMLElement).getByRole('button', { name: /wf\.pin · Upgrade PHP/ }));
+    expect(mocks.update).toHaveBeenCalledWith('task-1', { pinned: true });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^collection\.favoriteError:/), 'error'));
+    expect(document.querySelector('[data-section-id="favorites"]')).toBeNull();
   });
 
   it('orders favorite and recent shortcuts while keeping the complete project tree', async () => {
     const favorite = summary({
       id: 'favorite-task', reference: 'KT-100', title: 'Favorite task',
-      project_ids: ['project-alpha'], updated_at: '2026-08-31T10:00:00Z',
+      project_ids: ['project-alpha'], updated_at: '2026-08-31T10:00:00Z', pinned: true,
     });
     const recentTasks = Array.from({ length: 11 }, (_, index) => summary({
       id: `recent-${index}`,
@@ -341,7 +343,6 @@ describe('PlanningPage', () => {
       { id: 'project-alpha', name: 'Alpha' },
       { id: 'project-beta', name: 'Beta' },
     ] as Project[];
-    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([favorite.id]));
     mocks.list.mockResolvedValueOnce(listPage([favorite, ...recentTasks]));
 
     render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
@@ -531,8 +532,10 @@ describe('PlanningPage', () => {
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     const taskRow = await findCanonicalTaskRow('Upgrade PHP');
     expect(document.querySelector('.collection-shell-title')).toHaveTextContent('planning.title · 2');
+    mocks.update.mockResolvedValueOnce(detail(summary({ pinned: true })));
     fireEvent.click(within(taskRow.closest('.collection-row') as HTMLElement).getByRole('button', { name: /wf\.pin · Upgrade PHP/ }));
-    expect(localStorage.getItem('kronn:collection-favorites:planning')).toContain('task-1');
+    // KT-1896 — the favourite is the task's `pinned`, written through its API.
+    expect(mocks.update).toHaveBeenCalledWith('task-1', { pinned: true });
     const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
     expect(within(favoriteSection).getByText('Upgrade PHP')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
@@ -543,9 +546,10 @@ describe('PlanningPage', () => {
     // KT-1895 — the ConfirmDialog names the count and the tasks first.
     const dialog = screen.getByRole('alertdialog', { name: 'planning.bulk.archiveTitle:2' });
     expect(dialog).toHaveAccessibleDescription(/collection\.confirm\.itemName:Upgrade PHP/);
-    expect(mocks.update).not.toHaveBeenCalled();
+    // Nothing is archived before the confirmation: the pin is the only call.
+    expect(mocks.update).toHaveBeenCalledTimes(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:2' }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(3));
     expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' });
     expect(mocks.update).toHaveBeenCalledWith('task-done', { status: 'archived' });
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
@@ -1542,9 +1546,8 @@ describe('PlanningPage', () => {
     it('keeps every row action, status, meta, section and list-bar entry', async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-      localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify(['fav']));
       mocks.list.mockResolvedValue(listPage([
-        summary({ id: 'fav', reference: 'KT-9', title: 'Favourite task', project_ids: ['alpha'] }),
+        summary({ id: 'fav', reference: 'KT-9', title: 'Favourite task', project_ids: ['alpha'], pinned: true }),
         summary({
           id: 'child', reference: 'KT-10', title: 'Child task', status: 'blocked', project_ids: ['alpha'],
           parent_id: 'p', parent_reference: 'KT-2', parent_title: 'Epic', completed_subtasks: 1, total_subtasks: 3,
@@ -1565,8 +1568,9 @@ describe('PlanningPage', () => {
       expect(within(child).getByTestId('planning-row-status')).toHaveTextContent('planning.status.blocked');
       const favRow = document.querySelector('[data-section-id="favorites"] [data-row-id="fav"]') as HTMLElement;
       expect(favRow.querySelector('.collection-row-meta')).toHaveTextContent('KT-9 · Alpha');
+      mocks.update.mockResolvedValueOnce(detail(summary({ id: 'fav', reference: 'KT-9', title: 'Favourite task', project_ids: ['alpha'] })));
       fireEvent.click(within(favRow).getByRole('button', { name: /wf\.unpin · Favourite task/ }));
-      expect(localStorage.getItem('kronn:collection-favorites:planning')).not.toContain('fav');
+      expect(mocks.update).toHaveBeenCalledWith('fav', { pinned: false });
       const childItem = child.closest('.collection-row') as HTMLElement;
       fireEvent.click(within(childItem).getByRole('button', { name: 'collection.moreActions · Child task' }));
       expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['disc.copyId', 'disc.archive']);

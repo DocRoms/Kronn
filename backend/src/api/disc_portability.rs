@@ -778,6 +778,7 @@ fn import_bundle(
             &transaction,
             imported_task_id,
             &UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: None,

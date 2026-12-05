@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import { CollectionShell, type CollectionAction } from '../CollectionShell';
-import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
+import { useObjectPins } from '../../hooks/useObjectPins';
 import { expectOnePrimary } from '../../test/onePrimary';
 
 type Item = { id: string; name: string; favorite: boolean; archived?: boolean };
@@ -28,6 +28,8 @@ function chooseSelect() {
   fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
 }
 
+const savePin = vi.fn<(id: string, pinned: boolean) => Promise<void>>(() => Promise.resolve());
+
 function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavorites = false, withPaths = false }: { mobile?: boolean; ariaLabel?: string; persistentFavorites?: boolean; withPaths?: boolean }) {
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -35,12 +37,13 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
   const [selectedId, setSelectedId] = useState<string | null>('one');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const { ids: persistedFavoriteIds, toggle: togglePersistedFavorite } = usePersistentIdSet(`kronn:test-collection-favorites:${ariaLabel}`, items.map(item => item.id), true);
+  // KT-1896 — the pages' mechanism: the object's pin, written through its API.
+  const pins = useObjectPins<Item>({ items, getId: item => item.id, isPinned: () => false, save: savePin, onError: () => {} });
   return <CollectionShell<Item> empty={EMPTY}
     ariaLabel={ariaLabel} title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
     getItemPath={withPaths ? item => `/things/${item.id}` : undefined}
-    isFavorite={item => persistentFavorites ? persistedFavoriteIds.has(item.id) : item.favorite}
-    onToggleFavorite={persistentFavorites ? item => togglePersistedFavorite(item.id) : undefined}
+    isFavorite={item => persistentFavorites ? pins.isFavorite(item) : item.favorite}
+    onToggleFavorite={persistentFavorites ? item => void pins.toggle(item) : undefined}
     filters={[{ id: 'archived', label: 'Archived', matches: item => !!item.archived }]}
     persistence={{
       query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly,
@@ -89,7 +92,7 @@ describe('CollectionShell', () => {
     expect(screen.getByRole('button', { name: 'One' })).toHaveFocus();
 
     fireEvent.click(screen.getByRole('button', { name: 'Favorites · One' }));
-    expect(localStorage.getItem(`kronn:test-collection-favorites:${ariaLabel}`)).toBe(JSON.stringify(['one']));
+    expect(savePin).toHaveBeenCalledWith('one', true);
     fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
     fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
     expect(screen.queryByRole('button', { name: 'Two' })).toBeNull();

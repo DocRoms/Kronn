@@ -35,7 +35,6 @@ export function ProjectsRoute() {
     <ProjectList
       projects={ctx.projects}
       loading={ctx.projectsLoading}
-      favoritesReady={ctx.projectsLoaded}
       activeAudits={ctx.activeAudits}
       discussions={ctx.allDiscussions}
       discussionsByProject={ctx.discussionsByProject}

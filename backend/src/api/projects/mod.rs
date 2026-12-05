@@ -406,6 +406,7 @@ mod tests {
         assert!(!docs.join("index.md").exists());
 
         let mut project = crate::models::Project {
+            pinned: false,
             id: "p-read-only".into(),
             name: "read-only".into(),
             path: dir.path().to_string_lossy().into_owned(),
@@ -565,6 +566,7 @@ mod tests {
     fn mk_project(id: &str, name: &str, path: &str) -> Project {
         let now = chrono::Utc::now();
         Project {
+            pinned: false,
             id: id.into(),
             name: name.into(),
             path: path.into(),

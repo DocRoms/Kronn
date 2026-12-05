@@ -57,7 +57,8 @@ export const SYNCED_KEYS: readonly string[] = [
 ];
 
 // KT-1894 — `kronn:collection-view:<page>`: a list's filters and sort (`useCollectionView`).
-export const SYNCED_PREFIXES: readonly string[] = ['kronn:collection-favorites:', 'kronn:collection-view:'];
+// KT-1896 — favourites are the objects' `pinned`, no longer a preference.
+export const SYNCED_PREFIXES: readonly string[] = ['kronn:collection-view:'];
 
 /** The participant id a human uses to join rooms by code. A desktop install
  *  keeps one across origins; a browser keeps its own, so it is never adopted

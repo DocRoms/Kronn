@@ -6830,7 +6830,11 @@ secrets_broken: boolean,
 /**
  * See `McpConfig::host_sync`.
  */
-host_sync: HostSyncMode, preferred_interface: PluginInterface,
+host_sync: HostSyncMode,
+/**
+ * Favourite on the Plugins page (KT-1896), like `Discussion::pinned`.
+ */
+pinned: boolean, preferred_interface: PluginInterface,
 /**
  * Display-safe warning when a persisted registry config no longer matches
  * the built-in registry. Key *names* are exposed, never decrypted values.
@@ -8460,7 +8464,12 @@ live_checks?: Array<PlanningLiveCheck>,
  * KT-1519 — the delivery is integrated into a branch that is not the
  * default branch: the task is not `done`, it awaits that branch's merge.
  */
-awaiting_merge?: PlanningAwaitingMerge | null, created_at: string, updated_at: string, };
+awaiting_merge?: PlanningAwaitingMerge | null,
+/**
+ * Favourite on the Tasks page (KT-1896). Not journalled: a pin is the
+ * reader's choice, not a change of the task.
+ */
+pinned: boolean, created_at: string, updated_at: string, };
 
 export type PlanningTaskEvent = { id: string, action: string, actor_kind: PlanningActorKind, actor_id: string | null, actor_session_id: string | null, changes: JsonValue, source_message_id: string | null, created_at: string, };
 
@@ -8507,7 +8516,12 @@ live_checks?: Array<PlanningLiveCheck>,
  * KT-1519 — the delivery is integrated into a branch that is not the
  * default branch: the task is not `done`, it awaits that branch's merge.
  */
-awaiting_merge?: PlanningAwaitingMerge | null, created_at: string, updated_at: string, };
+awaiting_merge?: PlanningAwaitingMerge | null,
+/**
+ * Favourite on the Tasks page (KT-1896). Not journalled: a pin is the
+ * reader's choice, not a change of the task.
+ */
+pinned: boolean, created_at: string, updated_at: string, };
 
 export type PlanningWorkspaceSummary = { id: string, disc_id: string, branch: string, state: string, ownership: string, session_agent_type: string | null, };
 
@@ -8703,7 +8717,12 @@ linked_repos?: Array<LinkedRepo>,
 /**
  * Worktree preparation defaults inherited by this project's isolated workflows.
  */
-workspace?: ProjectWorkspace | null, created_at: string, updated_at: string, };
+workspace?: ProjectWorkspace | null,
+/**
+ * Favourite: listed first on the Projects page (KT-1896), like
+ * `Discussion::pinned`.
+ */
+pinned: boolean, created_at: string, updated_at: string, };
 
 export type ProjectAgentFiles = { policy: AgentFilesPolicy,
 /**
@@ -13547,7 +13566,12 @@ export type UpdateLivePageRequest = { title?: string | null,
  */
 slug?: string | null, pinned?: boolean | null, archived?: boolean | null, };
 
-export type UpdateMcpConfigRequest = { label?: string | null, env?: Record<string, string> | null, args_override?: Array<string> | null, is_global?: boolean | null, include_general?: boolean | null, host_sync?: HostSyncMode | null, preferred_interface?: PluginInterface | null, };
+export type UpdateMcpConfigRequest = { label?: string | null, env?: Record<string, string> | null, args_override?: Array<string> | null, is_global?: boolean | null, include_general?: boolean | null, host_sync?: HostSyncMode | null, preferred_interface?: PluginInterface | null,
+/**
+ * Pin/unpin as favourite; omit to leave untouched. Alone in a request, it
+ * changes nothing else (no host sync, no secret needed).
+ */
+pinned?: boolean | null, };
 
 export type UpdateMcpContextRequest = { content: string, };
 
@@ -13557,7 +13581,17 @@ export type UpdatePlanningDodItemRequest = { completed: boolean,
  */
 evidence?: string | null, actor?: PlanningActor, };
 
-export type UpdatePlanningTaskRequest = { title?: string | null, description?: string | null, status?: PlanningTaskStatus | null, priority?: PlanningTaskPriority | null, parent_id?: string | null | null, blocked_reason?: string | null | null, rank?: number | null, project_ids?: Array<string> | null, tags?: Array<string> | null, definition_of_done?: Array<CreatePlanningDodItem> | null, links?: Array<CreatePlanningTaskLink> | null, actor?: PlanningActor, };
+export type UpdatePlanningTaskRequest = { title?: string | null, description?: string | null, status?: PlanningTaskStatus | null, priority?: PlanningTaskPriority | null, parent_id?: string | null | null, blocked_reason?: string | null | null, rank?: number | null, project_ids?: Array<string> | null, tags?: Array<string> | null, definition_of_done?: Array<CreatePlanningDodItem> | null, links?: Array<CreatePlanningTaskLink> | null,
+/**
+ * Pin/unpin as favourite; omit to leave untouched.
+ */
+pinned?: boolean | null, actor?: PlanningActor, };
+
+/**
+ * `PATCH /api/projects/{id}` — the fields a list changes in place. Omitted
+ * fields are left as they are.
+ */
+export type UpdateProjectRequest = { pinned?: boolean, };
 
 /**
  * Partial favorite toggle shared by Quick Prompts, Quick APIs and Quick

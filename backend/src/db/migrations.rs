@@ -1162,6 +1162,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "313_task_board_tasks_join_their_project",
         include_str!("sql/313_task_board_tasks_join_their_project.sql"),
     ),
+    (
+        "315_collection_favorites_pinned",
+        include_str!("sql/315_collection_favorites_pinned.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
@@ -1247,6 +1251,10 @@ fn apply_migration(tx: &rusqlite::Transaction<'_>, name: &str, sql: &str) -> Res
     if name == "296_step_shadows" {
         // Reads each workflow's steps to place its shadow, which SQL cannot do.
         crate::db::legacy_shadow::migrate_workflow_shadows(tx)?;
+    }
+    if name == "315_collection_favorites_pinned" {
+        // Parses the stored UI preferences, which SQL cannot do safely.
+        crate::db::collection_favorites::migrate(tx)?;
     }
     Ok(())
 }

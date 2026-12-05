@@ -88,6 +88,7 @@ const makeConfig = (id: string, serverId: string, serverName: string, opts?: Par
   project_names: opts?.project_names ?? [],
   secrets_broken: opts?.secrets_broken ?? false,
   host_sync: opts?.host_sync ?? 'None',
+  pinned: opts?.pinned ?? false,
   preferred_interface: opts?.preferred_interface ?? 'mcp',
   registry_drift: opts?.registry_drift,
   // KT-828 — these mirror what the backend computes once
@@ -112,7 +113,7 @@ const makeProject = (id: string, name: string): Project => ({
   ai_config: { detected: false, configs: [] },
   audit_status: 'NoTemplate',
   ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
-  created_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 });
 
@@ -420,7 +421,9 @@ describe('McpPage', () => {
     expect(addPluginButton).toHaveAccessibleName('Ajouter un plugin');
     expect(addPluginButton).toHaveTextContent(/^$/);
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter aux favoris · GitHub Main' }));
-    expect(localStorage.getItem('kronn:collection-favorites:plugins')).toContain('c1');
+    // KT-1896 — the favourite is the config's `pinned`, written through its API.
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('c1', { pinned: true });
+    expect(localStorage.getItem('kronn:collection-favorites:plugins')).toBeNull();
     const favoritesSection = container.querySelector('[data-section-id="favorites"]') as HTMLElement;
     expect(favoritesSection).toBeInTheDocument();
     expect(within(favoritesSection).getByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeInTheDocument();
@@ -461,23 +464,21 @@ describe('McpPage', () => {
     expect(order).toEqual(['?', 'Tester tout', '+', 'Plus d’actions', '‹']);
   });
 
-  it('keeps restored favorites while the plugin overview is still loading', () => {
+  it('reads favourites from the config, never from this browser', () => {
+    // A set left by an older version names c1: the list does not read it.
     localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['c1']));
-    const emptyOverview: McpOverview = {
-      servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
-    };
-    const loadedOverview: McpOverview = {
-      servers: [makeServer('github', 'GitHub')],
-      configs: [makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' })],
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub'), makeServer('slack', 'Slack')],
+      configs: [
+        makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }),
+        makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main', pinned: true }),
+      ],
       customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
     };
-    const { rerender } = wrap(<McpPage projects={[]} mcpOverview={emptyOverview} mcpRegistry={[]} refetchMcps={noop} overviewLoaded={false} />);
-
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:plugins') ?? '[]')).toEqual(['c1']);
-
-    rerender(<I18nProvider><McpPage projects={[]} mcpOverview={loadedOverview} mcpRegistry={[]} refetchMcps={noop} overviewLoaded /></I18nProvider>);
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     const favoritesSection = document.querySelector('[data-section-id="favorites"]') as HTMLElement;
-    expect(within(favoritesSection).getByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeInTheDocument();
+    expect(within(favoritesSection).getByRole('button', { name: 'Slack Main — Voir les détails' })).toBeInTheDocument();
+    expect(within(favoritesSection).queryByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeNull();
   });
 
   it('uses the shared row menu and complete keyboard footer', async () => {
@@ -507,7 +508,6 @@ describe('McpPage', () => {
   });
 
   it('lists every plugin once, Favorites first, with no project tree', () => {
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['general-config']));
     const configs = [
       makeConfig('global-config', 'global', 'Global plugin', {
         is_global: true,
@@ -515,7 +515,7 @@ describe('McpPage', () => {
         project_ids: ['p1', 'p2', 'p3'],
         project_names: ['Alpha', 'Beta', 'Gamma'],
       }),
-      makeConfig('general-config', 'general', 'General plugin'),
+      makeConfig('general-config', 'general', 'General plugin', { pinned: true }),
       makeConfig('shared-config', 'shared', 'Shared plugin', {
         include_general: false,
         project_ids: ['p1', 'p2'],
@@ -572,10 +572,9 @@ describe('McpPage', () => {
   });
 
   it('keeps favorite and recently tested plugins out of the full list', () => {
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['fav-config']));
     const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
     const configs = [
-      makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe }),
+      makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe, pinned: true }),
       makeConfig('tested-config', 'tested', 'Tested plugin', { last_probes: probe }),
       makeConfig('plain-config', 'plain', 'Plain plugin'),
     ];
@@ -3147,10 +3146,9 @@ describe('Plugins list row (KT-1893 inventory)', () => {
     ]);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['fav']));
     const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
     const configs = [
-      makeConfig('fav', 'github', 'GitHub', { label: 'GitHub', secrets_broken: true, env_keys: ['A', 'B'] }),
+      makeConfig('fav', 'github', 'GitHub', { label: 'GitHub', secrets_broken: true, env_keys: ['A', 'B'], pinned: true }),
       makeConfig('tested', 'tested', 'Tested', { last_probes: probe }),
       {
         ...makeConfig('builtin', 'kronn-internal', 'kronn-internal', {
@@ -3181,7 +3179,7 @@ describe('Plugins list row (KT-1893 inventory)', () => {
     expect(within(builtin).getByTestId('mcp-token-refused-badge-builtin')).toBeInTheDocument();
     expect(within(builtin).getByText('Config obsolète')).toBeInTheDocument();
     fireEvent.click(within(fav).getByRole('button', { name: 'Retirer des favoris · GitHub' }));
-    expect(localStorage.getItem('kronn:collection-favorites:plugins')).not.toContain('fav');
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('fav', { pinned: false });
     const tested = document.querySelector('[data-row-id="tested"]') as HTMLElement;
     fireEvent.click(within(tested).getByRole('button', { name: 'Plus d’actions · Tested' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' }));

@@ -100,6 +100,28 @@ pub async fn get(
     }
 }
 
+/// PATCH /api/projects/{id} — the fields a list changes in place: the
+/// favourite (KT-1896). Answers the project as `GET` does.
+pub async fn update_project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<crate::models::UpdateProjectRequest>,
+) -> Json<ApiResponse<Project>> {
+    if let Some(pinned) = request.pinned {
+        let pid = id.clone();
+        match state
+            .db
+            .with_conn(move |conn| crate::db::projects::set_project_pinned(conn, &pid, pinned))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Json(ApiResponse::err("Project not found")),
+            Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        }
+    }
+    get(State(state), Path(id)).await
+}
+
 /// Discover WSL home directories on Windows hosts. Returns UNC paths
 /// (`\\wsl.localhost\<distro>\home\<user>`) so subsequent project scans
 /// can reach into WSL filesystems where most dev repos actually live.
@@ -336,6 +358,7 @@ pub async fn create(
     let now = Utc::now();
 
     let mut project = Project {
+        pinned: false,
         id: Uuid::new_v4().to_string(),
         name: repo.name.clone(),
         path: repo.path.clone(),
@@ -514,6 +537,7 @@ pub async fn add_folder(
 
     let now = Utc::now();
     let mut project = Project {
+        pinned: false,
         id: Uuid::new_v4().to_string(),
         name,
         path: req.path.clone(),
@@ -1500,6 +1524,7 @@ mod bidirectional_link_tests {
 
     fn make_project(id: &str, name: &str, path: &str, repo_url: Option<&str>) -> Project {
         Project {
+            pinned: false,
             id: id.into(),
             name: name.into(),
             path: path.into(),

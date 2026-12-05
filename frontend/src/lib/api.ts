@@ -270,6 +270,7 @@ import type {
   UnassignPlanningTaskRequest,
   UpdatePlanningDodItemRequest,
   UpdatePlanningTaskRequest,
+  UpdateProjectRequest,
   TelemetryCoverage,
   DiscussionTokenCost,
   CreateLivePageRequest,
@@ -1171,6 +1172,9 @@ export type { MigrateDocsResponse, MigrateDocsStatus } from '../types/generated'
 export const projects = {
   list: () => api<Project[]>('GET', '/projects'),
   get: (id: string) => api<Project>('GET', `/projects/${id}`),
+  /** KT-1896 — the fields a list changes in place: the favourite. */
+  update: (id: string, request: UpdateProjectRequest) =>
+    api<Project>('PATCH', `/projects/${encodeURIComponent(id)}`, request),
   /** Where Kronn writes this project's agent files (KT-971). */
   agentFiles: (id: string) =>
     api<ProjectAgentFiles>('GET', `/projects/${encodeURIComponent(id)}/agent-files`),

@@ -791,6 +791,7 @@ fn native_worker() -> MessageTarget {
 pub fn test_project(id: &str, path: &str) -> Project {
     let now = chrono::Utc::now();
     Project {
+        pinned: false,
         id: id.into(),
         name: "proj".into(),
         path: path.into(),
@@ -15078,6 +15079,7 @@ async fn edit_dod_by_update(
             conn,
             &task_id,
             &crate::models::UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: None,
@@ -24349,6 +24351,7 @@ async fn remove_dod_by_update(db: &Database, exec_id: &str) {
             conn,
             &task_id,
             &crate::models::UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: None,
@@ -24688,6 +24691,7 @@ async fn only_the_principal_or_a_human_may_set_remove_or_tick_a_live_check() {
                         conn,
                         &task_id,
                         &UpdatePlanningTaskRequest {
+                            pinned: None,
                             title: None,
                             description: None,
                             status: None,
@@ -25099,6 +25103,7 @@ async fn a_live_check_is_still_ticked_by_the_same_actors_once_the_execution_is_o
                 conn,
                 &task_id,
                 &UpdatePlanningTaskRequest {
+                    pinned: None,
                     title: None,
                     description: None,
                     status: None,

@@ -296,8 +296,22 @@ pub struct Project {
     /// Worktree preparation defaults inherited by this project's isolated workflows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<ProjectWorkspace>,
+    /// Favourite: listed first on the Projects page (KT-1896), like
+    /// `Discussion::pinned`.
+    #[serde(default)]
+    pub pinned: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// `PATCH /api/projects/{id}` — the fields a list changes in place. Omitted
+/// fields are left as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateProjectRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub pinned: Option<bool>,
 }
 
 /// Read-only projection of the skills, automations and artifacts attached to a

@@ -223,6 +223,65 @@ fn the_upgrade_backs_the_previous_release_database_up_and_keeps_its_data() {
     );
 }
 
+/// KT-1896 — the favourites the UI preferences kept as id sets are the same
+/// favourites after the upgrade, now as `pinned` on the objects.
+#[test]
+fn the_upgrade_keeps_the_favourites_of_the_stored_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("kronn.db");
+    std::fs::copy(fixture_path(), &db).unwrap();
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO mcp_servers (id, name, transport) VALUES ('kt1896-server', 'Server', 'stdio');
+         INSERT INTO mcp_configs (id, server_id, label) VALUES ('kt1896-config', 'kt1896-server', 'Config');
+         INSERT INTO mcp_configs (id, server_id, label) VALUES ('kt1896-other', 'kt1896-server', 'Other');",
+    )
+    .unwrap();
+    let values = serde_json::json!({
+        "kronn:theme": "light",
+        "kronn:collection-favorites:projects": r#"["kt1629-fixture-docs","deleted-project"]"#,
+        "kronn:collection-favorites:planning": r#"["kt1629-fixture-task-2"]"#,
+        "kronn:collection-favorites:plugins": r#"["kt1896-config"]"#,
+    });
+    conn.execute(
+        "INSERT OR REPLACE INTO ui_preferences (id, values_json) VALUES (1, ?1)",
+        params![values.to_string()],
+    )
+    .unwrap();
+
+    migrations::run_with_backup(&conn, Some(&db)).unwrap();
+
+    let projects = crate::db::projects::list_projects(&conn).unwrap();
+    let pinned: Vec<&str> = projects
+        .iter()
+        .filter(|project| project.pinned)
+        .map(|project| project.id.as_str())
+        .collect();
+    assert_eq!(pinned, ["kt1629-fixture-docs"]);
+    for (task, expected) in [
+        ("kt1629-fixture-task-1", false),
+        ("kt1629-fixture-task-2", true),
+    ] {
+        let detail = crate::db::planning::get_task(&conn, task).unwrap().unwrap();
+        assert_eq!(detail.summary.pinned, expected, "{task}");
+    }
+    let configs = crate::db::mcps::list_configs_display(&conn, None).unwrap();
+    let pinned: Vec<&str> = configs
+        .iter()
+        .filter(|config| config.pinned)
+        .map(|config| config.id.as_str())
+        .collect();
+    assert_eq!(pinned, ["kt1896-config"]);
+    let kept: String = conn
+        .query_row(
+            "SELECT values_json FROM ui_preferences WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, r#"{"kronn:theme":"light"}"#);
+}
+
 #[test]
 fn the_fixture_holds_no_real_secret() {
     let bytes = std::fs::read(fixture_path()).unwrap();
