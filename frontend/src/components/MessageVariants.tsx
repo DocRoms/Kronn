@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronRight, Clock, Copy, Cpu, Loader2, Play, Square, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Clock, Copy, Cpu, Loader2, Play, X } from 'lucide-react';
 import type { AgentType } from '../types/generated';
 import type { QueuedMessage } from '../hooks/useMessageQueue';
 import { AGENT_LABELS, agentColor, agentTextColor } from '../lib/constants';
@@ -6,30 +6,13 @@ import { useT } from '../lib/I18nContext';
 import { useLiveRun, type ReplyIds } from '../lib/agentRunProgress';
 import type { AgentIdentityModel, AgentIdentityRole } from './ui/agentIdentityKinds';
 import { ActivityAgentIdentity } from './ActivityAgentIdentity';
-import { AgentRunProgressPanel } from './AgentRunProgressPanel';
+import { AgentWorking } from './AgentWorking';
 import { MarkdownContent } from './MessageBubble';
 import { Message, MessageActions } from './Message';
 
 /* KT-1902 — the messages of the discussion page that are not yet stored: a
  * reply waiting, refused or being written, a debate turn, the outbox. Each is
  * a variant of Message, not a bubble of its own. */
-
-function StopReplyButton({ agentLabel, stopping, onStop }: { agentLabel: string; stopping: boolean; onStop: () => void }) {
-  const { t } = useT();
-  return (
-    <button
-      type="button"
-      className="disc-pending-agent-stop"
-      onClick={onStop}
-      disabled={stopping}
-      aria-label={t('disc.stopThisReply', agentLabel)}
-      title={t('disc.stopThisReply', agentLabel)}
-    >
-      {stopping ? <Loader2 size={11} className="spin" /> : <Square size={10} fill="currentColor" />}
-      {stopping ? t('disc.stoppingReply') : t('disc.stopReply')}
-    </button>
-  );
-}
 
 /** A reply Kronn owes and has not started writing: queued, starting, or
  *  refused (then it says why, as the backend wrote it). */
@@ -41,8 +24,6 @@ export function PendingAgentReplyMessage({
   triggerMessageId,
   status,
   lastError,
-  stopping,
-  onStop,
   role,
   model,
 }: {
@@ -55,15 +36,13 @@ export function PendingAgentReplyMessage({
   triggerMessageId: string;
   status: string;
   lastError?: string | null;
-  stopping: boolean;
-  onStop: () => void;
 }) {
   const { t } = useT();
   const run = useLiveRun(discussionId, { id: replyId, agent, triggerMessageId }, replyIds);
+  const agentLabel = AGENT_LABELS[agent] ?? agent;
   const identity = (
     <div className="disc-msg-agent-label" data-testid="activity-agent-identity">
       <ActivityAgentIdentity agent={agent} role={role} model={model} />
-      {status !== 'Failed' && <Loader2 size={12} aria-hidden="true" className="spin" />}
     </div>
   );
   // A refused sibling used to vanish: the placeholder disappeared and the room
@@ -94,29 +73,20 @@ export function PendingAgentReplyMessage({
       rowProps={{
         'data-reply-trigger': triggerMessageId,
         'data-testid': `pending-agent-${agent}`,
-        'aria-live': run ? undefined : 'polite',
       }}
       header={identity}
     >
-      <div className="disc-pending-agent-status">
-        <div className="disc-streaming-waiting">
-          <span className="disc-pulse-dot" />
-          {status === 'Pending' ? t('disc.queued') : t('disc.running')}
-        </div>
-        <StopReplyButton agentLabel={AGENT_LABELS[agent] ?? agent} stopping={stopping} onStop={onStop} />
-      </div>
-      {run && <AgentRunProgressPanel run={run} agentLabel={AGENT_LABELS[agent] ?? agent} />}
+      <AgentWorking
+        state={status === 'Pending' && !run ? 'queued' : 'running'}
+        agentLabel={agentLabel}
+        model={model}
+        run={run}
+      />
     </Message>
   );
 }
 
-function formatElapsed(elapsed: number): string {
-  return elapsed >= 60
-    ? `${Math.floor(elapsed / 60)}m${String(elapsed % 60).padStart(2, '0')}s`
-    : `${elapsed}s`;
-}
-
-/** The reply being written: its text so far, the elapsed time and Stop. It
+/** The reply being written: its text so far under the working block. It
  *  never folds while it streams. */
 export function StreamingAgentReplyMessage({
   replyId,
@@ -129,8 +99,6 @@ export function StreamingAgentReplyMessage({
   logs,
   showLogs,
   onToggleLogs,
-  stopping,
-  onStop,
   recovering,
   recoveryLabel,
   agentLabel,
@@ -150,8 +118,6 @@ export function StreamingAgentReplyMessage({
   logs: string[];
   showLogs: boolean;
   onToggleLogs: () => void;
-  stopping: boolean;
-  onStop: () => void;
   recovering: boolean;
   recoveryLabel: string | null;
   agentLabel?: string;
@@ -168,43 +134,35 @@ export function StreamingAgentReplyMessage({
       rowProps={{
         'data-reply-trigger': triggerMessageId,
         'data-testid': `streaming-agent-${agent}`,
-        'aria-live': run ? undefined : 'polite',
       }}
       header={(
         <div className="disc-msg-agent-label" data-testid="activity-agent-identity">
           <ActivityAgentIdentity agent={agent} label={displayAgent} role={role} model={model} />
-          {recovering
-            ? <AlertTriangle size={10} aria-hidden="true" />
-            : <Loader2 size={10} aria-hidden="true" className="spin" />}
+          {recovering && <AlertTriangle size={10} aria-hidden="true" />}
         </div>
       )}
-      headerActions={(
-        <span className="disc-pending-agent-actions">
-          <span className="disc-streaming-elapsed">{formatElapsed(elapsed)}</span>
-          <StopReplyButton agentLabel={displayAgent} stopping={stopping} onStop={onStop} />
-        </span>
-      )}
     >
+      {/* Recovering, nothing is known to run: the recovery line says what is. */}
+      {!recovering && <AgentWorking
+        state={waitingUpstream ? 'waiting' : 'running'}
+        agentLabel={displayAgent}
+        model={model}
+        run={run}
+        elapsedSeconds={run ? undefined : elapsed}
+        hint={!text && !run && logs.length > 0 ? logs.at(-1)?.slice(0, 60) : undefined}
+      />}
       {recoveryLabel && (
         <div className="disc-stream-recovery" role="status">
           <AlertTriangle size={12} />
           <span>{recoveryLabel}</span>
         </div>
       )}
-      {text ? (
-        <div className="disc-streaming-md">
+      {text && (
+        // Before the run reports, the text is what tells a screen reader the reply moves.
+        <div className="disc-streaming-md" aria-live={run ? undefined : 'polite'}>
           <MarkdownContent content={text} />
         </div>
-      ) : run ? null : (
-        <div className="disc-streaming-waiting" aria-live="assertive">
-          <span className="disc-pulse-dot" />
-          {waitingUpstream ? t('disc.waitingForSlot') : t('disc.running')}
-          {logs.length > 0 && (
-            <span className="disc-streaming-log-hint">— {logs.at(-1)?.slice(0, 60)}</span>
-          )}
-        </div>
       )}
-      {run && <AgentRunProgressPanel run={run} agentLabel={displayAgent} />}
       {logs.length > 0 && (
         <div className="disc-streaming-logs">
           <button type="button" className="disc-logs-toggle" onClick={onToggleLogs} aria-expanded={showLogs}>

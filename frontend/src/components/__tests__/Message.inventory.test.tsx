@@ -340,6 +340,6 @@ describe('KT-1902 inventory — workflow step at work', () => {
     );
     expect(screen.getByTestId('workflow-step-agent-identity')).toBeInTheDocument();
     expect(screen.getByTestId('workflow-step-identity')).toHaveTextContent('Nightly');
-    expect(screen.getByTestId('workflow-step-waiting')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-working')).toHaveAttribute('data-state', 'running');
   });
 });

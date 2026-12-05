@@ -1,17 +1,17 @@
-import { Cpu, Loader2, Workflow } from 'lucide-react';
+import { Cpu, Workflow } from 'lucide-react';
 import type { ActiveWorkflowStep } from '../types/generated';
 import { AGENT_LABELS, AGENT_MENTIONS, agentTextColor } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
 import { useLiveRunById } from '../lib/agentRunProgress';
 import { AgentIdentity } from './ui/AgentIdentity';
-import { AgentRunProgressPanel } from './AgentRunProgressPanel';
+import { AgentWorking } from './AgentWorking';
 import { Message } from './Message';
 
 /**
  * A workflow step working for this room (KT-1252): the step's identity, then
- * its live progress (phase, tool categories, counts) once the server reports
- * it, else a placeholder. A step still preparing — its agent has not entered
- * the room — says so rather than looking like a stall.
+ * its working block (KT-1906), the run's phases and tool activity under
+ * Details once the server reports them. A step still preparing — its agent
+ * has not entered the room — says so rather than looking like a stall.
  */
 export function WorkflowStepActivityBubble({
   step,
@@ -36,7 +36,6 @@ export function WorkflowStepActivityBubble({
       rowProps={{
         'data-testid': `workflow-step-running-${step.run_id}-${step.step_key}`,
         'data-preparing': preparing ? 'true' : undefined,
-        'aria-live': 'polite',
       }}
       header={(
         <div className="disc-msg-agent-label" data-testid="workflow-step-agent-identity">
@@ -50,7 +49,6 @@ export function WorkflowStepActivityBubble({
             model={{ kind: 'providerDefault' }}
             role="workflowStep"
           />
-          <Loader2 size={12} className="spin" aria-hidden="true" />
         </div>
       )}
     >
@@ -61,14 +59,13 @@ export function WorkflowStepActivityBubble({
           <span>{step.step_name}</span>
           <span className="disc-workflow-step-run">{t('disc.workflowRun', shortRun)}</span>
         </div>
-        {run ? (
-          <AgentRunProgressPanel run={run} agentLabel={agentLabel} />
-        ) : (
-          <div className="disc-streaming-waiting" data-testid="workflow-step-waiting">
-            <span className="disc-pulse-dot" />
-            {preparing ? t('disc.workflowStepPreparing') : t('disc.workflowStepRunning')}
-          </div>
-        )}
+        <AgentWorking
+          state={preparing && !run ? 'queued' : 'running'}
+          agentLabel={agentLabel}
+          run={run}
+          startedAt={step.started_at}
+          label={preparing && !run ? t('disc.workflowStepPreparing') : undefined}
+        />
     </Message>
   );
 }

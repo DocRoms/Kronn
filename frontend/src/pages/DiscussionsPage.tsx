@@ -2969,6 +2969,20 @@ export function DiscussionsPage({
   }, [abortControllers, activeDiscussionId, cancelQueuedPreparation, cleanupStream, refetchDiscussions, reloadDiscussion,
     setLoadedDiscussions, t, toast, visibleStreamingReplyId]);
 
+  // KT-1906 — the composer's Stop lists the replies the room shows as working.
+  // A reply with no durable dispatch (legacy or optimistic) only stops with the run.
+  const composerActiveAgents = useMemo(() => pendingReplySlots
+    .filter(reply => reply.status !== 'Failed')
+    .map(reply => ({
+      id: reply.id,
+      label: (reply.id === visibleStreamingReplyId ? recoveryAgentLabel : undefined)
+        ?? AGENT_LABELS[reply.agent] ?? reply.agent,
+    })), [pendingReplySlots, recoveryAgentLabel, visibleStreamingReplyId]);
+  const handleStopAgent = (replyId: string) => {
+    if (replyIds.durable.has(replyId)) void handleStopDispatch(replyId);
+    else handleStop();
+  };
+
   const handleTtsToggle = useCallback(() => {
     setTtsEnabled(prev => {
       if (prev) { stopTts(); setTtsState('idle'); setTtsPlayingMsgId(null); }
@@ -3843,8 +3857,6 @@ export function DiscussionsPage({
                     waitingUpstream={durablePartial?.dispatch?.progress_phase === 'upstream_wait'}
                     showLogs={showLogs}
                     onToggleLogs={() => setShowLogs(value => !value)}
-                    stopping={stoppingDispatchIds.has(reply.id)}
-                    onStop={() => { void handleStopDispatch(reply.id); }}
                     recovering={streamLost || durablePartial?.dispatch?.last_error === 'backend_restarted'}
                     recoveryLabel={
                       durablePartial?.dispatch?.last_error === 'backend_restarted'
@@ -3868,8 +3880,6 @@ export function DiscussionsPage({
                     triggerMessageId={reply.triggerMessageId}
                     status={reply.status}
                     lastError={reply.lastError}
-                    stopping={stoppingDispatchIds.has(reply.id)}
-                    onStop={() => { void handleStopDispatch(reply.id); }}
                     role={reply.agent === activeDiscussion.agent ? 'main' : 'oneOff'}
                     model={reply.agent === activeDiscussion.agent ? activeAgentModel : ONE_OFF_REPLY_MODEL}
                   />
@@ -4040,11 +4050,11 @@ export function DiscussionsPage({
     durablePartial, editingMsgId, editingText, expandedSummaryMsgId, externalConnectionAliases,
     globalSearchTarget, handleDiscussionActionChanged, handleMsgCopy, handleMsgDelete, handleMsgEditCancel,
     handleMsgEditStart, handleMsgExpandSummary, handleMsgReply, handleMsgTts, handleReplyNavigate,
-    handleRetryAgentDispatch, handleStopDispatch, hasFullAccess, fullAccessMigrated, locale, mediaJobsByMessage,
+    handleRetryAgentDispatch, hasFullAccess, fullAccessMigrated, locale, mediaJobsByMessage,
     stableNavigate, openMediaAsset, retryMediaGeneration, orchState, pendingFileMsgIds,
     pendingReplySlots, recoveryAgentLabel, replyIds, resilientStreamingText, sending, sendingElapsed, streamLost,
     showLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
-    stoppingDispatchIds, t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReply,
+    t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReply,
     showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun]);
 
   return (
@@ -5317,6 +5327,9 @@ export function DiscussionsPage({
               availableDirectives={availableDirectives}
               onSend={handleSendMessage}
               onStop={handleStop}
+              activeAgents={composerActiveAgents}
+              onStopAgent={handleStopAgent}
+              stoppingAgentIds={stoppingDispatchIds}
               onOrchestrate={handleOrchestrate}
               onTtsToggle={handleTtsToggle}
               onWorktreeErrorDismiss={() => setWorktreeError(null)}

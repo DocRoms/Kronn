@@ -721,7 +721,7 @@ describe('DiscussionsPage', () => {
       if (action === 'remove') {
         fireEvent.click(screen.getByRole('button', { name: 'Retirer ce message de la file' }));
       } else if (action === 'stop') {
-        fireEvent.click(screen.getByRole('button', { name: 'Arrêter la réflexion' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
       } else if (action === 'change credential') {
         fireEvent.change(input, { target: { value: 'replacement-human-grant' } });
       } else if (action === 'navigate') {
@@ -1565,8 +1565,9 @@ describe('DiscussionsPage', () => {
 
     expect(screen.getByTestId('streaming-agent-LiteLlm')).toHaveTextContent('LiteLLM');
     expect(screen.queryByTestId('pending-agent-Ollama')).toBeNull();
-    expect(screen.getAllByText("Agent en cours d'exécution...")).toHaveLength(1);
-    expect(screen.queryByText("En file — en attente d'un créneau agent")).toBeNull();
+    // KT-1906 — one working block, and no queued one for the absent sibling.
+    expect(screen.getAllByTestId('agent-working')).toHaveLength(1);
+    expect(document.querySelector('[data-testid="agent-working"][data-state="queued"]')).toBeNull();
   });
 
   it('renders a checkpointed response after backend restart instead of an empty placeholder', async () => {
@@ -1636,7 +1637,8 @@ describe('DiscussionsPage', () => {
     expect(response).toHaveTextContent('OpenRouter');
     expect(response).toHaveTextContent('Les 1 919 caractères déjà analysés restent visibles.');
     expect(response).toHaveTextContent('Backend redémarré — brouillon sauvegardé');
-    expect(response).not.toHaveTextContent("Agent en cours d'exécution...");
+    // Recovering, the recovery line speaks: no working block claims it runs.
+    expect(response.querySelector('[data-testid="agent-working"]')).toBeNull();
   });
 
   it('says a turn is queued behind another run instead of showing a bare spinner', async () => {
@@ -1692,9 +1694,10 @@ describe('DiscussionsPage', () => {
     );
 
     const response = await screen.findByTestId('streaming-agent-ClaudeCode');
-    expect(response).toHaveTextContent("En attente d'un créneau d'agent...");
+    expect(response.querySelector('[data-testid="agent-working"]')).toHaveAttribute('data-state', 'waiting');
+    expect(response).toHaveTextContent('Claude Code attend un créneau libre');
     // The generic wording would hide the distinction the phase exists to make.
-    expect(response).not.toHaveTextContent("Agent en cours d'exécution...");
+    expect(response).not.toHaveTextContent('Claude Code travaille');
   });
 
   it('keeps the latest local chunks visible when an accepted stream disconnects', async () => {
@@ -1784,7 +1787,7 @@ describe('DiscussionsPage', () => {
     });
     expect(screen.getAllByText('Analyse locale déjà reçue avant la coupure.')).toHaveLength(1);
     expect(document.body).toHaveTextContent('Connexion au flux interrompue');
-    expect(document.body).not.toHaveTextContent("Agent en cours d'exécution...");
+    expect(document.querySelector('[data-testid="agent-working"]')).toBeNull();
   });
 
   it('does not call a stream interrupted while the server still runs the agent', async () => {
@@ -1972,13 +1975,48 @@ describe('DiscussionsPage', () => {
     expect(screen.getByTestId('pending-agent-Ollama')).toHaveAttribute('data-reply-trigger', 'u-new');
     expect(screen.getByTestId('pending-agent-Codex')).toHaveAttribute('data-reply-trigger', 'u-new');
 
-    fireEvent.click(screen.getByRole('button', {
-      name: 'Arrêter uniquement la réponse de Ollama',
-    }));
+    // KT-1906 — three agents work: the composer's Stop opens a menu, one item per reply.
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Arrêter Ollama' }));
     await waitFor(() => {
       expect(discussionsApi.stopDispatch).toHaveBeenCalledWith('d-overlap', 'new-ollama');
     });
     expect(toastFn).toHaveBeenCalledWith('Réponse agent arrêtée', 'success');
+  });
+
+  it('KT-1906 — with one reply in progress, the composer Stop stops that dispatch and no bubble has a Stop', async () => {
+    const fullDisc = {
+      ...makeListDiscussion('d-one-stop', 1),
+      agent: 'Codex' as const,
+      participants: ['Codex'] as AgentType[],
+      awaiting_agent: true,
+      messages: [
+        { id: 'u-one', role: 'User' as const, channel: 'main' as const, content: 'Une question', agent_type: null, timestamp: '2026-12-01T10:00:00Z', tokens_used: 0, auth_mode: null },
+      ],
+      active_agent_dispatches: [
+        { id: 'job-one', trigger_message_id: 'u-one', agent_type: 'Codex' as const, status: 'Running' },
+      ],
+    };
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    vi.mocked(discussionsApi.stopDispatch).mockClear();
+    vi.mocked(discussionsApi.stopDispatch).mockResolvedValue({ cancelled: true, dispatch_id: 'job-one', still_awaiting: false });
+    vi.mocked(discussionsApi.stop).mockClear();
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[fullDisc]} configLanguage="fr" agentAccess={null}
+        refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop} toast={toastFn}
+        initialActiveDiscussionId="d-one-stop" {...liftedProps()}
+      />,
+    );
+
+    const bubble = screen.getByTestId('pending-agent-Codex');
+    expect(within(bubble).getByTestId('agent-working')).toHaveAttribute('data-state', 'running');
+    expect(within(bubble).queryByRole('button', { name: /Arrêter/ })).toBeNull();
+    expect(document.querySelector('.disc-send-btn')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    await waitFor(() => expect(discussionsApi.stopDispatch).toHaveBeenCalledWith('d-one-stop', 'job-one'));
+    expect(discussionsApi.stop).not.toHaveBeenCalled();
   });
 
   it('keeps an idle transcript without re-downloading it while its revision is unchanged', async () => {
@@ -5855,7 +5893,7 @@ describe('KT-1108 — live progress in the reply bubble', () => {
     expect(bubble).toHaveTextContent('Prompt envoyé, en attente du modèle');
     expect(bubble.querySelector('[data-testid="run-phase-elapsed"]')).toHaveTextContent('4 s');
     expect(bubble).toHaveTextContent('Démarrage du CLI Claude Code et de ses serveurs MCP');
-    expect(bubble).not.toHaveTextContent("Agent en cours d'exécution...");
+    expect(bubble).not.toHaveTextContent('Claude Code travaille');
 
     await act(async () => {
       send?.(frame({

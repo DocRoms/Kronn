@@ -62,13 +62,15 @@ import type { ToastFn } from '../hooks/useToast';
 import { useT } from '../lib/I18nContext';
 import {
   Send, X, AlertTriangle, Users,
-  StopCircle, RotateCcw, Loader2,
+  Square, StopCircle, RotateCcw, Loader2,
   Cpu, Mic, MicOff, Phone, PhoneOff,
   Volume2, VolumeX, Check, Zap, FileText, Paperclip, Image, Reply,
   Eye, EyeOff, StickyNote, Terminal, Workflow,
 } from 'lucide-react';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { IconButton } from './ui/IconButton';
+import { Button } from './ui/Button';
+import { Menu } from './ui/Menu';
 import { MarkdownEditor } from './MarkdownComposerTools';
 import {
   composerMentions,
@@ -91,6 +93,14 @@ function getSttWorker(): Worker {
   }
   return sttWorker;
 }
+
+export interface ComposerActiveAgent {
+  id: string;
+  label: string;
+}
+
+const NO_ACTIVE_AGENTS: readonly ComposerActiveAgent[] = [];
+const NO_STOPPING_AGENTS: ReadonlySet<string> = new Set();
 
 export interface ChatInputProps {
   discussion: Discussion | null;
@@ -118,7 +128,14 @@ export interface ChatInputProps {
     replyToMessageId?: string,
     channel?: MessageChannel,
   ) => void;
+  /** Stops every agent of the discussion. */
   onStop: () => void;
+  /** KT-1906 — the replies an agent is working on, for the composer's Stop. */
+  activeAgents?: readonly ComposerActiveAgent[];
+  /** Stops one of `activeAgents`. */
+  onStopAgent?: (id: string) => void;
+  /** The `activeAgents` whose stop is under way. */
+  stoppingAgentIds?: ReadonlySet<string>;
   onOrchestrate: (agents: AgentType[], rounds: number, skillIds: string[], directiveIds: string[]) => void;
   onTtsToggle: () => void;
   onWorktreeErrorDismiss: () => void;
@@ -170,6 +187,9 @@ export function ChatInput({
   availableDirectives,
   onSend,
   onStop,
+  activeAgents = NO_ACTIVE_AGENTS,
+  onStopAgent,
+  stoppingAgentIds = NO_STOPPING_AGENTS,
   onOrchestrate,
   onTtsToggle,
   showVoiceControls = true,
@@ -246,6 +266,8 @@ export function ChatInput({
   const [handoffMode, setHandoffMode] = useState<DiscussionAgentHandoffMode | null>(null);
   const chatInputValueRef = useRef('');
   const chatInputHasText = chatInput.trim().length > 0;
+  // An agent works while this tab streams or while the room shows a reply in progress.
+  const working = sending || activeAgents.length > 0;
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -2339,10 +2361,10 @@ export function ChatInput({
 
           {/* Right: shortcut hint + primary action */}
           <span className="disc-composer-hint">
-            {sending ? (chatInputHasText ? t('disc.queueHint') : '') : t('disc.composerKeyHint')}
+            {working ? (chatInputHasText ? t('disc.queueHint') : '') : t('disc.composerKeyHint')}
           </span>
 
-          {sending ? (
+          {working ? (
             <div className="flex-row gap-2" style={{ alignItems: 'center' }}>
               {/* Queued QP badge — click to cancel */}
               {queuedQP && onCancelQueuedQP && (
@@ -2363,25 +2385,47 @@ export function ChatInput({
                   be added to the queue by mouse (Enter does it from the
                   textarea). Only shown when there's something to queue. */}
               {chatInputHasText && (
-                <button
-                  className="disc-send-btn"
-                  data-active={true}
-                  data-variant="queue"
+                <IconButton
+                  className="disc-send-btn disc-queue-btn"
                   onClick={() => { void handleSendMessage(); }}
-                  title={t('disc.queueSend')}
-                  aria-label={t('disc.queueSend')}
-                >
-                  <Send size={16} />
-                </button>
+                  label={t('disc.queueSend')}
+                  icon={<Send size={16} />}
+                />
               )}
-              <button
-                className="disc-stop-btn"
-                onClick={onStop}
-                title={t('disc.stopThinking')}
-                aria-label={t('disc.stopThinking')}
-              >
-                <StopCircle size={16} />
-              </button>
+              {activeAgents.length > 1 ? (
+                <Menu
+                  label={t('disc.stopReply')}
+                  showLabel
+                  variant="neutral"
+                  icon={<Square fill="currentColor" />}
+                  triggerTestId="disc-stop-menu"
+                  items={[
+                    ...activeAgents.map(agent => ({
+                      id: agent.id,
+                      label: t('disc.stopAgentNamed', agent.label),
+                      disabled: stoppingAgentIds.has(agent.id),
+                      onSelect: () => onStopAgent?.(agent.id),
+                    })),
+                    { id: 'stop-all', label: t('disc.stopAllAgents'), onSelect: onStop },
+                  ]}
+                />
+              ) : (
+                <Button
+                  className="disc-stop-btn"
+                  variant="neutral"
+                  icon={stoppingAgentIds.has(activeAgents[0]?.id ?? '')
+                    ? <Loader2 className="spin" />
+                    : <Square fill="currentColor" />}
+                  disabled={stoppingAgentIds.has(activeAgents[0]?.id ?? '')}
+                  onClick={() => {
+                    const only = activeAgents[0];
+                    if (only && onStopAgent) onStopAgent(only.id);
+                    else onStop();
+                  }}
+                >
+                  {stoppingAgentIds.has(activeAgents[0]?.id ?? '') ? t('disc.stoppingReply') : t('disc.stopReply')}
+                </Button>
+              )}
             </div>
           ) : (
             <>
