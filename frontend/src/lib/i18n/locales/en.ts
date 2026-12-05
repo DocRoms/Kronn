@@ -7804,6 +7804,8 @@ End with [SIGNAL: OK].`,
   'wf.guards.stoppedBy.timeout': 'Max duration reached ({0} s)',
   'wf.guards.stoppedBy.maxLlmCalls': 'Too many AI calls ({0} of {1})',
   'wf.guards.stoppedBy.loopDetection': 'Loop detected on step "{0}" ({1} times)',
+  'wf.guards.stoppedBy.step': 'Step "{0}" stopped the run on purpose: one of its on_result rules is a Guard.',
+  'wf.guards.stoppedBy.moreLines': '… {0} more lines in the step output',
 
   // ── Stale-stream watchdog (TD-20260504) ──
   'discussions.streamRecovered': 'Stream interrupted — the agent is still running server-side, its reply will appear here',

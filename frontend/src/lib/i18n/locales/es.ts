@@ -7804,6 +7804,8 @@ Termina con [SIGNAL: OK].`,
   'wf.guards.stoppedBy.timeout': 'Duración máx alcanzada ({0} s)',
   'wf.guards.stoppedBy.maxLlmCalls': 'Demasiadas llamadas IA ({0} de {1})',
   'wf.guards.stoppedBy.loopDetection': 'Bucle detectado en step "{0}" ({1} veces)',
+  'wf.guards.stoppedBy.step': 'El paso «{0}» detuvo la ejecución a propósito: una de sus reglas on_result es una protección.',
+  'wf.guards.stoppedBy.moreLines': '… {0} líneas más en la salida del paso',
 
   // ── Stale-stream watchdog (TD-20260504) ──
   'discussions.streamRecovered': 'Flujo interrumpido — el agente sigue ejecutándose en el servidor, su respuesta aparecerá aquí',
