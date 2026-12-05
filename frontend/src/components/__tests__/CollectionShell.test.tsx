@@ -337,104 +337,39 @@ describe('CollectionShell', () => {
     expect(collectionShellCss).toMatch(/\.collection-shell\s*\{[^}]*position:\s*relative/);
     expect(collectionShellCss).toMatch(/\.collection-shell-titlebar \.collection-shell-icon\s*\{[^}]*border:\s*1px solid var\(--kr-border\)/);
     // KT-1899 — the list's "+" takes its fill from Button's primary variant only.
-    expect(collectionShellCss).not.toMatch(/\.collection-shell-primary-action[^{]*\{[^}]*background/);
+    expect(collectionShellCss).not.toMatch(/\.collection-shell-(create|primary-action)[^{]*\{[^}]*background/);
     expect(collectionShellCss).toMatch(/\.collection-shell-header\s*\{[^}]*padding:\s*10px 12px 8px[^}]*background:\s*var\(--kr-bg-surface\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-search\s*\{[^}]*min-height:\s*36px[^}]*border:\s*1px solid var\(--kr-border-light\)[^}]*background:\s*var\(--kr-bg-input\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-search:focus-within\s*\{[^}]*border-color:\s*var\(--kr-accent\)[^}]*box-shadow:\s*0 0 0 2px rgba\(var\(--kr-accent-rgb\), 0\.12\)/);
-    expect(collectionShellCss).toMatch(/\.collection-shell-search-action\s*\{[^}]*min-height:\s*36px[^}]*background:\s*var\(--kr-accent-bg\)/);
-    expect(collectionShellCss).toMatch(/\.collection-shell-search-action-icon\s*\{[^}]*width:\s*36px[^}]*padding:\s*0/);
     expect(collectionShellCss).toMatch(/\.collection-shell-open:focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-collapse-button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-sidebar-rail:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
   });
 
-  it('lets a caller render custom grouped list markup from the filtered items, plus header/footer slots', () => {
-    function GroupedFixture() {
+  it('draws its rows from data, with the footer slot, and skips folded rows in keyboard navigation (KT-1893)', () => {
+    function SectionFixture() {
       const [query, setQuery] = useState('');
       const [favoritesOnly, setFavoritesOnly] = useState(false);
       const [selectedId, setSelectedId] = useState<string | null>('one');
       return <CollectionShell<Item>
-        ariaLabel="Grouped collection" items={items} getId={item => item.id} getLabel={item => item.name} isFavorite={item => item.favorite}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
+        ariaLabel="Sectioned collection" items={items} getId={item => item.id} getLabel={item => item.name}
+        persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly, collapsedSections: new Set(['folded']) }}
         selectedId={selectedId} onSelect={setSelectedId} labels={labels}
-        slots={{
-          renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p>,
-          beforeSidebarHeader: <div>Custom title row</div>,
-          sidebarFooter: <div>Custom footer</div>,
-          renderList: ({ visibleItems, getRowProps, isSelected }) => (
-            <ul>
-              {visibleItems.map(item => (
-                <li key={item.id} data-selected={isSelected(item)}>
-                  <button type="button" {...getRowProps(item)}>Grouped {item.name}</button>
-                </li>
-              ))}
-            </ul>
-          ),
-        }}
+        sections={({ visibleItems }) => [
+          { id: 'open', label: 'Open', items: visibleItems.slice(0, 1) },
+          { id: 'folded', label: 'Folded', items: visibleItems.slice(1) },
+        ]}
+        slots={{ renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p>, sidebarFooter: <div>Custom footer</div> }}
       />;
     }
-    render(<GroupedFixture />);
-    expect(screen.getByText('Custom title row')).toBeInTheDocument();
+    render(<SectionFixture />);
     expect(screen.getByText('Custom footer')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Grouped One' }).closest('.collection-shell-list')).toBeNull();
-    const oneRow = screen.getByRole('button', { name: 'Grouped One' });
-    expect(oneRow.closest('li')).toHaveAttribute('data-selected', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Grouped Two' }));
-    expect(screen.getByText('Detail: Two')).toBeInTheDocument();
-  });
-
-  it('keeps grouped custom rows in the shared keyboard navigation contract', () => {
-    function GroupedFixture() {
-      const [query, setQuery] = useState('');
-      const [favoritesOnly, setFavoritesOnly] = useState(false);
-      const [selectedId, setSelectedId] = useState<string | null>(null);
-      return <CollectionShell<Item>
-        ariaLabel="Keyboard grouped collection" items={items} getId={item => item.id} getLabel={item => item.name}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
-        selectedId={selectedId} onSelect={setSelectedId} labels={labels}
-        slots={{
-          renderDetail: () => null,
-          renderList: ({ visibleItems, getRowProps }) => <div>{visibleItems.map(item => (
-            <section key={item.id}><button type="button" {...getRowProps(item)}>Grouped {item.name}</button></section>
-          ))}</div>,
-        }}
-      />;
-    }
-    render(<GroupedFixture />);
-    const sidebar = screen.getByRole('complementary', { name: 'Keyboard grouped collection' });
+    const one = screen.getByRole('button', { name: 'One' });
+    expect(one).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('button', { name: 'Two' })).toBeNull();
+    const sidebar = screen.getByRole('complementary', { name: 'Sectioned collection' });
     fireEvent.keyDown(sidebar, { key: 'End' });
-    expect(screen.getByRole('button', { name: 'Grouped Two' })).toHaveFocus();
-    fireEvent.keyDown(sidebar, { key: 'Home' });
-    expect(screen.getByRole('button', { name: 'Grouped One' })).toHaveFocus();
-    fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
-    expect(screen.getByRole('button', { name: 'Grouped Two' })).toHaveFocus();
-  });
-
-  it('keeps a custom row a native button while excluding disabled and hidden rows from keyboard navigation', () => {
-    function GroupedFixture() {
-      const [query, setQuery] = useState('');
-      const [favoritesOnly, setFavoritesOnly] = useState(false);
-      const [selectedId, setSelectedId] = useState<string | null>('one');
-      return <CollectionShell<Item>
-        ariaLabel="Accessible grouped collection" items={items} getId={item => item.id} getLabel={item => item.name}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
-        selectedId={selectedId} onSelect={setSelectedId} labels={labels}
-        slots={{
-          renderDetail: () => null,
-          renderList: ({ visibleItems, getRowProps }) => <ul>
-            <li><button type="button" {...getRowProps(visibleItems[0])}>Enabled row</button></li>
-            <li><button type="button" className="collection-shell-row-button" disabled>Disabled row</button></li>
-            <li hidden><button type="button" className="collection-shell-row-button">Hidden row</button></li>
-          </ul>,
-        }}
-      />;
-    }
-    render(<GroupedFixture />);
-    const sidebar = screen.getByRole('complementary', { name: 'Accessible grouped collection' });
-    const enabled = screen.getByRole('button', { name: 'Enabled row' });
-    expect(enabled).toHaveAttribute('aria-current', 'true');
-    fireEvent.keyDown(sidebar, { key: 'End' });
-    expect(enabled).toHaveFocus();
+    expect(one).toHaveFocus();
   });
 
   it('can retain a page-wide slash shortcut when requested', () => {

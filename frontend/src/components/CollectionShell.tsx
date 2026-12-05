@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { newTabClickProps, type NewTabClickProps } from '../lib/newTabNavigation';
 import { Check, ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
 import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
@@ -98,15 +97,6 @@ export interface CollectionAction<TItem> {
   disabledTitle?: (items: TItem[]) => string;
 }
 
-/** Props for a custom row's native focusable control. The caller owns any
- * list-item wrapper; the shell deliberately does not override the control's
- * native button role. */
-export interface CollectionRowProps extends NewTabClickProps {
-  className: string;
-  'aria-current'?: 'true';
-  onClick: () => void;
-}
-
 /**
  * Keeps transient bulk selection safe when a collection refreshes or deletes
  * an item for consumers that opt into the selectedIds/onSelectedIdsChange
@@ -127,44 +117,10 @@ function sameCollectionSelection(
   return left.size === right.size && [...left].every(id => right.has(id));
 }
 
-export interface CollectionSearchContext {
-  value: string;
-  inputId: string;
-  onChange: (query: string) => void;
-  onSubmit?: () => void;
-  clear: () => void;
-}
-
-/** Context handed to `renderList` — the already-filtered items plus the
- * selection helpers a caller needs to keep custom (grouped, nested) markup
- * wired to the shell's shared query/favorites/selection state. */
-export interface CollectionListContext<TItem> {
-  visibleItems: TItem[];
-  selectItem: (item: TItem) => void;
-  isSelected: (item: TItem) => boolean;
-  canMultiSelect: boolean;
-  isMultiSelected: (item: TItem) => boolean;
-  toggleMultiSelection: (id: CollectionItemId) => void;
-  /** Props for the one focusable control representing an item in a custom
-   * list. Spread these onto the row button so grouped/nested renderers keep
-   * the shell's activation, current-item state, and roving keyboard target. */
-  getRowProps: (item: TItem) => CollectionRowProps;
-}
-
 export interface CollectionShellSlots<TItem> {
-  /** @deprecated KT-1892: pass `row` data instead; removed once every page has migrated. */
-  renderItem?: (item: TItem, state: { selected: boolean; multiSelected: boolean }) => React.ReactNode;
   renderDetail: (item: TItem | null) => React.ReactNode;
   renderEmpty?: () => React.ReactNode;
   sidebarHeaderEnd?: React.ReactNode;
-  /** @deprecated KT-1892: the shell draws the list bar (`title`, `createAction`, `menuActions`). */
-  beforeSidebarHeader?: React.ReactNode;
-  /** @deprecated KT-1892: filters go through `filters` and `filterAction`. */
-  afterSidebarHeader?: React.ReactNode;
-  /** @deprecated KT-1892: the shell draws the search field; see `filterAction` and `searchPanel`. */
-  renderSearch?: (context: CollectionSearchContext) => React.ReactNode;
-  /** @deprecated KT-1892: pass `sections` and `row` data instead. */
-  renderList?: (context: CollectionListContext<TItem>) => React.ReactNode;
   /** Rendered below the list, inside the sidebar (hints, shortcuts…). */
   sidebarFooter?: React.ReactNode;
   /** Extra items in the shared "…" menu, alongside the built-in "select
@@ -491,6 +447,7 @@ export function CollectionShell<TItem>({
       binding={rowBinding}
       selected={selectedId === id}
       multiSelectMode={multiSelectionVisible}
+      selecting={managedSelection && selectionMode}
       multiSelected={multiSelectionVisible && (selectedIds?.has(id) ?? false)}
       sectionId={sectionId}
       onActivate={selectItem}
@@ -550,29 +507,6 @@ export function CollectionShell<TItem>({
           : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
     event.preventDefault();
     items[next]?.focus();
-  };
-
-  const listContext: CollectionListContext<TItem> = {
-    visibleItems,
-    selectItem,
-    isSelected: item => selectedId === getId(item),
-    canMultiSelect: multiSelectionVisible,
-    isMultiSelected: item => multiSelectionVisible && (selectedIds?.has(getId(item)) ?? false),
-    toggleMultiSelection,
-    getRowProps: item => ({
-      ...newTabClickProps(getItemPath?.(item)),
-      className: 'collection-shell-row-button',
-      'aria-current': selectedId === getId(item) ? 'true' : undefined,
-      onClick: () => selectItem(item),
-    }),
-  };
-
-  const searchContext: CollectionSearchContext = {
-    value: persistence.query,
-    inputId: searchInputId,
-    onChange: persistence.onQueryChange,
-    onSubmit: onSearchSubmit,
-    clear: () => persistence.onQueryChange(''),
   };
 
   // Settings (grouped choices) first, then "select", then the page's actions.
@@ -665,9 +599,8 @@ export function CollectionShell<TItem>({
           </>}
         </div>
       </div>}
-      {slots.beforeSidebarHeader}
       {searchPanel}
-      {searchPanel == null && (slots.renderSearch ? slots.renderSearch(searchContext) : <header className="collection-shell-header">
+      {searchPanel == null && <header className="collection-shell-header">
         <div className="collection-shell-search">
           <Search size={13} className="collection-shell-search-icon" aria-hidden="true" />
           <input id={searchInputId} className="collection-shell-search-input" value={persistence.query} onChange={event => persistence.onQueryChange(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') onSearchSubmit?.(); }} aria-label={labels.search} aria-keyshortcuts="/" placeholder={labels.search} />
@@ -689,15 +622,14 @@ export function CollectionShell<TItem>({
           {slots.sidebarHeaderEnd}
           {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
         </div>}
-      </header>)}
+      </header>}
       {searchPanel == null && filterPanel}
-      {searchPanel == null && slots.afterSidebarHeader}
       {searchPanel == null && showControls && <div className="collection-shell-controls">
         {isFavorite && <button type="button" className="collection-shell-filter" data-active={persistence.favoritesOnly} aria-pressed={persistence.favoritesOnly} onClick={() => persistence.onFavoritesOnlyChange(!persistence.favoritesOnly)}><Star size={14} />{labels.favorites}</button>}
         {filters.map(filter => <button key={filter.id} type="button" className="collection-shell-filter" data-active={filter.id === persistence.activeFilterId} aria-pressed={filter.id === persistence.activeFilterId} onClick={() => persistence.onActiveFilterIdChange?.(filter.id === persistence.activeFilterId ? null : filter.id)}>{filter.label}</button>)}
         {((!showSearchClear && persistence.query) || persistence.favoritesOnly || persistence.activeFilterId) && <button type="button" className="collection-shell-clear" onClick={() => { persistence.onQueryChange(''); persistence.onFavoritesOnlyChange(false); persistence.onActiveFilterIdChange?.(null); }}>{labels.clearFilters}</button>}
       </div>}
-      {searchPanel != null ? null : slots.renderList ? slots.renderList(listContext) : sections ? <div className="collection-shell-sections">
+      {searchPanel != null ? null : sections ? <div className="collection-shell-sections">
         {sections({ visibleItems, selectionMode: multiSelectionVisible }).map(section => <CollectionSectionView<TItem>
           key={section.id}
           section={section}
@@ -711,22 +643,10 @@ export function CollectionShell<TItem>({
           renderRow={renderRow}
         />)}
         {visibleItems.length === 0 && slots.renderEmpty && <div className="collection-shell-empty">{slots.renderEmpty()}</div>}
-      </div> : row && !slots.renderItem ? <ul className="collection-shell-list">
+      </div> : <ul className="collection-shell-list">
         {visibleItems.map(item => renderRow(item, null))}
         {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
-      </ul> : <ul className="collection-shell-list">
-          {visibleItems.map(item => {
-            const id = getId(item);
-            const multiSelected = selectedIds?.has(id) ?? false;
-            const selected = selectedId === id;
-            return <li key={id} className="collection-shell-row" data-selected={selected} data-multi-selected={multiSelected}>
-              {multiSelectionVisible && <input type="checkbox" aria-label={`${getLabel(item)} ${labels.selectItem}`} checked={multiSelected} onChange={() => toggleMultiSelection(id)} />}
-              <button type="button" {...newTabClickProps(getItemPath?.(item))} className="collection-shell-row-button" aria-current={selected ? 'true' : undefined} onClick={() => selectItem(item)}>{slots.renderItem?.(item, { selected, multiSelected }) ?? getLabel(item)}</button>
-              {isFavorite && onToggleFavorite && <button type="button" className="collection-shell-favorite" aria-label={`${labels.favorites} · ${getLabel(item)}`} aria-pressed={isFavorite(item)} onClick={() => onToggleFavorite(item)}><Star size={14} fill={isFavorite(item) ? 'currentColor' : 'none'} /></button>}
-            </li>;
-          })}
-          {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
-        </ul>}
+      </ul>}
       {searchPanel == null && slots.sidebarFooter}
     </aside>
   );

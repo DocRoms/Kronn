@@ -104,7 +104,7 @@ test.describe('Discussion — an orchestrator decision card', () => {
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
     await dashboard.navDiscussions.click();
-    await page.locator(`button.disc-item-open[aria-label^="${TITLE} —"]`).click();
+    await page.locator(`button.collection-row-open[aria-label^="${TITLE} —"]`).click();
 
     const card = page.getByTestId(`disc-question-${QUESTION_ID}`);
     await expect(card).toBeVisible({ timeout: 10_000 });

@@ -37,11 +37,12 @@ test('header and row overflow menus open on a direct click', async ({ page, requ
 
   await page.keyboard.press('Escape');
   await expect(headerMenu).toBeHidden();
-  const row = page.locator(`[data-tour-disc-id="${discussionId}"]`).first();
+  const row = page.locator(`[data-row-id="${discussionId}"]`).first();
   await expect(row).toBeVisible();
-  const rowButton = row.locator('.disc-item-more-btn');
+  const rowButton = row.getByRole('button', { name: /^(actions de la discussion|discussion actions)/i });
   await rowButton.click();
-  const rowMenu = row.locator('.disc-item-action-menu');
+  // The row menu is the design-system Menu, portalled to the body.
+  const rowMenu = page.getByRole('menu');
   await expect(rowMenu).toBeVisible();
   const copyItem = rowMenu.getByRole('menuitem', { name: /copier l.id|copy id/i });
   await expect(copyItem).toBeVisible();

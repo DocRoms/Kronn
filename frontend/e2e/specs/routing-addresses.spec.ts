@@ -162,7 +162,7 @@ test.describe('Routing — addresses', () => {
     await page.goto(`/discussions/${discA.id}`);
     await expect(discussionTitle(page)).toContainText(discA.title);
 
-    await page.locator(`[data-tour-disc-id="${discB.id}"] .disc-item-open`).first().click();
+    await page.locator(`[data-row-id="${discB.id}"] .collection-row-open`).first().click();
     await page.waitForURL(new RegExp(`/discussions/${discB.id}$`));
     await expect(discussionTitle(page)).toContainText(discB.title);
 
@@ -179,7 +179,7 @@ test.describe('Routing — addresses', () => {
     await expectOpensInNewTab(page, '/planning', () => current(page, 'nav-planning').click({ modifiers: ['ControlOrMeta'] }));
 
     // A sidebar row keeps its element; the app opens the new tab itself.
-    const row = page.locator(`[data-tour-disc-id="${discB.id}"] .disc-item-open`).first();
+    const row = page.locator(`[data-row-id="${discB.id}"] .collection-row-open`).first();
     await expectOpensInNewTab(page, `/discussions/${discB.id}`, () => row.click({ modifiers: ['ControlOrMeta'] }));
     await expectOpensInNewTab(page, `/discussions/${discB.id}`, () => row.click({ button: 'middle' }));
 
