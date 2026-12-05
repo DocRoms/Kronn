@@ -3553,7 +3553,28 @@ async fn provision_task_execution_inner(
     {
         return defer_native_provisioning(db, launch).await;
     }
-    finish_native_provisioning(db, launch).await
+    if !launch.is_claude_worker() {
+        return finish_native_provisioning(db, launch).await;
+    }
+    // KT-2226 — an inline warm-up (its lane is already built) holds the claim a
+    // deferred one holds: one warm-up per execution in this process, and a
+    // token the stall watchdog's park and a cancel can fire to give it up.
+    let mut launch = launch;
+    let exec_id = launch.prepared.execution.id.clone();
+    let Some(claim) = WarmingClaim::take(&exec_id) else {
+        // This process is already warming it: report where it stands.
+        return db
+            .with_conn(move |conn| {
+                crate::db::orchestration::get_task_execution(conn, &exec_id)?
+                    .context("execution vanished while its lane warms")
+            })
+            .await
+            .map_err(|e| ProvisionError::Internal(e.to_string()));
+    };
+    launch.warm_cancel = claim.cancel.clone();
+    let finished = finish_native_provisioning(db, launch).await;
+    drop(claim);
+    finished
 }
 
 /// What Phase E needs once the worktree exists, owned so the warm-up can move
@@ -3723,6 +3744,9 @@ const WARM_STALL_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How long one step of `repo_path`'s warm-up may last, with `bound` the
 /// warm-up's own (the first build's) bound. Tests pin it per repository.
+///
+/// `pub`, not `pub(crate)`: this module is compiled in a lower layer crate and
+/// its tests (`uptests`) in the top one, which only sees what is public.
 pub fn warm_stall_after(repo_path: &str, bound: std::time::Duration) -> std::time::Duration {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(stall) = test_warm_stall_bounds()
@@ -3734,6 +3758,34 @@ pub fn warm_stall_after(repo_path: &str, bound: std::time::Duration) -> std::tim
     }
     let _ = repo_path;
     bound + WARM_STALL_GRACE
+}
+
+/// Tests hold `repo_path`'s launches at their dependency fetch until the flag
+/// they registered is set: a fetch that hangs, with no registry to reach.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_dependency_fetch_holds() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+> {
+    static HOLDS: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        >,
+    > = std::sync::OnceLock::new();
+    HOLDS.get_or_init(Default::default)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+async fn hold_dependency_fetch_for_test(repo_path: &str) {
+    let hold = test_dependency_fetch_holds()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(repo_path)
+        .cloned();
+    if let Some(released) = hold {
+        while !released.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3925,6 +3977,13 @@ async fn finish_native_provisioning(
         warm_generation,
     } = launch;
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
+    // KT-2226 — fired when this launch is given up on (cancelled, or parked by
+    // the stall watchdog, which fires it under the write connection right
+    // after its park commits): from then on the launch writes and dispatches
+    // nothing, whatever step of it returns late.
+    let given_up = warm_cancel.clone();
+    let refused_as_given_up =
+        || ProvisionError::CheckpointRefused("the lane warm-up was given up on".into());
 
     // KT-1246 — a Claude task worker builds and tests in its own lane. The lane
     // is provisioned and smoke-checked here, before the brief is written, so the
@@ -3970,6 +4029,8 @@ async fn finish_native_provisioning(
         // lack is fetched here, outside its sandbox and from the registries of
         // the lock files only, so the first build and the worker can compile it.
         enter_step(crate::models::WarmingStepKind::DependencyFetch);
+        #[cfg(any(test, feature = "test-support"))]
+        hold_dependency_fetch_for_test(&prepared.repo_path).await;
         record_dependency_fetch(
             db,
             &prepared.execution.id,
@@ -3978,11 +4039,13 @@ async fn finish_native_provisioning(
             warm_cancel.clone(),
         )
         .await;
+        if given_up.is_cancelled() {
+            return Err(refused_as_given_up());
+        }
         // KT-1250 — the lane target is seeded from a warm one and its first build
         // runs here, under the host's cap, so the worker starts warm.
         // KT-1980 — unless the execution's validations (principal-owned) start no
         // build: then the lane stays cold and the record says why.
-        let given_up = warm_cancel.clone();
         let warm = warm_lane_for_validations(
             db,
             &prepared.execution.id,
@@ -3997,6 +4060,16 @@ async fn finish_native_provisioning(
         let cold = warm
             .as_ref()
             .and_then(|record| record.skipped_by_validations.clone());
+        // KT-2226 — given up on while it warmed: no line, no smoke check.
+        let cancelled = warm.as_ref().is_some_and(|record| {
+            matches!(
+                record.first_build,
+                crate::core::task_worker_lane_warm::FirstBuild::Cancelled { .. }
+            )
+        });
+        if given_up.is_cancelled() && !cancelled {
+            return Err(refused_as_given_up());
+        }
         // KT-1736 — a first build that failed or timed out hands the worker a cold
         // lane (tens of minutes before its first test): say so in its room, with
         // the cause, instead of leaving it to find out.
@@ -4027,28 +4100,52 @@ async fn finish_native_provisioning(
         }
         enter_step(crate::models::WarmingStepKind::SmokeCheck);
         let smoke_check = std::time::Instant::now();
-        let capabilities = record_toolchain_smoke_check_on(
-            db,
-            &prepared.execution.id,
+        let capabilities = toolchain_smoke_check_on(
             &worktree_path,
             worker_probe_runner(&prepared.repo_path, &worktree_path),
             cold.as_ref(),
         )
         .await;
-        record_warming_step(
-            db,
-            &prepared.execution.id,
-            crate::models::WarmingStepKind::SmokeCheck,
-            smoke_check.elapsed().as_millis() as u64,
-        )
-        .await;
-        // KT-2226 — a warm-up given up on (cancelled, or parked by the stall
-        // watchdog) dispatches nothing, even when its hung step returns after a
-        // resume started a new warm-up of the same execution.
-        if given_up.is_cancelled() {
-            return Err(ProvisionError::CheckpointRefused(
-                "the lane warm-up was given up on".into(),
-            ));
+        // KT-2226 — journalled unless the launch was given up on meanwhile:
+        // checked under the write connection, where a park fires the token
+        // once committed, so a smoke check that returns after the park (and
+        // maybe after a resume began a new warm-up) writes nothing.
+        let journalled = {
+            let exec_id = prepared.execution.id.clone();
+            let record = capabilities.clone();
+            let token = given_up.clone();
+            let smoke_check_ms = smoke_check.elapsed().as_millis() as u64;
+            db.with_conn(move |conn| {
+                if token.is_cancelled() {
+                    return Ok(false);
+                }
+                if let Err(error) = crate::db::orchestration::record_toolchain_capabilities(
+                    conn,
+                    &exec_id,
+                    &record,
+                    &backend_actor(),
+                ) {
+                    tracing::warn!("toolchain capability record not persisted: {error}");
+                }
+                if let Err(error) = crate::db::orchestration::record_warming_step(
+                    conn,
+                    &exec_id,
+                    crate::models::WarmingStepKind::SmokeCheck,
+                    smoke_check_ms,
+                    &backend_actor(),
+                ) {
+                    tracing::warn!(execution_id = %exec_id, "smoke check step not recorded: {error}");
+                }
+                Ok(true)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("smoke check not journalled: {error}");
+                !given_up.is_cancelled()
+            })
+        };
+        if !journalled {
+            return Err(refused_as_given_up());
         }
         Some(capabilities)
     } else {
@@ -4070,7 +4167,15 @@ async fn finish_native_provisioning(
         let sub = sub_disc_id.clone();
         let task_ref = prepared.task_reference.clone();
         let attempt = prepared.execution.attempt_no;
+        let token = given_up.clone();
         db.with_conn(move |conn| {
+            // KT-2226 — checked under the write connection the park holds
+            // from its write to its firing of this token: a launch given up
+            // on never dispatches, even once a resume made the execution
+            // `Provisioning` again for a new warm-up.
+            if token.is_cancelled() {
+                return Ok(None);
+            }
             crate::db::orchestration::commit_provisioning_checkpoint(
                 conn,
                 &ProvisioningCheckpoint {
@@ -4083,9 +4188,11 @@ async fn finish_native_provisioning(
                     actor: &backend_actor(),
                 },
             )
+            .map(Some)
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?
+        .ok_or_else(refused_as_given_up)?
     };
 
     match outcome {
@@ -13605,6 +13712,7 @@ pub async fn record_dependency_fetch(
             return;
         }
     };
+    let given_up = cancel.clone();
     let record = tokio::task::spawn_blocking(move || {
         crate::core::task_worker_dep_fetch::fetch_missing_dependencies(
             &path,
@@ -13635,6 +13743,12 @@ pub async fn record_dependency_fetch(
     let id = exec_id.to_string();
     if let Err(error) = db
         .with_conn(move |conn| {
+            // KT-2226 — a launch given up on (cancelled, or parked by the
+            // stall watchdog, which fires this token under the write
+            // connection) journals nothing more.
+            if given_up.is_cancelled() {
+                return Ok(());
+            }
             crate::db::orchestration::record_dependency_fetch(conn, &id, &record, &backend_actor())
         })
         .await
@@ -13835,18 +13949,18 @@ pub async fn record_lane_warm_start(
             .unwrap_or(WARM_STALL_POLL)
             .min(WARM_STALL_POLL);
         tokio::select! {
-            joined = &mut warm => break Some(joined),
+            joined = &mut warm => break Ok(joined),
             () = &mut announce, if !announced => announced = true,
             () = tokio::time::sleep(poll) => {
                 let now = std::time::Instant::now();
-                if crate::core::warm_beacon::stalled(exec_id, generation, now).is_some() {
-                    break None;
+                if let Some(stalled) = crate::core::warm_beacon::stalled(exec_id, generation, now) {
+                    break Err(stalled);
                 }
             }
         }
     };
     let record = match joined {
-        Some(joined) => {
+        Ok(joined) => {
             // The thread ended: its last queue notices are still to post.
             if !announced {
                 announce.await;
@@ -13859,19 +13973,26 @@ pub async fn record_lane_warm_start(
                 }
             }
         }
-        None => {
+        Err(stalled) => {
             // Whatever the stalled thread still runs is stopped; a wait that
             // never returns keeps its thread, not the launch, nor what it holds.
             warm_cancel.cancel();
             crate::core::warm_beacon::revoke(&lease);
             let freed = crate::core::task_worker_lane_warm::host_build_gate().forfeit(lease.id());
-            abandon_stalled_warm_up(db, exec_id, generation, freed).await
+            abandon_stalled_warm_up(db, exec_id, &stalled, freed).await
         }
     };
     let id = exec_id.to_string();
     let journal = record.clone();
     if let Err(error) = db
         .with_conn(move |conn| {
+            // KT-2226 — a launch parked meanwhile journals nothing more: its
+            // record would close the warming of the warm-up a resume began.
+            // Checked under the write connection, where the park retires the
+            // generation once committed.
+            if crate::core::warm_beacon::is_retired(generation) {
+                return Ok(());
+            }
             crate::db::orchestration::record_lane_warm_start(conn, &id, &journal, &backend_actor())
         })
         .await
@@ -13904,24 +14025,19 @@ impl WarmStallOutcome {
 /// worker on the lane as it is (`warm_lane`'s promise for a warm-up that times
 /// out). The stalled thread is left behind: its token is already cancelled, its
 /// lease revoked and the `freed_slots` build slots it held given back.
+/// `stalled` is the beacon as the supervisor found it past its bound (read
+/// again, it may be gone by now: a park retires it).
 async fn abandon_stalled_warm_up(
     db: &Database,
     exec_id: &str,
-    generation: u64,
+    stalled: &crate::core::warm_beacon::WarmBeacon,
     freed_slots: usize,
 ) -> crate::core::task_worker_lane_warm::WarmStartRecord {
-    let (step, stalled, bound) = match crate::core::warm_beacon::current_of(exec_id, generation) {
-        Some(beacon) => (
-            beacon.step,
-            beacon.elapsed(std::time::Instant::now()),
-            beacon.stall_after,
-        ),
-        None => (
-            crate::models::WarmingStepKind::FirstBuild,
-            std::time::Duration::ZERO,
-            std::time::Duration::ZERO,
-        ),
-    };
+    let (step, stalled, bound) = (
+        stalled.step,
+        stalled.elapsed(std::time::Instant::now()),
+        stalled.stall_after,
+    );
     let step_name = warming_step_name(step);
     tracing::warn!(
         execution_id = %exec_id,
@@ -13939,9 +14055,11 @@ async fn abandon_stalled_warm_up(
     report_warm_stall(
         db,
         exec_id,
-        step,
-        stalled,
-        bound,
+        WarmStall::Stuck {
+            step,
+            stalled,
+            bound,
+        },
         WarmStallOutcome::ColdDispatch,
     )
     .await;
@@ -13966,25 +14084,99 @@ fn give_up_warm_threads(exec_id: &str, generation: u64) -> usize {
         .sum()
 }
 
+/// KT-2226 — what the watchdog or a supervisor knows of a stalled warm-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarmStall {
+    /// A step outlived its bound: `step` has run for `stalled`, past `bound`.
+    Stuck {
+        step: crate::models::WarmingStepKind,
+        stalled: std::time::Duration,
+        bound: std::time::Duration,
+    },
+    /// No warm-up of this execution runs in this process any more (no claim,
+    /// no beacon): it has no live supervisor. `warming_for` counts from the
+    /// start of its warming; `last_finished` is the last step the journal
+    /// shows finished (what ran after it is unknown).
+    Orphaned {
+        warming_for: std::time::Duration,
+        last_finished: Option<crate::models::WarmingStepKind>,
+    },
+}
+
+impl WarmStall {
+    /// How long it has been stuck (a stuck step) or warming (an orphan).
+    fn span(&self) -> std::time::Duration {
+        match self {
+            Self::Stuck { stalled, .. } => *stalled,
+            Self::Orphaned { warming_for, .. } => *warming_for,
+        }
+    }
+
+    /// The parked execution's recovery reason.
+    fn park_reason(&self) -> String {
+        match self {
+            Self::Stuck {
+                step,
+                stalled,
+                bound,
+            } => format!(
+                "lane warm-up stalled: step `{}` made no progress for {}, past its bound of {}; \
+                 resume to warm the lane again",
+                warming_step_name(*step),
+                warm_span(*stalled),
+                warm_span(*bound)
+            ),
+            Self::Orphaned {
+                warming_for,
+                last_finished,
+            } => format!(
+                "lane warm-up has no live supervisor in this backend (warming for {}; {}); \
+                 resume to warm the lane again",
+                warm_span(*warming_for),
+                last_finished_words(RoomLang::En, *last_finished)
+            ),
+        }
+    }
+}
+
+/// The last finished step of an orphaned warm-up, as a line names it.
+fn last_finished_words(lang: RoomLang, step: Option<crate::models::WarmingStepKind>) -> String {
+    match (lang, step) {
+        (RoomLang::Fr, Some(step)) => {
+            format!("dernière étape terminée : `{}`", warming_step_name(step))
+        }
+        (RoomLang::Fr, None) => "aucune étape terminée".to_string(),
+        (RoomLang::En, Some(step)) => format!("last finished step: `{}`", warming_step_name(step)),
+        (RoomLang::En, None) => "no step finished yet".to_string(),
+    }
+}
+
 /// Journal a stalled warm-up on its execution and tell the parent room.
 async fn report_warm_stall(
     db: &Database,
     exec_id: &str,
-    step: crate::models::WarmingStepKind,
-    stalled: std::time::Duration,
-    bound: std::time::Duration,
+    stall: WarmStall,
     outcome: WarmStallOutcome,
 ) {
     let id = exec_id.to_string();
-    let stalled_ms = stalled.as_millis() as u64;
+    let journalled = crate::db::orchestration::LaneWarmStall {
+        step: match stall {
+            WarmStall::Stuck { step, .. } => Some(step),
+            WarmStall::Orphaned { .. } => None,
+        },
+        last_finished: match stall {
+            WarmStall::Orphaned { last_finished, .. } => last_finished,
+            WarmStall::Stuck { .. } => None,
+        },
+        stalled_ms: stall.span().as_millis() as u64,
+        outcome: outcome.as_str(),
+    };
     let context = db
         .with_conn(move |conn| {
-            crate::db::orchestration::record_lane_warm_stalled(
+            let nth = crate::db::orchestration::record_lane_warm_stalled(
                 conn,
                 &id,
-                step,
-                stalled_ms,
-                outcome.as_str(),
+                &journalled,
                 &backend_actor(),
             )?;
             let Some(execution) = crate::db::orchestration::get_task_execution(conn, &id)? else {
@@ -13997,10 +14189,11 @@ async fn report_warm_stall(
                 execution.parent_discussion_id,
                 execution.attempt_no,
                 reference,
+                nth,
             )))
         })
         .await;
-    let (parent, attempt_no, reference) = match context {
+    let (parent, attempt_no, reference, nth) = match context {
         Ok(Some(context)) => context,
         Ok(None) => return,
         Err(error) => {
@@ -14009,10 +14202,12 @@ async fn report_warm_stall(
         }
     };
     let lang = room_lang(db, &parent).await;
-    let content = warm_stall_notice(lang, &reference, step, stalled, bound, outcome);
+    let content = warm_stall_notice(lang, &reference, stall, outcome);
+    // A resume keeps the attempt: the stall's rank among the execution's own
+    // makes each line's id unique, so a second park of one attempt is told too.
     let mut notice = orchestrator_message(
         format!(
-            "orch-warmup-stalled:{exec_id}:{attempt_no}:{}",
+            "orch-warmup-stalled:{exec_id}:{attempt_no}:{}:{nth}",
             outcome.as_str()
         ),
         content,
@@ -14042,33 +14237,64 @@ fn warm_span(span: std::time::Duration) -> String {
 pub fn warm_stall_notice(
     lang: RoomLang,
     reference: &str,
-    step: crate::models::WarmingStepKind,
-    stalled: std::time::Duration,
-    bound: std::time::Duration,
+    stall: WarmStall,
     outcome: WarmStallOutcome,
 ) -> String {
-    let step = warming_step_name(step);
-    let (stalled, bound) = (warm_span(stalled), warm_span(bound));
+    let what = match stall {
+        WarmStall::Stuck {
+            step,
+            stalled,
+            bound,
+        } => {
+            let (step, stalled, bound) = (
+                warming_step_name(step),
+                warm_span(stalled),
+                warm_span(bound),
+            );
+            match lang {
+                RoomLang::Fr => format!(
+                    "le préchauffage de la lane est bloqué à l'étape `{step}` (aucun progrès \
+                     depuis {stalled}, au-delà de sa borne de {bound})"
+                ),
+                RoomLang::En => format!(
+                    "the lane warm-up is stuck on step `{step}` (no progress for {stalled}, \
+                     past its bound of {bound})"
+                ),
+            }
+        }
+        WarmStall::Orphaned {
+            warming_for,
+            last_finished,
+        } => {
+            let (warming_for, last) = (
+                warm_span(warming_for),
+                last_finished_words(lang, last_finished),
+            );
+            match lang {
+                RoomLang::Fr => format!(
+                    "le préchauffage de la lane n'a plus de superviseur actif dans ce backend \
+                     (en préchauffage depuis {warming_for} ; {last})"
+                ),
+                RoomLang::En => format!(
+                    "the lane warm-up has no live supervisor in this backend any more (warming \
+                     for {warming_for}; {last})"
+                ),
+            }
+        }
+    };
     match (lang, outcome) {
         (RoomLang::Fr, WarmStallOutcome::ColdDispatch) => format!(
-            "⚠️ {reference} : le préchauffage de la lane est bloqué à l'étape `{step}` (aucun \
-             progrès depuis {stalled}, au-delà de sa borne de {bound}). Il est \
-             abandonné : le worker démarre sur une lane froide."
+            "⚠️ {reference} : {what}. Il est abandonné : le worker démarre sur une lane froide."
         ),
         (RoomLang::Fr, WarmStallOutcome::Parked) => format!(
-            "⚠️ {reference} : le préchauffage de la lane est bloqué à l'étape `{step}` (aucun \
-             progrès depuis {stalled}, au-delà de sa borne de {bound}). L'exécution est mise en \
-             `Interrupted` : `task_exec_resume` relance le préchauffage, `task_exec_cancel` \
-             l'annule."
+            "⚠️ {reference} : {what}. L'exécution est mise en `Interrupted` : \
+             `task_exec_resume` relance le préchauffage, `task_exec_cancel` l'annule."
         ),
-        (RoomLang::En, WarmStallOutcome::ColdDispatch) => format!(
-            "⚠️ {reference}: the lane warm-up is stuck on step `{step}` (no progress for \
-             {stalled}, past its bound of {bound}). It was given up on: the worker \
-             starts on a cold lane."
-        ),
+        (RoomLang::En, WarmStallOutcome::ColdDispatch) => {
+            format!("⚠️ {reference}: {what}. It was given up on: the worker starts on a cold lane.")
+        }
         (RoomLang::En, WarmStallOutcome::Parked) => format!(
-            "⚠️ {reference}: the lane warm-up is stuck on step `{step}` (no progress for \
-             {stalled}, past its bound of {bound}). The execution is parked `Interrupted`: \
+            "⚠️ {reference}: {what}. The execution is parked `Interrupted`: \
              `task_exec_resume` warms the lane again, `task_exec_cancel` cancels it."
         ),
     }
@@ -14125,110 +14351,120 @@ pub async fn park_stalled_warm_ups(
                 if elapsed <= beacon.stall_after + beacon.stall_after / 2 {
                     continue;
                 }
-                (beacon.step, elapsed, beacon.stall_after)
+                WarmStall::Stuck {
+                    step: beacon.step,
+                    stalled: elapsed,
+                    bound: beacon.stall_after,
+                }
             }
             None => {
                 let claimed = warming_executions()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .contains_key(&exec_id);
-                let gone_for = (chrono::Utc::now() - since).to_std().unwrap_or_default();
+                let warming_for = (chrono::Utc::now() - since).to_std().unwrap_or_default();
                 // A warm-up that ended (its record is journalled) belongs to a
                 // launch that settles the execution itself, deferred or not.
-                if !warm_up_open || claimed || since < watch_started || gone_for <= orphan_grace {
+                if !warm_up_open || claimed || since < watch_started || warming_for <= orphan_grace
+                {
                     continue;
                 }
-                let step = db_current_warming_step(db, &exec_id).await;
-                (step, gone_for, orphan_grace)
+                WarmStall::Orphaned {
+                    warming_for,
+                    last_finished: db_last_finished_warming_step(db, &exec_id).await,
+                }
             }
         };
-        let (step, stalled, bound) = stall;
-        let step_name = warming_step_name(step);
         tracing::warn!(
             execution_id = %exec_id,
-            step = %step_name,
-            stalled_secs = stalled.as_secs(),
+            stall = ?stall,
             "lane warm-up stalled with no progress: parking the execution"
         );
-        let id = exec_id.clone();
-        let reason = format!(
-            "lane warm-up stalled: step `{step_name}` made no progress for {}, past its bound \
-             of {}; resume to warm the lane again",
-            warm_span(stalled),
-            warm_span(bound)
-        );
-        let moved = db
-            .with_conn(move |conn| {
-                let tx = conn.unchecked_transaction()?;
-                // Read again under the same connection: only a still-warming
-                // execution is parked, never one its warm-up just dispatched.
-                let still_warming = crate::db::orchestration::get_task_execution(&tx, &id)?
-                    .is_some_and(|execution| {
-                        execution.status == TaskExecutionStatus::Provisioning
-                            && execution.dispatch_job_id.is_none()
-                    });
-                if !still_warming {
-                    return Ok(false);
-                }
-                // Let go of the warm-up before the write: once the execution
-                // is parked, a resume must find no claim (« already warming »)
-                // and no beacon of the launch given up on.
-                release_stalled_warm_up_claim(&id);
-                if let Some(generation) = generation {
-                    crate::core::warm_beacon::retire(&id, generation);
-                    give_up_warm_threads(&id, generation);
-                }
-                if !crate::db::orchestration::transition_execution(
-                    &tx,
-                    &id,
-                    TaskExecutionStatus::Interrupted,
-                    &backend_actor(),
-                    serde_json::json!({ "reason": reason, "recovery": "warm_up_stalled" }),
-                )? {
-                    return Ok(false);
-                }
-                let execution = crate::db::orchestration::get_task_execution(&tx, &id)?
-                    .context("parked execution vanished")?;
-                let run = crate::db::orchestration::get_orchestration_run(
-                    &tx,
-                    &execution.orchestration_run_id,
-                )?
-                .context("orchestration run vanished")?;
-                crate::db::orchestration::set_execution_recovery(
-                    &tx,
-                    &execution,
-                    &run,
-                    ExecutionRecoveryAction::ResumeProvisioning,
-                    &reason,
-                )?;
-                tx.commit()?;
-                Ok(true)
-            })
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(execution_id = %exec_id, "stalled warm-up not parked: {error}");
-                false
-            });
-        if !moved {
-            // Raced out of `Provisioning` meanwhile: nothing to park.
+        if !park_stalled_warm_up(db, &exec_id, generation, stall.park_reason()).await {
+            // Raced out of `Provisioning` meanwhile, or not written: nothing
+            // is parked and the warm-up is left as it was, for the next sweep.
             continue;
         }
-        report_warm_stall(db, &exec_id, step, stalled, bound, WarmStallOutcome::Parked).await;
+        report_warm_stall(db, &exec_id, stall, WarmStallOutcome::Parked).await;
         parked.push(exec_id);
     }
     parked
 }
 
-/// The last step the journal knows an execution's warm-up reached, for one no
-/// beacon describes (the step after the latest finished one is unknown: the
-/// latest finished one is named).
-async fn db_current_warming_step(db: &Database, exec_id: &str) -> crate::models::WarmingStepKind {
+/// Park one stalled warm-up: `Interrupted` with a pending `resume_provisioning`
+/// decision, in one transaction. Only once that is committed, and still under
+/// the write connection (a resume needs it to make the execution
+/// `Provisioning` again), is the warm-up let go of: its claim released and its
+/// token fired (the launch writes and dispatches nothing more), its beacon
+/// `generation` retired and the threads bound to it given up on, with their
+/// build slots. A park that is refused or fails lets go of nothing, so the
+/// next sweep still sees the warm-up. Returns whether it was parked.
+async fn park_stalled_warm_up(
+    db: &Database,
+    exec_id: &str,
+    generation: Option<u64>,
+    reason: String,
+) -> bool {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| {
+        let tx = conn.unchecked_transaction()?;
+        // Read again under the same connection: only a still-warming
+        // execution is parked, never one its warm-up just dispatched.
+        let still_warming =
+            crate::db::orchestration::get_task_execution(&tx, &id)?.is_some_and(|execution| {
+                execution.status == TaskExecutionStatus::Provisioning
+                    && execution.dispatch_job_id.is_none()
+            });
+        if !still_warming {
+            return Ok(false);
+        }
+        if !crate::db::orchestration::transition_execution(
+            &tx,
+            &id,
+            TaskExecutionStatus::Interrupted,
+            &backend_actor(),
+            serde_json::json!({ "reason": reason, "recovery": "warm_up_stalled" }),
+        )? {
+            return Ok(false);
+        }
+        let execution = crate::db::orchestration::get_task_execution(&tx, &id)?
+            .context("parked execution vanished")?;
+        let run =
+            crate::db::orchestration::get_orchestration_run(&tx, &execution.orchestration_run_id)?
+                .context("orchestration run vanished")?;
+        crate::db::orchestration::set_execution_recovery(
+            &tx,
+            &execution,
+            &run,
+            ExecutionRecoveryAction::ResumeProvisioning,
+            &reason,
+        )?;
+        tx.commit()?;
+        release_stalled_warm_up_claim(&id);
+        if let Some(generation) = generation {
+            crate::core::warm_beacon::retire(&id, generation);
+            give_up_warm_threads(&id, generation);
+        }
+        Ok(true)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(execution_id = %exec_id, "stalled warm-up not parked: {error}");
+        false
+    })
+}
+
+/// The last step the journal shows an execution's warm-up finished, for one no
+/// beacon describes (what ran after it is unknown).
+async fn db_last_finished_warming_step(
+    db: &Database,
+    exec_id: &str,
+) -> Option<crate::models::WarmingStepKind> {
     let id = exec_id.to_string();
     db.with_conn(move |conn| crate::db::orchestration::latest_warming_steps(conn, &id))
         .await
         .ok()
         .and_then(|steps| steps.last().map(|step| step.step))
-        .unwrap_or(crate::models::WarmingStepKind::LaneProvision)
 }
 
 /// How much of a failed first build's reason the room line carries.
@@ -14424,6 +14660,32 @@ pub async fn record_toolchain_smoke_check_on(
     runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
     cold: Option<&crate::core::task_worker_warm_skip::WarmSkip>,
 ) -> ToolchainCapabilities {
+    let capabilities = toolchain_smoke_check_on(worktree, runner, cold).await;
+    let exec_id = exec_id.to_string();
+    let record = capabilities.clone();
+    if let Err(error) = db
+        .with_conn(move |conn| {
+            crate::db::orchestration::record_toolchain_capabilities(
+                conn,
+                &exec_id,
+                &record,
+                &backend_actor(),
+            )
+        })
+        .await
+    {
+        tracing::warn!("toolchain capability record not persisted: {error}");
+    }
+    capabilities
+}
+
+/// The smoke check of [`record_toolchain_smoke_check_on`], journalled by the
+/// caller.
+async fn toolchain_smoke_check_on(
+    worktree: &std::path::Path,
+    runner: std::sync::Arc<dyn crate::core::task_worker_env::ProbeRunner>,
+    cold: Option<&crate::core::task_worker_warm_skip::WarmSkip>,
+) -> ToolchainCapabilities {
     let path = worktree.to_path_buf();
     let mut capabilities = tokio::task::spawn_blocking(move || {
         let loopback = crate::agents::runner::claude_task_worker_allows_loopback_binding(&path);
@@ -14441,21 +14703,6 @@ pub async fn record_toolchain_smoke_check_on(
         } else {
             format!("{reason}. {note}")
         };
-    }
-    let exec_id = exec_id.to_string();
-    let record = capabilities.clone();
-    if let Err(error) = db
-        .with_conn(move |conn| {
-            crate::db::orchestration::record_toolchain_capabilities(
-                conn,
-                &exec_id,
-                &record,
-                &backend_actor(),
-            )
-        })
-        .await
-    {
-        tracing::warn!("toolchain capability record not persisted: {error}");
     }
     capabilities
 }

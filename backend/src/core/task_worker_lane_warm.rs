@@ -249,6 +249,17 @@ impl BuildGate {
         freed.len()
     }
 
+    /// How many slots the thread of `lease` holds now (freed ones excluded).
+    pub fn held_by(&self, lease: u64) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .leased
+            .iter()
+            .filter(|(_, held_by)| *held_by == lease)
+            .count()
+    }
+
     pub fn try_acquire(&self, limit: usize) -> Option<BuildPermit<'_>> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.running >= limit.max(1) {
@@ -1032,8 +1043,21 @@ fn private_staging(lane: &WorkerLane) -> Option<PathBuf> {
 /// Move the checked `staging` in as the lane's `debug/` by one rename relative to
 /// the lane target, opened without following a link: a lane target a process
 /// swapped for a link is never written through.
-#[cfg(unix)]
+///
+/// KT-2226 — refused on a warm-up thread that was given up on (the worker went
+/// on cold, or the execution was parked): a clone that returns that late leaves
+/// the lane alone, which the worker or a resumed warm-up may be using by now.
 fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+    if warm_beacon::thread_given_up() {
+        return Err(io::Error::other(
+            "the warm-up was given up on while the seed was cloned",
+        ));
+    }
+    rename_into_lane(staging, lane_target)
+}
+
+#[cfg(unix)]
+fn rename_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::OpenOptionsExt;
@@ -1056,7 +1080,7 @@ fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+fn rename_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
     std::fs::create_dir_all(lane_target)?;
     std::fs::rename(staging, lane_target.join(DEBUG_DIR))
 }

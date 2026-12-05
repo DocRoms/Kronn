@@ -2950,6 +2950,39 @@ fn a_lane_target_swapped_for_a_link_during_the_clone_is_never_written_through() 
     );
 }
 
+/// KT-2226 second review — a seed clone that returns after its warm-up was
+/// given up on (the worker went on cold, or the execution was parked) moves
+/// nothing into the lane: the worker, or a resumed warm-up, may be using it.
+#[test]
+fn a_seed_clone_that_returns_after_its_warm_up_was_given_up_leaves_the_lane_alone() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let first = integration_lane(&fx, "kt-1", "integ");
+    warm_from_integration(&fx, &first, &SeedCargo::new(), &ScriptedBuild::ok());
+    let second = integration_lane(&fx, "kt-2", "integ");
+    // This thread is the warm-up's; its launch gives it up while it clones.
+    let exec = format!("kt-2226-seed-given-up-{}", std::process::id());
+    let beacon = warm_beacon::open(&exec, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = warm_beacon::Lease::new(&exec, beacon.generation());
+    let _bound = warm_beacon::bind_thread(&lease);
+    let given_up = lease.clone();
+    integration_seed::test_hook::set("lane-seed-cloned", move || {
+        warm_beacon::revoke(&given_up);
+    });
+
+    let record = warm_from_integration(&fx, &second, &SeedCargo::new(), &ScriptedBuild::ok());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        !matches!(record.seed, SeedOutcome::Cloned { .. }),
+        "{record:?}"
+    );
+    assert!(
+        !second.cargo_target_dir.join(DEBUG_DIR).exists(),
+        "nothing was moved into the lane"
+    );
+}
+
 /// KT-1727 third review — one real refresh: real cargo under the host's real
 /// sandbox, a build script that leaves a `setsid` process writing its target.
 /// Run by hand: `cargo test --lib -- --ignored a_real_seed_refresh`.

@@ -33,18 +33,44 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
   `lane_warm_stalled`, tells the parent room, records
   `FirstBuild::Stalled { step }` (no build "timed out" when the step was a
   seed clone) and dispatches the worker cold
-  [src: file: backend/src/api/orchestration.rs:13785].
+  [src: file: backend/src/api/orchestration.rs:13856].
 - The resilience watchdog runs `park_stalled_warm_ups` every 15 s. It parks a
   warm-up stuck outside that supervisor (past 1.5× its bound: the dependency
   fetch, the smoke check), or one with no claim and no beacon left in this
-  process. Parked means `Interrupted` from `Provisioning` with a pending
-  `resume_provisioning` decision, which `task_exec_resume` takes up; the claim
-  is released and the beacon generation retired *before* that write, so a
-  resume is never refused as "already warming" and the given-up launch moves
-  nothing, nor dispatches, if its hung step returns later
-  [src: file: backend/src/api/orchestration.rs:14097].
+  process (its room line then says it has no live supervisor and names the
+  last step the journal shows finished, not a stuck step). Parked means
+  `Interrupted` from `Provisioning` with a pending `resume_provisioning`
+  decision, which `task_exec_resume` takes up. Each park's room line has its
+  own id (the stall's rank), so a second park of one attempt is told too.
+- The park lets go of the warm-up only *after* its transaction commits, still
+  inside the same `with_conn` closure: the claim is released and its token
+  fired, the beacon generation retired, the threads bound to it given up on.
+  A resume needs that connection to make the execution `Provisioning` again,
+  so it never lands in between; a park that is refused or fails lets go of
+  nothing and the next sweep still sees the warm-up
+  [src: file: backend/src/api/orchestration.rs:14323].
+- Every launch with a warm-up holds a claim, the inline one (a lane already
+  built) as much as the deferred one, so a park or a cancel can always fire
+  its token.
 - `task_exec_status` reads the beacon to report `progress.warming_step` and
   `warming_step_since`, plus the compact `warming` line.
+
+## A given-up launch moves nothing
+
+- Its checkpoint checks the token inside the checkpoint's own `with_conn`
+  closure, serialized with the park, and `commit_provisioning_checkpoint`
+  refuses any execution that is not `Provisioning`: the transition guard
+  alone would let `Interrupted` (from `Provisioning`) go to `Working`
+  [src: file: backend/src/db/orchestration.rs:4560].
+- Its journal writes check too, under the write connection: the dependency
+  fetch record and the smoke check (capabilities, `smoke_check` step) check
+  the token; the `lane_warm_start` record checks
+  `warm_beacon::is_retired(generation)`. A generation that was only replaced
+  by a later launch's (a restart's resume) still journals what it finishes.
+- A revoked thread's `mark` moves nothing (checked under the beacons' lock,
+  the one `revoke` takes), and a seed clone that returns after the give-up
+  is not moved into the lane, nor are the lane's files re-dated
+  (`commit_into_lane` refuses on a given-up thread).
 
 ## What is left behind
 

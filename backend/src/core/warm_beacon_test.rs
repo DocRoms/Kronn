@@ -134,3 +134,30 @@ fn a_retired_generation_moves_neither_its_beacon_nor_a_later_one() {
     drop(resumed);
     assert_eq!(current(&id), None);
 }
+
+/// KT-2226 second review — a retired generation is known as given up on (the
+/// launch must journal nothing more); one only replaced by a later launch's (a
+/// restart's resume) is not, and still journals what it finishes.
+#[test]
+fn only_a_retired_generation_counts_as_given_up_on() {
+    let id = unique("beacon-retired-known");
+    let replaced = open(&id, WarmingStepKind::FirstBuild, Duration::from_secs(60));
+    let parked = open(&id, WarmingStepKind::FirstBuild, Duration::from_secs(60));
+    assert!(retire(&id, parked.generation()));
+    assert!(is_retired(parked.generation()));
+    assert!(!is_retired(replaced.generation()));
+}
+
+/// KT-2226 second review — a warm-up thread knows when it was given up on, so
+/// what it still runs (a seed clone that returns late) leaves the lane alone.
+#[test]
+fn a_thread_knows_when_it_was_given_up_on() {
+    assert!(!thread_given_up(), "no warm-up on this thread");
+    let id = unique("beacon-given-up");
+    let guard = open(&id, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = Lease::new(&id, guard.generation());
+    let _bound = bind_thread(&lease);
+    assert!(!thread_given_up());
+    revoke(&lease);
+    assert!(thread_given_up());
+}

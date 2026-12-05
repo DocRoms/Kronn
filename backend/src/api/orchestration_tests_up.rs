@@ -13333,11 +13333,29 @@ async fn a_warm_up_step_that_never_returns_is_given_up_at_its_bound_and_the_work
     let launched = launch_with_cargo_crate(&db, repo.path(), runner.clone(), "warm-stall").await;
     assert_eq!(launched.status, TaskExecutionStatus::Provisioning);
     wait_until("the first build starts", || runner.started() == 1).await;
+    // The hung build holds a slot of the host's build gate, under its
+    // thread's lease.
+    let generation = crate::core::warm_beacon::current(&launched.id)
+        .expect("the warm-up's beacon")
+        .generation();
+    let leases = crate::core::warm_beacon::live_leases(&launched.id, generation);
+    assert_eq!(leases.len(), 1, "one warm-up thread");
+    let gate = crate::core::task_worker_lane_warm::host_build_gate();
+    assert_eq!(
+        gate.held_by(leases[0].id()),
+        1,
+        "the hung build holds a slot"
+    );
 
     // The first build never returns, and hears no cancel: past its bound the
     // warm-up is given up on and the worker is dispatched on a cold lane.
     wait_for_status(&db, &launched.id, TaskExecutionStatus::Working).await;
     assert_eq!(runner.finished(), 0, "the stalled step never returned");
+    assert_eq!(
+        gate.held_by(leases[0].id()),
+        0,
+        "the given-up thread's build slot is freed, though it still runs"
+    );
     let sub = launched.sub_discussion_id.clone().expect("child room");
     assert_eq!(dispatch_rows(&db, &sub).await, 1, "dispatched once, cold");
     let id = launched.id.clone();
@@ -13551,6 +13569,30 @@ async fn a_warm_up_hung_outside_its_supervisor_is_parked_and_announced_by_the_wa
         exec_of(&db, &launched.id).await.status,
         TaskExecutionStatus::Interrupted
     );
+    // KT-2226 second review — and the given-up launch journals nothing of
+    // its late smoke check: no capabilities, no `smoke_check` step.
+    assert_no_smoke_check_journalled(&db, &launched.id).await;
+}
+
+/// No smoke check of `exec_id` is on its journal.
+async fn assert_no_smoke_check_journalled(db: &Database, exec_id: &str) {
+    let id = exec_id.to_string();
+    let (capabilities, steps) = db
+        .with_conn(move |conn| {
+            Ok((
+                crate::db::orchestration::latest_toolchain_capabilities(conn, &id)?,
+                crate::db::orchestration::latest_warming_steps(conn, &id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(capabilities.is_none(), "{capabilities:?}");
+    assert!(
+        steps
+            .iter()
+            .all(|step| step.step != crate::models::WarmingStepKind::SmokeCheck),
+        "{steps:?}"
+    );
 }
 
 /// KT-2226 review — the room line names `task_exec_resume`: it must work. It
@@ -13650,6 +13692,292 @@ async fn a_parked_warm_up_can_be_cancelled() {
     );
 }
 
+/// Sweep until the watchdog parks `exec_id`, started at `watch_started`.
+async fn sweep_until_parked(
+    db: &Database,
+    exec_id: &str,
+    watch_started: chrono::DateTime<chrono::Utc>,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let parked = park_stalled_warm_ups(db, watch_started, WARM_ORPHAN_GRACE).await;
+        if parked.iter().any(|id| id == exec_id) {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never parked");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// KT-2226 second review — a resume of a lane already built runs its warm-up
+/// inline. That launch holds a claim the watchdog's park gives up, like a
+/// deferred one: parked a second time, its hung smoke check returns to find
+/// the execution `Interrupted` and dispatches nothing, writes nothing, and
+/// the decision the second park left stays pending. Both parks are told.
+#[tokio::test]
+async fn an_inline_resume_parked_again_never_dispatches_and_keeps_its_decision() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    // The first build succeeds (the lane gets its marker); every smoke check
+    // hangs, deaf to its cancel.
+    let hung = NeverReturning::new(false);
+    let _release = ReleaseNeverReturning(hung.clone());
+    let watch_started = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let launched =
+        park_a_hung_smoke_check(&db, repo.path(), hung.clone(), "warm-park-inline").await;
+
+    // The lane is built: the resume warms it inline, not in the background.
+    let worktree = managed_worktree_path(&db, &launched.id).await;
+    let lane_target =
+        worktree::lane_target_for_worktree(repo.path(), std::path::Path::new(&worktree)).unwrap();
+    std::fs::create_dir_all(lane_target.join("debug")).unwrap();
+    assert!(
+        !crate::core::task_worker_lane_warm::first_build_pending(
+            std::path::Path::new(&worktree),
+            &[]
+        ),
+        "the lane's marker makes the resume inline"
+    );
+    let resume = tokio::spawn({
+        let db = db.clone();
+        let id = launched.id.clone();
+        async move { resume_execution(State(recovery_test_state(&db)), Path(id)).await }
+    });
+    wait_until("the inline smoke check hangs", || hung.started() >= 2).await;
+    assert!(
+        warming_executions()
+            .lock()
+            .unwrap()
+            .contains_key(&launched.id),
+        "the inline warm-up holds a claim the park can give up"
+    );
+
+    sweep_until_parked(&db, &launched.id, watch_started).await;
+    assert_eq!(
+        exec_of(&db, &launched.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+
+    // Both hung smoke checks return now.
+    hung.released
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let Json(resumed) = tokio::time::timeout(Duration::from_secs(30), resume)
+        .await
+        .expect("the inline resume returns once its step does")
+        .unwrap();
+    assert!(
+        !resumed.success,
+        "the given-up inline launch dispatched nothing"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let sub = launched.sub_discussion_id.clone().expect("child room");
+    assert_eq!(dispatch_rows(&db, &sub).await, 0, "never dispatched");
+    assert_eq!(
+        exec_of(&db, &launched.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let id = launched.id.clone();
+    let recovery = db
+        .with_conn(move |conn| crate::db::orchestration::get_execution_recovery(conn, &id))
+        .await
+        .unwrap()
+        .expect("a recovery decision");
+    assert!(
+        recovery.pending,
+        "the second park's decision is still pending"
+    );
+    assert_eq!(
+        recovery.recovery_action,
+        ExecutionRecoveryAction::ResumeProvisioning
+    );
+    assert_no_smoke_check_journalled(&db, &launched.id).await;
+    // Each park of the one attempt is told in the parent room.
+    let parent = messages_of(&db, &launched.parent_discussion_id).await;
+    let parks = parent
+        .iter()
+        .filter(|message| {
+            message.id.starts_with("orch-warmup-stalled:")
+                && (message.content.contains("parked `Interrupted`")
+                    || message.content.contains("mise en `Interrupted`"))
+        })
+        .count();
+    assert_eq!(parks, 2, "both parks are announced");
+    assert_eq!(event_count(&db, &launched.id, "lane_warm_stalled").await, 2);
+}
+
+/// KT-2226 second review — a park whose write fails (a full disk) lets go of
+/// nothing: the warm-up keeps its claim, its beacon and the build slot its
+/// thread holds, so the next sweep still sees it. Once the write goes
+/// through, the thread is given up on and its slot freed.
+#[tokio::test]
+async fn a_park_that_cannot_be_written_lets_go_of_nothing() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let runner = HeldFirstBuild::succeeding();
+    let _release = ReleaseOnDrop(runner.clone());
+    // The launch's own supervisor and state watch must not act here.
+    pin_warm_stall_bound(repo.path(), Duration::from_secs(3600));
+    test_warm_up_state_polls().lock().unwrap().insert(
+        repo.path().to_string_lossy().to_string(),
+        Duration::from_secs(3600),
+    );
+    let watch_started = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let launched =
+        launch_with_cargo_crate(&db, repo.path(), runner.clone(), "warm-park-fail").await;
+    wait_until("the first build starts", || runner.started() == 1).await;
+
+    // A warm-up whose step is past its bound, its thread holding a build slot.
+    let beacon = crate::core::warm_beacon::open(
+        &launched.id,
+        crate::models::WarmingStepKind::GateWait,
+        Duration::from_millis(10),
+    );
+    let lease = crate::core::warm_beacon::Lease::new(&launched.id, beacon.generation());
+    let gate = crate::core::task_worker_lane_warm::host_build_gate();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (end_tx, end_rx) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn({
+        let lease = lease.clone();
+        move || {
+            let _bound = crate::core::warm_beacon::bind_thread(&lease);
+            let permit = gate.try_acquire(usize::MAX).expect("a slot");
+            held_tx.send(()).unwrap();
+            let _ = end_rx.recv();
+            drop(permit);
+        }
+    });
+    held_rx.recv().unwrap();
+    assert_eq!(gate.held_by(lease.id()), 1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // The disk is full: the park's write fails.
+    let id = launched.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER kt2226_full_disk BEFORE UPDATE OF status ON task_executions \
+             WHEN NEW.id = '{id}' AND NEW.status = 'Interrupted' \
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;"
+        ))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(park_stalled_warm_ups(&db, watch_started, WARM_ORPHAN_GRACE)
+        .await
+        .is_empty());
+    assert_eq!(
+        exec_of(&db, &launched.id).await.status,
+        TaskExecutionStatus::Provisioning
+    );
+    assert!(
+        warming_executions()
+            .lock()
+            .unwrap()
+            .get(&launched.id)
+            .is_some_and(|token| !token.is_cancelled()),
+        "the claim is kept, its token unfired"
+    );
+    assert_eq!(
+        crate::core::warm_beacon::current(&launched.id).map(|current| current.generation()),
+        Some(beacon.generation()),
+        "the beacon is kept"
+    );
+    assert!(!crate::core::warm_beacon::is_retired(beacon.generation()));
+    assert_eq!(gate.held_by(lease.id()), 1, "the thread is not given up on");
+
+    // Written at last: parked, and only now is the warm-up let go of.
+    db.with_conn(|conn| {
+        conn.execute_batch("DROP TRIGGER kt2226_full_disk;")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    sweep_until_parked(&db, &launched.id, watch_started).await;
+    assert!(!warming_executions()
+        .lock()
+        .unwrap()
+        .contains_key(&launched.id));
+    assert_eq!(crate::core::warm_beacon::current(&launched.id), None);
+    assert_eq!(
+        gate.held_by(lease.id()),
+        0,
+        "the parked warm-up's thread gave its build slot back"
+    );
+    end_tx.send(()).unwrap();
+    thread.join().unwrap();
+    drop(beacon);
+}
+
+/// KT-2226 second review — the dependency fetch is a step of its own: one that
+/// hangs is reported and parked as `dependency_fetch`, and once it returns the
+/// given-up launch journals and builds nothing.
+#[tokio::test]
+async fn a_hung_dependency_fetch_is_reported_and_parked_as_such() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let runner = HeldFirstBuild::succeeding();
+    let _release = ReleaseOnDrop(runner.clone());
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    struct ReleaseFetch(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for ReleaseFetch {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _release_fetch = ReleaseFetch(held.clone());
+    test_dependency_fetch_holds()
+        .lock()
+        .unwrap()
+        .insert(repo.path().to_string_lossy().to_string(), held.clone());
+    pin_warm_stall_bound(repo.path(), Duration::from_secs(1));
+    let watch_started = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let launched = launch_with_cargo_crate(&db, repo.path(), runner.clone(), "warm-fetch").await;
+
+    wait_until("the dependency fetch is the warm-up's step", || {
+        crate::core::warm_beacon::current(&launched.id).map(|beacon| beacon.step)
+            == Some(crate::models::WarmingStepKind::DependencyFetch)
+    })
+    .await;
+    let id = launched.id.clone();
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    assert_eq!(
+        detail.progress.warming_step,
+        Some(crate::models::WarmingStepKind::DependencyFetch)
+    );
+
+    sweep_until_parked(&db, &launched.id, watch_started).await;
+    let parent = messages_of(&db, &launched.parent_discussion_id).await;
+    assert!(
+        parent
+            .iter()
+            .any(|message| message.content.contains("`dependency_fetch`")),
+        "{:?}",
+        parent.iter().map(|m| &m.content).collect::<Vec<_>>()
+    );
+
+    // The fetch returns: the given-up launch goes no further.
+    held.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(runner.started(), 0, "no first build after the give-up");
+    assert_eq!(event_count(&db, &launched.id, "lane_warm_start").await, 0);
+    let id = launched.id.clone();
+    assert!(db
+        .with_conn(move |conn| crate::db::orchestration::latest_dependency_fetch(conn, &id))
+        .await
+        .unwrap()
+        .is_none());
+    let sub = launched.sub_discussion_id.clone().expect("child room");
+    assert_eq!(dispatch_rows(&db, &sub).await, 0);
+    assert_eq!(
+        exec_of(&db, &launched.id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+}
+
 /// KT-2226 review — a stall before any build (here the seed clone) is named as
 /// what it is: no line blames a first build that timed out.
 #[test]
@@ -13665,9 +13993,11 @@ fn a_stall_in_the_seed_clone_is_not_reported_as_a_first_build_timeout() {
         let parent_line = warm_stall_notice(
             lang,
             "KT-1",
-            crate::models::WarmingStepKind::SeedClone,
-            Duration::from_secs(25 * 60),
-            Duration::from_secs(20 * 60),
+            WarmStall::Stuck {
+                step: crate::models::WarmingStepKind::SeedClone,
+                stalled: Duration::from_secs(25 * 60),
+                bound: Duration::from_secs(20 * 60),
+            },
             WarmStallOutcome::ColdDispatch,
         );
         for line in [&worker_line, &parent_line] {
@@ -13736,6 +14066,31 @@ async fn a_warm_up_gone_from_this_process_is_parked_but_one_from_before_the_watc
     assert_eq!(
         exec_of(&db, &launched.id).await.status,
         TaskExecutionStatus::Interrupted
+    );
+    // KT-2226 second review — the room is told what is known: no live
+    // supervisor, and the last step the journal shows finished; no step is
+    // called stuck and no bound is invented.
+    let parent = messages_of(&db, &launched.parent_discussion_id).await;
+    let line = parent
+        .iter()
+        .map(|message| message.content.clone())
+        .find(|content| content.contains("Interrupted"))
+        .expect("the park is announced");
+    assert!(
+        line.contains("no live supervisor") || line.contains("plus de superviseur actif"),
+        "{line}"
+    );
+    assert!(
+        line.contains("last finished step: `worktree_creation`")
+            || line.contains("dernière étape terminée : `worktree_creation`"),
+        "{line}"
+    );
+    assert!(
+        !line.contains("stuck on step")
+            && !line.contains("past its bound")
+            && !line.contains("bloqué à l'étape")
+            && !line.contains("au-delà de sa borne"),
+        "{line}"
     );
 }
 
@@ -13998,6 +14353,83 @@ fn checkpoint_rolls_back_when_task_is_not_todo() {
         .unwrap();
     assert_eq!(msgs, 0, "brief must not be visible after rollback");
     assert_eq!(jobs, 0, "dispatch must not be visible after rollback");
+}
+
+/// KT-2226 second review — the stall watchdog parks a warm-up `Interrupted`
+/// from `Provisioning`, a state the transition guard lets resume into
+/// `Working`. The launch's own late checkpoint must not dispatch it.
+#[test]
+fn the_checkpoint_never_dispatches_an_execution_parked_from_provisioning() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    let repo = "/tmp/whatever";
+    crate::db::projects::insert_project(&conn, &test_project("p", repo)).unwrap();
+    crate::db::discussions::insert_discussion(&conn, &plain_discussion("parent", "p")).unwrap();
+    crate::db::discussions::insert_discussion(&conn, &plain_discussion("sub", "p")).unwrap();
+    let task = create_todo_task(&conn, "p", "Task");
+    let mut launch = crate::models::LaunchSingleTaskInput::new(&task.summary.id, "parent");
+    launch.project_id = Some("p".into());
+    launch.worker_target_kind = Some(MessageTargetKind::Agent);
+    launch.worker_agent_type = Some("ClaudeCode".into());
+    let outcome =
+        crate::db::orchestration::launch_single_task(&conn, &launch, &test_actor()).unwrap();
+    let execution = advance_to_provisioning(&conn, outcome.execution, &test_actor()).unwrap();
+    assert!(crate::db::orchestration::transition_execution(
+        &conn,
+        &execution.id,
+        TaskExecutionStatus::Interrupted,
+        &test_actor(),
+        serde_json::json!({ "recovery": "warm_up_stalled" }),
+    )
+    .unwrap());
+
+    let prepared = Prepared {
+        execution: execution.clone(),
+        project_id: "p".into(),
+        repo_path: repo.into(),
+        task_reference: task.summary.reference.clone(),
+        task_title: task.summary.title.clone(),
+        task_description: "x".into(),
+        dod: task.definition_of_done.clone(),
+        target_branch: "main".into(),
+        already_launched: false,
+    };
+    let brief = build_brief(
+        &prepared,
+        "/tmp/wt",
+        "kronn/task/kt-x",
+        "deadbeef",
+        None,
+        RoomLang::Fr,
+    );
+    let outcome = crate::db::orchestration::commit_provisioning_checkpoint(
+        &conn,
+        &ProvisioningCheckpoint {
+            exec_id: &execution.id,
+            sub_discussion_id: "sub",
+            task_reference: &task.summary.reference,
+            attempt_no: 0,
+            brief: &brief,
+            target: &native_worker(),
+            actor: &test_actor(),
+        },
+    )
+    .unwrap();
+
+    assert!(
+        matches!(outcome, CheckpointOutcome::ExecutionRaced),
+        "only a Provisioning execution is dispatched"
+    );
+    let after = crate::db::orchestration::get_task_execution(&conn, &execution.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.status, TaskExecutionStatus::Interrupted);
+    assert!(after.dispatch_job_id.is_none());
+    let jobs: i64 = conn
+        .query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(jobs, 0, "nothing dispatched");
 }
 
 // ── KT-319 tranche 2 — the deliver path (worker → AwaitingReview + review request). ──

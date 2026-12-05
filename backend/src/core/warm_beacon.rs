@@ -170,10 +170,31 @@ pub fn enter(exec_id: &str, generation: u64, step: WarmingStepKind) {
     });
 }
 
+/// Generations [`retire`]d: their launch was parked, and what it still runs
+/// writes nothing more (see [`is_retired`]). One number per park.
+fn retired() -> &'static Mutex<std::collections::HashSet<u64>> {
+    static RETIRED: OnceLock<Mutex<std::collections::HashSet<u64>>> = OnceLock::new();
+    RETIRED.get_or_init(Default::default)
+}
+
+/// Whether `generation` was [`retire`]d: its launch was given up on by a park.
+/// A generation merely replaced by a later launch's (a restart's resume) is not.
+pub fn is_retired(generation: u64) -> bool {
+    retired()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(&generation)
+}
+
 /// Close `exec_id`'s beacon when it is still `generation`'s: the launch that
 /// opened it is given up on (parked). Whatever that launch still runs moves no
-/// beacon any more, a later one included. Returns whether it was closed.
+/// beacon any more, a later one included, and the generation stays known as
+/// retired ([`is_retired`]). Returns whether it was closed.
 pub fn retire(exec_id: &str, generation: u64) -> bool {
+    retired()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(generation);
     with_beacons(|beacons| {
         if beacons
             .get(exec_id)
@@ -248,6 +269,11 @@ impl Lease {
 /// KT-2226 — give up the thread of `lease`: its [`mark`]s move nothing any
 /// more, while its launch carries on with the same beacon (a cold dispatch).
 pub fn revoke(lease: &Lease) {
+    // Under the beacons' lock, which a [`mark`] holds from its revocation check
+    // to its move: once this returns, no mark of `lease` moves anything.
+    let _beacons = beacons()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     // Under the live list's lock, as the binding's drop: a thread that already
     // ended leaves no revocation behind.
     let live = live()
@@ -311,10 +337,33 @@ pub fn current_lease() -> Option<u64> {
 /// The warm-up on this thread starts `step`. Nothing on a thread that is not a
 /// warm-up's (a test, the integration refresh), nor on one given up on.
 pub fn mark(step: WarmingStepKind) {
-    let bound = BOUND.with(|bound| bound.borrow().clone());
-    if let Some(lease) = bound.filter(|lease| !is_revoked(lease.id)) {
-        enter(&lease.exec_id, lease.generation, step);
-    }
+    let Some(lease) = BOUND.with(|bound| bound.borrow().clone()) else {
+        return;
+    };
+    // The revocation is checked and the beacon moved under one lock, the one
+    // [`revoke`] takes: a revocation lands before this mark or after its move.
+    with_beacons(|beacons| {
+        if is_revoked(lease.id) {
+            return;
+        }
+        if let Some(beacon) = beacons
+            .get_mut(&lease.exec_id)
+            .filter(|beacon| beacon.generation == lease.generation)
+        {
+            beacon.step = step;
+            beacon.since = SystemTime::now();
+            beacon.started = Instant::now();
+        }
+    });
+}
+
+/// KT-2226 — whether the calling warm-up thread was given up on ([`revoke`]d,
+/// or its launch parked): what it still runs must not touch the lane any more.
+/// `false` on a thread no warm-up is bound to.
+pub fn thread_given_up() -> bool {
+    BOUND
+        .with(|bound| bound.borrow().as_ref().map(|lease| lease.id))
+        .is_some_and(is_revoked)
 }
 
 #[cfg(test)]
