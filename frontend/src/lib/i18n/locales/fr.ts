@@ -584,6 +584,8 @@ const fr: TranslationDict = {
   'activity.action.on': '{0} : {1}',
   'activity.action.failed': 'L\'action a échoué : {0}',
   'activity.pin': 'Garder ouvert à côté de la page',
+  'activity.expandPanel': 'Agrandir le panneau',
+  'activity.collapsePanel': 'Réduire le panneau',
   'activity.decision.review': 'Examiner',
   'activity.section.waiting': 'Vous attend',
   'activity.section.progress': 'En cours',

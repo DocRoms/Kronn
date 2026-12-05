@@ -1134,6 +1134,7 @@ export function DiscussionSidebar({
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         sidebarOnly
+        foldsBesideWidePanel={false}
         sidebarClassName="disc-sidebar"
         isMobile={isMobile}
         globalSearchShortcut

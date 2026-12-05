@@ -252,6 +252,7 @@ export interface DiscussionsPageProps {
 
 // ─── TTS imports ──
 import { speakText, stopTts, pauseTts, resumeTts, isTtsPaused } from '../lib/tts-engine';
+import { useListFoldedByWidePanel } from '../lib/widePanel';
 
 // Stable empty array so messages with no attachments keep the same prop
 // reference across renders (don't bust MessageBubble's memo).
@@ -358,7 +359,7 @@ export function DiscussionsPage({
   const [showGitPanel, setShowGitPanel] = useState(false);
   const [showTerminalPanel, setShowTerminalPanel] = useState(false);
   const [initialGitWorkspaceId, setInitialGitWorkspaceId] = useState<string | undefined>();
-  const [gitPanelExpanded, setGitPanelExpanded] = useState(false);
+  const [listFoldedByPanel, showListOverPanel] = useListFoldedByWidePanel();
   const [showPlanPanel, setShowPlanPanel] = useState(false);
   const [planTaskTarget, setPlanTaskTarget] = useState<{ discussionId: string; taskId: string; sequence: number }>();
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
@@ -4050,7 +4051,7 @@ export function DiscussionsPage({
     <div className="disc-root">
       {confirmDialog}
       {/* Sidebar — collapsed mode shows a thin rail with expand button */}
-      {!isMobile && (sidebarCollapsed || gitPanelExpanded) ? (
+      {!isMobile && (sidebarCollapsed || listFoldedByPanel) ? (
         <CollectionSidebarRail
           className="disc-sidebar-rail"
           label={t('disc.openSidebar')}
@@ -4058,6 +4059,7 @@ export function DiscussionsPage({
           onOpen={() => {
             setFocusCollapsedSidebarRail(false);
             setSidebarCollapsed(false);
+            showListOverPanel();
           }}
         />
       ) : (!isMobile || sidebarOpen) ? (
@@ -5389,7 +5391,6 @@ export function DiscussionsPage({
                 openOnlyPanel(id);
               }}
               onClose={() => {
-                setGitPanelExpanded(false);
                 setInitialGitWorkspaceId(undefined);
                 openOnlyPanel(null);
               }}
@@ -5576,7 +5577,6 @@ export function DiscussionsPage({
                       projectId={activeDiscussion.project_id ?? undefined}
                       discussionId={activeDiscussion.id}
                       initialWorkspaceId={initialGitWorkspaceId}
-                      onExpandedChange={setGitPanelExpanded}
                     />
                   ),
                 },
