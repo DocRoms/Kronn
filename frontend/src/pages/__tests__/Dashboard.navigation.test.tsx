@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../lib/I18nContext';
 import { withDashboardRoutes } from '../../test/routerWrapper';
@@ -263,6 +265,33 @@ describe('Dashboard navigation', () => {
     await act(async () => { projectsTab?.click(); });
     expect(projectsTab).toHaveAttribute('aria-current', 'page');
   });
+  // KT-1711 — "Discuss[21082]ions": the pill overlapped the label.
+  it.each([
+    [3, '3', '3 messages non lus'],
+    [120, '99+', '120 messages non lus'],
+    [21082, '99+', '21082 messages non lus'],
+  ])('shows %i unread messages as "%s" with the exact count in the title and name', async (count, shown, exact) => {
+    localStorage.removeItem('kronn:lastSeenMsgCount');
+    vi.mocked(discussionsApi.list).mockResolvedValue([{ ...makeDiscussion('disc-unread'), non_system_message_count: count }]);
+    await renderDashboard('/projects');
+    const badge = await waitFor(() => {
+      const found = navTab('discussions').querySelector('.dash-nav-badge');
+      if (!found) throw new Error('no badge yet');
+      return found;
+    });
+    expect(badge).toHaveTextContent(shown);
+    expect(badge).toHaveAttribute('title', exact);
+    expect(badge).toHaveAttribute('aria-label', exact);
+  });
+
+  it('lays the nav badge out after the label, never over it (KT-1711)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/Dashboard.css'), 'utf8');
+    const rule = css.match(/\n\.dash-nav-badge \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).not.toBe('');
+    expect(rule).not.toMatch(/position:\s*absolute/);
+    expect(rule).toMatch(/flex:\s*0 0 auto/);
+  });
+
   it('reveals Artifacts only after the first Artifact has activated the capability', async () => {
     await renderDashboard();
     expect(screen.queryByRole('link', { name: 'Artifacts' })).not.toBeInTheDocument();

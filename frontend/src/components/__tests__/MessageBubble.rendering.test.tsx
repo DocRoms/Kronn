@@ -21,6 +21,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { I18nProvider } from '../../lib/I18nContext';
 import { LocalIdentityProvider } from '../../lib/LocalIdentityContext';
 
@@ -1275,6 +1277,27 @@ describe('MarkdownContent — CopyableBlock copy paths', () => {
     // Header + cells flattened with tab separators and newline between rows.
     expect(arg).toContain('A\tB');
     expect(arg).toContain('1\t2');
+  });
+
+  // KT-2051 — at 400 px the table was clamped to the bubble and split its words.
+  it('scrolls a wide table sideways in its own named, focusable region, with the Copy kept outside it', () => {
+    const md = '| Statut | Type de contenu | Remarque |\n| --- | --- | --- |\n| approuvée | MediaObjectHasImage | une phrase assez longue pour déborder |';
+    render(<MarkdownContent content={md} />);
+    const region = screen.getByRole('region', { name: 'disc.table.region' });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region).toHaveClass('disc-md-table-scroll');
+    expect(within(region).getByRole('table')).toBeInTheDocument();
+    const copy = screen.getByRole('button', { name: 'disc.table.copy' });
+    expect(region.contains(copy)).toBe(false);
+    expect(region.parentElement?.contains(copy)).toBe(true);
+
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/DiscussionsPage.css'), 'utf8');
+    const rule = (selector: string) => css.match(new RegExp(`\\n${selector.replace(/[.:]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    expect(rule('.disc-md-table-scroll')).toMatch(/overflow-x:\s*auto/);
+    // The bubble's `word-break: break-word` would let a column shrink inside a word.
+    expect(rule('.disc-md-table-scroll table')).toMatch(/word-break:\s*normal/);
+    expect(rule('.disc-md-table-scroll table')).toMatch(/overflow-wrap:\s*normal/);
+    expect(rule('.disc-md-table-scroll:focus-visible')).toMatch(/outline:/);
   });
 });
 

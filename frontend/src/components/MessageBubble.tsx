@@ -1772,7 +1772,7 @@ function extractText(node: HTMLElement): string {
   return node.textContent ?? '';
 }
 
-/** A table with a named copy button over its corner (tab-separated cells). */
+/** A table with a named copy button over its corner (tab-separated cells), scrolling sideways in a named region. */
 function CopyableTable({ children }: { children: ReactNode }) {
   const { t } = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -1782,7 +1782,10 @@ function CopyableTable({ children }: { children: ReactNode }) {
   };
   return (
     <div ref={ref} className="relative overflow-hidden">
-      {children}
+      {/* KT-2051 — a wide table scrolls sideways in its own region instead of splitting words. */}
+      <div className="disc-md-table-scroll" role="region" aria-label={t('disc.table.region')} tabIndex={0}>
+        {children}
+      </div>
       <CopyButton label={t('disc.table.copy')} getText={read} size="sm" className="disc-copyable-block-btn" />
     </div>
   );

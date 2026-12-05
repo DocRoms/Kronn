@@ -3200,6 +3200,7 @@ const zh: TranslationDict = {
   "disc.code.copy": "复制代码",
   "disc.code.copyLanguage": "复制 {0} 代码",
   "disc.table.copy": "复制表格",
+  "disc.table.region": "表格，可横向滚动",
   "disc.deleteMessage": "删除消息",
   "disc.deleteMessageConfirm": "删除此消息的内容吗？讨论中会保留一个可见标记。",
   "disc.deleteMessageDone": "消息已删除，其标记仍保留在讨论中。",

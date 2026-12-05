@@ -164,6 +164,34 @@ describe('the search field of the menu', () => {
     expect(menu.firstElementChild).toBe(search);
   });
 
+  // KT-1704 — a browser refuses the focus to a hidden field: autoFocus on the
+  // unplaced (visibility: hidden) menu left it on the opener.
+  it('takes the focus once the menu is visible, and Escape gives it back to the opener', async () => {
+    await mount();
+    const add = screen.getByTestId(`${ROW}-add`);
+    add.focus();
+    const visibilityAtFocus: string[] = [];
+    const record = (event: FocusEvent) => {
+      const menu = (event.target as HTMLElement).closest<HTMLElement>('.fbm');
+      if (menu) visibilityAtFocus.push(menu.style.visibility);
+    };
+    document.addEventListener('focusin', record);
+    try {
+      await act(async () => { fireEvent.click(add); });
+      const search = screen.getByTestId(`${ROW}-menu-search`);
+      expect(search).toHaveFocus();
+      expect(visibilityAtFocus).toEqual(['']);
+
+      await type(search, 'ollama');
+      expect(within(screen.getByTestId(`${ROW}-menu`)).getAllByRole('menuitem')).toHaveLength(1);
+      await press(search, 'Escape');
+      expect(screen.queryByTestId(`${ROW}-menu`)).toBeNull();
+      expect(add).toHaveFocus();
+    } finally {
+      document.removeEventListener('focusin', record);
+    }
+  });
+
   it('filters by model name', async () => {
     const { menu, search } = await open();
     await type(search, 'gpt-5.6-mini');

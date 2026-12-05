@@ -160,10 +160,9 @@
 }
 
 /* ── Nav badge (unseen count / running workflows) ──────── */
+/* A flex item after the label, not an overlay: a wide count can never cover the label (KT-1711). */
 .dash-nav-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+  flex: 0 0 auto;
   background: var(--kr-accent);
   color: var(--kr-bg-base);
   font-size: 8px;
