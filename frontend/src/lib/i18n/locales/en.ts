@@ -3223,6 +3223,7 @@ const en: TranslationDict = {
   'disc.code.copy': 'Copy the code',
   'disc.code.copyLanguage': 'Copy the {0} code',
   'disc.table.copy': 'Copy the table',
+  'disc.table.region': 'Table, scrolls sideways',
   'disc.deleteMessage': 'Delete message',
   'disc.deleteMessageConfirm': 'Delete this message content? A marker will remain visible in the discussion.',
   'disc.deleteMessageDone': 'Message deleted. Its marker remains visible in the discussion.',

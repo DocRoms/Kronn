@@ -52,6 +52,9 @@ interface DashboardProps {
 /** Agents that can run audits/briefings (need filesystem access + CLI mode). Excludes Vibe (API-only). */
 const canAudit = (a: { installed: boolean; runtime_available: boolean; enabled: boolean; agent_type: string }) => isUsable(a) && a.agent_type !== 'Vibe';
 
+/** A nav counter shows at most "99+" so the pill stays small; the exact count is in its title. */
+const navCount = (n: number) => (n > 99 ? '99+' : String(n));
+
 // Sort score for project readiness
 export function Dashboard({ onReset }: DashboardProps) {
   const { t, tp } = useT();
@@ -754,7 +757,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                   title={tp('disc.unseenMessagesTooltip', totalUnseen)}
                   aria-label={tp('disc.unseenMessagesTooltip', totalUnseen)}
                 >
-                  {totalUnseen}
+                  {navCount(totalUnseen)}
                 </span>
               )}
               {id === 'workflows' && runningRuns > 0 && (
@@ -763,7 +766,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                   title={tp('workflows.runningTooltip', runningRuns)}
                   aria-label={tp('workflows.runningTooltip', runningRuns)}
                 >
-                  {runningRuns}
+                  {navCount(runningRuns)}
                 </span>
               )}
               {id === 'projects' && activeAudits.length > 0 && (
@@ -772,7 +775,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                   title={tp('audit.runningTooltip', activeAudits.length)}
                   aria-label={tp('audit.runningTooltip', activeAudits.length)}
                 >
-                  {activeAudits.length}
+                  {navCount(activeAudits.length)}
                 </span>
               )}
             </a>

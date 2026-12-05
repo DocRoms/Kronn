@@ -333,6 +333,26 @@ describe('WorkersSection (KT-1345)', () => {
     await waitFor(() => expect(screen.getByTestId('workers-shell-current'))
       .toHaveTextContent('config.workers.shellTimeoutsSummary(15,90,120)'));
   });
+  it('KT-1737 — lays each shell limit out as a label above its own input, and the generation limit as a read-only line', async () => {
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, bash_default_timeout_min: 15, bash_max_timeout_min: 60 });
+    getServerMock.mockResolvedValue({ agent_global_timeout_min: 240 });
+    render(<WorkersSection t={t} />);
+    await waitFor(() => expect(screen.getByTestId('workers-bash-max-input')).toHaveValue(60));
+    for (const [label, testId] of [['config.workers.bashDefault', 'workers-bash-default-input'], ['config.workers.bashMax', 'workers-bash-max-input']]) {
+      const input = screen.getByLabelText(label);
+      expect(input).toBe(screen.getByTestId(testId));
+      const field = input.parentElement as HTMLElement;
+      expect(field).toHaveClass('flex-col');
+      expect(field.firstElementChild?.tagName).toBe('LABEL');
+      expect(field.firstElementChild).toHaveTextContent(label);
+      // The label is a row of its own, not wrapped around the input beside it.
+      expect(field.firstElementChild?.contains(input)).toBe(false);
+    }
+    const generation = screen.getByTestId('workers-generation-limit');
+    await waitFor(() => expect(generation).toHaveTextContent('240'));
+    expect(generation.querySelector('input')).toBeNull();
+  });
+
   it('KT-2117 — edits the rate-limit wait, refuses a value outside 0-60 and keeps a saved value on any other save', async () => {
     const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, heavy_output_kb: 256, validation_max_timeout_secs: 1800, bash_default_timeout_min: 15, bash_max_timeout_min: 60, rate_limit_wait_max_min: 20, os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'], managed_worktree_roots: [] };
     getMock.mockResolvedValue(saved);

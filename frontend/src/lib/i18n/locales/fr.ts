@@ -3233,6 +3233,7 @@ const fr: TranslationDict = {
   'disc.code.copy': 'Copier le code',
   'disc.code.copyLanguage': 'Copier le code {0}',
   'disc.table.copy': 'Copier le tableau',
+  'disc.table.region': 'Tableau, défilement horizontal',
   'disc.deleteMessage': 'Supprimer le message',
   'disc.deleteMessageConfirm': 'Supprimer le contenu de ce message ? Un repère restera visible dans la discussion.',
   'disc.deleteMessageDone': 'Message supprimé. Son repère reste visible dans la discussion.',

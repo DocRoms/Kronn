@@ -14,7 +14,7 @@
 // KT-1632 — the same section holds the cap on local task workers running at once
 // (default 2): builds, not agent processes, load the machine, so a launch beyond
 // the cap waits `Queued` and starts when a slot frees.
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AlertTriangle, Bot, Flame } from 'lucide-react';
 import { config as configApi } from '../../lib/api';
 import type { WorkersConfig } from '../../types/generated';
@@ -68,6 +68,8 @@ interface Props {
 
 export function WorkersSection({ t }: Props) {
   const [saved, setSaved] = useState<WorkersConfig | null>(null);
+  const bashDefaultId = useId();
+  const bashMaxId = useId();
   const [rounds, setRounds] = useState('5');
   const [unlimited, setUnlimited] = useState(false);
   const [background, setBackground] = useState(true);
@@ -425,41 +427,40 @@ export function WorkersSection({ t }: Props) {
           </span>
         </div>
         <p className="text-sm text-faint mb-4" data-testid="workers-shell-hint">{t('config.workers.shellTimeoutsHint')}</p>
-        <div className="flex-row gap-3">
-          <label className="flex-row gap-3">
-            <span className="text-sm">{t('config.workers.bashDefault')}</span>
-            <input
-              type="number"
-              className="set-input set-input-sm"
-              min={MIN_BASH_TIMEOUT_MIN}
-              max={MAX_BASH_TIMEOUT_MIN}
-              aria-label={t('config.workers.bashDefault')}
-              value={bashDefault}
-              disabled={saved === null}
-              onChange={event => setBashDefault(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
-              data-testid="workers-bash-default-input"
-            />
-          </label>
-          <label className="flex-row gap-3">
-            <span className="text-sm">{t('config.workers.bashMax')}</span>
-            <input
-              type="number"
-              className="set-input set-input-sm"
-              min={MIN_BASH_TIMEOUT_MIN}
-              max={MAX_BASH_TIMEOUT_MIN}
-              aria-label={t('config.workers.bashMax')}
-              value={bashMax}
-              disabled={saved === null}
-              onChange={event => setBashMax(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
-              data-testid="workers-bash-max-input"
-            />
-          </label>
-          <span className="flex-row gap-3" data-testid="workers-generation-limit">
-            <span className="text-sm">{t('config.workers.generationLimit')}</span>
-            <span className="text-base font-semibold">{generationMin ?? '…'}</span>
-          </span>
+        {/* KT-1737 — each limit gets the card's label-above-input layout; the generation limit is read-only. */}
+        <div className="flex-col gap-2 mb-3">
+          <label className="text-sm" htmlFor={bashDefaultId}>{t('config.workers.bashDefault')}</label>
+          <input
+            id={bashDefaultId}
+            type="number"
+            className="set-input set-input-sm"
+            min={MIN_BASH_TIMEOUT_MIN}
+            max={MAX_BASH_TIMEOUT_MIN}
+            value={bashDefault}
+            disabled={saved === null}
+            onChange={event => setBashDefault(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
+            data-testid="workers-bash-default-input"
+          />
+        </div>
+        <div className="flex-col gap-2 mb-3">
+          <label className="text-sm" htmlFor={bashMaxId}>{t('config.workers.bashMax')}</label>
+          <input
+            id={bashMaxId}
+            type="number"
+            className="set-input set-input-sm"
+            min={MIN_BASH_TIMEOUT_MIN}
+            max={MAX_BASH_TIMEOUT_MIN}
+            value={bashMax}
+            disabled={saved === null}
+            onChange={event => setBashMax(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
+            data-testid="workers-bash-max-input"
+          />
+        </div>
+        <div className="flex-row gap-3" data-testid="workers-generation-limit">
+          <span className="text-sm">{t('config.workers.generationLimit')}</span>
+          <span className="text-base font-semibold" style={{ marginLeft: 'auto' }}>{generationMin ?? '…'}</span>
         </div>
         <p className="text-sm text-faint mb-4" data-testid="workers-generation-hint">{t('config.workers.generationLimitHint')}</p>
         {!validBash && (

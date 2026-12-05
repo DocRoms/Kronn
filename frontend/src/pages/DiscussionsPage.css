@@ -5418,6 +5418,10 @@ button.disc-contact-open {
 .disc-md table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 12px; }
 .disc-md th { border: 1px solid var(--kr-border-strong); padding: 6px 10px; background: var(--kr-bg-hover); font-weight: 600; text-align: left; }
 .disc-md td { border: 1px solid var(--kr-border); padding: 5px 10px; }
+/* KT-2051 — columns keep their longest word (the bubble's break-word would split it) and the region scrolls sideways. */
+.disc-md-table-scroll { overflow-x: auto; }
+.disc-md-table-scroll:focus-visible { outline: 2px solid var(--kr-accent-ink); outline-offset: -2px; }
+.disc-md-table-scroll table { word-break: normal; overflow-wrap: normal; }
 .disc-md blockquote { border-left: 3px solid rgba(var(--kr-accent-rgb), 0.3); margin: 6px 0; padding-left: 12px; color: var(--kr-text-secondary); }
 .disc-md hr { border: none; border-top: 1px solid var(--kr-border-medium); margin: 10px 0; }
 .disc-md a { color: var(--kr-accent); text-decoration: underline; }

@@ -1,5 +1,5 @@
 import {
-  useEffect, useLayoutEffect, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -147,6 +147,13 @@ export function FallbackMenu({ testId, options, anchor, taken, selected, replace
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  // The element that had the focus when the menu opened: Escape hands it back.
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  const dismiss = useCallback(() => {
+    onClose();
+    opener?.focus();
+  }, [onClose, opener]);
 
   useEffect(() => {
     const away = (event: MouseEvent) => {
@@ -155,14 +162,20 @@ export function FallbackMenu({ testId, options, anchor, taken, selected, replace
       if (ref.current?.contains(target) || anchor?.contains(target)) return;
       onClose();
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss(); };
     document.addEventListener('mousedown', away);
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('mousedown', away);
       document.removeEventListener('keydown', escape);
     };
-  }, [onClose, anchor]);
+  }, [onClose, dismiss, anchor]);
+
+  // A hidden field cannot take the focus (autoFocus failed on the unplaced menu): focus it once placed.
+  const placed = placement !== null;
+  useEffect(() => {
+    if (placed) searchRef.current?.focus();
+  }, [placed]);
 
   const needle = query.trim().toLowerCase();
   const shown = needle
@@ -224,7 +237,7 @@ export function FallbackMenu({ testId, options, anchor, taken, selected, replace
       if (pickable[current]) onPick(pickable[current]);
     } else if (event.key === 'Escape') {
       event.stopPropagation();
-      onClose();
+      dismiss();
     }
   };
 
@@ -241,7 +254,7 @@ export function FallbackMenu({ testId, options, anchor, taken, selected, replace
       <input
         type="search"
         className="fbm-search"
-        autoFocus
+        ref={searchRef}
         value={query}
         placeholder={t('fallback.search')}
         aria-label={t('fallback.search')}
