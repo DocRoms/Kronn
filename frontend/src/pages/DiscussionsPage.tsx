@@ -414,7 +414,6 @@ export function DiscussionsPage({
       return next;
     });
   }, []);
-  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [globalSearchTarget, setGlobalSearchTarget] = useState<GlobalSearchTarget | null>(() =>
     initialActiveDiscussionId && initialMessageId ? { discussionId: initialActiveDiscussionId, messageId: initialMessageId } : null);
   const globalSearchTargetRef = useRef<GlobalSearchTarget | null>(globalSearchTarget);
@@ -4058,15 +4057,11 @@ export function DiscussionsPage({
           executionLinks={executionDiscussionLinks}
           lastSeenMsgCount={lastSeenMsgCount}
           onMarkAllRead={markAllDiscussionsSeen}
-          onOpenGlobalSearch={() => setShowGlobalSearch(true)}
-          globalSearchOpen={showGlobalSearch}
           globalSearchAuthors={globalSearchAuthors}
-          onCloseGlobalSearch={() => setShowGlobalSearch(false)}
           onOpenGlobalSearchResult={(hit: MessageSearchHit) => {
             const target = { discussionId: hit.disc_id, messageId: hit.message_id };
             globalSearchTargetRef.current = target;
             setGlobalSearchTarget(target);
-            setShowGlobalSearch(false);
             setShowNewDiscussion(false);
             setActiveDiscussionId(hit.disc_id);
             ensureDiscussionVisible(hit.disc_id);

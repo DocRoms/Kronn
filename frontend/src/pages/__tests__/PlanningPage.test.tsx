@@ -254,13 +254,13 @@ describe('PlanningPage', () => {
     expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
     expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'nothing' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'nothing' } });
     expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
     expect(screen.queryByText('planning.emptyBacklog')).toBeNull();
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'planning.filters' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'planning.allStatuses' }), { target: { value: 'blocked' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'blocked' } });
     expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
   });
 
@@ -297,7 +297,7 @@ describe('PlanningPage', () => {
     const first = render(<PlanningPage {...props} />);
     await findCanonicalTaskRow(visible.title);
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, limit: 100 }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'visible' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'visible' } });
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({
       search: 'visible',
       limit: 100,
@@ -464,7 +464,7 @@ describe('PlanningPage', () => {
 
     render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow('Other');
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'runtime' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'runtime' } });
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'runtime' })));
     await waitFor(() => expect(screen.queryByText('Other')).toBeNull());
 
@@ -485,7 +485,7 @@ describe('PlanningPage', () => {
 
     render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
     await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'php' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'php' } });
     await findCanonicalTaskRow('Upgrade PHP');
     expect(mocks.list).toHaveBeenCalledTimes(2);
 
@@ -640,7 +640,7 @@ describe('PlanningPage', () => {
 
       render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
       await findCanonicalTaskRow('General one');
-      fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'general' } });
+      fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'general' } });
       await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'general' })));
       mocks.list.mockClear();
 
@@ -692,7 +692,7 @@ describe('PlanningPage', () => {
         .map(row => (row.textContent ?? '').match(/(Alpha|Beta|Gamma) task/)?.[0])
         .sort();
       async function searchFor(value: string) {
-        fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value } });
+        fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value } });
         await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: value })));
         await waitFor(() => expect(rowTitles()).toEqual(['Beta task']));
       }
@@ -835,6 +835,26 @@ describe('PlanningPage', () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it('keeps its filters and "favourites only" across a reload, sent to the server or applied here (KT-1894)', async () => {
+    const page = () => <PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />;
+    const first = render(page());
+    await findCanonicalTaskRow('Upgrade PHP');
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'todo' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
+    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'todo' })));
+    first.unmount();
+
+    mocks.list.mockClear();
+    render(page());
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'todo' })));
+    const chips = screen.getByRole('group', { name: 'collection.activeFilters' });
+    expect(within(chips).getByText('collection.favoritesOnly')).toBeInTheDocument();
+    expect(within(chips).getByText('collection.filterChip:planning.filter.status/planning.status.todo')).toBeInTheDocument();
+    // No task is a favourite: none is listed, and the empty state says a filter hides them.
+    expect(screen.queryByText('Upgrade PHP')).toBeNull();
+  });
+
   it('labels filter controls for assistive technology', async () => {
     render(
       <PlanningPage
@@ -846,33 +866,33 @@ describe('PlanningPage', () => {
     );
     await findCanonicalTaskRow('Upgrade PHP');
 
-    const search = screen.getByRole('textbox', { name: 'planning.search' });
+    const search = screen.getByRole('searchbox', { name: 'planning.search' });
     fireEvent.keyDown(window, { key: '/' });
     expect(search).toHaveFocus();
     fireEvent.change(search, { target: { value: 'Upgrade' } });
     const searchHeader = search.closest<HTMLElement>('.collection-shell-header')!;
-    fireEvent.click(within(searchHeader).getByRole('button', { name: 'collection.clearFilters' }));
+    fireEvent.click(within(searchHeader).getByRole('button', { name: 'ui.searchField.clear' }));
     expect(search).toHaveValue('');
 
-    const filterButton = within(searchHeader).getByRole('button', { name: 'planning.filters' });
+    const filterButton = within(searchHeader).getByRole('button', { name: 'collection.filters' });
     expect(filterButton).toHaveClass('collection-shell-filter-action');
     expect(filterButton).toHaveAttribute('aria-expanded', 'false');
     expect(filterButton).not.toHaveAttribute('aria-controls');
-    expect(screen.queryByRole('combobox', { name: 'planning.allStatuses' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'planning.filter.status' })).toBeNull();
 
     fireEvent.click(filterButton);
     expect(filterButton).toHaveAttribute('aria-expanded', 'true');
-    expect(filterButton).toHaveAttribute('aria-controls', 'planning-search-options');
-    expect(screen.getByRole('combobox', { name: 'planning.allStatuses' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'planning.allProjects' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'planning.allLinks' })).toBeInTheDocument();
+    expect(filterButton).toHaveAttribute('aria-controls', screen.getByRole('dialog', { name: 'collection.filters' }).id);
+    expect(screen.getByRole('combobox', { name: 'planning.filter.status' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'planning.filter.project' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'planning.filter.link' })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'planning.allStatuses' }), { target: { value: 'todo' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'todo' } });
     expect(filterButton).toHaveAttribute('data-active', 'true');
     expect(filterButton.querySelector('strong')).toBeNull();
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'todo' })));
     fireEvent.click(filterButton);
-    expect(screen.queryByRole('combobox', { name: 'planning.allStatuses' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'planning.filter.status' })).toBeNull();
   });
 
   it('opens the full detail only after a task is selected', async () => {
@@ -1372,7 +1392,7 @@ describe('PlanningPage', () => {
     expect(mocks.list).toHaveBeenCalledTimes(1);
     vi.useFakeTimers();
     try {
-      fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'php' } });
+      fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'php' } });
       expect(mocks.list).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(200);
       expect(mocks.list).toHaveBeenCalledTimes(2);
@@ -1534,7 +1554,7 @@ describe('PlanningPage', () => {
       const bar = document.querySelector('.collection-shell-title-actions') as HTMLElement;
       expect(bar.querySelector('.kr-context-help-trigger')).not.toBeNull();
       expect(within(bar).getByRole('button', { name: 'planning.quickCreate' })).toHaveAttribute('data-variant', 'primary');
-      expect(screen.getByRole('button', { name: 'planning.filters' })).toHaveClass('collection-shell-filter-action');
+      expect(screen.getByRole('button', { name: 'collection.filters' })).toHaveClass('collection-shell-filter-action');
       fireEvent.click(within(bar).getByRole('button', { name: 'collection.moreActions' }));
       expect(screen.getByRole('menuitem', { name: 'collection.selectMultiple' })).toBeInTheDocument();
     });

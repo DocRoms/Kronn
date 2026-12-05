@@ -24,10 +24,10 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
-  return buildApiMock();
+  return buildApiMock({ discussions: { searchMessages: vi.fn().mockResolvedValue([]) } });
 });
 
-import { projects as projectsApi } from '../../lib/api';
+import { discussions as discussionsApi, projects as projectsApi } from '../../lib/api';
 import { DiscussionSidebar } from '../DiscussionSidebar';
 import { discussionAgentModel } from '../../lib/agentModelResolution';
 import type { Discussion, Project, BatchRunSummary, ExecutionDiscussionLink } from '../../types/generated';
@@ -558,38 +558,37 @@ describe('DiscussionSidebar — pinned / favorites section', () => {
   });
 });
 
-describe('DiscussionSidebar — global search entry point', () => {
+// KT-1894 — typing filters the rows by title at once; Enter also searches
+// the messages and lists the matches as the first section.
+describe('DiscussionSidebar — search', () => {
   const discussions = [
     mkDisc({ id: 'aabbccdd', project_id: null, title: 'Apple pie recipe' }),
     mkDisc({ id: 'eeff0011', project_id: null, title: 'Banana bread' }),
   ];
+  const searchField = () => screen.getByRole('searchbox', { name: 'disc.globalSearch.placeholder' });
 
-  it('keeps the local tree stable while the user composes a global query', async () => {
+  it('filters the rows by title as the user types, and the clear button shows them all again', async () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const input = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'banana' } });
-
-    // The field searches the backend on Enter. It must not remount/filter the
-    // potentially huge local tree on every keystroke.
-    expect(screen.getByText('Apple pie recipe')).toBeInTheDocument();
+    fireEvent.change(searchField(), { target: { value: 'BANANA' } });
+    expect(screen.queryByText('Apple pie recipe')).toBeNull();
     expect(screen.getByText('Banana bread')).toBeInTheDocument();
+    // Without a message search wired, no hint promises one.
+    expect(screen.queryByText('disc.globalSearch.hint')).toBeNull();
 
-    // Clear resets the shared query without changing the list.
-    const clearBtn = screen.getByLabelText('disc.searchClear');
-    fireEvent.click(clearBtn);
-    expect(input.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'ui.searchField.clear' }));
+    expect(searchField()).toHaveValue('');
     expect(screen.getByText('Apple pie recipe')).toBeInTheDocument();
     expect(screen.getByText('Banana bread')).toBeInTheDocument();
   });
 
-  it('keeps the page-wide slash shortcut bound to the backend-search field', async () => {
+  it('keeps the page-wide slash shortcut bound to the search field', async () => {
     render(<DiscussionSidebar {...baseProps} discussions={discussions} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     fireEvent.keyDown(window, { key: '/' });
-    expect(document.querySelector('.collection-shell-search-input')).toHaveFocus();
+    expect(searchField()).toHaveFocus();
   });
 
   it('keeps grouped discussion rows in the shared arrow-key navigation', async () => {
@@ -604,87 +603,53 @@ describe('DiscussionSidebar — global search entry point', () => {
     expect(rows).toContain(document.activeElement);
   });
 
-  it('uses one query when switching from quick to advanced search', async () => {
-    const onOpenGlobalSearch = vi.fn();
-    const { rerender } = render(
-      <DiscussionSidebar
-        {...baseProps}
-        discussions={discussions}
-        onOpenGlobalSearch={onOpenGlobalSearch}
-      />,
-    );
+  it('on Enter, also searches the messages and lists the matches above the rows', async () => {
+    const searchMessages = vi.mocked(discussionsApi.searchMessages);
+    searchMessages.mockClear();
+    searchMessages.mockResolvedValue([{
+      disc_id: 'aabbccdd', disc_title: 'Apple pie recipe', message_id: 'm-1', sort_order: 3, role: 'Agent',
+      timestamp: '2026-07-27T10:00:00Z', snippet: 'a banana in the pie', agent_type: 'Codex', author_pseudo: null, project_id: null,
+    }]);
+    const onOpenGlobalSearchResult = vi.fn();
+    render(<DiscussionSidebar {...baseProps} discussions={discussions} globalSearchAuthors={['Codex']} onOpenGlobalSearchResult={onOpenGlobalSearchResult} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
-    const quickInput = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
-    fireEvent.change(quickInput, { target: { value: 'banana' } });
-    expect(screen.getAllByRole('textbox')).toHaveLength(1);
-    const advancedSearch = screen.getByTestId('disc-open-global-search');
-    expect(advancedSearch).toBeVisible();
-    // An icon only: the name lives in its label and tooltip.
-    expect(advancedSearch.textContent).toBe('');
-    expect(advancedSearch.querySelector('.lucide-funnel')).toBeInTheDocument();
-    fireEvent.keyDown(quickInput, { key: 'Enter' });
-    expect(onOpenGlobalSearch).toHaveBeenCalledTimes(1);
+    // Enter on an empty field asks nothing.
+    fireEvent.keyDown(searchField(), { key: 'Enter' });
+    expect(screen.queryByTestId('global-search-panel')).toBeNull();
 
-    rerender(
-      <DiscussionSidebar
-        {...baseProps}
-        discussions={discussions}
-        onOpenGlobalSearch={onOpenGlobalSearch}
-        globalSearchOpen
-        globalSearchAuthors={['Codex']}
-        onCloseGlobalSearch={noop}
-        onOpenGlobalSearchResult={noop}
-      />,
-    );
+    fireEvent.change(searchField(), { target: { value: 'banana' } });
+    expect(screen.getByText('disc.globalSearch.hint')).toBeInTheDocument();
+    expect(searchMessages).not.toHaveBeenCalled();
+    fireEvent.keyDown(searchField(), { key: 'Enter' });
 
-    const advancedInput = screen.getByTestId('global-search-input') as HTMLInputElement;
-    expect(advancedInput.value).toBe('banana');
-    // The panel takes the search field's place: one field, never two.
-    expect(document.querySelector('.collection-shell-search-input')).toBeNull();
-  });
+    const panel = await screen.findByTestId('global-search-panel');
+    await waitFor(() => expect(searchMessages).toHaveBeenCalledWith(expect.objectContaining({ q: 'banana', offset: 0 })));
+    // The matches are the list's first section, the field stays the only one.
+    expect(panel.parentElement?.firstElementChild).toBe(panel);
+    expect(screen.getAllByRole('searchbox')).toHaveLength(1);
+    const hit = await within(panel).findByRole('button', { name: /Apple pie recipe/ });
+    fireEvent.click(hit);
+    expect(onOpenGlobalSearchResult).toHaveBeenCalledWith(expect.objectContaining({ message_id: 'm-1' }));
 
-  it('clears the shared query when advanced search is closed', async () => {
-    const onCloseGlobalSearch = vi.fn();
-    const { rerender } = render(
-      <DiscussionSidebar
-        {...baseProps}
-        discussions={discussions}
-        onOpenGlobalSearch={noop}
-      />,
-    );
-    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
-
-    const quickInput = document.querySelector('.collection-shell-search-input') as HTMLInputElement;
-    fireEvent.change(quickInput, { target: { value: 'banana' } });
-
-    rerender(
-      <DiscussionSidebar
-        {...baseProps}
-        discussions={discussions}
-        onOpenGlobalSearch={noop}
-        globalSearchOpen
-        globalSearchAuthors={['Codex']}
-        onCloseGlobalSearch={onCloseGlobalSearch}
-        onOpenGlobalSearchResult={noop}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('disc.globalSearch.close'));
-    expect(onCloseGlobalSearch).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <DiscussionSidebar
-        {...baseProps}
-        discussions={discussions}
-        onOpenGlobalSearch={noop}
-      />,
-    );
-    expect((screen.getByPlaceholderText('disc.globalSearch.placeholder') as HTMLInputElement).value)
-      .toBe('');
+    // Emptying the field closes the matches and shows every row again.
+    fireEvent.change(searchField(), { target: { value: '' } });
+    expect(screen.queryByTestId('global-search-panel')).toBeNull();
     expect(screen.getByText('Apple pie recipe')).toBeInTheDocument();
-    expect(screen.getByText('Banana bread')).toBeInTheDocument();
   });
 
+  it('closes the message matches from their own button, keeping the typed filter', async () => {
+    render(<DiscussionSidebar {...baseProps} discussions={discussions} onOpenGlobalSearchResult={noop} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    fireEvent.change(searchField(), { target: { value: 'banana' } });
+    fireEvent.keyDown(searchField(), { key: 'Enter' });
+    await screen.findByTestId('global-search-panel');
+    fireEvent.click(screen.getByLabelText('disc.globalSearch.close'));
+    expect(screen.queryByTestId('global-search-panel')).toBeNull();
+    expect(searchField()).toHaveValue('banana');
+    expect(screen.queryByText('Apple pie recipe')).toBeNull();
+  });
 });
 
 describe('DiscussionSidebar — high-volume smart sections', () => {

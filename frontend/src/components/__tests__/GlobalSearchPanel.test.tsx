@@ -2,6 +2,7 @@
  * KT-65 — the panel must ASK the backend with the filters the user picked, and
  * page instead of pulling everything. These tests pin the request it builds
  * (that is where a silent bug would hide) and the hand-off of a chosen result.
+ * KT-1894 — the term comes from the list's field (Enter): `query`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, cleanup, waitFor } from '@testing-library/react';
@@ -54,31 +55,32 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+let rerenderPanel: ((query: string) => void) | null = null;
+
 const renderPanel = (
   onOpenResult = vi.fn(),
   onClose = vi.fn(),
-  initialQuery = '',
-  onQueryChange = vi.fn(),
+  query = '',
 ) => {
-  render(
+  const panel = (term: string) => (
     <GlobalSearchPanel
       projects={projects}
       authors={['Codex', 'Romu - mac']}
-      initialQuery={initialQuery}
-      onQueryChange={onQueryChange}
+      query={term}
       onOpenResult={onOpenResult}
       onClose={onClose}
       t={t}
-    />,
+    />
   );
-  return { onOpenResult, onClose, onQueryChange };
+  const { rerender } = render(panel(query));
+  rerenderPanel = term => rerender(panel(term));
+  return { onOpenResult, onClose };
 };
 
+/** Enter in the list's field: the panel receives the term. */
 const submit = async (query: string) => {
-  const input = document.querySelector('[data-testid="global-search-input"]') as HTMLInputElement;
-  fireEvent.change(input, { target: { value: query } });
   await act(async () => {
-    fireEvent.submit(input.closest('form')!);
+    rerenderPanel?.(query);
     await Promise.resolve();
   });
 };
@@ -90,15 +92,7 @@ describe('GlobalSearchPanel', () => {
     expect(searchMessages()).not.toHaveBeenCalled();
   });
 
-  it('reuses and updates the sidebar quick-search query', () => {
-    const { onQueryChange } = renderPanel(vi.fn(), vi.fn(), 'Fastly');
-    const input = document.querySelector('[data-testid="global-search-input"]') as HTMLInputElement;
-    expect(input.value).toBe('Fastly');
-    fireEvent.change(input, { target: { value: 'Fastly purge' } });
-    expect(onQueryChange).toHaveBeenCalledWith('Fastly purge');
-  });
-
-  it('runs a non-empty sidebar query immediately when the panel opens', async () => {
+  it('runs the term it opens with at once', async () => {
     renderPanel(vi.fn(), vi.fn(), 'Fastly');
 
     await waitFor(() => {
@@ -112,6 +106,7 @@ describe('GlobalSearchPanel', () => {
 
   it('sends the picked filters and widens a date to cover the whole day', async () => {
     renderPanel();
+    // Before a term, a filter change asks nothing.
     fireEvent.change(document.querySelector('[data-testid="global-search-project"]') as HTMLSelectElement, {
       target: { value: 'proj-1' },
     });
@@ -124,6 +119,7 @@ describe('GlobalSearchPanel', () => {
     fireEvent.change(document.querySelector('[data-testid="global-search-until"]') as HTMLInputElement, {
       target: { value: '2026-07-27' },
     });
+    expect(searchMessages()).not.toHaveBeenCalled();
     await submit('probe Fastly');
 
     expect(searchMessages()).toHaveBeenCalledWith(expect.objectContaining({
@@ -167,7 +163,7 @@ describe('GlobalSearchPanel', () => {
     expect(searchMessages()).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all' }));
   });
 
-  it('uses the new scope when the query and other filters stay unchanged', async () => {
+  it('searches the same term again, once, with a new scope', async () => {
     renderPanel();
     await submit('Fastly');
     expect(searchMessages()).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -176,12 +172,14 @@ describe('GlobalSearchPanel', () => {
 
     for (const scope of ['title', 'content', 'notes', 'all']) {
       const calls = searchMessages().mock.calls.length;
-      fireEvent.change(document.querySelector('[data-testid="global-search-scope"]') as HTMLSelectElement, {
-        target: { value: scope },
+      // The term has no field here to press Enter in again: a changed scope
+      // is the new search, from the first page.
+      await act(async () => {
+        fireEvent.change(document.querySelector('[data-testid="global-search-scope"]') as HTMLSelectElement, {
+          target: { value: scope },
+        });
+        await Promise.resolve();
       });
-      // A filter edit is not an implicit search; the explicit submit uses it.
-      expect(searchMessages()).toHaveBeenCalledTimes(calls);
-      await submit('Fastly');
       expect(searchMessages()).toHaveBeenCalledTimes(calls + 1);
       expect(searchMessages()).toHaveBeenLastCalledWith(expect.objectContaining({
         q: 'Fastly', scope, offset: 0,
@@ -254,20 +252,24 @@ describe('GlobalSearchPanel', () => {
     expect(snippet.textContent).toBe('avant <b>x</b> après');
   });
 
-  it('highlights the term the results came from, not the one being typed', async () => {
+  it('highlights the term the results came from, not the one being searched', async () => {
     renderPanel();
     searchMessages().mockResolvedValue([makeHit('m1', { snippet: 'un extrait Fastly ici' })]);
     await submit('Fastly');
 
-    // The user starts composing the next query; the marks must not follow.
-    const input = document.querySelector('[data-testid="global-search-input"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'extrait' } });
+    // The next search is on its way; until it answers, the marks must not follow.
+    searchMessages().mockReturnValue(new Promise(() => {}));
+    await submit('extrait');
     expect(document.querySelector('.disc-global-search-hit-snippet mark')?.textContent).toBe('Fastly');
   });
 
-  it('closes on Escape', async () => {
+  it('closes on Escape, and marks it handled so the drawer stays open', async () => {
     const { onClose } = renderPanel();
-    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
-    expect(onClose).toHaveBeenCalled();
+    const drawer = vi.fn((event: KeyboardEvent) => { if (!event.defaultPrevented) throw new Error('not handled'); });
+    window.addEventListener('keydown', drawer);
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    window.removeEventListener('keydown', drawer);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(drawer).toHaveReturned();
   });
 });

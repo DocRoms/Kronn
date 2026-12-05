@@ -1,15 +1,23 @@
 // KT-1892 — the shell draws the row, the sections and the list bar from data:
 // a page passes getters and menu items, never JSX for a row or a section.
 import { describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    t: (key: string, ...args: Array<string | number>) => (args.length > 0 ? `${key}:${args.join('|')}` : key),
+    tp: (key: string, count: number) => `${key}:${count}`,
+  }),
+}));
+
 import { CollectionShell, type CollectionShellProps } from '../CollectionShell';
 import type { CollectionSection } from '../CollectionSection';
 
 type Item = { id: string; name: string; favorite?: boolean; group: 'a' | 'b' };
 const items: Item[] = Array.from({ length: 7 }, (_, i) => ({ id: `i${i}`, name: `Item ${i}`, group: i < 5 ? 'a' : 'b', favorite: i === 0 }));
 const labels = {
-  search: 'Search', favorites: 'Favorites', clearFilters: 'Clear', moreActions: 'More actions',
+  search: 'Search', favorites: 'Favorites', moreActions: 'More actions',
   openCollection: 'Open', closeCollection: 'Close', selectItem: 'selected', selectMultiple: 'Select several',
   rowActions: 'Actions', addFavorite: 'Add to favorites', removeFavorite: 'Remove from favorites',
   showMore: (count: number) => `Show ${count} more`,
@@ -18,6 +26,9 @@ const labels = {
 function Fixture(props: Partial<CollectionShellProps<Item>> & { onToggleSection?: (id: string) => void; collapsed?: string[] }) {
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [sort, setSort] = useState('name');
+  const [sortReversed, setSortReversed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const { onToggleSection, collapsed, ...rest } = props;
@@ -27,6 +38,8 @@ function Fixture(props: Partial<CollectionShellProps<Item>> & { onToggleSection?
     persistence={{
       query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly,
       collapsedSections: collapsed ? new Set(collapsed) : undefined, onToggleSection,
+      filterValues, onFilterValueChange: (id, value) => setFilterValues(current => ({ ...current, [id]: value })),
+      sort, onSortChange: setSort, sortReversed, onSortReversedChange: setSortReversed,
     }}
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
     labels={labels}
@@ -85,22 +98,118 @@ describe('CollectionShell — list bar', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('draws the filter as an icon button next to the search field, active and expanded on demand', () => {
-    const onFilter = vi.fn();
-    render(<Fixture filterAction={{ label: 'Advanced search', onSelect: onFilter, active: true, expanded: false, testId: 'advanced' }} />);
-    const filter = screen.getByRole('button', { name: 'Advanced search' });
-    expect(filter).toBe(screen.getByTestId('advanced'));
-    expect(filter).toHaveAttribute('data-active', 'true');
-    expect(filter).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(filter);
-    expect(onFilter).toHaveBeenCalledTimes(1);
+});
+
+// KT-1894 — one search, filter and sort model: typing filters, Enter submits,
+// filters and sorts are declared as props and drawn the same way everywhere.
+describe('CollectionShell — search, filters and sort (KT-1894)', () => {
+  const groupFilter = {
+    id: 'group', label: 'Group', anyLabel: 'Any group',
+    options: [{ value: 'a', label: 'A', count: 5 }, { value: 'b', label: 'B', count: 2 }],
+    matches: (item: Item, value: string) => item.group === value,
+  };
+  const firstOnly = { id: 'first', label: 'First only', matches: (item: Item) => item.id === 'i0' };
+
+  it('filters the rows as the user types, and Enter submits with its hint announced', () => {
+    const onSearchSubmit = vi.fn();
+    render(<Fixture row={{}} onSearchSubmit={onSearchSubmit} searchHint="Enter also searches messages" />);
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    expect(search).toHaveAttribute('aria-keyshortcuts', '/');
+    expect(screen.queryByText('Enter also searches messages')).toBeNull();
+    fireEvent.change(search, { target: { value: 'item 3' } });
+    expect(screen.getByRole('button', { name: 'Item 3' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Item 2' })).toBeNull();
+    const hint = screen.getByText('Enter also searches messages');
+    expect(search).toHaveAttribute('aria-describedby', hint.id);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onSearchSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it('swaps the search field and the list for a search panel', () => {
-    render(<Fixture row={{}} searchPanel={<div>Search results</div>} />);
-    expect(screen.getByText('Search results')).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: 'Search' })).toBeNull();
-    expect(screen.queryByText('Item 0')).toBeNull();
+  it('draws the search results above the sections', () => {
+    render(<Fixture row={{}} sections={groups} searchResults={<section data-testid="results">Message matches</section>} />);
+    const sections = document.querySelector('.collection-shell-sections') as HTMLElement;
+    expect(sections.firstElementChild).toBe(screen.getByTestId('results'));
+    expect(screen.getByRole('button', { name: 'Item 0' })).toBeInTheDocument();
+  });
+
+  it('opens one Filter popover with "favourites only", a choice and a toggle, and applies them', async () => {
+    render(<Fixture row={{}} isFavorite={item => !!item.favorite} filters={[groupFilter, firstOnly]} />);
+    const button = screen.getByRole('button', { name: 'collection.filters' });
+    expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).not.toHaveAttribute('data-active');
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'collection.filters' });
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', dialog.id);
+    const favorites = within(dialog).getByRole('switch', { name: 'collection.favoritesOnly' });
+    await waitFor(() => expect(favorites).toHaveFocus());
+    const group = within(dialog).getByRole('combobox', { name: 'Group' });
+    expect(Array.from((group as HTMLSelectElement).options, option => option.textContent)).toEqual(['Any group', 'A (5)', 'B (2)']);
+    fireEvent.change(group, { target: { value: 'b' } });
+    expect(screen.queryByRole('button', { name: 'Item 0' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Item 5' })).toBeInTheDocument();
+    expect(button).toHaveAttribute('data-active', 'true');
+    fireEvent.change(group, { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'First only' }));
+    expect(screen.getByRole('button', { name: 'Item 0' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Item 1' })).toBeNull();
+    // Escape closes the popover, not the list, and gives the focus back.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it('shows the filters in force as removable chips, and "Clear" removes them all', () => {
+    render(<Fixture row={{}} isFavorite={item => !!item.favorite} filters={[groupFilter, firstOnly]} />);
+    const button = screen.getByRole('button', { name: 'collection.filters' });
+    fireEvent.click(button);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group' }), { target: { value: 'a' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'First only' }));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const chips = screen.getByRole('group', { name: 'collection.activeFilters' });
+    expect(within(chips).getByText('collection.favoritesOnly')).toBeInTheDocument();
+    expect(within(chips).getByText('collection.filterChip:Group|A')).toBeInTheDocument();
+    expect(within(chips).getByText('First only')).toBeInTheDocument();
+    // A removed chip hands the focus to the Filter button.
+    fireEvent.click(within(chips).getByRole('button', { name: 'collection.removeFilter:collection.filterChip:Group|A' }));
+    expect(within(chips).queryByText('collection.filterChip:Group|A')).toBeNull();
+    expect(button).toHaveFocus();
+    fireEvent.click(within(chips).getByRole('button', { name: 'collection.clearFilters' }));
+    expect(screen.queryByRole('group', { name: 'collection.activeFilters' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Item \d$/ })).toHaveLength(7);
+    expect(button).toHaveFocus();
+  });
+
+  it('draws no Filter button for a list with neither favourites nor filters', () => {
+    render(<Fixture row={{}} />);
+    expect(screen.queryByRole('button', { name: 'collection.filters' })).toBeNull();
+  });
+
+  it('puts the declared sorts in "…" after the page\'s grouped settings', () => {
+    render(<Fixture
+      row={{}}
+      sorts={[{ value: 'name', label: 'Name' }, { value: 'kind', label: 'Kind' }]}
+      menuActions={[{ id: 'by-kind', group: 'Group by', label: 'Kind', checked: true, onSelect: () => {} }]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const menu = screen.getByRole('menu');
+    const groupNames = within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label'));
+    expect(groupNames).toEqual(['Group by', 'collection.sort.label']);
+    const sort = within(menu).getByRole('group', { name: 'collection.sort.label' });
+    expect(within(sort).getByRole('menuitemradio', { name: 'Name' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(sort).getByRole('menuitemradio', { name: 'Kind' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const reopened = within(screen.getByRole('menu')).getByRole('group', { name: 'collection.sort.label' });
+    expect(within(reopened).getByRole('menuitemradio', { name: 'Kind' })).toHaveAttribute('aria-checked', 'true');
+    const reverse = within(reopened).getByRole('menuitemcheckbox', { name: 'collection.sort.reverse' });
+    expect(reverse).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(reverse);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'collection.sort.reverse' })).toHaveAttribute('aria-checked', 'true');
   });
 });
 
@@ -265,18 +374,9 @@ describe('CollectionShell — list settings (KT-1893)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('draws the filter panel under the search field, and hands the "+" button to the page', () => {
+  it('hands the "+" button to the page', () => {
     const triggerRef = { current: null as HTMLButtonElement | null };
-    render(<Fixture
-      createAction={{ label: 'New thing', onSelect: () => {} }}
-      createActionRef={triggerRef}
-      filterAction={{ label: 'Filter', onSelect: () => {}, expanded: true, active: true, controls: 'panel-id' }}
-      filterPanel={<div id="panel-id" data-testid="panel">Filters</div>}
-    />);
-    const header = screen.getByRole('textbox', { name: 'Search' }).closest('.collection-shell-header');
-    expect(header?.nextElementSibling).toBe(screen.getByTestId('panel'));
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-controls', 'panel-id');
+    render(<Fixture createAction={{ label: 'New thing', onSelect: () => {} }} createActionRef={triggerRef} />);
     expect(triggerRef.current).toBe(screen.getByRole('button', { name: 'New thing' }));
   });
 });

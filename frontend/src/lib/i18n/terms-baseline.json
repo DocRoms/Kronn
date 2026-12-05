@@ -4,7 +4,7 @@
   "counts": {
     "en": {
       "discussion": {
-        "conversations?": 36,
+        "conversations?": 35,
         "rooms?": 14
       },
       "plugin": {
@@ -28,7 +28,7 @@
         "planning": 13
       },
       "workflow": {
-        "automations?": 17
+        "automations?": 15
       },
       "worktree": {
         "workspaces?": 24
@@ -39,7 +39,7 @@
         "credentials?": 14
       },
       "discussion": {
-        "conversations?": 40,
+        "conversations?": 39,
         "rooms?": 10
       },
       "plugin": {
@@ -73,7 +73,7 @@
         "jetons?": 61
       },
       "workflow": {
-        "automatisations?": 20
+        "automatisations?": 16
       },
       "worktree": {
         "espaces? de travail": 8
@@ -81,7 +81,7 @@
     },
     "es": {
       "discussion": {
-        "conversaci(?:ón|ones)": 133,
+        "conversaci(?:ón|ones)": 132,
         "rooms?": 1,
         "salas?": 12
       },
@@ -110,7 +110,7 @@
         "planificaci(?:ón|ones)": 15
       },
       "workflow": {
-        "automatizaci(?:ón|ones)": 21,
+        "automatizaci(?:ón|ones)": 17,
         "flujos? de trabajo": 1
       },
       "worktree": {
@@ -126,7 +126,7 @@
       },
       "discussion": {
         "会话": 28,
-        "对话": 61,
+        "对话": 60,
         "房间": 13
       },
       "plugin": {
@@ -172,8 +172,6 @@
       "auditTimeline.stepDesc.repo-map": ["487519cd","term:settings:configurations?"],
       "authFailure.banner.body": ["2a035e9a","term:quick-action:Quick APIs?"],
       "automation.filter.qaApiLabel": ["cd5b6fc2","term:quick-action:Quick APIs?"],
-      "automation.filters": ["0b523c0b","term:workflow:automations?"],
-      "automation.projectFilter": ["70d3dbd5","term:workflow:automations?"],
       "automation.search": ["f8bb9d71","term:workflow:automations?"],
       "automation.sort.qaLabel": ["5c2ad01f","term:quick-action:Quick APIs?"],
       "bootstrap.devKickoffPrompt": ["337643ab","term:plugin:MCPs?"],
@@ -441,7 +439,6 @@
       "tour.discHeader.desc": ["902bf4f6","term:discussion:conversations?"],
       "tour.discHeader.title": ["d973a160","term:discussion:conversations?"],
       "tour.done.agentNote": ["2047d86d","term:quick-action:Quick APIs?"],
-      "tour.globalSearch.desc": ["9a5845dc","term:discussion:conversations?"],
       "tour.navPlanning.desc": ["65f77d5d","term:discussion:conversations?","term:task:planning"],
       "tour.navigation.desc": ["fdec4746","term:task:planning","term:workflow:automations?"],
       "tour.sidebar.title": ["299d3e72","term:discussion:conversations?"],
@@ -582,13 +579,9 @@
       "authLocked.newTokenDone": ["cddf4a2d","term:token:jetons?"],
       "authLocked.remoteHint": ["e3029f9d","term:token:jetons?"],
       "authLocked.tokenHint": ["bea08b32","term:token:jetons?"],
-      "automation.chip.kind": ["97f1a408","term:workflow:automatisations?"],
       "automation.filter.qaApiLabel": ["ae8ab470","term:quick-action:Quick APIs?"],
-      "automation.filters": ["f8395764","term:workflow:automatisations?"],
-      "automation.projectFilter": ["5d30ee87","term:workflow:automatisations?"],
       "automation.search": ["8a1d61cc","term:workflow:automatisations?"],
       "automation.sort.qaLabel": ["5b112bb7","term:quick-action:Quick APIs?"],
-      "automation.typeFilter": ["175147f9","term:workflow:automatisations?"],
       "bootstrap.devKickoffPrompt": ["f2094e77","term:plugin:MCPs?"],
       "briefing.crossAudit.estimateFactor": ["a4633f05","term:run:exécutions?"],
       "briefing.crossAudit.estimateTokens": ["3ab2b1e5","term:run:exécutions?","term:token:jetons?"],
@@ -933,7 +926,6 @@
       "tour.discHeader.title": ["92d273c0","term:discussion:conversations?"],
       "tour.done.agentNote": ["fcd0ca27","term:quick-action:Quick APIs?"],
       "tour.done.desc": ["2ba251a6","term:settings:configurations?"],
-      "tour.globalSearch.desc": ["5449d579","term:discussion:conversations?"],
       "tour.navAutomation.desc": ["dd91beab","term:workflow:automatisations?"],
       "tour.navPlanning.desc": ["c31f93ed","term:discussion:conversations?","term:task:planification"],
       "tour.navigation.desc": ["9555ac41","term:workflow:automatisations?"],
@@ -1208,13 +1200,9 @@
       "auditTimeline.validation.finished": ["5a69ac5a","term:discussion:conversaci(?:ón|ones)"],
       "auditTimeline.validation.viewDiscussion": ["a0f369ca","term:discussion:conversaci(?:ón|ones)"],
       "authFailure.banner.body": ["5ac028b5","term:quick-action:Quick APIs?"],
-      "automation.chip.kind": ["e837f654","term:workflow:automatizaci(?:ón|ones)"],
       "automation.filter.qaApiLabel": ["3109204a","term:quick-action:Quick APIs?"],
-      "automation.filters": ["04bd8949","term:workflow:automatizaci(?:ón|ones)"],
-      "automation.projectFilter": ["11a3a94b","term:workflow:automatizaci(?:ón|ones)"],
       "automation.search": ["cf95b205","term:workflow:automatizaci(?:ón|ones)"],
       "automation.sort.qaLabel": ["88846068","term:quick-action:Quick APIs?"],
-      "automation.typeFilter": ["b6a795f7","term:workflow:automatizaci(?:ón|ones)"],
       "bootstrap.devKickoffPrompt": ["a520422f","term:plugin:MCPs?"],
       "briefing.existingSite": ["49937e35","term:settings:configuraci(?:ón|ones)"],
       "config.agentHandoffCliHint": ["97216ae5","term:plugin:MCPs?"],
@@ -1565,7 +1553,6 @@
       "tour.discHeader.title": ["f4de4d19","term:discussion:conversaci(?:ón|ones)"],
       "tour.done.agentNote": ["b6a98bb0","term:discussion:conversaci(?:ón|ones)","term:quick-action:Quick APIs?"],
       "tour.done.desc": ["0efda189","term:discussion:conversaci(?:ón|ones)","term:settings:configuraci(?:ón|ones)"],
-      "tour.globalSearch.desc": ["2eef4022","term:discussion:conversaci(?:ón|ones)"],
       "tour.navAutomation.desc": ["8c28afd6","term:workflow:automatizaci(?:ón|ones)"],
       "tour.navPlanning.desc": ["53d5f60a","term:discussion:conversaci(?:ón|ones)","term:task:planificaci(?:ón|ones)"],
       "tour.navPlanning.title": ["d2b45350","term:task:planificaci(?:ón|ones)"],
@@ -2273,7 +2260,6 @@
       "tour.discHeader.title": ["766c308e","term:discussion:对话"],
       "tour.done.agentNote": ["c31ab130","term:discussion:对话","term:settings:配置"],
       "tour.done.desc": ["a38a23cf","term:discussion:对话"],
-      "tour.globalSearch.desc": ["b807645a","term:discussion:对话"],
       "tour.group.discussions": ["55990b0b","term:discussion:对话"],
       "tour.importantMessages.agentNote": ["661d5f9d","term:discussion:会话"],
       "tour.mentions.title": ["ce03ee38","term:discussion:对话"],

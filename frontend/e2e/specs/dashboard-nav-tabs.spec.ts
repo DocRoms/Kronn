@@ -26,11 +26,11 @@ test.describe('Dashboard — every nav tab loads', () => {
     await dashboard.goto();
     await dashboard.openWorkflows();
     // Stable capability hook; counts and translated labels may change. The
-    // type chip is how the page reaches every automation type, and it rests
-    // on "all" until one is picked. It lives behind the list's Filter button.
+    // Type select is how the page reaches every automation type, and it rests
+    // on "All" ('') until one is picked. It lives in the list's Filter popover.
     await workflows.openFilters();
-    await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
-    await expect(workflows.kindChip).toHaveAttribute('data-value', 'all');
+    await expect(workflows.kindSelect).toBeVisible({ timeout: 5_000 });
+    await expect(workflows.kindSelect).toHaveValue('');
   });
 
   test('Config tab loads', async ({ page }) => {

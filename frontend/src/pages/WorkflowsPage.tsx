@@ -84,14 +84,10 @@ import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { deleteAllRunsConfirmation, deleteRunConfirmation, workflowDeleteImpact } from '../lib/stepArtifacts';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from '../components/CollectionShell';
+import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext } from '../components/CollectionShell';
+import { useCollectionView } from '../hooks/useCollectionView';
 import type { CollectionRowModel } from '../components/CollectionRow';
 import type { CollectionSection } from '../components/CollectionSection';
-import {
-  AUTOMATION_FILTER_PANEL_ID,
-  AutomationSidebarControls,
-  type AutomationControlsState,
-} from '../components/AutomationSidebarControls';
 import {
   SKILL_UPDATED_AT,
   automationSkillEntries,
@@ -104,7 +100,9 @@ import {
 import { catalogSkillTraits, groupSkills, skillGroupLabelKey } from '../lib/skillGroups';
 import {
   AUTOMATION_GROUP_BYS,
+  AUTOMATION_KIND_FILTERS,
   AUTOMATION_KIND_LABEL_KEYS,
+  AUTOMATION_NO_PROJECT,
   NO_AUTOMATION_FILTERS,
   activeAutomationFilterCount,
   countAutomationKinds,
@@ -114,7 +112,6 @@ import {
   type AutomationFilters,
   type AutomationGroupBy,
   type AutomationKindFilter,
-  withAutomationStatus,
 } from '../lib/automationFilters';
 import {
   readAutomationGroupBy,
@@ -312,20 +309,25 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   );
   const [automationQuery, setAutomationQuery] = useState('');
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:automation:sidebarCollapsed', isMobile);
-  const [automationProjectFilter, setAutomationProjectFilter] = useState('all');
+  // KT-1894 — the filters (but the type, which is the address's tab) and the
+  // sort survive a reload.
+  const automationView = useCollectionView('automation', {
+    sort: 'name', sorts: AUTOMATION_SORT_LABEL_KEYS.map(([value]) => value),
+  });
+  const automationProjectFilter = automationView.view.filters.project ?? 'all';
   const [automationKindFilter, setAutomationKindFilter] = useState<AutomationTab | 'all'>(
     postImprovedQpId ? 'quickPrompts' : 'all',
   );
-  const [automationPinnedFilter, setAutomationPinnedFilter] = useState(false);
-  const [automationActiveFilter, setAutomationActiveFilter] = useState(false);
-  const [automationDisabledFilter, setAutomationDisabledFilter] = useState(false);
-  const [automationRecentFilter, setAutomationRecentFilter] = useState(false);
+  const automationPinnedFilter = automationView.view.favoritesOnly;
+  const automationActiveFilter = automationView.view.filters.state === 'active';
+  const automationDisabledFilter = automationView.view.filters.state === 'disabled';
+  const automationRecentFilter = automationView.view.filters.recent === '1';
   // "Group by" is remembered per user (this browser), the last openings feed
   // the Recent chip and the "last opened" sort.
   const [automationGroupBy, setAutomationGroupByState] = useState<AutomationGroupBy>(readAutomationGroupBy);
   const [automationLastOpened, setAutomationLastOpened] = useState<AutomationLastOpened>(readAutomationLastOpened);
-  const [automationSort, setAutomationSort] = useState<AutomationSort>('name');
-  const [automationSortReversed, setAutomationSortReversed] = useState(false);
+  const automationSort = automationView.view.sort as AutomationSort;
+  const automationSortReversed = automationView.view.sortReversed;
   const [collapsedAutomationSections, setCollapsedAutomationSections] = useState<Set<string>>(
     readCollapsedAutomationSections,
   );
@@ -662,7 +664,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setShowAutomationActions(false);
     automationActionsTriggerRef.current?.focus();
   }, []);
-  const [automationFiltersOpen, setAutomationFiltersOpen] = useState(false);
   useEffect(() => {
     if (!showAutomationActions) return;
     // KT-1898 — on the layer stack: its Escape does not also leave the open detail.
@@ -2533,32 +2534,37 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     if (kind === 'all') setAutomationKindFilter('all');
     else selectAutomationKind(kind);
   };
-  // "Actifs" and "Désactivés" exclude each other.
-  const selectAutomationStatusFilter = (status: 'active' | 'disabled', on: boolean) => {
-    const next = withAutomationStatus(automationFilters, status, on);
-    setAutomationActiveFilter(next.active);
-    setAutomationDisabledFilter(next.disabled);
+  // KT-1894 — the list's filters. The shell draws them; the page applies
+  // them (`matchesAutomationFilters`), with the counts each choice would show.
+  const automationKindCounts = countAutomationKinds(listedAutomationResources, automationFilters);
+  const automationProjectCounts = countAutomationProjects(listedAutomationResources, automationFilters);
+  const automationFilterGroups: CollectionFilterGroup<AutomationResource>[] = [
+    {
+      id: 'kind', label: t('automation.filter.kind'), anyLabel: `${t('automation.allTypes')} (${automationKindCounts.all})`,
+      tourId: 'automation-filter-type',
+      options: AUTOMATION_KIND_FILTERS.map(kind => ({ value: kind, label: t(AUTOMATION_KIND_LABEL_KEYS[kind]), count: automationKindCounts[kind] })),
+    },
+    {
+      id: 'project', label: t('automation.chip.project'), anyLabel: t('automation.filter.anyProject'),
+      options: [{ id: AUTOMATION_NO_PROJECT, name: t('disc.noProject') }, ...projects]
+        .filter(project => (automationProjectCounts[project.id] ?? 0) > 0 || project.id === automationProjectFilter)
+        .map(project => ({ value: project.id, label: project.name, count: automationProjectCounts[project.id] ?? 0 })),
+    },
+    {
+      id: 'state', label: t('automation.filter.state'), anyLabel: t('automation.filter.anyState'),
+      options: [{ value: 'active', label: t('automation.chip.active') }, { value: 'disabled', label: t('automation.chip.disabled') }],
+    },
+    { id: 'recent', label: t('disc.recent') },
+  ];
+  const automationFilterValues: Record<string, string> = { ...automationView.view.filters };
+  if (automationKindFilter !== 'all') automationFilterValues.kind = automationKindFilter;
+  const setAutomationFilterValue = (id: string, value: string) => {
+    if (id === 'kind') selectAutomationKindFilter((value || 'all') as AutomationKindFilter);
+    else automationView.setFilter(id, value);
   };
   const clearAutomationFilters = () => {
     setAutomationKindFilter(NO_AUTOMATION_FILTERS.kind);
-    setAutomationPinnedFilter(NO_AUTOMATION_FILTERS.pinned);
-    setAutomationActiveFilter(NO_AUTOMATION_FILTERS.active);
-    setAutomationDisabledFilter(NO_AUTOMATION_FILTERS.disabled);
-    setAutomationProjectFilter(NO_AUTOMATION_FILTERS.projectId);
-    setAutomationRecentFilter(NO_AUTOMATION_FILTERS.recent);
-  };
-  const automationControls: AutomationControlsState = {
-    filters: automationFilters,
-    kindCounts: countAutomationKinds(listedAutomationResources, automationFilters),
-    projectCounts: countAutomationProjects(listedAutomationResources, automationFilters),
-    projects,
-    onKindChange: selectAutomationKindFilter,
-    onPinnedChange: setAutomationPinnedFilter,
-    onActiveChange: on => selectAutomationStatusFilter('active', on),
-    onDisabledChange: on => selectAutomationStatusFilter('disabled', on),
-    onRecentChange: setAutomationRecentFilter,
-    onProjectChange: setAutomationProjectFilter,
-    onClear: clearAutomationFilters,
+    automationView.clearFilters();
   };
   // Project groups are listed by name; the resources are already sorted.
   const automationProjectOrder = [...projects]
@@ -2670,22 +2676,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     return sections;
   };
   const groupByLabel = t('automation.groupBy.label');
-  const sortLabel = t('automation.sort.label');
   const automationMenuActions: CollectionMenuAction[] = [
     ...AUTOMATION_GROUP_BYS.map(by => ({
       id: `group-${by}`, group: groupByLabel, label: t(AUTOMATION_GROUP_BY_LABEL_KEYS[by]),
       checked: automationGroupBy === by, onSelect: () => setAutomationGroupBy(by),
     })),
-    ...AUTOMATION_SORT_LABEL_KEYS.map(([value, labelKey]) => ({
-      id: `sort-${value}`, group: sortLabel, label: t(labelKey),
-      checked: automationSort === value, onSelect: () => setAutomationSort(value),
-    })),
-    {
-      id: 'sort-reverse', group: sortLabel, toggle: true, checked: automationSortReversed,
-      label: t(automationSortReversed ? 'automation.sort.restoreDirection' : 'automation.sort.reverseDirection'),
-      onSelect: () => setAutomationSortReversed(reversed => !reversed),
-    },
   ];
+  const automationSorts = AUTOMATION_SORT_LABEL_KEYS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
   const automationFilterCount = activeAutomationFilterCount(automationFilters);
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
@@ -2703,11 +2700,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         filterQuery={false}
         isFavorite={resource => resource.pinned}
         onToggleFavorite={toggleAutomationPinned}
+        filters={automationFilterGroups}
+        sorts={automationSorts}
+        filterTourId="automation-filters"
         persistence={{
           query: automationQuery,
           onQueryChange: setAutomationQuery,
-          favoritesOnly: false,
-          onFavoritesOnlyChange: () => {},
+          favoritesOnly: automationView.view.favoritesOnly,
+          onFavoritesOnlyChange: automationView.setFavoritesOnly,
+          filterValues: automationFilterValues,
+          onFilterValueChange: setAutomationFilterValue,
+          sort: automationSort,
+          onSortChange: automationView.setSort,
+          sortReversed: automationSortReversed,
+          onSortReversedChange: automationView.setSortReversed,
         }}
         // The tour anchors on the library title, which the shell now owns.
         title={<span data-tour-id="automation-library">{t('wf.title')}</span>}
@@ -2749,15 +2755,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           if (resource) openAutomationResource(resource);
         }}
         globalSearchShortcut
-        showSearchClear
-        showControls={false}
         isMobile={isMobile}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
         labels={{
           search: t('automation.search'),
           favorites: t('disc.favorites'),
-          clearFilters: t('automation.clearSearch'),
           moreActions: t('automation.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
@@ -2777,15 +2780,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         }}
         createActionRef={automationActionsTriggerRef}
         menuActions={automationMenuActions}
-        filterAction={{
-          label: t('automation.filters'),
-          onSelect: () => setAutomationFiltersOpen(open => !open),
-          active: automationFilterCount > 0,
-          expanded: automationFiltersOpen,
-          controls: AUTOMATION_FILTER_PANEL_ID,
-          tourId: 'automation-filters',
-        }}
-        filterPanel={automationFiltersOpen ? <AutomationSidebarControls controls={automationControls} /> : null}
         row={automationRow}
         sections={automationSections}
         headerActions={<>
@@ -2804,9 +2798,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           renderEmpty: () => <>
             {t(automationResources.length > 0 ? 'automation.noSearchResults' : 'automation.emptyList')}
             {automationFilterCount > 0 && (
-              <button type="button" className="automation-chip-clear" onClick={clearAutomationFilters}>
+              <Button variant="ghost" size="sm" className="collection-shell-empty-action" onClick={clearAutomationFilters}>
                 {t('collection.clearFilters')}
-              </button>
+              </Button>
             )}
           </>,
           sidebarFooter: <CollectionSidebarFooter

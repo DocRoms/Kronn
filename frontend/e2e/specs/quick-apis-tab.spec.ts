@@ -21,13 +21,14 @@ test.describe('Quick APIs section', () => {
     await dashboard.goto();
     await dashboard.clickWorkflows();
 
-    // The type chip rests on "all"; choosing Quick APIs flips it to active.
+    // The Type select rests on "All"; choosing Quick APIs turns the Filter button active.
     await workflows.openFilters();
-    await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
-    await expect(workflows.kindChip).toHaveAttribute('data-active', 'false');
+    await expect(workflows.kindSelect).toBeVisible({ timeout: 5_000 });
+    await expect(workflows.filterButton).not.toHaveAttribute('data-active');
     await workflows.selectKind('quickApis');
-    await expect(workflows.kindChip).toHaveAttribute('data-value', 'quickApis');
-    await expect(workflows.kindChip).toHaveAttribute('data-active', 'true');
+    await expect(workflows.filterButton).toHaveAttribute('data-active', 'true');
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toHaveValue('quickApis');
   });
 
   test('does NOT activate the Quick Prompt section (regression: 0.6.0 ternary leak)', async ({ page }) => {
@@ -39,12 +40,10 @@ test.describe('Quick APIs section', () => {
     await dashboard.clickWorkflows();
     await workflows.selectKind('quickApis');
 
-    await expect(workflows.kindChip).toHaveAttribute('data-value', 'quickApis');
-    // Reopen the listbox: Quick APIs is the one selected type, so neither the
-    // Workflow nor the Quick Prompt type may be selected alongside it.
-    await workflows.openKindMenu();
-    await expect(workflows.kindOption('quickApis')).toHaveAttribute('aria-selected', 'true');
-    await expect(workflows.kindOption('workflows')).toHaveAttribute('aria-selected', 'false');
-    await expect(workflows.kindOption('quickPrompts')).toHaveAttribute('aria-selected', 'false');
+    // Reopen the popover: Quick APIs is the one chosen type, so neither the
+    // Workflow nor the Quick Prompt type may be chosen alongside it.
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toHaveValue('quickApis');
+    await expect(workflows.kindSelect.locator('option:checked')).toHaveCount(1);
   });
 });

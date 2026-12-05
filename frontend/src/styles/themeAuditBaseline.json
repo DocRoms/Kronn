@@ -82,9 +82,6 @@
       "radius": 3,
       "breakpoint": 2
     },
-    "components/AutomationSidebarControls.css": {
-      "radius": 2
-    },
     "components/BatchComparePanel.css": {
       "font-size": 1,
       "radius": 3,
@@ -292,7 +289,7 @@
     },
     "pages/McpPage.css": {
       "font-size": 3,
-      "radius": 5,
+      "radius": 4,
       "colour": 3,
       "breakpoint": 7
     },

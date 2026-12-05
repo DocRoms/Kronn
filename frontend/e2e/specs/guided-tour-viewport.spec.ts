@@ -157,7 +157,7 @@ for (const viewport of VIEWPORTS) {
           const result = page.locator('[data-tour-demo-result="true"]');
           await expect(result).toBeVisible();
           await expect(result).toContainText('Kronn · Demo');
-          await expect(page.locator('[data-testid="global-search-input"]')).not.toHaveValue('');
+          await expect(page.locator('.disc-sidebar .collection-shell-search input')).not.toHaveValue('');
         }
         if (stepId === 'automation-ai') {
           // The AI action now lives in the consolidated `+` chooser. Reaching

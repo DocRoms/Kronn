@@ -37,7 +37,8 @@ import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell, type CollectionSectionsContext } from '../components/CollectionShell';
+import { CollectionShell, type CollectionFilterGroup, type CollectionSectionsContext } from '../components/CollectionShell';
+import { useCollectionView } from '../hooks/useCollectionView';
 import type { CollectionRowModel } from '../components/CollectionRow';
 import type { CollectionSection } from '../components/CollectionSection';
 import type { MenuItem } from '../components/ui/Menu';
@@ -137,11 +138,13 @@ function PlanningPageView({
   // one the project tab and `task_list` report.
   const [counts, setCounts] = useState<TaskCounts>({ total: 0, byProject: {}, unassigned: 0 });
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<PlanningTaskStatus | ''>('');
-  const [priorityFilter, setPriorityFilter] = useState<PlanningTaskPriority | ''>('');
-  const [projectId, setProjectId] = useState('');
-  const [withDiscussion, setWithDiscussion] = useState<'' | 'yes' | 'no'>('');
-  const [tag, setTag] = useState('');
+  // KT-1894 — the filters survive a reload; the server applies them.
+  const planningView = useCollectionView('planning');
+  const status = (planningView.view.filters.status ?? '') as PlanningTaskStatus | '';
+  const priorityFilter = (planningView.view.filters.priority ?? '') as PlanningTaskPriority | '';
+  const projectId = planningView.view.filters.project ?? '';
+  const withDiscussion = (planningView.view.filters.link ?? '') as '' | 'yes' | 'no';
+  const tag = planningView.view.filters.tag ?? '';
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<PlanningTaskPriority>('normal');
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -160,7 +163,6 @@ function PlanningPageView({
   // KT-1900 — the task's history sits in the side panel; the centre is the form.
   const sidePanel = useDetailPanel('task', 'activity', 'task-details-btn');
   const [saving, setSaving] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   // The page ceiling was hit: the sidebar lists a prefix of `counts.total`.
   const [tasksTruncated, setTasksTruncated] = useState(false);
@@ -183,7 +185,7 @@ function PlanningPageView({
     tasksLoaded,
     false,
   );
-  const activeFilterCount = [status, priorityFilter, projectId, withDiscussion, tag]
+  const activeFilterCount = [status, priorityFilter, projectId, withDiscussion, tag, planningView.view.favoritesOnly]
     .filter(Boolean).length;
 
   useEffect(() => {
@@ -466,6 +468,8 @@ function PlanningPageView({
       collapsed: (!unfoldInSelection || !selectionMode) && isSectionCollapsed(id),
       onToggle: () => toggleSection(id),
     });
+    // "Favourites only" narrows the rows here, not the server's counts.
+    const localCounts = planningView.view.favoritesOnly;
     const favorites = selectionMode ? [] : visibleItems.filter(task => favoriteIds.has(task.id));
     const recent = selectionMode ? [] : visibleItems
       .filter(task => !favoriteIds.has(task.id))
@@ -478,24 +482,48 @@ function PlanningPageView({
     const groups: CollectionSection<PlanningTaskSummary>[] = [];
     if (generalTasks.length > 0) groups.push({
       id: 'general', label: t('disc.general'), icon: <Target size={12} />, items: generalTasks,
-      count: counts.unassigned, ...section('general', true),
+      count: localCounts ? generalTasks.length : counts.unassigned, ...section('general', true),
     });
     for (const project of projectGroups) {
       const items = visibleItems.filter(task => task.project_ids.includes(project.id));
       groups.push({
         id: `project:${project.id}`, label: project.label, icon: <Folder size={12} />, items,
-        count: counts.byProject[project.id] ?? items.length, ...section(`project:${project.id}`, true),
+        count: localCounts ? items.length : counts.byProject[project.id] ?? items.length, ...section(`project:${project.id}`, true),
       });
     }
     const out: CollectionSection<PlanningTaskSummary>[] = [];
     if (favorites.length > 0) out.push({ id: 'favorites', label: t('disc.favorites'), icon: <Star size={12} />, items: favorites, ...section('favorites', false) });
     if (recent.length > 0) out.push({ id: 'recent', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, ...section('recent', false) });
     if (visibleItems.length > 0) out.push({
-      id: 'projects', label: t('projects.title'), icon: <Folder size={12} />, count: counts.total,
+      id: 'projects', label: t('projects.title'), icon: <Folder size={12} />, count: localCounts ? visibleItems.length : counts.total,
       sections: groups, ...section('projects', true),
     });
     return out;
   };
+
+  // KT-1894 — the server filters the tasks (`fetchTasks`), the counts with them.
+  const planningFilters: CollectionFilterGroup<PlanningTaskSummary>[] = [
+    {
+      id: 'status', label: t('planning.filter.status'), anyLabel: t('planning.allStatuses'),
+      options: (['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => ({ value, label: t(`planning.status.${value}`) })),
+    },
+    {
+      id: 'project', label: t('planning.filter.project'), anyLabel: t('planning.allProjects'),
+      options: projects.map(project => ({ value: project.id, label: project.name })),
+    },
+    {
+      id: 'priority', label: t('planning.filter.priority'), anyLabel: t('planning.allPriorities'),
+      options: PRIORITIES.map(value => ({ value, label: t(`planning.priority.${value}`) })),
+    },
+    {
+      id: 'link', label: t('planning.filter.link'), anyLabel: t('planning.allLinks'),
+      options: [{ value: 'yes', label: t('planning.withDiscussion') }, { value: 'no', label: t('planning.withoutDiscussion') }],
+    },
+    ...(tags.length > 0 || tag ? [{
+      id: 'tag', label: t('planning.filter.tag'), anyLabel: t('planning.allTags'),
+      options: tags.map(value => ({ value, label: value })),
+    }] : []),
+  ];
 
   return (
     <div className="planning-page">
@@ -522,33 +550,7 @@ function PlanningPageView({
             primary: !selectedId,
           }}
           createActionRef={createTriggerRef}
-          filterAction={{
-            label: t('planning.filters'),
-            onSelect: () => setFiltersOpen(value => !value),
-            active: activeFilterCount > 0,
-            expanded: filtersOpen,
-            controls: 'planning-search-options',
-          }}
-          filterPanel={filtersOpen ? <div id="planning-search-options" className="collection-shell-search-options planning-filters">
-            <select value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus | '')} aria-label={t('planning.allStatuses')}>
-              <option value="">{t('planning.allStatuses')}</option>
-              {(['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => <option key={value} value={value}>{t(`planning.status.${value}`)}</option>)}
-            </select>
-            <select value={projectId} onChange={event => setProjectId(event.target.value)} aria-label={t('planning.allProjects')}>
-              <option value="">{t('planning.allProjects')}</option>
-              {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-            <select value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as PlanningTaskPriority | '')} aria-label={t('planning.allPriorities')}>
-              <option value="">{t('planning.allPriorities')}</option>
-              {PRIORITIES.map(value => <option key={value} value={value}>{t(`planning.priority.${value}`)}</option>)}
-            </select>
-            <select value={withDiscussion} onChange={event => setWithDiscussion(event.target.value as typeof withDiscussion)} aria-label={t('planning.allLinks')}>
-              <option value="">{t('planning.allLinks')}</option><option value="yes">{t('planning.withDiscussion')}</option><option value="no">{t('planning.withoutDiscussion')}</option>
-            </select>
-            {tags.length > 0 && <select value={tag} onChange={event => setTag(event.target.value)} aria-label={t('planning.allTags')}>
-              <option value="">{t('planning.allTags')}</option>{tags.map(value => <option key={value} value={value}>{value}</option>)}
-            </select>}
-          </div> : null}
+          filters={planningFilters}
           items={tasks}
           getId={getTaskId}
           getLabel={getTaskTitle}
@@ -557,13 +559,13 @@ function PlanningPageView({
           filterQuery={false}
           isFavorite={isFavoriteTask}
           onToggleFavorite={toggleFavoriteTask}
-          // The favourites filter chip waits for KT-1896.
-          showControls={false}
           persistence={{
             query: search,
             onQueryChange: setSearch,
-            favoritesOnly: false,
-            onFavoritesOnlyChange: () => {},
+            favoritesOnly: planningView.view.favoritesOnly,
+            onFavoritesOnlyChange: planningView.setFavoritesOnly,
+            filterValues: planningView.view.filters,
+            onFilterValueChange: planningView.setFilter,
           }}
           selectedId={selectedId}
           onSelect={id => selectTask(id)}
@@ -583,11 +585,9 @@ function PlanningPageView({
           sidebarOpen={sidebarOpen}
           onSidebarOpenChange={setSidebarOpen}
           globalSearchShortcut
-          showSearchClear
           labels={{
             search: t('planning.search'),
             favorites: t('collection.favorites'),
-            clearFilters: t('collection.clearFilters'),
             moreActions: t('collection.moreActions'),
             openCollection: t('collection.openCollection'),
             closeCollection: t('collection.closeCollection'),

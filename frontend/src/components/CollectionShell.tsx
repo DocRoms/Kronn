@@ -1,27 +1,63 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, X } from 'lucide-react';
 import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
+import { Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
+import { SearchField } from './ui/SearchField';
+import { Select } from './ui/Select';
+import { Switch } from './ui/Switch';
+import { useT } from '../lib/I18nContext';
 import './CollectionShell.css';
 
 export type CollectionItemId = string;
 
-export interface CollectionFilter<TItem> {
+export interface CollectionFilterOption {
+  value: string;
+  label: string;
+  /** How many rows this choice would show, after the label. */
+  count?: number;
+}
+
+/** KT-1894 — one filter of a list, drawn in the Filter popover and, while it
+ *  is set, as a removable chip. With `options` it is a choice (a select);
+ *  without, an on/off switch whose "on" value is `'1'`. */
+export interface CollectionFilterGroup<TItem> {
   id: string;
   label: string;
-  matches: (item: TItem) => boolean;
+  options?: readonly CollectionFilterOption[];
+  /** The value that filters nothing, `''` by default; `anyLabel` names it
+   *  as the select's first option. */
+  defaultValue?: string;
+  anyLabel?: string;
+  /** Applied by the shell while the value is not `''`. Without it the page
+   *  applies the filter itself (a server query, shared counts). */
+  matches?: (item: TItem, value: string) => boolean;
+  tourId?: string;
+}
+
+/** KT-1894 — one way to order a list, chosen in the "…" menu. The page sorts
+ *  its `items` by `persistence.sort`. */
+export interface CollectionSortOption {
+  value: string;
+  label: string;
 }
 
 /** State owned by the surface embedding a collection shell. This keeps URL or
- * local-storage persistence out of the shared primitive. */
+ * local-storage persistence out of the shared primitive (`useCollectionView`
+ * keeps the filters and the sort across reloads). */
 export interface CollectionPersistence {
   query: string;
   onQueryChange: (query: string) => void;
-  activeFilterId?: string | null;
-  onActiveFilterIdChange?: (filterId: string | null) => void;
   favoritesOnly: boolean;
   onFavoritesOnlyChange: (favoritesOnly: boolean) => void;
+  /** KT-1894 — the value of each filter, by id; absent means its default. */
+  filterValues?: Readonly<Record<string, string>>;
+  onFilterValueChange?: (filterId: string, value: string) => void;
+  sort?: string;
+  onSortChange?: (sort: string) => void;
+  sortReversed?: boolean;
+  onSortReversedChange?: (reversed: boolean) => void;
   /** KT-1892 — ids of the collapsed sections. Without them the shell keeps
    *  the state for the session only. */
   collapsedSections?: ReadonlySet<string>;
@@ -55,20 +91,6 @@ export interface CollectionMenuAction {
   /** A setting's state: a `menuitemradio`, or a `menuitemcheckbox` with `toggle`. */
   checked?: boolean;
   toggle?: boolean;
-}
-
-/** KT-1892 — the filter button beside the search field. */
-export interface CollectionFilterAction {
-  label: string;
-  onSelect: () => void;
-  /** The filters in force: the button reads as active. */
-  active?: boolean;
-  /** The panel it opens is showing. */
-  expanded?: boolean;
-  /** KT-1893 — id of that panel, named while it shows. */
-  controls?: string;
-  testId?: string;
-  tourId?: string;
 }
 
 /** Context handed to `sections`. */
@@ -143,14 +165,22 @@ export interface CollectionShellProps<TItem> {
   /** The address an item opens at: a modified or middle click on its row
    *  opens it in a new tab. */
   getItemPath?: (item: TItem) => string | null;
+  /** With it, "Favourites only" is the first filter of the popover. */
   isFavorite?: (item: TItem) => boolean;
   onToggleFavorite?: (item: TItem) => void;
-  filters?: CollectionFilter<TItem>[];
-  /** A domain-owned filter whose control is rendered in a slot. */
+  /** KT-1894 — the list's filters: the only way to declare one. */
+  filters?: readonly CollectionFilterGroup<TItem>[];
+  /** KT-1894 — the list's sorts, a "Sort by" group of the "…" menu. */
+  sorts?: readonly CollectionSortOption[];
+  /** A page-applied filter (the filters it applies itself, a scope). */
   itemFilter?: (item: TItem) => boolean;
-  /** Set false when the query is submitted to a remote search instead of
-   * narrowing the local collection on every keystroke. */
+  /** Set false when the query goes to a server search that already narrows
+   * `items` while typing. */
   filterQuery?: boolean;
+  /** The text a query is matched in; the label by default. */
+  getSearchText?: (item: TItem) => string;
+  /** A line under the search field while it holds text (what Enter does). */
+  searchHint?: string;
   persistence: CollectionPersistence;
   selectedId: CollectionItemId | null;
   onSelect: (id: CollectionItemId) => void;
@@ -182,14 +212,11 @@ export interface CollectionShellProps<TItem> {
   createActionRef?: React.Ref<HTMLButtonElement>;
   /** KT-1892 — page entries of the bar's "…" menu, after "select". */
   menuActions?: CollectionMenuAction[];
-  /** KT-1892 — the filter button beside the search field. */
-  filterAction?: CollectionFilterAction;
-  /** KT-1892 — a search the page runs itself (Discussions' message search):
-   *  while set, it takes the place of the search field, the list and the footer. */
-  searchPanel?: React.ReactNode;
-  /** KT-1893 — the panel the filter button opens, drawn under the search
-   *  field until KT-1894 gives the shell its own filters. */
-  filterPanel?: React.ReactNode;
+  /** KT-1894 — `data-tour-id` of the Filter button. */
+  filterTourId?: string;
+  /** KT-1894 — results of a search the page runs itself (Discussions'
+   *  message search), drawn as the list's first section. */
+  searchResults?: React.ReactNode;
   isMobile?: boolean;
   /** For surfaces whose detail pane is already composed by the caller. */
   sidebarOnly?: boolean;
@@ -198,20 +225,15 @@ export interface CollectionShellProps<TItem> {
   /** Enables the established page-wide `/` shortcut in addition to the
    * sidebar-local shortcut. */
   globalSearchShortcut?: boolean;
-  /** Shows a clear affordance that changes only the search query. */
-  showSearchClear?: boolean;
   /** Disables slash/roving-row shortcuts while an alternate sidebar mode is
    * active. */
   shortcutsEnabled?: boolean;
-  /** Hide the generic chip bar when a surface owns its filtering controls. */
-  showControls?: boolean;
   sidebarOpen?: boolean;
   onSidebarOpenChange?: (open: boolean) => void;
   onSearchSubmit?: () => void;
   labels: {
     search: string;
     favorites: string;
-    clearFilters: string;
     moreActions: string;
     openCollection: string;
     closeCollection: string;
@@ -280,21 +302,41 @@ export function CollectionSidebarRail({
   </button>;
 }
 
+const NO_FILTERS: readonly never[] = [];
+const NO_SORTS: readonly CollectionSortOption[] = [];
+const NO_MENU_ACTIONS: CollectionMenuAction[] = [];
+
+/** KT-1894 — a filter in force, under the search field: its name, and a ✕. */
+function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLabel: string; onRemove: () => void }) {
+  return <span className="collection-shell-filter-chip">
+    <span>{label}</span>
+    <button type="button" className="collection-shell-filter-chip-remove" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
+      <X size={11} aria-hidden="true" />
+    </button>
+  </span>;
+}
+
 /**
  * Typed, domain-neutral master/detail primitive. Callers provide their item
  * rendering and persistence policy while this component owns the shared
  * filtering, selection, responsive sidebar and context-menu behaviour.
  */
 export function CollectionShell<TItem>({
-  ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = [], itemFilter, filterQuery = true,
+  ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = NO_FILTERS, sorts = NO_SORTS, itemFilter, filterQuery = true, getSearchText, searchHint,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, createActionRef, menuActions = [], filterAction, searchPanel, filterPanel, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, showSearchClear = false, shortcutsEnabled = true, showControls = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
+  const { t } = useT();
   const searchInputId = useId();
+  const searchHintId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
+  const filterPanelId = useId();
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [focusRailOnMount, setFocusRailOnMount] = useState(false);
@@ -302,7 +344,24 @@ export function CollectionShell<TItem>({
   const canMultiSelect = selectedIds != null && onSelectedIdsChange != null;
   const managedSelection = title != null && canMultiSelect;
   const multiSelectionVisible = canMultiSelect && (!managedSelection || selectionMode);
-  const activeFilter = filters.find(filter => filter.id === persistence.activeFilterId);
+  const filterValues = persistence.filterValues;
+  const filterValue = useCallback((filter: CollectionFilterGroup<TItem>) => (
+    filterValues?.[filter.id] ?? filter.defaultValue ?? ''
+  ), [filterValues]);
+  const activeFilters = filters.filter(filter => filterValue(filter) !== (filter.defaultValue ?? ''));
+  const favoritesFilterOn = isFavorite != null && persistence.favoritesOnly;
+  const activeFilterCount = activeFilters.length + (favoritesFilterOn ? 1 : 0);
+  const hasFilters = isFavorite != null || filters.length > 0;
+  const setFilterValue = persistence.onFilterValueChange;
+  const clearFilters = () => {
+    persistence.onFavoritesOnlyChange(false);
+    for (const filter of activeFilters) setFilterValue?.(filter.id, filter.defaultValue ?? '');
+  };
+  // A removed chip takes its button away: the focus goes to the Filter button.
+  const thenFocusFilters = (apply: () => void) => () => {
+    apply();
+    filterButtonRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!selectedIds || !onSelectedIdsChange) return;
@@ -331,13 +390,19 @@ export function CollectionShell<TItem>({
 
   const visibleItems = useMemo(() => {
     const query = persistence.query.trim().toLocaleLowerCase();
+    const applied = filters.flatMap(filter => {
+      const { matches } = filter;
+      const value = filterValue(filter);
+      return matches && value !== '' ? [(item: TItem) => matches(item, value)] : [];
+    });
+    const searchText = getSearchText ?? getLabel;
     return items.filter(item => {
       if (itemFilter && !itemFilter(item)) return false;
-      if (persistence.favoritesOnly && !isFavorite?.(item)) return false;
-      if (activeFilter && !activeFilter.matches(item)) return false;
-      return !filterQuery || !query || getLabel(item).toLocaleLowerCase().includes(query);
+      if (favoritesFilterOn && !isFavorite?.(item)) return false;
+      if (!applied.every(matches => matches(item))) return false;
+      return !filterQuery || !query || searchText(item).toLocaleLowerCase().includes(query);
     });
-  }, [activeFilter, filterQuery, getLabel, isFavorite, itemFilter, items, persistence.favoritesOnly, persistence.query]);
+  }, [favoritesFilterOn, filterQuery, filterValue, filters, getLabel, getSearchText, isFavorite, itemFilter, items, persistence.query]);
 
   const actionItems = useMemo(() => {
     if (!multiSelectionVisible || (selectedIds?.size ?? 0) === 0) return selectedId == null
@@ -383,6 +448,32 @@ export function CollectionShell<TItem>({
     };
   }, [closeMenu, menuOpen]);
 
+  // KT-1894 — the Filter popover: a click outside or Escape closes it, and
+  // Escape gives the focus back to its button.
+  useEffect(() => {
+    if (!filtersOpen) return;
+    filterPanelRef.current?.querySelector<HTMLElement>('input, select, button')?.focus();
+    const close = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!filterPanelRef.current?.contains(target) && !filterButtonRef.current?.contains(target)) setFiltersOpen(false);
+    };
+    // Capture, and stopped: Escape here means "close the popover", not "close
+    // the drawer" or "clear the search".
+    const closeFromKeyboard = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFiltersOpen(false);
+      filterButtonRef.current?.focus();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', closeFromKeyboard, true);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', closeFromKeyboard, true);
+    };
+  }, [filtersOpen]);
+
   useEffect(() => {
     if (!globalSearchShortcut || !shortcutsEnabled) return;
     const handleGlobalSearchShortcut = (event: KeyboardEvent) => {
@@ -399,7 +490,7 @@ export function CollectionShell<TItem>({
     // A menu or an alternate sidebar mode owns Escape while it is open.
     if (!isMobile || !sidebarOpen || !shortcutsEnabled) return;
     const closeMobileSidebar = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !menuOpen) collapseSidebar();
+      if (event.key === 'Escape' && !menuOpen && !event.defaultPrevented) collapseSidebar();
     };
     window.addEventListener('keydown', closeMobileSidebar);
     return () => window.removeEventListener('keydown', closeMobileSidebar);
@@ -509,7 +600,20 @@ export function CollectionShell<TItem>({
     items[next]?.focus();
   };
 
-  // Settings (grouped choices) first, then "select", then the page's actions.
+  // KT-1894 — "Sort by": the page's grouped settings first (Group by), then
+  // the sort, then "select", then the page's actions.
+  const sortLabel = t('collection.sort.label');
+  const sortActions: CollectionMenuAction[] = sorts.length === 0 ? [] : [
+    ...sorts.map(sort => ({
+      id: `sort-${sort.value}`, group: sortLabel, label: sort.label,
+      checked: persistence.sort === sort.value, onSelect: () => persistence.onSortChange?.(sort.value),
+    })),
+    {
+      id: 'sort-reverse', group: sortLabel, toggle: true, checked: persistence.sortReversed ?? false,
+      label: t('collection.sort.reverse'), onSelect: () => persistence.onSortReversedChange?.(!persistence.sortReversed),
+    },
+  ];
+  const menuActions = sortActions.length === 0 ? pageMenuActions : [...pageMenuActions, ...sortActions];
   const plainMenuActions = menuActions.filter(action => action.group == null);
   const groupedMenuActions = new Map<string, CollectionMenuAction[]>();
   for (const action of menuActions) {
@@ -599,37 +703,70 @@ export function CollectionShell<TItem>({
           </>}
         </div>
       </div>}
-      {searchPanel}
-      {searchPanel == null && <header className="collection-shell-header">
-        <div className="collection-shell-search">
-          <Search size={13} className="collection-shell-search-icon" aria-hidden="true" />
-          <input id={searchInputId} className="collection-shell-search-input" value={persistence.query} onChange={event => persistence.onQueryChange(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') onSearchSubmit?.(); }} aria-label={labels.search} aria-keyshortcuts="/" placeholder={labels.search} />
-          {showSearchClear && persistence.query && <button type="button" className="collection-shell-search-clear" onClick={() => persistence.onQueryChange('')} aria-label={labels.clearFilters} title={labels.clearFilters}><X size={10} /></button>}
+      <header className="collection-shell-header">
+        <div className="collection-shell-search-row">
+          <SearchField
+            id={searchInputId}
+            className="collection-shell-search"
+            size="sm"
+            label={labels.search}
+            placeholder={labels.search}
+            value={persistence.query}
+            onChange={persistence.onQueryChange}
+            onKeyDown={event => { if (event.key === 'Enter') onSearchSubmit?.(); }}
+            aria-keyshortcuts="/"
+            aria-describedby={searchHint && persistence.query ? searchHintId : undefined}
+          />
+          {(slots.sidebarHeaderEnd || hasFilters || (title == null && isMobile)) && <div className="collection-shell-search-actions">
+            {hasFilters && <IconButton
+              ref={filterButtonRef}
+              label={t('collection.filters')}
+              icon={<Filter />}
+              variant="neutral"
+              className="collection-shell-filter-action"
+              data-active={activeFilterCount > 0 || undefined}
+              aria-haspopup="dialog"
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? filterPanelId : undefined}
+              data-tour-id={filterTourId}
+              onClick={() => setFiltersOpen(open => !open)}
+            />}
+            {slots.sidebarHeaderEnd}
+            {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
+          </div>}
         </div>
-        {(slots.sidebarHeaderEnd || filterAction || (title == null && isMobile)) && <div className="collection-shell-search-actions">
-          {filterAction && <IconButton
-            label={filterAction.label}
-            icon={<Filter />}
-            variant="neutral"
-            className="collection-shell-filter-action"
-            data-active={filterAction.active || undefined}
-            aria-expanded={filterAction.expanded}
-            aria-controls={filterAction.expanded ? filterAction.controls : undefined}
-            data-testid={filterAction.testId}
-            data-tour-id={filterAction.tourId}
-            onClick={filterAction.onSelect}
-          />}
-          {slots.sidebarHeaderEnd}
-          {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
+        {searchHint && persistence.query && <p id={searchHintId} className="collection-shell-search-hint">{searchHint}</p>}
+        {filtersOpen && <div id={filterPanelId} ref={filterPanelRef} className="collection-shell-filter-panel" role="dialog" aria-label={t('collection.filters')}>
+          {isFavorite && <Switch label={t('collection.favoritesOnly')} checked={persistence.favoritesOnly} onChange={persistence.onFavoritesOnlyChange} />}
+          {filters.map(filter => filter.options
+            ? <Field key={filter.id} label={filter.label}>
+              <Select
+                size="sm"
+                value={filterValue(filter)}
+                onChange={value => setFilterValue?.(filter.id, value)}
+                options={[
+                  ...(filter.anyLabel != null ? [{ value: '', label: filter.anyLabel }] : []),
+                  ...filter.options.map(option => ({ value: option.value, label: option.count != null ? `${option.label} (${option.count})` : option.label })),
+                ]}
+                data-filter-id={filter.id}
+                data-tour-id={filter.tourId}
+              />
+            </Field>
+            : <Switch key={filter.id} label={filter.label} checked={filterValue(filter) === '1'} onChange={on => setFilterValue?.(filter.id, on ? '1' : '')} data-filter-id={filter.id} />)}
         </div>}
-      </header>}
-      {searchPanel == null && filterPanel}
-      {searchPanel == null && showControls && <div className="collection-shell-controls">
-        {isFavorite && <button type="button" className="collection-shell-filter" data-active={persistence.favoritesOnly} aria-pressed={persistence.favoritesOnly} onClick={() => persistence.onFavoritesOnlyChange(!persistence.favoritesOnly)}><Star size={14} />{labels.favorites}</button>}
-        {filters.map(filter => <button key={filter.id} type="button" className="collection-shell-filter" data-active={filter.id === persistence.activeFilterId} aria-pressed={filter.id === persistence.activeFilterId} onClick={() => persistence.onActiveFilterIdChange?.(filter.id === persistence.activeFilterId ? null : filter.id)}>{filter.label}</button>)}
-        {((!showSearchClear && persistence.query) || persistence.favoritesOnly || persistence.activeFilterId) && <button type="button" className="collection-shell-clear" onClick={() => { persistence.onQueryChange(''); persistence.onFavoritesOnlyChange(false); persistence.onActiveFilterIdChange?.(null); }}>{labels.clearFilters}</button>}
-      </div>}
-      {searchPanel != null ? null : sections ? <div className="collection-shell-sections">
+        {activeFilterCount > 0 && <div className="collection-shell-filter-chips" role="group" aria-label={t('collection.activeFilters')}>
+          {favoritesFilterOn && <FilterChip label={t('collection.favoritesOnly')} removeLabel={t('collection.removeFilter', t('collection.favoritesOnly'))} onRemove={thenFocusFilters(() => persistence.onFavoritesOnlyChange(false))} />}
+          {activeFilters.map(filter => {
+            const value = filterValue(filter);
+            const option = filter.options?.find(entry => entry.value === value);
+            const label = filter.options ? t('collection.filterChip', filter.label, option?.label ?? value) : filter.label;
+            return <FilterChip key={filter.id} label={label} removeLabel={t('collection.removeFilter', label)} onRemove={thenFocusFilters(() => setFilterValue?.(filter.id, filter.defaultValue ?? ''))} />;
+          })}
+          <button type="button" className="collection-shell-clear" onClick={thenFocusFilters(clearFilters)}>{t('collection.clearFilters')}</button>
+        </div>}
+      </header>
+      {sections ? <div className="collection-shell-sections">
+        {searchResults}
         {sections({ visibleItems, selectionMode: multiSelectionVisible }).map(section => <CollectionSectionView<TItem>
           key={section.id}
           section={section}
@@ -643,11 +780,14 @@ export function CollectionShell<TItem>({
           renderRow={renderRow}
         />)}
         {visibleItems.length === 0 && slots.renderEmpty && <div className="collection-shell-empty">{slots.renderEmpty()}</div>}
-      </div> : <ul className="collection-shell-list">
-        {visibleItems.map(item => renderRow(item, null))}
-        {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
-      </ul>}
-      {searchPanel == null && slots.sidebarFooter}
+      </div> : <>
+        {searchResults}
+        <ul className="collection-shell-list">
+          {visibleItems.map(item => renderRow(item, null))}
+          {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
+        </ul>
+      </>}
+      {slots.sidebarFooter}
     </aside>
   );
 

@@ -4,15 +4,16 @@
 //   1. Badge renders for discs whose id appears in `discSources()`
 //   2. Badge omitted for un-bound discs
 //   3. Diverged binding flips the badge to a warning style + tooltip
-//   4. Filter dropdown is hidden when no source bindings exist
-//   5. Filter dropdown lists each distinct source_agent
-//   6. Selecting a filter narrows the sidebar to matching discs only
+//   4. The Source filter is absent when no source bindings exist
+//   5. The Source filter offers each distinct source_agent once
+//   6. Selecting one narrows the sidebar to matching discs only
+//   (KT-1894 — the filter is a choice of the list's Filter popover.)
 //
 // The fetch goes through `projectsApi.discSources`, so we mock the
 // shared api module via the apiMock helper.
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
@@ -49,7 +50,8 @@ const baseProps = {
   collapsedGroups: new Set<string>(),
   onToggleGroup: noop,
 };
-const SOURCE_CHIP = (agent: string) => `disc.source.filterFrom:${agent}`;
+const openFilters = () => fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+const sourceSelect = () => screen.queryByRole('combobox', { name: 'disc.source.filterLabel' }) as HTMLSelectElement | null;
 
 const mkDisc = (id: string, title: string): Discussion => ({
   id,
@@ -97,7 +99,9 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       />
     );
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /^disc\.source\.filterFrom/ })).toBeNull();
+    openFilters();
+    expect(screen.getByRole('switch', { name: 'collection.favoritesOnly' })).toBeInTheDocument();
+    expect(sourceSelect()).toBeNull();
   });
 
   it('shows one source filter chip per distinct agent', async () => {
@@ -114,11 +118,12 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       />
     );
 
-    // KT-1892 — the shell's filter chips replace the select: no chip means every source.
-    await screen.findByRole('button', { name: SOURCE_CHIP('ClaudeCode') });
-    const chips = screen.getAllByRole('button', { name: /^disc\.source\.filterFrom/ });
-    expect(chips.map(chip => chip.textContent)).toEqual([SOURCE_CHIP('ClaudeCode'), SOURCE_CHIP('Cursor')]);
-    expect(chips.every(chip => chip.getAttribute('aria-pressed') === 'false')).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId('disc-source-badge')).toHaveLength(3));
+    openFilters();
+    const select = sourceSelect() as HTMLSelectElement;
+    expect(Array.from(select.options, option => option.textContent)).toEqual(['disc.source.filterAll', 'ClaudeCode', 'Cursor']);
+    // Nothing chosen means every source.
+    expect(select.value).toBe('');
   });
 
   it('selecting a filter narrows the sidebar to matching discs', async () => {
@@ -145,9 +150,10 @@ describe('DiscussionSidebar — source badge (0.8.4 #294)', () => {
       expect(screen.getByText('Native thread (no binding)')).toBeInTheDocument();
     });
 
-    const chip = screen.getByRole('button', { name: SOURCE_CHIP('ClaudeCode') });
-    fireEvent.click(chip);
-    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    openFilters();
+    fireEvent.change(sourceSelect() as HTMLSelectElement, { target: { value: 'ClaudeCode' } });
+    const chips = screen.getByRole('group', { name: 'collection.activeFilters' });
+    expect(within(chips).getAllByRole('button', { name: /collection\.removeFilter/ })).toHaveLength(1);
 
     // After filtering: only CC-bound disc remains, the others are filtered out.
     expect(screen.getByText('Imported from CC')).toBeInTheDocument();

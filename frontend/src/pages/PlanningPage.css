@@ -58,14 +58,6 @@
   font-size: var(--kr-fs-xs);
 }
 
-.collection-shell-sidebar .planning-filters select { min-width: 0; flex: 1 1 120px; }
-
-.planning-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
 .planning-duplicates {
   display: flex;
   align-items: flex-start;
@@ -93,7 +85,6 @@
   cursor: pointer;
 }
 
-.planning-filters select,
 .planning-detail-row select,
 .planning-detail-form input,
 .planning-detail-form textarea {
@@ -101,10 +92,6 @@
   border-radius: var(--kr-r-sm);
   background: var(--kr-bg-surface);
   color: var(--kr-text-primary);
-}
-
-.planning-filters select {
-  padding: 5px 8px;
 }
 
 .planning-create-modal-backdrop {

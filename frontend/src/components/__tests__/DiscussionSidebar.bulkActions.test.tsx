@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
-vi.mock('../../lib/api', () => buildApiMock());
+vi.mock('../../lib/api', () => buildApiMock({ discussions: { searchMessages: vi.fn().mockResolvedValue([]) } }));
 
 import { projects as projectsApi } from '../../lib/api';
 import { DiscussionSidebar } from '../DiscussionSidebar';
@@ -89,13 +89,16 @@ describe('DiscussionSidebar — bulk selection', () => {
     }
   });
 
-  it('closes the mobile sidebar with Escape, but not while the message search owns it', () => {
+  it('closes the mobile sidebar with Escape, but first the message matches when they are open', async () => {
     const onClose = vi.fn();
-    const view = render(<DiscussionSidebar {...makeProps()} isMobile onClose={onClose} globalSearchOpen />);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    render(<DiscussionSidebar {...makeProps()} isMobile onClose={onClose} onOpenGlobalSearchResult={vi.fn()} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'disc' } });
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' });
+    await screen.findByTestId('global-search-panel');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('global-search-panel')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
-    view.rerender(<DiscussionSidebar {...makeProps()} isMobile onClose={onClose} globalSearchOpen={false} />);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
   });
 
