@@ -40,6 +40,8 @@ import { TaskCampaignPanel } from './TaskCampaignPanel';
 import { TaskDescription } from './TaskDescription';
 import { TaskAssigneeChips, TaskAssigneePicker } from './TaskAssignees';
 import { TaskExecutionCard } from './TaskExecutionCard';
+import { StopExecutionDialog, type ExecutionDecision } from './ExecutionDecisionBar';
+import { allowedActions, isTerminalExecution } from '../lib/orch-actions';
 import { ExtendReviewRoundsForm } from './ExtendReviewRoundsForm';
 import { TaskLaunchDialog } from './TaskLaunchDialog';
 import { orchestrationResolution } from './taskLaunchResolution';
@@ -69,6 +71,8 @@ import { awaitingMergeTitle, shortBranch } from '../lib/awaitingMerge';
 interface Props {
   discussionId: string;
   initialTaskId?: string;
+  /** KT-1683 — the decision asked from a review notice: its form opens on the task's execution card. */
+  initialExecutionAction?: ExecutionDecision;
   /** Omitted when a surrounding panel (the side-panel shell) owns the close button. */
   onClose?: () => void;
   onChanged?: (plan: DiscussionPlan) => void;
@@ -83,6 +87,7 @@ type PlanFilter = 'ready' | 'blocked' | 'done' | 'later';
 export function DiscussionPlanPanel({
   discussionId,
   initialTaskId,
+  initialExecutionAction,
   onClose,
   onChanged,
   onNavigateDiscussion,
@@ -375,6 +380,31 @@ export function DiscussionPlanPanel({
     setApprovalEvidence(Object.fromEntries(items.map(item => [item.id, ''])));
     setApproveOpen(true);
   };
+
+  const openReassign = () => {
+    const execution = executionDetail?.lineage.execution;
+    setReassignAgent((execution?.worker_agent_type as AgentType | null) ?? discussion?.agent ?? 'Codex');
+    setReassignModel(execution?.worker_model ?? '');
+    setReassignOpen(true);
+  };
+
+  // The decision asked from a review notice opens once, when its execution is
+  // read and still allows it.
+  const pendingExecutionAction = useRef(initialExecutionAction);
+  useEffect(() => {
+    const action = pendingExecutionAction.current;
+    if (!action || !executionDetail) return;
+    pendingExecutionAction.current = undefined;
+    const execution = executionDetail.lineage.execution;
+    const allowed = allowedActions(execution.status, execution.interrupted_from_status);
+    queueMicrotask(() => {
+      if (action === 'approve' && allowed.approve) openApproval();
+      else if (action === 'request_changes' && allowed.requestChanges) setRequestChangesOpen(true);
+      else if (action === 'reassign' && allowed.reassign) openReassign();
+    });
+    // Runs on the execution read only: the openers are rebuilt each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [executionDetail]);
 
   const currentAttemptNo = executionDetail?.lineage.execution.attempt_no;
   const currentDelivery = executionDetail?.attempts
@@ -1055,7 +1085,7 @@ export function DiscussionPlanPanel({
             </div>
             <h3>{selectedTask.title}</h3>
             {selectedTask.description && <TaskDescription value={selectedTask.description} />}
-            {!selectedExecutionLink && (
+            {(!selectedExecutionLink || isTerminalExecution(selectedExecutionLink.status)) && (
               <div className="plan-orch-launch">
                 {(selectedCandidate?.launchable || (!campaign && selectedRelation?.actionable)) && (
                   <Button variant="primary" onClick={() => setLaunchTaskReference(selectedTask.reference)}>
@@ -1078,12 +1108,7 @@ export function DiscussionPlanPanel({
               detail={executionDetail}
               onOpen={onNavigateDiscussion}
               onStop={() => setConfirmStop(true)}
-              onReassign={() => {
-                const execution = executionDetail?.lineage.execution;
-                setReassignAgent((execution?.worker_agent_type as AgentType | null) ?? discussion?.agent ?? 'Codex');
-                setReassignModel(execution?.worker_model ?? '');
-                setReassignOpen(true);
-              }}
+              onReassign={openReassign}
               onExtendRounds={() => setExtendOpen(true)}
               onApprove={openApproval}
               onRequestChanges={() => setRequestChangesOpen(true)}
@@ -1094,24 +1119,19 @@ export function DiscussionPlanPanel({
                 <span>{t(`orch.resolution.${orchestrationResolution(actionError)}`)}</span>
               </div>
             )}
-            {confirmStop && executionDetail && (
-              <div className="orch-inline-action" role="alertdialog" aria-label={t('orch.exec.stop')}>
-                <p>{t('orch.stopConfirm')}</p>
-                <div>
-                  <button type="button" onClick={() => setConfirmStop(false)} disabled={Boolean(actionBusy)}>{t('common.cancel')}</button>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={Boolean(actionBusy)}
-                    onClick={() => void runExecutionAction('stop', () => orchestration.cancelExecution(
-                      executionDetail.lineage.execution.id,
-                      'Arrêt demandé depuis le panneau d’orchestration',
-                    ))}
-                  >
-                    {t('orch.exec.stop')}
-                  </button>
-                </div>
-              </div>
+            {executionDetail && (
+              <StopExecutionDialog
+                open={confirmStop}
+                taskReference={executionDetail.lineage.task_reference}
+                onConfirm={() => {
+                  setConfirmStop(false);
+                  void runExecutionAction('stop', () => orchestration.cancelExecution(
+                    executionDetail.lineage.execution.id,
+                    'Arrêt demandé depuis le panneau d’orchestration',
+                  ));
+                }}
+                onCancel={() => setConfirmStop(false)}
+              />
             )}
             {approveOpen && executionDetail && (
               <div className="orch-inline-action" role="dialog" aria-label={t('orch.exec.approve')}>

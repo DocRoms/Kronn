@@ -13,13 +13,14 @@ const EXEC_ID = '0b9e6f4c-2d71-4a3e-9c58-7f1a2b3c4d5e';
 const MESSAGE_ID = `orch-elevation:docker:${EXEC_ID}:0`;
 const ELEVATION_KEY = `kronn-elevation-docker.${EXEC_ID}`;
 
-const { questionsMock, answerMock } = vi.hoisted(() => ({ questionsMock: vi.fn(), answerMock: vi.fn() }));
+const { questionsMock, answerMock, executionMock } = vi.hoisted(() => ({ questionsMock: vi.fn(), answerMock: vi.fn(), executionMock: vi.fn().mockResolvedValue(null) }));
 vi.mock('../../lib/api', async () => {
   const real = await vi.importActual<Record<string, object>>('../../lib/api');
   return {
     ...real,
     config: { getUiLanguage: vi.fn().mockResolvedValue('fr') },
     discussions: { ...real.discussions, questions: questionsMock, answerQuestion: answerMock },
+    orchestration: { ...real.orchestration, execution: executionMock },
   };
 });
 vi.mock('../../lib/importantMessages', async () => {
@@ -169,6 +170,23 @@ describe('orchestrator decision cards (KT-1433)', () => {
     expect(answerMock).toHaveBeenCalledWith('disc-test', question.id, expect.objectContaining({
       selected_option_ids: ['discussion'], item_answers: [], text: null,
     }));
+  });
+
+  // KT-1683 — the review request carries the execution's controls, even folded.
+  it('shows Stop next to the decisions on a folded review request', async () => {
+    questionsMock.mockResolvedValue({ questions: [], pending_count: 0 });
+    executionMock.mockResolvedValueOnce({
+      lineage: { execution: { id: EXEC_ID, status: 'AwaitingReview', interrupted_from_status: null }, task_reference: 'KT-1', task_title: 'Ship' },
+    });
+    render(
+      <I18nProvider>
+        <MessageBubble {...noopProps} msg={orchestratorMessage('**Revue demandée — KT-1**', `orch-review-request:${EXEC_ID}:0`)} />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'disc.orchestratorShowDetails' })).toBeInTheDocument();
+    expect(await screen.findByTestId('orch-decision-stop')).toBeInTheDocument();
+    expect(screen.getByTestId('orch-decision-approve')).toBeInTheDocument();
+    expect(executionMock).toHaveBeenCalledWith(EXEC_ID);
   });
 
   it('keeps an ordinary orchestrator notice folded behind its details', () => {

@@ -518,6 +518,18 @@ describe('Planning route', () => {
     await act(async () => received.discussions().onGitWorkspaceConsumed?.());
     expect(received.discussions().gitWorkspaceTarget).toBeNull();
   });
+
+  // KT-1683 — the Planning task view links to its live execution card.
+  it('opens a discussion on the execution card of a task, once', async () => {
+    await open('/planning/task-4');
+
+    await act(async () => received.planning().onNavigateDiscussion?.('disc-5', { planTaskId: 'task-4' }));
+
+    expect(window.location.pathname).toBe('/discussions/disc-5');
+    expect(received.discussions().planTaskRequest).toEqual({ discussionId: 'disc-5', taskId: 'task-4' });
+    await act(async () => received.discussions().onPlanTaskConsumed?.());
+    expect(received.discussions().planTaskRequest).toBeNull();
+  });
 });
 
 describe('Plugins route', () => {

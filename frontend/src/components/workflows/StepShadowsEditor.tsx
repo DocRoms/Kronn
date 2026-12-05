@@ -4,16 +4,18 @@
  * nothing (to measure how deterministic the step is), or its agent, model or
  * connection, its prompt, its skills. A step that acts outside Kronn, and a
  * step that is no Agent step, carries none.
+ * KT-1710 — only the settings of the shadows a step has: they are added from
+ * the rows by the agent picker (StepShadowRows).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Info, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Info, Trash2 } from 'lucide-react';
 import { skills as skillsApi, quickPrompts as quickPromptsApi } from '../../lib/api';
 import { skillBaseId, skillPinnedVersion } from '../../lib/automationSkills';
 import { AgentSwitchPicker, type AgentSwitchTarget, type MainAgent } from '../AgentSwitchPicker';
-import { freshShadowId, shadowTally } from '../../lib/shadowMerge';
+import { shadowTally } from '../../lib/shadowMerge';
 import { isIdenticalShadow, pruneMerge, shadowTestedCount } from '../../lib/shadowRuns';
 import { StepMergeEditor } from './StepShadowMergeEditor';
-import { MAX_SHADOWS, stepCanCarryShadows, useVersions, type Versions } from './shadowEditorModel';
+import { stepCanCarryShadows, useVersions, type Versions } from './shadowEditorModel';
 import { shadowSkillIds, stepMainAgent } from './shadowRowModel';
 import type {
   ModelTiersConfig, Project, QuickPrompt, ShadowAgent, ShadowBudget, ShadowMerge, ShadowPrompt, Skill, StepShadow, WorkflowStep,
@@ -41,6 +43,8 @@ interface Props {
   focusOnOpen?: boolean;
   /** Called once the section has been brought into view. */
   onFocused?: () => void;
+  /** Start open; by default it opens when the step has shadows. */
+  defaultExpanded?: boolean;
   /** Distinguishes the sections of several steps in the page. */
   testId?: string;
 }
@@ -415,10 +419,16 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
   );
 }
 
-export function StepShadowsEditor({ step, onChange, projects, skills, quickPrompts, agentChoices, modelTiers, t, focusOnOpen = false, onFocused, testId = 'wf-step-shadows' }: Props) {
+export function StepShadowsEditor({ step, onChange, projects, skills, quickPrompts, agentChoices, modelTiers, t, focusOnOpen = false, onFocused, defaultExpanded, testId = 'wf-step-shadows' }: Props) {
   const agentContext: AgentContext = { main: stepMainAgent(step), choices: agentChoices, modelTiers };
   const shadows = step.shadows ?? [];
-  const [expanded, setExpanded] = useState(shadows.length > 0 || focusOnOpen);
+  const [expanded, setExpanded] = useState(focusOnOpen || (defaultExpanded ?? shadows.length > 0));
+  // A later request to open it (the rows' « Settings ») opens it too.
+  const [focusSeen, setFocusSeen] = useState(focusOnOpen);
+  if (focusOnOpen !== focusSeen) {
+    setFocusSeen(focusOnOpen);
+    if (focusOnOpen) setExpanded(true);
+  }
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -471,16 +481,6 @@ export function StepShadowsEditor({ step, onChange, projects, skills, quickPromp
               t={t}
             />
           ))}
-          {shadows.length === 0 && eligible && <p className="text-muted wf-retention-help" data-testid={`${testId}-none`}>{t('wf.shadow.none')}</p>}
-          <button
-            type="button"
-            className="wf-small-btn"
-            data-testid={`${testId}-add`}
-            disabled={!eligible || shadows.length >= MAX_SHADOWS}
-            onClick={() => onChange([...shadows, { id: freshShadowId(shadows), label: '', enabled: true }])}
-          >
-            <Plus size={11} aria-hidden /> {t('wf.shadow.add')}
-          </button>
           {eligible && shadows.length > 0 && (
             <StepMergeEditor
               shadows={shadows}

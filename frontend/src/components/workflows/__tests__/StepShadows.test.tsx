@@ -1,6 +1,8 @@
 // KT-1449, KT-1459 — the shadows of a step: the editor on the step, the helpers
 // that read what a run recorded, and the side-by-side comparison of the main
 // execution and its shadows.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react';
 import { I18nProvider } from '../../../lib/I18nContext';
@@ -171,25 +173,29 @@ describe('StepShadowsEditor (KT-1459)', () => {
     return onChange;
   };
 
-  it('adds an identical shadow with a fresh id, up to eight', () => {
-    const onChange = renderEditor(step({ shadows: [shadow('shadow-2')] }));
-    fireEvent.click(screen.getByTestId('wf-step-shadows-add'));
-    expect(onChange).toHaveBeenLastCalledWith([shadow('shadow-2'), shadow('shadow-3')]);
-  });
-
-  it('refuses a ninth shadow', () => {
-    const many = Array.from({ length: 8 }, (_, i) => shadow(`s${i}`));
-    renderEditor(step({ shadows: many }));
-    expect(screen.getByTestId('wf-step-shadows-add')).toBeDisabled();
-  });
-
-  it('starts collapsed on a step without shadows, then offers the first one', () => {
-    const onChange = renderEditor(step());
+  // KT-1710 — the rows by the agent picker are the one place a shadow is added.
+  it('holds the settings of the shadows only: no add of its own, and no empty « none » block', () => {
+    renderEditor(step({ shadows: [shadow('twin')] }));
+    expect(screen.getByTestId('wf-shadow-twin')).toBeInTheDocument();
     expect(screen.queryByTestId('wf-step-shadows-add')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /wf.shadow.title/ }));
-    expect(screen.getByTestId('wf-step-shadows-none')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('wf-step-shadows-add'));
-    expect(onChange).toHaveBeenLastCalledWith([shadow('shadow-1')]);
+    expect(screen.queryByTestId('wf-step-shadows-none')).toBeNull();
+  });
+
+  it('starts folded when told to, and opens on a later focus request', () => {
+    const props = { step: step({ shadows: [shadow('twin')] }), onChange: vi.fn(), projects: [], skills: [], quickPrompts: [], t, defaultExpanded: false };
+    const { rerender } = render(<I18nProvider><StepShadowsEditor {...props} /></I18nProvider>);
+    const toggle = screen.getByRole('button', { name: /wf.shadow.title/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('wf-shadow-twin')).toBeNull();
+    rerender(<I18nProvider><StepShadowsEditor {...props} focusOnOpen /></I18nProvider>);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
+    expect(screen.getByTestId('wf-shadow-twin')).toBeInTheDocument();
+  });
+
+  it('keeps the heading at the wizard label size, in --kr- tokens', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(css).toMatch(/\.wf-shadow-card > \.wf-retention-toggle \{ font-size: var\(--kr-fs-sm\); color: var\(--kr-text-tertiary\); \}/);
   });
 
   it('tells an identical shadow from one that changes something', () => {
@@ -297,7 +303,7 @@ describe('StepShadowsEditor (KT-1459)', () => {
     const outside = renderEditor(step({ external_effect: true }), vi.fn(), { focusOnOpen: true, testId: 'outside' });
     expect(outside).not.toHaveBeenCalled();
     expect(screen.getByTestId('outside-ineligible')).toHaveTextContent('wf.shadow.outsideKronn');
-    expect(screen.getByTestId('outside-add')).toBeDisabled();
+    expect(screen.queryByTestId('outside-add')).toBeNull();
   });
 
   it('says a Gate cannot carry shadows', () => {

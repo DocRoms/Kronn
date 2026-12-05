@@ -472,6 +472,8 @@
   overscroll-behavior: contain;
   padding: var(--kr-sp-7);
 }
+/* KT-1683 — the task's live execution: a link, not a full-width row. */
+.planning-live-execution { justify-self: start; }
 
 .planning-parent-link {
   display: flex;

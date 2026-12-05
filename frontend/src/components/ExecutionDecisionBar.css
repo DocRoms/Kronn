@@ -1,0 +1,10 @@
+/* KT-1683 — an execution's controls under the notice that asks for its review. */
+.orch-decision-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  margin-top: var(--kr-sp-2);
+}
+.orch-decision-error { flex-basis: 100%; margin: 0; color: var(--kr-error); font-size: var(--kr-fs-xs); }
+.orch-decision-note { margin: var(--kr-sp-2) 0 0; color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }

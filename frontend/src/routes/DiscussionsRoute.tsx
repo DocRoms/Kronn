@@ -25,6 +25,12 @@ export function DiscussionsRoute() {
     () => (gitWorkspaceId && discussionId ? { discussionId, workspaceId: gitWorkspaceId } : null),
     [gitWorkspaceId, discussionId],
   );
+  // An arrival from Planning: this discussion's Plan panel, on a task's execution card.
+  const planTaskId = intent?.planTaskId;
+  const planTaskRequest = useMemo(
+    () => (planTaskId && discussionId ? { discussionId, taskId: planTaskId } : null),
+    [planTaskId, discussionId],
+  );
   // The page lists these acknowledgements in effect dependencies: they must
   // keep their identity across the shell's renders.
   const handlePrefillConsumed = useCallback(() => setDiscPrefill(null), [setDiscPrefill]);
@@ -94,6 +100,8 @@ export function DiscussionsRoute() {
       onCompareChange={handleCompareChange}
       gitWorkspaceTarget={gitWorkspaceTarget}
       onGitWorkspaceConsumed={consumeIntent}
+      planTaskRequest={planTaskRequest}
+      onPlanTaskConsumed={consumeIntent}
       onOpenDiscConsumed={noop}
       focusBatchId={intent?.focusBatch?.id ?? null}
       focusBatchMode={intent?.focusBatch?.mode ?? 'batch'}

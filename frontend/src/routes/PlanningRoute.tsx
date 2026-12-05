@@ -20,7 +20,8 @@ export function PlanningRoute() {
   // The page is memoized: a stable callback keeps the Dashboard's polls from
   // re-rendering it (KT-1148).
   const navigateDiscussion = useCallback(
-    (discussionId: string, options?: { gitWorkspaceId?: string }) => nav.toDiscussion(discussionId, { gitWorkspaceId: options?.gitWorkspaceId }),
+    (discussionId: string, options?: { gitWorkspaceId?: string; planTaskId?: string }) =>
+      nav.toDiscussion(discussionId, { gitWorkspaceId: options?.gitWorkspaceId, planTaskId: options?.planTaskId }),
     [nav],
   );
   return (

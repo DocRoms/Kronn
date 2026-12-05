@@ -11,7 +11,8 @@
  * « Shadow » rows indented under it. The shadow's free label is a tooltip.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleHelp, Plus, X } from 'lucide-react';
+import { CircleHelp, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { Button } from '../ui/Button';
 import { DEFAULT_MERGE_MINUTES, MAX_MERGE_MINUTES } from '../../lib/shadowRuns';
 import {
   activeMergedIds, canPauseShadow, freshShadowId, withMergeAgent, withShadowAdded, withShadowChanged, withShadowEnabled,
@@ -40,6 +41,11 @@ interface Props {
   addWhenEmpty?: boolean;
   /** The step's own agent/model picker: it moves into the Principal row once the step has shadows. */
   mainPicker?: ReactNode;
+  /** KT-1710 — opens the detailed settings (compare, merge prompt, versions) of a step that has shadows. */
+  onOpenSettings?: () => void;
+  /** Arrival on the shadows of a step that has none: focus « + Shadow », the one place to add one. */
+  focusAdd?: boolean;
+  onFocused?: () => void;
   t: Translate;
   testId?: string;
 }
@@ -136,7 +142,19 @@ function Toggle({ kind, on, label, title, disabled, onClick, testId }: {
   );
 }
 
-export function StepShadowRows({ step, nextStepName, choices, modelTiers, names, onEdit, addWhenEmpty = false, mainPicker, t, testId = 'wf-shadow-rows' }: Props) {
+export function StepShadowRows({
+  step, nextStepName, choices, modelTiers, names, onEdit, addWhenEmpty = false, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
+}: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusAdd) return;
+    const add = rootRef.current?.querySelector<HTMLElement>(`[data-testid="${testId}-add"]`);
+    add?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    add?.focus({ preventScroll: true });
+    onFocused?.();
+    // `onFocused` is rebuilt each render; the focus request is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusAdd]);
   const shadows = step.shadows ?? [];
   const merge = step.shadow_merge;
   if (!stepCanCarryShadows(step) || (shadows.length === 0 && !(addWhenEmpty && onEdit))) return null;
@@ -151,7 +169,7 @@ export function StepShadowRows({ step, nextStepName, choices, modelTiers, names,
   const load = names ? stepLoadLabel(step, names, t) : '';
 
   return (
-    <div className="wf-shadow-rows" data-testid={testId} data-block={shadows.length > 0} onClick={event => event.stopPropagation()}>
+    <div ref={rootRef} className="wf-shadow-rows" data-testid={testId} data-block={shadows.length > 0} onClick={event => event.stopPropagation()}>
       {shadows.length > 0 && (
         <div className="wf-shadow-subrow wf-shadow-principal" data-role="principal" data-testid={`${testId}-principal`}>
           <span className="wf-shadow-subrow-name">{t('wf.shadow.rows.principal')}</span>
@@ -245,6 +263,18 @@ export function StepShadowRows({ step, nextStepName, choices, modelTiers, names,
         >
           <Plus size={10} aria-hidden /> <span>{t('wf.shadow.rows.add')}</span>
         </ExactModelPicker>
+      )}
+      {onOpenSettings && shadows.length > 0 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="wf-shadow-settings"
+          icon={<SlidersHorizontal size={12} />}
+          data-testid={`${testId}-settings`}
+          onClick={onOpenSettings}
+        >
+          {t('wf.shadow.title')}
+        </Button>
       )}
       {merge && merged.length > 0 && (
         <div className="wf-shadow-merged" data-testid={`${testId}-merged`}>

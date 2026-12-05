@@ -27,6 +27,8 @@ import { PlanningActionCard } from './PlanningActionCard';
 import { requiresUserAction } from '../lib/orchestrationFold';
 import { DiscussionQuestionCard } from './DiscussionQuestionCard';
 import { ImportantMessageCard } from './ImportantMessageCard';
+import { ExecutionDecisionBar } from './ExecutionDecisionBar';
+import { decisionExecutionId } from '../lib/orch-actions';
 import { SourceCitationChip } from './SourceCitationChip';
 import { hasSourceCitation, isCheckoutVerified, isLaneVerified, laneOf, splitSourceCitations } from '../lib/sourceCitations';
 import { DiscussionActionCard } from './DiscussionActionCard';
@@ -499,6 +501,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const orchestratorAsks = isOrchestrator
     && requiresUserAction(msg, undefined, quotaResumed ? new Set([msg.id]) : undefined);
   const orchestratorOpen = orchestratorDetailsOpen || orchestratorAsks;
+  const decisionExecution = isOrchestrator ? decisionExecutionId(msg.id) : null;
 
   const orchestratorPreview = useMemo(() => {
     if (!isOrchestrator) return '';
@@ -1173,6 +1176,10 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                         onOpenSettingsSection={openSettingsSection}
                       />
                     </MentionDiscussionAgentContext.Provider>
+                  )}
+                  {/* KT-1683 — the execution's controls stay where its review is asked, folded or not. */}
+                  {discussionId && decisionExecution && (
+                    <ExecutionDecisionBar discussionId={discussionId} executionId={decisionExecution} />
                   )}
                 </div>
               );

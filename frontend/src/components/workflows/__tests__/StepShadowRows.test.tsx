@@ -161,6 +161,33 @@ describe('StepShadowRows — the sub-rows', () => {
     render(<StepShadowRows step={step()} onEdit={vi.fn()} addWhenEmpty t={t} />);
     expect(screen.getByTestId('wf-shadow-rows-add')).toBeInTheDocument();
   });
+
+  // KT-1710 — one entry point: the rows add a shadow and open the detailed settings.
+  it('opens the detailed settings from the rows once the step has shadows', () => {
+    const onOpenSettings = vi.fn();
+    renderRows(withShadows(), { onOpenSettings });
+    fireEvent.click(screen.getByTestId('wf-shadow-rows-settings'));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('wf-shadow-rows-settings')).toHaveAccessibleName('wf.shadow.title');
+    cleanup();
+    renderRows(step(), { onOpenSettings, addWhenEmpty: true });
+    expect(screen.queryByTestId('wf-shadow-rows-settings')).toBeNull();
+  });
+
+  it('offers + Shadow up to eight shadows', () => {
+    renderRows(step({ shadows: Array.from({ length: 7 }, (_, i) => shadow(`s${i}`)) }));
+    expect(screen.getByTestId('wf-shadow-rows-add')).toBeInTheDocument();
+    cleanup();
+    renderRows(step({ shadows: Array.from({ length: 8 }, (_, i) => shadow(`s${i}`)) }));
+    expect(screen.queryByTestId('wf-shadow-rows-add')).toBeNull();
+  });
+
+  it('brings + Shadow into focus on an arrival at a step without shadows', () => {
+    const onFocused = vi.fn();
+    renderRows(step(), { addWhenEmpty: true, focusAdd: true, onFocused });
+    expect(screen.getByTestId('wf-shadow-rows-add')).toHaveFocus();
+    expect(onFocused).toHaveBeenCalledTimes(1);
+  });
 });
 
 const rowsCss = readFileSync(resolve(process.cwd(), 'src/components/workflows/StepShadowRows.css'), 'utf8');

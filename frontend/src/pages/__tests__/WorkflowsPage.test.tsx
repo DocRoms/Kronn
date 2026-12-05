@@ -2389,8 +2389,9 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
           selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null, editor: 'edit' }} />,
       );
-      // Expanded on arrival, on the first step that can carry shadows: no click needed.
-      expect(await screen.findByTestId('wf-step-shadows-0-add')).toBeInTheDocument();
+      // KT-1710 — a step without shadows: its + Shadow by the agent picker, focused on arrival.
+      const add = await screen.findByTestId('wf-wiz-shadow-rows-0-add');
+      await waitFor(() => expect(add).toHaveFocus());
     } finally {
       window.history.replaceState(null, '', window.location.pathname);
     }
@@ -2406,7 +2407,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         selection={{ tab: 'workflows', resourceId: 'wf-lab', runId: null }} />,
     );
     fireEvent.click(await screen.findByTestId('wf-shadow-entry'));
-    expect(await screen.findByTestId('wf-step-shadows-0-add')).toBeInTheDocument();
+    expect(await screen.findByTestId('wf-wiz-shadow-rows-0-add')).toBeInTheDocument();
   });
 
   describe('step shadows edited from the overview (KT-1696)', () => {

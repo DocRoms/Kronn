@@ -45,6 +45,7 @@ import type { CollectionSection } from '../components/CollectionSection';
 import type { MenuItem } from '../components/ui/Menu';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { TaskDescription } from '../components/TaskDescription';
+import { LiveExecutionLink } from '../components/LiveExecutionLink';
 import { useObjectPins } from '../hooks/useObjectPins';
 import type { ToastFn } from '../hooks/useToast';
 import type {
@@ -76,7 +77,7 @@ interface Props {
   discussions: Discussion[];
   toast: ToastFn;
   /** Opens a discussion; with a workspace, its Git panel on that workspace. */
-  onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string }) => void;
+  onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string; planTaskId?: string }) => void;
 }
 
 interface TaskCounts {
@@ -988,7 +989,7 @@ interface DetailProps {
   onLinkDiscussion: (discussionId: string) => Promise<void>;
   onOpenTask: (taskId: string) => void;
   /** Opens a discussion; with a workspace, its Git panel on that workspace. */
-  onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string }) => void;
+  onNavigateDiscussion: (discussionId: string, options?: { gitWorkspaceId?: string; planTaskId?: string }) => void;
 }
 
 function PlanningDetailForm({
@@ -1089,6 +1090,7 @@ function PlanningDetailForm({
           </div>
         )}
       <TaskDescription value={description} onChange={setDescription} />
+      <LiveExecutionLink taskId={task.id} onOpen={discussionId => onNavigateDiscussion(discussionId, { planTaskId: task.id })} />
       {(task.workspaces?.length ?? 0) > 0 && (
         <section className="planning-task-workspaces">
           <h3>{t('planning.workspaces')}</h3>
