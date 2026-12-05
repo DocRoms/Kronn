@@ -813,7 +813,8 @@ fn with_nvidia() -> Vec<AgentType> {
     usable
 }
 
-const QUOTA: &str = "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)";
+/// A reset hours away, so the refusal is a quota at any time of day (KT-2218).
+const QUOTA: &str = "Provider quota or session limit: You've hit your limit. Try again in 3 hours.";
 
 #[tokio::test]
 async fn a_fallback_link_without_its_provider_key_is_skipped_like_one_that_cannot_launch() {

@@ -9,8 +9,10 @@ use crate::models::{AgentFallback, AgentType, FallbackGap, FallbackMode, Message
 use std::sync::Arc;
 
 const ROOM: &str = "d-fallback";
+/// A reset hours away, whatever the time of day: a wall-clock "resets 11:59pm"
+/// reads as a rate limit from 22:59 to 00:01 UTC (KT-2117, KT-2218).
 const CLAUDE_LIMIT: &str =
-    "[Agent provider error] You've hit your limit · resets 11:59pm (UTC) (HTTP 429; terminal_reason=api_error)";
+    "[Agent provider error] You've hit your limit. Try again in 3 hours. (HTTP 429; terminal_reason=api_error)";
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {

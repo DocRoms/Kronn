@@ -20545,9 +20545,21 @@ fn task_worker_queue_reason(progress: &crate::models::TaskExecutionProgress) -> 
     }
     let reason = progress.reason.as_deref()?;
     if let Some(restart) = reason.strip_prefix(RATE_LIMIT_WAIT_PREFIX) {
+        // The marker carries the RFC 3339 instant (KT-2117); an agent reads the
+        // stamp the notices use.
+        let restart = restart.trim();
+        let restart = restart
+            .strip_prefix("redispatch at ")
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| {
+                format!(
+                    "redispatch at {}",
+                    crate::core::agent_fallback::stamp(at.with_timezone(&chrono::Utc))
+                )
+            })
+            .unwrap_or_else(|| restart.to_string());
         return Some(format!(
-            "waiting for the announced rate-limit reset on the same agent: {}",
-            restart.trim()
+            "waiting for the announced rate-limit reset on the same agent: {restart}"
         ));
     }
     let counts =

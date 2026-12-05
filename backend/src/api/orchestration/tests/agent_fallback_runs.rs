@@ -599,10 +599,17 @@ async fn a_worker_rate_limited_with_a_short_announced_reset_waits_on_the_same_ag
         (13 * 60..=15 * 60).contains(&ahead),
         "the announced thirteen minutes and a minute of margin, got {ahead}s"
     );
+    // KT-2117 — the marker carries the redispatch instant itself (RFC 3339), so
+    // the execution card can show it in the viewer's own time zone.
     let marker = waiting.last_error.clone().unwrap_or_default();
+    let instant = marker
+        .strip_prefix("rate_limit_wait: redispatch at ")
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .unwrap_or_else(|| panic!("an RFC 3339 instant: {marker}"));
     assert!(
-        marker.starts_with("rate_limit_wait: redispatch at ") && marker.ends_with(" UTC"),
-        "{marker}"
+        (instant.timestamp() - waiting.available_at.timestamp()).abs() <= 2,
+        "the instant the dispatch is due: {marker} vs {}",
+        waiting.available_at
     );
 
     // The principal's room: who waits, until when, and within which limit.
@@ -650,16 +657,20 @@ async fn a_worker_rate_limited_with_a_short_announced_reset_waits_on_the_same_ag
             && notice.content.contains(
                 "13 min from now, within the 15-min wait limit (Settings > Workers > \"Wait for a rate-limit reset (min)\", `workers.rate_limit_wait_max_min`)"
             )
-            && notice.content.contains("on the same agent")
+            && notice.content.contains("on the same agent at ")
+            && notice
+                .content
+                .contains(" instead of moving the worker to another agent.")
             && notice.content.contains("the fallback chain applies"),
         "{}",
         notice.content
     );
-    // KT-2117 item 6 — the redispatched turn is told what the refused run left.
+    // KT-2117 item 6 — the redispatched turn is told what the refused run left
+    // (it may have committed before the refusal).
     assert!(
         notice.content.contains(
-            "The refused run's reply is no longer in this room, but any file it changed is still \
-             in the worktree, uncommitted: read `git status` before you go on."
+            "The refused run's reply is no longer in this room, but its changes are still in \
+             the worktree: check `git status` and `git log` before you go on."
         ),
         "{}",
         notice.content
@@ -715,9 +726,9 @@ async fn a_worker_whose_agent_has_no_chain_still_waits_for_a_short_announced_res
         })
         .expect("the worker's room is told");
     assert!(
-        notice
-            .content
-            .contains("If it is refused again, the turn ends: no fallback chain can take it from Claude Code."),
+        notice.content.contains(
+            "If it is refused again, the turn ends: Claude Code has no fallback chain to take it."
+        ) && !notice.content.contains("instead of moving the worker"),
         "{}",
         notice.content
     );
@@ -729,6 +740,88 @@ async fn a_worker_whose_agent_has_no_chain_still_waits_for_a_short_announced_res
     assert_eq!(
         exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
         Some("ClaudeCode")
+    );
+}
+
+/// KT-2117 — a worker with no chain whose delivery awaits review is the
+/// principal's: a rate limit neither waits nor re-runs it.
+#[tokio::test]
+async fn a_worker_with_no_chain_awaiting_review_is_not_rerun() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let id = was.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'AwaitingReview' WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let state = state_with_chain(&db, None);
+
+    assert!(!intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await);
+    let dispatch = dispatch_of(&db, job.id.clone()).await;
+    assert_ne!(
+        dispatch.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending,
+        "not queued again"
+    );
+    assert!(dispatch
+        .last_error
+        .as_deref()
+        .is_none_or(|error| !error.starts_with("rate_limit_wait:")));
+    assert!(wait_notices(&db, &was).await.is_empty());
+    let after = exec_of(&db, &was.id).await;
+    assert_eq!(after.status, TaskExecutionStatus::AwaitingReview);
+    assert_eq!(after.worker_agent_type.as_deref(), Some("ClaudeCode"));
+}
+
+/// KT-2117 — a worker whose turn already walked the whole chain waits like one
+/// with no chain, and its notice gives that reason, not "no fallback chain".
+#[tokio::test]
+async fn a_worker_at_the_hop_limit_waits_and_says_why_nothing_takes_a_second_refusal() {
+    let (_repo, db, was, job) = the_running_prelocalised_worker().await;
+    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+    let dispatch = job.id.clone();
+    db.with_conn(move |conn| {
+        fallback::set_pin(
+            conn,
+            &dispatch,
+            &fallback::Pin {
+                from_agent: AgentType::Codex,
+                to_agent: AgentType::ClaudeCode,
+                model: None,
+                tier: crate::models::ModelTier::Economy,
+                hops: fallback::MAX_CHAIN_DEPTH as u32,
+            },
+            fallback::Trigger::QuotaExhausted,
+        )
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        intercept_failed_turn_among(&state, &job, SHORT_RATE_LIMIT, Some(usable())).await,
+        "the turn waits"
+    );
+    let child = was.sub_discussion_id.clone().expect("the worker's room");
+    let notice = messages_of(&db, &child)
+        .await
+        .into_iter()
+        .find(|message| {
+            message
+                .content
+                .starts_with("**Rate limited — waiting for the announced reset.**")
+        })
+        .expect("the worker's room is told");
+    assert!(
+        notice.content.contains(&format!(
+            "If it is refused again, the turn ends: it already moved {} times along the fallback chain, the most allowed.",
+            fallback::MAX_CHAIN_DEPTH
+        )) && !notice.content.contains("no fallback chain"),
+        "{}",
+        notice.content
     );
 }
 
@@ -996,6 +1089,8 @@ async fn status_says_the_worker_waits_for_the_announced_reset() {
     assert_eq!(detail.progress.reason.as_deref(), Some(marker.as_str()));
     let restart = marker
         .strip_prefix("rate_limit_wait: redispatch at ")
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| fallback::stamp(at.with_timezone(&chrono::Utc)))
         .unwrap_or_else(|| panic!("{marker}"));
     let compact = compact_execution_status(&detail, None);
     assert_eq!(

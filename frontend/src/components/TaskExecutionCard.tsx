@@ -3,7 +3,7 @@ import type { TaskExecutionDetail, TaskExecutionUsage, WarmingStepKind } from '.
 import { allowedActions } from '../lib/orch-actions';
 import { isUnlimitedRounds, roundsLimitLabel } from '../lib/reviewRounds';
 import { parseTaskWorkerQueue } from '../lib/taskWorkers';
-import { parseRateLimitWait } from '../lib/rateLimitWait';
+import { formatRateLimitRestart, parseRateLimitWait } from '../lib/rateLimitWait';
 import { formatWarmingStepDuration } from '../lib/warmingStepDuration';
 
 /** Tokens the CLI never reported are unknown, not zero. Rendering a total over
@@ -43,7 +43,7 @@ export function TaskExecutionCard({
   onApprove,
   onRequestChanges,
 }: Props) {
-  const { t } = useT();
+  const { t, locale } = useT();
   if (!detail) return null;
 
   const { lineage, target_branch, definition_of_done, attempts, validation_runs, usage, recovery } = detail;
@@ -212,7 +212,11 @@ export function TaskExecutionCard({
 
       {rateLimitWait && (
         <p className="orch-exec-queued" data-testid="orch-exec-rate-limit-wait">
-          {t('orch.exec.rateLimitWait', rateLimitWait.restart)}
+          {t(
+            'orch.exec.rateLimitWait',
+            // The viewer's own time zone and locale, as the Agents pill shows it.
+            rateLimitWait.at ? formatRateLimitRestart(rateLimitWait.at, locale) : rateLimitWait.restart,
+          )}
         </p>
       )}
 

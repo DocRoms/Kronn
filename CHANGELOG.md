@@ -141,15 +141,17 @@ Release notes for 0.9.3 and earlier are available in the
   for a rate-limit reset (min) » (0 to 60) or in `config.toml`; the worker's
   notice names that field. See `docs/operations/agent-fallback-chain.md`.
 - Workers: the rate-limit wait applies where it was skipped (KT-2117). An agent
-  with no fallback chain waits too (a second refusal ends the turn as before);
+  with no fallback chain, or whose turn already walked the whole chain, waits
+  too (a second refusal ends the turn as before, and the notice says why);
   a retry of the turn for another reason (a crash, an overload, an upstream
   error, a watchdog requeue) no longer spends the wait; a restart during the
   wait keeps it on the resumed worker, with no second notice; Claude's « You've
   hit your limit · resets 3:40pm » minutes from the reset, and a wall-clock
   reset read just after its minute, are waited for. The waiting worker is told
-  its refused run's files are still uncommitted in the worktree, and the
-  execution card says until when it waits. A worker whose delivery awaits
-  review is no longer moved by the chain.
+  its refused run's changes are still in the worktree (`git status`,
+  `git log`), and the execution card says until when it waits, in the
+  viewer's local time. A worker whose delivery awaits review is no longer
+  moved by the chain.
 
 ### Fixed
 

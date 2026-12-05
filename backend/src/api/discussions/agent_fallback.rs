@@ -578,9 +578,24 @@ struct WaitTarget {
     announced: Option<DateTime<Utc>>,
     execution_id: String,
     parent_room: String,
-    /// Whether a fallback chain takes a second refusal (KT-2117: without one, the
-    /// turn ends as before).
-    has_chain: bool,
+    /// What a second refusal leads to (KT-2117: without a chain to walk, the turn
+    /// ends as before).
+    after: AfterRefusal,
+}
+
+/// KT-2117 — why a second refusal does or does not move the worker, as the
+/// notice says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterRefusal {
+    /// The fallback chain takes it.
+    Chain,
+    /// The agent has no fallback chain (or a custom agent, which has none).
+    NoChain,
+    /// The turn already moved [`fallback::MAX_CHAIN_DEPTH`] times.
+    HopLimit,
+    /// A chain exists but Kronn could not walk it for this turn (a failed read
+    /// or cooldown write): said as such, never as "no chain".
+    ChainUnavailable,
 }
 
 impl WaitTarget {
@@ -600,7 +615,7 @@ impl WaitTarget {
             announced: plan.announced,
             execution_id: execution_id.clone(),
             parent_room: parent_room.clone(),
-            has_chain: true,
+            after: AfterRefusal::Chain,
         })
     }
 }
@@ -615,7 +630,7 @@ async fn lone_worker_wait_target(
     response: &str,
 ) -> Option<WaitTarget> {
     let lookup = job.clone();
-    let (execution, discussion, pin, targets) = state
+    let (execution, discussion, pin, targets, chain_override, worker_origin) = state
         .db
         .with_read_conn(move |conn| {
             let Some(execution) =
@@ -631,7 +646,16 @@ async fn lone_worker_wait_target(
             let pin = fallback::get_pin(conn, &lookup.id)?;
             let targets =
                 crate::db::discussions::list_message_targets(conn, &lookup.trigger_message_id)?;
-            Ok(Some((execution, discussion, pin, targets)))
+            let chain_override = fallback::get_discussion_override(conn, &lookup.discussion_id)?;
+            let worker_origin = fallback::get_execution_origin(conn, &execution.id)?;
+            Ok(Some((
+                execution,
+                discussion,
+                pin,
+                targets,
+                chain_override,
+                worker_origin,
+            )))
         })
         .await
         .ok()
@@ -650,6 +674,22 @@ async fn lone_worker_wait_target(
         .as_deref()
         .and_then(crate::api::orchestration::model_tier_from_db)
         .unwrap_or_default();
+    // Why `plan` found nothing to walk, in the order it looks.
+    let mode = FallbackMode::from_tier(tier);
+    let origin = worker_origin.unwrap_or_else(|| failing.clone());
+    let chain = fallback::effective_chain(
+        &state.config.read().await.agents,
+        &origin,
+        mode,
+        fallback::override_for(chain_override.as_deref(), mode),
+    );
+    let after = if failing == AgentType::Custom || chain.is_empty() {
+        AfterRefusal::NoChain
+    } else if pin.as_ref().map_or(0, |pin| pin.hops) as usize >= fallback::MAX_CHAIN_DEPTH {
+        AfterRefusal::HopLimit
+    } else {
+        AfterRefusal::ChainUnavailable
+    };
     Some(WaitTarget {
         from_model: failing_turn_model(&discussion, &failing, job, &targets, pin.as_ref()),
         failing,
@@ -658,7 +698,7 @@ async fn lone_worker_wait_target(
         announced: fallback::announced_reset(response, Utc::now()),
         execution_id: execution.id,
         parent_room: execution.parent_discussion_id,
-        has_chain: false,
+        after,
     })
 }
 
@@ -700,12 +740,31 @@ async fn wait_for_announced_reset(
         .from_model
         .clone()
         .unwrap_or_else(|| format!("{} mode", FallbackMode::from_tier(target.tier).label()));
-    let after = if target.has_chain {
-        "If it is refused again, the fallback chain applies.".to_string()
-    } else {
-        format!(
-            "If it is refused again, the turn ends: no fallback chain can take it from {agent}."
-        )
+    let max_hops = fallback::MAX_CHAIN_DEPTH;
+    let (instead, after) = match target.after {
+        AfterRefusal::Chain => (
+            " instead of moving the worker to another agent",
+            "If it is refused again, the fallback chain applies.".to_string(),
+        ),
+        AfterRefusal::NoChain => (
+            "",
+            format!(
+                "If it is refused again, the turn ends: {agent} has no fallback chain to take it."
+            ),
+        ),
+        AfterRefusal::HopLimit => (
+            "",
+            format!(
+                "If it is refused again, the turn ends: it already moved {max_hops} times along \
+                 the fallback chain, the most allowed."
+            ),
+        ),
+        AfterRefusal::ChainUnavailable => (
+            "",
+            "If it is refused again, the turn ends: Kronn could not walk the fallback chain \
+             for this turn."
+                .to_string(),
+        ),
     };
     let worker_notice = system_notice(
         format!(
@@ -713,9 +772,9 @@ async fn wait_for_announced_reset(
              announced its reset at {reset_at}, {minutes} min from now, within the \
              {limit_min}-min wait limit (Settings > Workers > \"Wait for a rate-limit reset (min)\", \
              `workers.rate_limit_wait_max_min`). Kronn redispatches \
-             this turn on the same agent at {restart} instead of moving the worker to another \
-             agent. {after} The refused run's reply is no longer in this room, but any file it \
-             changed is still in the worktree, uncommitted: read `git status` before you go on."
+             this turn on the same agent at {restart}{instead}. {after} The refused run's reply \
+             is no longer in this room, but its changes are still in the worktree: check \
+             `git status` and `git log` before you go on."
         ),
         &target.failing,
         target.tier,
@@ -730,9 +789,12 @@ async fn wait_for_announced_reset(
             target.trigger.reason()
         ),
     );
+    // The instant itself, so each reader shows it in its own zone (the card in
+    // the viewer's local time, `task_exec_status` as a UTC stamp).
     let marker = format!(
-        "{} redispatch at {restart}",
-        crate::api::orchestration::RATE_LIMIT_WAIT_PREFIX
+        "{} redispatch at {}",
+        crate::api::orchestration::RATE_LIMIT_WAIT_PREFIX,
+        redispatch_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
     );
     let id = job.id.clone();
     let discussion_id = job.discussion_id.clone();

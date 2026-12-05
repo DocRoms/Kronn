@@ -4,6 +4,8 @@ import { I18nProvider } from '../../lib/I18nContext';
 import { TaskExecutionCard } from '../TaskExecutionCard';
 import { formatWarmingStepDuration } from '../../lib/warmingStepDuration';
 import { allowedActions } from '../../lib/orch-actions';
+import { formatRateLimitRestart } from '../../lib/rateLimitWait';
+import { getUILocale } from '../../lib/i18n';
 import type { TaskExecutionDetail, TaskExecutionStatus, TaskExecutionUsage } from '../../types/generated';
 
 const wrap = (ui: React.ReactElement) => render(<I18nProvider>{ui}</I18nProvider>);
@@ -204,15 +206,28 @@ describe('TaskExecutionCard', () => {
 
   // ── KT-2117 — a worker waiting for its agent's announced rate-limit reset ───
 
-  it('says the worker waits for the announced rate-limit reset, and until when', () => {
+  it('says the worker waits for the announced rate-limit reset, and until when in local time', () => {
+    const at = new Date(Date.now() + 10 * 60_000);
+    at.setSeconds(0, 0);
+    wrap(
+      <TaskExecutionCard
+        detail={detail({ progress: progress({ phase: 'queued', reason: `rate_limit_wait: redispatch at ${at.toISOString()}` }) })}
+      />
+    );
+    const waiting = screen.getByTestId('orch-exec-rate-limit-wait');
+    expect(waiting.textContent).toContain(formatRateLimitRestart(at, getUILocale()));
+    expect(waiting.textContent).not.toContain('UTC');
+    expect(waiting.textContent).not.toContain(at.toISOString());
+    expect(screen.queryByTestId('orch-exec-queued')).toBeNull();
+  });
+
+  it('shows a marker written before the instant as it reads', () => {
     wrap(
       <TaskExecutionCard
         detail={detail({ progress: progress({ phase: 'queued', reason: 'rate_limit_wait: redispatch at 15:41 UTC' }) })}
       />
     );
-    const waiting = screen.getByTestId('orch-exec-rate-limit-wait');
-    expect(waiting.textContent).toContain('15:41 UTC');
-    expect(screen.queryByTestId('orch-exec-queued')).toBeNull();
+    expect(screen.getByTestId('orch-exec-rate-limit-wait').textContent).toContain('15:41 UTC');
   });
 
   it('says nothing about a rate-limit wait once the turn runs again', () => {
