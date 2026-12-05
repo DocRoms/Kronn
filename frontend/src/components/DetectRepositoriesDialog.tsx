@@ -3,6 +3,7 @@ import { EyeOff, Loader2, X } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
+import { Button } from './ui/Button';
 import type { DetectedRepo } from '../types/generated';
 import './DetectRepositoriesDialog.css';
 
@@ -150,16 +151,15 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={adding}>
             {t('common.cancel')}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
+          <Button
+            variant="primary"
             data-testid="detect-repos-add"
             disabled={adding || keptCount === 0}
             onClick={() => void add()}
+            icon={adding ? <Loader2 size={12} className="spin" /> : undefined}
           >
-            {adding ? <Loader2 size={12} className="spin" aria-hidden="true" /> : null}
             {t('projects.detect.add', keptCount)}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

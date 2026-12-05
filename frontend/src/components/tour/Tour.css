@@ -217,28 +217,6 @@
 
 .tour-btn-next {
   margin-left: auto;
-  padding: var(--kr-sp-3) var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  border: none;
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  font-weight: 700;
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-.tour-btn-next:hover {
-  filter: brightness(1.1);
-}
-
-.tour-btn-next:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-  filter: none;
 }
 
 .tour-btn-prev {

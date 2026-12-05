@@ -55,6 +55,8 @@ describe('tour anchors exist in the app', () => {
       .filter(({ tourId }) =>
         !sources.some(source => source.includes(`data-tour-id="${tourId}"`))
         && !sources.some(source => source.includes(`'data-tour-id': '${tourId}'`))
+        // KT-1892 — a page hands the shell its list-bar anchors as data.
+        && !sources.some(source => source.includes(`tourId: '${tourId}'`))
         && !hasDynamicAnchor(tourId))
       .map(({ step, tourId }) => `${step.id} → ${tourId}`);
 
@@ -121,34 +123,46 @@ describe('tour anchors exist in the app', () => {
     ]);
   });
 
-  it('points the four Automation type steps at the type chip of the sidebar (KT-916)', async () => {
+  it('points the four Automation type steps at the Type choice of the Filter popover (KT-916, KT-1894)', async () => {
     const kinds = ['workflows', 'quickApis', 'quickPrompts', 'quickExecs'];
     const steps = ['automation-workflow', 'automation-quick-api', 'automation-quick-prompt', 'automation-quick-exec']
       .map(id => TOUR_STEPS.find(step => step.id === id));
     expect(steps.map(step => step?.selector)).toEqual(kinds.map(() => '[data-tour-id="automation-filter-type"]'));
 
-    // The chip reads "All" and its list is closed at first: the step opens the
-    // list (rendered after the click, as React does), then picks its type.
+    // The popover is open and its select reads "All": each step picks its type
+    // as a person would, through the change event React listens to.
     const picked: string[] = [];
-    document.body.innerHTML = '<button data-tour-id="automation-filter-type" data-value="all" aria-expanded="false"></button>';
-    const chip = document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]')!;
-    chip.addEventListener('click', () => {
-      chip.setAttribute('aria-expanded', 'true');
-      setTimeout(() => {
-        document.body.insertAdjacentHTML('beforeend', ['all', ...kinds]
-          .map(kind => `<button data-kind-option="${kind}"></button>`).join(''));
-        document.querySelectorAll<HTMLElement>('[data-kind-option]').forEach(option => option.addEventListener('click', () => {
-          const kind = option.getAttribute('data-kind-option')!;
-          picked.push(kind);
-          chip.setAttribute('data-value', kind);
-          chip.setAttribute('aria-expanded', 'false');
-          document.querySelectorAll('[data-kind-option]').forEach(node => node.remove());
-        }));
-      }, 0);
-    });
+    document.body.innerHTML = `<select data-tour-id="automation-filter-type">${['', ...kinds]
+      .map(kind => `<option value="${kind}"></option>`).join('')}</select>`;
+    const select = document.querySelector<HTMLSelectElement>('[data-tour-id="automation-filter-type"]')!;
+    select.addEventListener('change', () => picked.push(select.value));
 
     for (const step of steps) await step?.beforeStep?.();
     expect(picked).toEqual(kinds);
+    // A step whose type is already chosen leaves the select alone.
+    await steps[3]?.beforeStep?.();
+    expect(picked).toEqual(kinds);
+    document.body.innerHTML = '';
+  });
+
+  it('opens the closed Filter popover before picking a type (KT-1893, KT-1894)', async () => {
+    // The select lives in the popover, closed at first: the step presses the
+    // Filter button, then finds the select React drew after it.
+    const picked: string[] = [];
+    document.body.innerHTML = '<button data-tour-id="automation-filters" aria-expanded="false"></button>';
+    const filters = document.querySelector<HTMLElement>('[data-tour-id="automation-filters"]')!;
+    filters.addEventListener('click', () => {
+      filters.setAttribute('aria-expanded', 'true');
+      setTimeout(() => {
+        document.body.insertAdjacentHTML('beforeend', '<select data-tour-id="automation-filter-type"><option value=""></option><option value="quickApis"></option></select>');
+        const select = document.querySelector<HTMLSelectElement>('[data-tour-id="automation-filter-type"]')!;
+        select.addEventListener('change', () => picked.push(select.value));
+      }, 0);
+    });
+
+    await TOUR_STEPS.find(step => step.id === 'automation-quick-api')?.beforeStep?.();
+    expect(filters).toHaveAttribute('aria-expanded', 'true');
+    expect(picked).toEqual(['quickApis']);
     document.body.innerHTML = '';
   });
 });

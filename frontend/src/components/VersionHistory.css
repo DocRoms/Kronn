@@ -1,0 +1,272 @@
+/* KT-1900 — version histories (Quick Prompt, skill) and their line diff,
+   shown in a side panel or the shared Drawer: content only, no chrome of
+   their own. Class prefix `.qph-*`. */
+
+.qph-panel {
+  padding: var(--kr-sp-4) var(--kr-sp-5);
+  overflow-y: auto;
+}
+
+/* The Drawer's body already pads its content. */
+.ui-overlay-body > .qph-panel {
+  padding: 0;
+  overflow: visible;
+}
+.qph-empty { color: var(--kr-text-dim); font-style: italic; }
+.qph-error { color: var(--kr-error); }
+
+/* ─── Version cards ────────────────────────────────────────────────── */
+.qph-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qph-version-card {
+  background: var(--kr-bg-elevated);
+  border: 1px solid var(--kr-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.qph-version-card:hover {
+  border-color: var(--kr-border-medium);
+}
+.qph-version-card[data-active="true"] {
+  border-color: var(--kr-accent-ink);
+}
+.qph-version-card[data-current="true"] {
+  /* Subtle accent strip on the left to flag the current version. */
+  box-shadow: inset 3px 0 0 0 var(--kr-accent);
+}
+
+/* 0.8.5 — wrapper row that hosts the expand button + the delete
+   icon side-by-side, so the trash doesn't trigger expand on click. */
+.qph-version-card-header-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.qph-version-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm, 13px);
+  text-align: left;
+  cursor: pointer;
+}
+.qph-version-delete {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px; height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--kr-text-dim);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.qph-version-delete:hover {
+  background: rgba(var(--kr-error-rgb, 200, 80, 80), 0.10);
+  border-color: var(--kr-error);
+  color: var(--kr-error);
+}
+.qph-version-delete:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.qph-version-delete:focus-visible {
+  outline: 2px solid var(--kr-error);
+  outline-offset: 1px;
+}
+.qph-version-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--kr-text-primary);
+}
+.qph-version-current-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(var(--kr-accent-rgb, 200, 255, 0), 0.16);
+  color: var(--kr-accent-ink);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.qph-version-date {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--kr-text-dim);
+}
+
+.qph-version-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--kr-text-dim);
+}
+.qph-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  border-radius: 4px;
+  color: var(--kr-text-primary);
+}
+.qph-delta {
+  margin-left: 4px;
+  font-weight: 600;
+}
+.qph-delta-good { color: var(--kr-success); }
+.qph-delta-bad  { color: var(--kr-warning); }
+
+.qph-version-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--kr-border);
+}
+.qph-version-description {
+  margin: 0 0 8px 0;
+  font-size: 12px;
+  color: var(--kr-text-secondary);
+}
+.qph-bindings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.qph-binding-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--kr-text-primary);
+}
+
+.qph-version-template-actions {
+  margin-bottom: 6px;
+}
+.qph-diff-toggle {
+  padding: 3px 8px;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  border-radius: 4px;
+  color: var(--kr-text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.qph-diff-toggle:hover {
+  background: var(--kr-bg-hover);
+  border-color: var(--kr-border-medium);
+}
+
+/* ─── Diff viewer ──────────────────────────────────────────────────── */
+.qph-template-preview {
+  margin: 0;
+  padding: 8px;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--kr-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.qph-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  font-size: 11px;
+  max-height: 420px;
+  overflow: auto;
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border);
+  border-radius: 4px;
+  padding: 6px;
+}
+.qph-diff-col header {
+  position: sticky;
+  top: 0;
+  padding: 2px 4px;
+  background: var(--kr-bg-elevated);
+  border-bottom: 1px solid var(--kr-border);
+  color: var(--kr-text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.qph-diff-line {
+  padding: 1px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--kr-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* Border-left used as the diff "gutter" so additions/removals stay
+     visible even when the bg-tint is subtle on a light theme. */
+  border-left: 2px solid transparent;
+}
+.qph-diff-line-same    { color: var(--kr-text-dim); }
+.qph-diff-line-changed {
+  background: rgba(var(--kr-warning-rgb, 255, 200, 60), 0.10);
+  border-left-color: var(--kr-warning);
+}
+.qph-diff-line-added   {
+  background: rgba(var(--kr-success-rgb, 60, 200, 100), 0.12);
+  border-left-color: var(--kr-success);
+}
+.qph-diff-line-removed {
+  background: rgba(var(--kr-error-rgb, 200, 80, 80), 0.10);
+  border-left-color: var(--kr-error);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+@media (max-width: 720px) {
+  .qph-diff { grid-template-columns: 1fr; }
+}
+/* KT-1434 — restore is not destructive: neutral, labelled, unlike delete. */
+.qph-version-restore {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--kr-border-subtle);
+  border-radius: var(--kr-r-sm);
+  background: var(--kr-bg-surface);
+  color: var(--kr-text-secondary);
+  font: inherit;
+  font-size: var(--kr-fs-xs);
+  cursor: pointer;
+}
+.qph-version-restore:hover:not(:disabled) { border-color: var(--kr-accent-border); color: var(--kr-accent-ink); }
+.qph-version-restore:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 1px; }
+.qph-version-restore:disabled { opacity: .5; cursor: progress; }
+.qph-restored { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; padding: 6px 8px; border-radius: var(--kr-r-sm); background: var(--kr-success-bg); color: var(--kr-text-primary); font-size: var(--kr-fs-xs); }
+.qph-restored svg { flex-shrink: 0; color: var(--kr-success); }

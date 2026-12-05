@@ -289,7 +289,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
         ["workers", "os_junk_patterns", "[]"] => Text,
         ["workers", "commit", "name" | "email" | "signoff"] => Text,
         ["workers", "review_rounds_unlimited"] => Flag,
-        ["workers", "background_priority"] => Flag,
+        ["workers", "background_priority" | "agents_read_user_config"] => Flag,
         ["tokens", "disabled_overrides", "[]"] => Text,
         ["tokens", "keys", "[]", "id" | "name" | "provider"] => Text,
         ["tokens", "keys", "[]", "active"] => Flag,

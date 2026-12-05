@@ -1,0 +1,6 @@
+-- KT-1896 — projects, planning_tasks and mcp_configs get a `pinned` column,
+-- like discussions, workflows, quick items and pages, and the favourites the
+-- UI preferences kept as id sets (`kronn:collection-favorites:*`) become pins.
+-- Both steps are in `db::collection_favorites::migrate`: the column is added
+-- only where it is missing, and the preferences are JSON that SQL cannot parse
+-- safely (a malformed value must not stop the upgrade).

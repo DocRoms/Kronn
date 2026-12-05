@@ -80,7 +80,7 @@ const mkProject = (over: Partial<Project> = {}): Project => ({
   ai_config: { detected: false, configs: [] },
   audit_status: 'None' as Project['audit_status'],
   ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
-  created_at: '2026-05-01T00:00:00Z',
+  pinned: false, created_at: '2026-05-01T00:00:00Z',
   updated_at: '2026-05-01T00:00:00Z',
   ...over,
 });
@@ -913,6 +913,9 @@ describe('WorkflowWizard — save handler', () => {
       delegate_subtasks: { parent_task: 'KT-1' },
     });
     renderWizard({ editWorkflow: mkWorkflow({ steps: [delegate] }) });
+    // A one-step non-Agent workflow opens advanced (KT-2222): Infos → Trigger → Steps → Config → Summary.
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.next'));
     const saveBtn = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;

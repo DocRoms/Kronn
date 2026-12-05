@@ -39,6 +39,7 @@ const OVERVIEW: TrustOverview = {
     { approval: 'code_write_other_project', from_level: 'full', enforced: false },
     { approval: 'validations_unconfined', from_level: 'full', enforced: true },
     { approval: 'host_access', from_level: 'full', enforced: false },
+    { approval: 'owner_browser', from_level: 'full', enforced: true },
   ],
   never_covered: ['credentials', 'trust_settings', 'destructive_confirmations', 'peer_inheritance'],
   sandbox: { available: true, protect_vault: true, protected: true },
@@ -92,11 +93,12 @@ describe('TrustLevelControl', () => {
     fireEvent.click(await screen.findByTestId('trust-level-full'));
     const panel = await screen.findByTestId('trust-risk-panel');
 
-    for (const approval of ['code_write_other_project', 'validations_unconfined', 'host_access']) {
+    for (const approval of ['code_write_other_project', 'validations_unconfined', 'host_access', 'owner_browser']) {
       expect(panel.querySelector(`[data-approval="${approval}"]`)).not.toBeNull();
     }
     expect(panel.querySelector('[data-approval="code_write_other_project"] .trust-pending-tag')).not.toBeNull();
     expect(panel.querySelector('[data-approval="validations_unconfined"] .trust-pending-tag')).toBeNull();
+    expect(panel.querySelector('[data-approval="owner_browser"] .trust-pending-tag')).toBeNull();
     expect(within(screen.getByTestId('trust-never')).getAllByRole('listitem')).toHaveLength(4);
   });
 

@@ -25,6 +25,11 @@
     color var(--kr-duration-fast) ease-out;
 }
 
+/* A link drawn as a button (« Open in new tab ») reads as the button, not as a link. */
+a.ui-button {
+  text-decoration: none;
+}
+
 /* Hover and press lay the theme's hover tint over the fill, whatever it is:
    on an accent fill the tint moves away from --kr-text-on-accent. */
 .ui-button:hover:not(:disabled),
@@ -41,6 +46,16 @@
 .ui-icon-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* Unavailable but focusable (aria-disabled), so the keyboard still hears why. */
+.ui-button[aria-disabled="true"],
+.ui-button[aria-disabled="true"]:is(:hover, :active),
+.ui-icon-button[aria-disabled="true"],
+.ui-icon-button[aria-disabled="true"]:is(:hover, :active) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background-image: none;
 }
 
 /* ── Variants ─────────────────────────────────────────────────────────── */

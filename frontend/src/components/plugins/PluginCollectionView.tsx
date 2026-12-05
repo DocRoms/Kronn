@@ -1,33 +1,159 @@
-import { ChevronRight, Clock, Plus, Puzzle, Trash2, CheckSquare, Plug, Key } from 'lucide-react';
+import { Clock, Copy, Download, Loader2, Plug, Puzzle, RefreshCw, SearchCheck, Star, Trash2, Upload } from 'lucide-react';
+import { useT } from '../../lib/I18nContext';
 import { pluginPath } from '../../lib/routes';
 import type { McpConfigDisplay } from '../../types/generated';
-import { CollectionShell } from '../CollectionShell';
-import { CollectionFavoritesHeader } from '../CollectionFavoritesHeader';
-import { CollectionRowActions } from '../CollectionRowActions';
+import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext, type CollectionSortOption } from '../CollectionShell';
+import type { CollectionRowBadge, CollectionRowModel } from '../CollectionRow';
+import type { CollectionSection } from '../CollectionSection';
 import { CollectionSidebarFooter } from '../CollectionSidebarFooter';
 import { ContextHelp } from '../ContextHelp';
 import { MatrixText } from '../MatrixText';
-import { HostSyncChip } from '../HostSyncChip';
-import { PluginKindBadge } from './PluginKindBadge';
+import { IconButton } from '../ui/IconButton';
+import type { StatusTone } from '../ui/statusTones';
 import { PluginDetailPanel } from './PluginDetailPanel';
 import { PluginProjectOverview } from './PluginProjectOverview';
-import { PluginToolbarPanel, PluginToolbarToggle } from './PluginToolbar';
-import { latestPluginTest } from './pluginHealth';
+import { PLUGIN_KIND_META } from './pluginKindMeta';
+import { latestPluginTest, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
 import type { McpPageState } from './useMcpPageState';
 
+const HEALTH_TONE: Record<PluginHealthState, StatusTone> = { ok: 'success', warning: 'warning', error: 'danger' };
+const SORT_LABEL_KEYS = { name: 'automation.sort.name', kind: 'mcp.sortKind', scope: 'mcp.sortScope' } as const;
+
 export function PluginCollectionView({ state }: { state: McpPageState }) {
+  const { tp } = useT();
   const {
-    t, isMobile,
-    totalConfigs, visibleConfigs, favoriteConfigIds, toggleConfigFavorite,
+    t, toast, isMobile, configs,
+    totalConfigs, visibleConfigs, matchingConfigs, isConfigFavorite, toggleConfigFavorite,
     mcpSearch, setMcpSearch, selectedConfigId, setSelectedConfigId,
     selectedConfigIds, setSelectedConfigIds, handleDeleteSelectedMcpConfigs,
     sidebarOpen, setSidebarOpen,
     isBuiltinConfig, driftBySlug, healthFor,
     collapsedMcpGroups, setCollapsedMcpGroups,
     showBuiltinFallback,
-    activeFilterCount, clearPluginFilters, pluginSearchLabel,
+    pluginView, projects,
+    mcpSort, mcpSortReversed, mcpKindFilter, mcpHealthFilter, mcpSyncFilter,
+    selectedProjectId, testingProjectId, handleTestProject,
+    setPortabilityMode, syncing, handlePreviewRescan,
     setShowAddMcp, setAddMcpSelected, setAddMcpSearch, addMcpTriggerRef,
   } = state;
+
+  const copyId = (id: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(id))
+      .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+  };
+
+  // Every former row feature: the health dot is the status, the warnings are badges.
+  const row: CollectionRowModel<McpConfigDisplay> = {
+    getAccessibleLabel: config => `${config.label} — ${t('mcp.openDetails')}`,
+    getBadges: config => {
+      const badges: CollectionRowBadge[] = [];
+      if (isBuiltinConfig(config)) badges.push({ id: 'builtin', text: t('mcp.builtin.tileBadge'), label: t('mcp.builtin.tooltip') });
+      if (config.secrets_broken) badges.push({ id: 'secrets', tone: 'warning', text: t('mcp.secretsBrokenShort'), label: t('mcp.secretsBroken') });
+      if (config.auth_failure) badges.push({ id: 'token', tone: 'warning', text: t('mcp.authFailure.short'), label: t(`mcp.authFailure.title.${config.auth_failure.kind}`), testId: `mcp-token-refused-badge-${config.id}` });
+      if (config.registry_drift) badges.push({ id: 'registry', tone: 'warning', text: t(config.registry_drift.orphaned ? 'mcp.registryOrphanShort' : 'mcp.registryDriftShort'), label: t('mcp.registryDrift') });
+      const drift = driftBySlug[config.server_id]?.[0];
+      if (drift) badges.push({
+        id: 'endpoint', tone: 'warning', text: t('mcp.drift.short'), testId: `mcp-endpoint-drift-${config.server_id}`,
+        label: t(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`),
+      });
+      return badges;
+    },
+    getMeta: config => {
+      const scopes = [
+        config.is_global ? t('mcp.globalAll') : null,
+        config.include_general ? t('disc.general') : null,
+        config.project_ids.length > 0
+          ? `${config.project_ids.length} ${config.project_ids.length > 1 ? t('mcp.projectPlural') : t('mcp.project')}`
+          : null,
+      ].filter((label): label is string => Boolean(label));
+      const kind = PLUGIN_KIND_META[config.effective_kind];
+      const sync = config.host_sync === 'None'
+        ? { label: t('mcp.hostScope.kronnOnly'), hint: t('mcp.hostScope.kronnOnlyHint') }
+        : { label: t('mcp.hostScope.localCli'), hint: t('mcp.hostScope.localCliHint') };
+      return <>
+        <span>{config.server_name !== config.label ? `${config.server_name} · ` : ''}{scopes.length > 0 ? scopes.join(' · ') : t('mcp.scopeOrphanShort')}</span>
+        {' · '}<span title={t(kind.rowTooltip)}>{t(kind.rowLabel)}</span>
+        {config.effective_kind !== 'api' && <>{' · '}<span title={sync.hint}>{sync.label}</span></>}
+        {config.env_keys.length > 0 && <>{' · '}{tp('mcp.row.keys', config.env_keys.length)}</>}
+      </>;
+    },
+    getStatus: config => {
+      const health = healthFor(config);
+      return { tone: HEALTH_TONE[health], label: t(`mcp.health.${health}`), testId: 'mcp-row-health' };
+    },
+    rowActions: config => [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(config.id) }],
+  };
+
+  const toggleGroup = (group: string) => setCollapsedMcpGroups(current => {
+    const next = new Set(current);
+    if (next.has(group)) next.delete(group); else next.add(group);
+    return next;
+  });
+  const sections = ({ visibleItems, selectionMode }: CollectionSectionsContext<McpConfigDisplay>): CollectionSection<McpConfigDisplay>[] => {
+    // A search or a selection shows every row, whatever was folded.
+    const unfolded = selectionMode || mcpSearch.trim() !== '';
+    const favorites = selectionMode ? [] : visibleItems.filter(isConfigFavorite);
+    const recent = selectionMode ? [] : visibleItems
+      .filter(config => !isConfigFavorite(config))
+      .map(config => ({ config, testedAt: latestPluginTest(config) }))
+      .filter((item): item is { config: McpConfigDisplay; testedAt: string } => item.testedAt !== null)
+      .sort((left, right) => right.testedAt.localeCompare(left.testedAt))
+      .slice(0, 5)
+      .map(item => item.config);
+    // A plugin is listed once (KT-907): the shortcuts take theirs out of the full list.
+    const shortcutIds = new Set([...favorites, ...recent].map(config => config.id));
+    const section = (id: string, label: string, icon: React.ReactNode, items: McpConfigDisplay[]): CollectionSection<McpConfigDisplay> => ({
+      id, label, icon, items,
+      collapsed: !unfolded && collapsedMcpGroups.has(id),
+      onToggle: () => toggleGroup(id),
+    });
+    return [
+      section('favorites', t('disc.favorites'), <Star size={12} />, favorites),
+      section('recent', t('mcp.recentlyTested'), <Clock size={12} />, recent),
+      section('all', t('mcp.allPlugins'), <Puzzle size={12} />, visibleItems.filter(config => !shortcutIds.has(config.id))),
+    ].filter(entry => (entry.items?.length ?? 0) > 0);
+  };
+
+  // KT-1894 — the Kind / Project / Health / Local sync filters; the page
+  // applies them (`visibleConfigs`), the Project one also scopes "Test all".
+  const filters: CollectionFilterGroup<McpConfigDisplay>[] = [
+    {
+      id: 'kind', label: t('mcp.kindFilter.label'), anyLabel: t('mcp.kindFilter.all'),
+      options: (['mcp', 'api', 'cli'] as const).map(value => ({ value, label: t(`mcp.kindFilter.${value}`) })),
+    },
+    {
+      id: 'project', label: t('mcp.filter.project'), anyLabel: t('mcp.filter.projectAll'),
+      options: [{ value: '__none__', label: t('disc.noProject') }, ...projects.map(project => ({ value: project.id, label: project.name }))],
+    },
+    {
+      id: 'health', label: t('mcp.filter.health'), anyLabel: t('mcp.filter.healthAll'),
+      options: (['error', 'warning', 'ok'] as const).map(value => ({ value, label: t(`mcp.health.${value}`) })),
+    },
+    {
+      id: 'sync', label: t('mcp.filter.sync'), anyLabel: t('mcp.filter.syncAll'),
+      options: [{ value: 'local', label: t('mcp.filter.syncLocal') }, { value: 'none', label: t('mcp.filter.syncNone') }],
+    },
+  ];
+  // A saved project that no longer exists reads as "all" (`selectedProjectId`).
+  const filterValues: Record<string, string> = {};
+  if (mcpKindFilter !== 'all') filterValues.kind = mcpKindFilter;
+  if (selectedProjectId !== '__all__') filterValues.project = selectedProjectId;
+  if (mcpHealthFilter !== 'all') filterValues.health = mcpHealthFilter;
+  if (mcpSyncFilter !== 'all') filterValues.sync = mcpSyncFilter;
+  const sorts: CollectionSortOption[] = (['name', 'kind', 'scope'] as const).map(value => ({ value, label: t(SORT_LABEL_KEYS[value]) }));
+  const menuActions: CollectionMenuAction[] = [];
+  if (totalConfigs > 0) menuActions.push({ id: 'export', label: t('mcp.portability.exportTitle'), icon: <Download size={14} />, onSelect: () => setPortabilityMode('export') });
+  menuActions.push({ id: 'import', label: t('mcp.portability.importTitle'), icon: <Upload size={14} />, onSelect: () => setPortabilityMode('import') });
+  menuActions.push({
+    id: 'rescan', label: t('mcp.rescan'), hint: t('mcp.rescanTitle'), disabled: syncing,
+    icon: <RefreshCw size={14} className={syncing ? 'spin' : undefined} />,
+    onSelect: () => { setSelectedConfigId(null); void handlePreviewRescan(); },
+  });
+
+  const matchingIds = new Set(matchingConfigs.map(config => config.id));
+  const testTargets = configs.filter(config => visibleToPluginProject(config, selectedProjectId));
+  const testing = testingProjectId === selectedProjectId;
 
   return <div className="mcp-plugin-shell">
     <CollectionShell<McpConfigDisplay>
@@ -41,14 +167,47 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
           <ul><li>{t('contextHelp.plugins.mcp')}</li><li>{t('contextHelp.plugins.api')}</li><li>{t('contextHelp.plugins.cli')}</li></ul>
           <p className="kr-context-help-agent-note">{t('contextHelp.plugins.agents')}</p>
         </ContextHelp>
-        <button ref={addMcpTriggerRef} type="button" className="collection-shell-icon collection-shell-primary-action" data-tour-id="add-plugin-btn" onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }} aria-label={t('mcp.add')} title={t('mcp.addTitle')}><Plus size={16} /></button>
+        {/* An icon like its neighbours: a labelled button left the title no room. */}
+        <IconButton
+          label={t(testing ? 'mcp.testingProject' : selectedProjectId === '__all__' ? 'mcp.testAll' : 'mcp.testProject')}
+          icon={testing ? <Loader2 className="spin" /> : <SearchCheck />}
+          variant="neutral"
+          disabled={testing || testTargets.length === 0}
+          onClick={() => handleTestProject(selectedProjectId, testTargets)}
+          data-testid="mcp-list-test-all"
+        />
       </>}
+      createAction={{
+        label: t('mcp.addTitle'),
+        tourId: 'add-plugin-btn',
+        onSelect: () => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); },
+      }}
+      // KT-1897 — with nothing open, the overview stays under the empty state.
+      empty={{
+        firstUse: { title: t('mcp.empty.title'), description: t('mcp.empty.description') },
+        noResult: { title: t('mcp.filter.empty') },
+        nothingSelected: { title: t('mcp.select.title'), description: t('mcp.select.description') },
+      }}
+      createActionRef={addMcpTriggerRef}
+      menuActions={menuActions}
+      filters={filters}
+      sorts={sorts}
       items={visibleConfigs}
       getId={config => config.id}
-      getLabel={pluginSearchLabel}
-      isFavorite={config => favoriteConfigIds.has(config.id)}
-      onToggleFavorite={config => toggleConfigFavorite(config.id)}
-      persistence={{ query: mcpSearch, onQueryChange: setMcpSearch, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      getLabel={config => config.label}
+      // The page searches the plugin, its server and its projects; a selected
+      // row a search hides stays selected (the shell prunes on `items`).
+      itemFilter={config => matchingIds.has(config.id)}
+      filterQuery={false}
+      isFavorite={isConfigFavorite}
+      onToggleFavorite={config => void toggleConfigFavorite(config)}
+      persistence={{
+        query: mcpSearch, onQueryChange: setMcpSearch,
+        favoritesOnly: pluginView.view.favoritesOnly, onFavoritesOnlyChange: pluginView.setFavoritesOnly,
+        filterValues, onFilterValueChange: pluginView.setFilter,
+        sort: mcpSort, onSortChange: pluginView.setSort,
+        sortReversed: mcpSortReversed, onSortReversedChange: pluginView.setSortReversed,
+      }}
       selectedId={selectedConfigId}
       onSelect={setSelectedConfigId}
       selectedIds={selectedConfigIds}
@@ -59,141 +218,32 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         icon: <Trash2 size={15} />,
         danger: true,
         disabled: selected => selected.length === 0,
+        confirm: selected => ({
+          title: tp('mcp.bulk.deleteTitle', selected.length),
+          confirmLabel: tp('mcp.bulk.deleteAction', selected.length),
+          message: t('collection.confirm.irreversible'),
+        }),
         onSelect: handleDeleteSelectedMcpConfigs,
       }]}
+      row={row}
+      sections={sections}
       isMobile={isMobile}
       sidebarOpen={sidebarOpen}
       onSidebarOpenChange={setSidebarOpen}
       globalSearchShortcut
-      showSearchClear
-      showControls={false}
       labels={{
-        search: t('mcp.search'), favorites: t('collection.favorites'), clearFilters: t('collection.clearFilters'),
+        search: t('mcp.search'), favorites: t('collection.favorites'),
         moreActions: t('collection.moreActions'), openCollection: t('collection.openCollection'), closeCollection: t('collection.closeCollection'),
-        selectItem: t('collection.selectItem'), selectMultiple: t('collection.selectMultiple'), cancelSelection: t('collection.cancelSelection'),
-        selectedCount: count => t('collection.selectedCount', count),
+        selectItem: t('collection.selectItem'),
+        rowActions: t('collection.moreActions'), addFavorite: t('disc.pin'), removeFavorite: t('disc.unpin'),
       }}
       slots={{
-        afterSidebarHeader: <PluginToolbarPanel state={state} />,
-        sidebarHeaderEnd: <PluginToolbarToggle state={state} />,
-        renderList: ({ visibleItems, getRowProps, canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-          const collapsedGroups = canMultiSelect || mcpSearch.trim() ? new Set<string>() : collapsedMcpGroups;
-          const toggleGroup = (group: string) => setCollapsedMcpGroups(current => {
-            const next = new Set(current);
-            if (next.has(group)) next.delete(group); else next.add(group);
-            return next;
-          });
-          const row = (config: McpConfigDisplay, keyPrefix: string) => {
-            const rowProps = getRowProps(config);
-            const selected = isMultiSelected(config);
-            const stateValue = healthFor(config);
-            const scopeLabels = [
-              config.is_global ? t('mcp.globalAll') : null,
-              config.include_general ? t('disc.general') : null,
-              config.project_ids.length > 0
-                ? `${config.project_ids.length} ${config.project_ids.length > 1 ? t('mcp.projectPlural') : t('mcp.project')}`
-                : null,
-            ].filter((label): label is string => Boolean(label));
-            const worstDrift = driftBySlug[config.server_id]?.[0];
-            return <div className="disc-swipe-wrap" key={`${keyPrefix}-${config.id}`}>
-              <div
-                className="disc-item mcp-sidebar-plugin-row"
-                data-active={config.id === selectedConfigId}
-                data-selected={selected}
-                data-kind={config.effective_kind}
-                data-config-id={config.id}
-                data-testid={isBuiltinConfig(config) ? 'mcp-kronn-internal-card' : undefined}
-              >
-                <button
-                  type="button"
-                  {...rowProps}
-                  className={`${rowProps.className} disc-item-open`}
-                  onClick={canMultiSelect
-                    ? () => toggleMultiSelection(config.id)
-                    : rowProps.onClick}
-                  aria-label={canMultiSelect ? `${config.label} · ${t('collection.selectItem')}` : `${config.label} — ${t('mcp.openDetails')}`}
-                  role={canMultiSelect ? 'checkbox' : undefined}
-                  aria-checked={canMultiSelect ? selected : undefined}
-                >
-                  {canMultiSelect && <span className="disc-item-selection-box" data-selected={selected} aria-hidden="true">{selected && <CheckSquare size={12} />}</span>}
-                  <span className="mcp-health-dot" data-state={stateValue} aria-label={t(`mcp.health.${stateValue}`)} />
-                  <span className="disc-item-content">
-                    <span className="disc-item-title">
-                      <span className="disc-item-title-text">{config.label}</span>
-                      {isBuiltinConfig(config) && <span className="mcp-origin-badge mcp-origin-official">{t('mcp.builtin.tileBadge')}</span>}
-                    </span>
-                    <span className="disc-item-meta">
-                      <span className="disc-item-meta-summary">
-                        {config.server_name !== config.label ? `${config.server_name} · ` : ''}
-                        {scopeLabels.length > 0 ? scopeLabels.join(' · ') : t('mcp.scopeOrphanShort')}
-                      </span>
-                      <PluginKindBadge kind={config.effective_kind} />
-                      {config.effective_kind !== 'api' && <HostSyncChip mode={config.host_sync} />}
-                      {config.env_keys.length > 0 && <span className="mcp-installed-keys"><Key size={9} /> {config.env_keys.length}</span>}
-                      {config.secrets_broken && <span className="mcp-scope-badge mcp-scope-broken" title={t('mcp.secretsBroken')}>⚠ {t('mcp.secretsBrokenShort')}</span>}
-                      {config.auth_failure && <span className="mcp-scope-badge mcp-scope-broken" data-testid={`mcp-token-refused-badge-${config.id}`} title={t(`mcp.authFailure.title.${config.auth_failure.kind}`)}>⚠ {t('mcp.authFailure.short')}</span>}
-                      {config.registry_drift && <span className="mcp-scope-badge mcp-scope-drift" title={t('mcp.registryDrift')}>⚠ {t(config.registry_drift.orphaned ? 'mcp.registryOrphanShort' : 'mcp.registryDriftShort')}</span>}
-                      {worstDrift && <span className="mcp-scope-badge mcp-scope-drift" data-testid={`mcp-endpoint-drift-${config.server_id}`} title={t(worstDrift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', worstDrift.failures, worstDrift.endpoint_path, `HTTP ${worstDrift.http_status}`)}>⚠ {t('mcp.drift.short')}</span>}
-                    </span>
-                  </span>
-                </button>
-                {!canMultiSelect && <CollectionRowActions
-                  itemName={config.label}
-                  favorite={{ active: favoriteConfigIds.has(config.id), onToggle: () => toggleConfigFavorite(config.id), activeLabel: t('disc.unpin'), inactiveLabel: t('disc.pin') }}
-                  menuLabel={t('collection.moreActions')}
-                  copyId={config.id}
-                  copyLabel={t('disc.copyId')}
-                />}
-              </div>
-            </div>;
-          };
-
-          const favorites = canMultiSelect ? [] : visibleItems.filter(config => favoriteConfigIds.has(config.id));
-          const recent = canMultiSelect ? [] : visibleItems
-            .filter(config => !favoriteConfigIds.has(config.id))
-            .map(config => ({ config, testedAt: latestPluginTest(config) }))
-            .filter((item): item is { config: McpConfigDisplay; testedAt: string } => item.testedAt !== null)
-            .sort((left, right) => right.testedAt.localeCompare(left.testedAt))
-            .slice(0, 5)
-            .map(item => item.config);
-          const favoritesCollapsed = collapsedGroups.has('favorites');
-          const recentCollapsed = collapsedGroups.has('recent');
-          const allCollapsed = collapsedGroups.has('all');
-          // A plugin is listed once (KT-907): the shortcut sections take theirs
-          // out of the full list, like the Discussions sidebar does for favorites.
-          const shortcutIds = new Set([...favorites, ...recent].map(config => config.id));
-          const others = visibleItems.filter(config => !shortcutIds.has(config.id));
-
-          return <div className="disc-sidebar-list mcp-sidebar-items">
-            {favorites.length > 0 && <div className="disc-sidebar-section disc-sidebar-favorites" data-expanded={!favoritesCollapsed}>
-              <CollectionFavoritesHeader label={t('disc.favorites')} count={favorites.length} expanded={!favoritesCollapsed} onToggle={() => toggleGroup('favorites')} />
-              {!favoritesCollapsed && favorites.map(config => row(config, 'favorite'))}
-            </div>}
-            {recent.length > 0 && <div className="disc-sidebar-section mcp-sidebar-recent" data-expanded={!recentCollapsed}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleGroup('recent')} aria-expanded={!recentCollapsed}>
-                <Clock size={10} /><span>{t('mcp.recentlyTested')}</span><span className="disc-group-count">{recent.length}</span>
-              </button>
-              {!recentCollapsed && recent.map(config => row(config, 'recent'))}
-            </div>}
-            {others.length > 0 && <div className="disc-sidebar-section mcp-sidebar-all" data-expanded={!allCollapsed}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleGroup('all')} aria-expanded={!allCollapsed}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!allCollapsed} />
-                <span>{t('mcp.allPlugins')}</span><span className="disc-group-count">{others.length}</span>
-              </button>
-              {!allCollapsed && others.map(config => row(config, 'all'))}
-            </div>}
-            {visibleItems.length === 0 && <div className="disc-empty">
-              {t('mcp.filter.empty')}
-              {activeFilterCount > 0 && <button type="button" className="mcp-filter-clear" onClick={clearPluginFilters}>{t('collection.clearFilters')}</button>}
-            </div>}
-          </div>;
-        },
         sidebarFooter: <CollectionSidebarFooter label={t('mcp.sidebar.hint')} navigateLabel={t('disc.sidebar.navigate')} searchLabel={t('disc.sidebar.searchShortcut')} />,
-        renderDetail: config => <div className="mcp-project-detail-layout" data-sheet-open={Boolean(config)}>
-          <PluginProjectOverview state={state} />
-          {config && <PluginDetailPanel key={config.id} cfg={config} state={state} />}
+        // KT-1898 (variant A) — a plugin opens in the centre like every detail;
+        // the overview shows when none is selected.
+        renderDetail: config => <div className="mcp-project-detail-layout">
+          {config ? <PluginDetailPanel key={config.id} cfg={config} state={state} /> : <PluginProjectOverview state={state} />}
         </div>,
-        renderEmpty: () => <div className="mcp-filter-empty">{t('mcp.filter.empty')}</div>,
       }}
     />
     {showBuiltinFallback && <article className="mcp-installed-card mcp-installed-card-static" data-kind="mcp" data-testid="mcp-kronn-internal-card" title={t('mcp.builtin.tooltip')}>

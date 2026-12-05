@@ -21,6 +21,7 @@ pub mod commit_facts;
 pub mod config;
 pub mod config_copies;
 pub mod config_salvage;
+pub mod connection_import;
 pub mod content_memo;
 pub mod credential_store;
 pub mod crypto;

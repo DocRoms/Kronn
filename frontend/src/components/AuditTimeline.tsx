@@ -20,6 +20,7 @@ import { BriefingForm } from './BriefingForm';
 import { AuditStepActivity } from './AuditStepActivity';
 import { activityCategoryLabel } from '../lib/activity-category';
 import { DocStateSummary } from './DocStateSummary';
+import { Button } from './ui/Button';
 import type { DocStateCounts } from './docState';
 import type {
   AgentDetection, AgentType, AuditEntry, AuditRecentActivity, AuditTimelineValidation, AuditTokenBreakdown, BrokenDocCitation, RepoAuditRun, ValidationBlock,
@@ -620,7 +621,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
         <section className="audit-tl-doc-state" data-testid="audit-timeline-doc-state">
           <DocStateSummary counts={props.docStateCounts ?? null} variant="block" />
           {props.onVerifyDocs && (
-            <button type="button" className="audit-tl-btn audit-tl-btn-primary" onClick={props.onVerifyDocs}>
+            <button type="button" className="audit-tl-btn" onClick={props.onVerifyDocs}>
               <ShieldCheck size={12} /> {t('audit.revalidate.button')}
             </button>
           )}
@@ -1288,7 +1289,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                     <>
                       <button
                         type="button"
-                        className="audit-tl-btn audit-tl-btn-small audit-tl-btn-primary"
+                        className="audit-tl-btn audit-tl-btn-small"
                         data-testid="audit-timeline-fix-broken"
                         onClick={props.onVerifyDocs}
                       >
@@ -1308,7 +1309,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   ) : (
                     <button
                       type="button"
-                      className="audit-tl-btn audit-tl-btn-small audit-tl-btn-primary"
+                      className="audit-tl-btn audit-tl-btn-small"
                       data-testid="audit-timeline-validate-version"
                       disabled={versionBusy}
                       onClick={() => void validateVersion()}
@@ -1435,17 +1436,19 @@ export function AuditTimeline(props: AuditTimelineProps) {
             {audited && !resumable && !props.resumableUnknown && !auditActive && (
               <p className="audit-tl-muted" data-testid="audit-timeline-reverify-hint">{t('auditTimeline.reverifyHint')}</p>
             )}
-            <button
-              type="button"
-              className="audit-tl-btn audit-tl-btn-primary"
+            {/* KT-1899 — the Audit tab's one solid action: launch, resume or verify. */}
+            <Button
+              variant="primary"
+              className="audit-tl-launch"
+              icon={auditActive ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
               onClick={verifyEntry ? (props.onVerifyDocs ?? props.onLaunch) : props.onLaunch}
               disabled={verifyEntry
                 ? auditActive || !!props.resumableUnknown
                 : auditActive || launchBlocked || !selected || !agentChoices.some(g => g.items.some(i => i.usable))}
               data-testid="audit-timeline-launch"
             >
-              {auditActive ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Play size={13} />} {launchLabel}
-            </button>
+              {launchLabel}
+            </Button>
             {runPending && props.onRelaunchFull && !confirmRelaunch && (
               <button
                 type="button"

@@ -44,6 +44,7 @@ import { ExecutionLimitsCard } from './ExecutionLimitsCard';
 import { RunRetentionCard } from './RunRetentionCard';
 import QuickPromptVersionPin from '../QuickPromptVersionPin';
 import { StepShadowsEditor } from './StepShadowsEditor';
+import { StepOwnerBrowser } from './StepOwnerBrowser';
 import { StepShadowRows } from './StepShadowRows';
 import { hasShadowBlock } from './shadowRowModel';
 import type { ShadowEdit } from '../../lib/shadowMerge';
@@ -55,7 +56,7 @@ import {
   Plus, Loader2, Check, X, ChevronRight, ChevronDown, ChevronUp,
   Clock, GitBranch, Zap, HelpCircle, Settings, Shield,
   AlertTriangle, UserCircle, FileText, Layers, Send,
-  Info, Hand, RotateCcw, Terminal, Bot, Plug, Braces, Database, Shuffle, Play, Network, Eye, Compass,
+  Info, Hand, RotateCcw, Terminal, Bot, Plug, Braces, Database, Shuffle, Play, Network, Eye, Compass, Columns3,
 } from 'lucide-react';
 import { DecideStepForm } from './DecideStepForm';
 import { blankDecideConfig, decideConfigProblem } from '../../lib/decideStep';
@@ -163,6 +164,23 @@ const DELEGATE_SUBTASKS_OPTION: StepTypeOption = {
   hintKey: 'wiz.stepTypeDelegateSubtasksHint',
 };
 
+// KT-2222 — a TaskBoard step is named by its own card, never by the Agent option.
+// Like DelegateSubtasks, it is shown for an existing step only, not offered in the catalogue.
+const TASK_BOARD_OPTION: StepTypeOption = {
+  type: 'TaskBoard',
+  dataType: 'task-board',
+  labelKey: 'wiz.stepTypeTaskBoard',
+  hintKey: 'wiz.stepTypeTaskBoardHint',
+};
+
+// A step type this editor has no option for is named after its raw type, never Agent.
+const UNKNOWN_STEP_TYPE_OPTION: StepTypeOption = {
+  type: 'Unknown',
+  dataType: 'unknown',
+  labelKey: 'wiz.stepTypeUnknown',
+  hintKey: 'wiz.stepTypeUnknownHint',
+};
+
 // Safe, dependency-free starter used by the quick Page flow. It consumes the
 // same postMessage contract as richer agent-generated templates, so replacing
 // this HTML later never changes the workflow/dataset wiring.
@@ -185,13 +203,35 @@ function StepTypeGlyph({ type, size = 16 }: { type: string; size?: number }) {
   if (type === 'PublishPageData') return <FileText size={size} />;
   if (type === 'TriggerWorkflow') return <Play size={size} />;
   if (type === 'DelegateSubtasks') return <Network size={size} />;
+  if (type === 'TaskBoard') return <Columns3 size={size} />;
   if (type === 'Decide') return <Compass size={size} />;
   return <GitBranch size={size} />;
+}
+
+/** Whether the step spawns an agent that reads `step.agent`. A missing
+ *  step_type counts as Agent (same convention as WorkflowDetail). Decide runs
+ *  a decision model over the System One API and never reads `step.agent`;
+ *  BatchQuickPrompt has its own form and is handled there. */
+function stepRunsAgent(step: WorkflowStep): boolean {
+  return !step.step_type || step.step_type.type === 'Agent' || step.step_type.type === 'DelegateSubtasks';
+}
+
+/** The server's rule for a board tag (`task_board_step::validate_tag`): one tag
+ *  of 1-80 characters, without a comma. `missing` when blank, `invalid` otherwise. */
+function taskBoardTagProblem(tag: string | undefined): 'missing' | 'invalid' | null {
+  const value = tag?.trim() ?? '';
+  if (!value) return 'missing';
+  if ([...value].length > 80 || value.includes(',')) return 'invalid';
+  return null;
 }
 
 function isWorkflowStepIncomplete(step: WorkflowStep): boolean {
   if (step.step_type?.type === 'BatchQuickPrompt') {
     return !step.batch_quick_prompt_id || !step.batch_items_from?.trim();
+  }
+  if (step.step_type?.type === 'TaskBoard') {
+    // The tag scopes every task the step touches; without a valid one the step cannot run.
+    return taskBoardTagProblem(step.task_board?.tag) !== null;
   }
   if (step.step_type?.type === 'ApiCall') {
     return !step.quick_api_id && (
@@ -379,9 +419,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   // a saved step is followed by its durable id instead.
   const followStepRename = (from: string, to: string) => assistantDrafts.renameStep(from, to);
   // Detect if an existing workflow needs advanced mode (multi-step, cron, hooks, etc.)
+  // A single step that is not an Agent step (TaskBoard, ApiCall, …) has no prompt
+  // for the simple wizard to edit, so it opens in advanced mode on its step.
+  const soleStep = editWorkflow?.steps?.length === 1 ? editWorkflow.steps[0] : undefined;
   const needsAdvanced = isEdit && (
     !!initialStepId || focusedStepOnly ||
     (editWorkflow.steps?.length ?? 0) > 1 ||
+    (!!soleStep?.step_type && soleStep.step_type.type !== 'Agent') ||
     editWorkflow.trigger?.type !== 'Manual' ||
     editWorkflow.workspace_config ||
     editWorkflow.safety?.sandbox ||
@@ -2249,9 +2293,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               step.stall_timeout_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
             const multiAgentReview = step.multi_agent_review;
             const activeStepType = step.step_type?.type ?? 'Agent';
-            const activeTypeOption = [...STEP_TYPE_GROUPS.flatMap(group => group.options), DELEGATE_SUBTASKS_OPTION]
+            const activeTypeOption = [...STEP_TYPE_GROUPS.flatMap(group => group.options), DELEGATE_SUBTASKS_OPTION, TASK_BOARD_OPTION]
               .find(option => option.type === activeStepType)
-              ?? STEP_TYPE_GROUPS[0].options[0];
+              ?? UNKNOWN_STEP_TYPE_OPTION;
+            const activeTypeLabel = activeTypeOption === UNKNOWN_STEP_TYPE_OPTION
+              ? t(UNKNOWN_STEP_TYPE_OPTION.labelKey).replace('{0}', activeStepType)
+              : t(activeTypeOption.labelKey);
             const typePickerOpen = expandedStepTypePicker === i;
 
             const selectStepType = (option: StepTypeOption) => {
@@ -2348,7 +2395,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     </span>
                     <span className="wf-step-type-current-copy">
                       <small>{t('wiz.stepType')}</small>
-                      <strong>{t(activeTypeOption.labelKey)}</strong>
+                      <strong>{activeTypeLabel}</strong>
                       <span>{t(activeTypeOption.hintKey)}</span>
                     </span>
                     <span className="wf-step-type-current-action">
@@ -2434,7 +2481,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {hasShadowBlock(step) && renderStepFallback(step, i)}
                   </div>
                 )}
-                {step.step_type?.type !== 'BatchQuickPrompt' && (isAgentRestricted(agentAccess, step.agent, workflowAccess) || requiresFullAccessToRun(agentAccess, step.agent)) && (
+                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess) || requiresFullAccessToRun(agentAccess, step.agent)) && (
                   <div className="wf-restricted-warning">
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
@@ -3867,10 +3914,46 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 })() : step.step_type?.type === 'TaskBoard' ? (
                   <div className="wf-json-data-form" data-testid="task-board-form">
                     <div className="wf-batch-intro">
-                      <FileText size={14} />
+                      <Columns3 size={14} />
                       <span>{t('wiz.stepTypeTaskBoardHint')}</span>
                     </div>
-                    <code className="text-2xs">{`${step.task_board?.operation ?? 'read'} · ${step.task_board?.tag ?? ''}`}</code>
+                    {(() => {
+                      const tagProblem = taskBoardTagProblem(step.task_board?.tag);
+                      const tagId = `wiz-step-${i}-task-board-tag`;
+                      return (
+                        <>
+                          <label className="wf-label" htmlFor={tagId}>
+                            {t('wiz.taskBoardTagLabel')} <span aria-hidden="true">*</span>
+                          </label>
+                          <input
+                            id={tagId}
+                            className="wf-input"
+                            data-testid="task-board-tag"
+                            aria-label={t('wiz.taskBoardTagLabel')}
+                            value={step.task_board?.tag ?? ''}
+                            aria-invalid={tagProblem !== null}
+                            aria-describedby={`${tagId}-rule`}
+                            onChange={e => updateStep(i, {
+                              task_board: {
+                                operation: 'read', task: '', before: '', column: '', title: '', description: '', tags: '',
+                                ...step.task_board,
+                                tag: e.target.value,
+                              },
+                            })}
+                          />
+                          <div id={`${tagId}-rule`} className="wf-field-hint">{t('wiz.taskBoardTagRule')}</div>
+                          <div className="wf-field-hint" data-testid="task-board-operation">
+                            {t('wiz.taskBoardOperation', step.task_board?.operation ?? 'read')}
+                          </div>
+                          {tagProblem && (
+                            <div className="wf-restricted-warning wf-task-board-tag-reason" data-testid="task-board-tag-reason">
+                              <AlertTriangle size={12} />
+                              <span>{t(tagProblem === 'missing' ? 'wiz.taskBoardTagMissing' : 'wiz.taskBoardTagInvalid')}</span>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 ) : step.step_type?.type === 'PublishPageData' ? (() => {
                   const config = step.page_publish ?? { page_id: '', writes: [] };
@@ -4830,6 +4913,18 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         </p>
                       </div>
 
+                      {/* The owner's browser: a human choice, confirmed when turned on. */}
+                      {(!step.step_type || step.step_type.type === 'Agent') && (
+                        <StepOwnerBrowser
+                          testId={`wf-step-owner-browser-${i}`}
+                          step={step}
+                          t={t}
+                          onChange={enabled => updateStep(i, {
+                            agent_settings: { ...step.agent_settings, owner_browser: enabled ? true : undefined } as WorkflowStep['agent_settings'],
+                          })}
+                        />
+                      )}
+
                       {/* KT-1459 — what this step re-runs beside its main execution. */}
                       {(!step.step_type || step.step_type.type === 'Agent') && (
                         <StepShadowsEditor
@@ -5769,6 +5864,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             if (isDelegateSubtasksIncomplete(s)) {
               errors.push(t('wiz.errorDelegateSubtasksConfig').replace('{0}', label));
             }
+          } else if (s.step_type?.type === 'TaskBoard') {
+            if (taskBoardTagProblem(s.task_board?.tag) !== null) {
+              errors.push(t('wiz.errorTaskBoardTag').replace('{0}', label));
+            }
           } else if (!s.prompt_template && !s.quick_prompt_id) {
             // Agent step needs SOIT un prompt_template, SOIT une référence
             // vers un QuickPrompt. Le runner hydrate le second au run-time.
@@ -5836,7 +5935,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             onClick={handleSave}
             disabled={saveDisabled}
           >
-            {saving ? <Loader2 size={12} /> : <Check size={12} />}
+            {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
             {isEdit ? t('wiz.save') : t('wiz.create')}
           </button>
         )}

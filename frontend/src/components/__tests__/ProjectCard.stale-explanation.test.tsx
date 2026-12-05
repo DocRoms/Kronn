@@ -35,7 +35,7 @@ const PROJECT: Project = {
   repo_url: null, token_override: null, ai_config: { detected: false, configs: [] },
   audit_status: 'Audited', briefing_notes: '# Project Briefing',
   ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
-  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 
 const AGENT: AgentDetection = {
@@ -141,7 +141,7 @@ beforeEach(() => {
 describe('KT-1218 — the stale-section explanation is reachable everywhere', () => {
   it('opens from the compact header summary', async () => {
     render(card({ view: 'overview' }));
-    const header = document.querySelector('.project-detail-actions') as HTMLElement;
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
     const summary = await within(header).findByTestId('project-doc-state-summary');
     await waitFor(() => expect(summary).toHaveTextContent('docState.summaryAttention 2'));
     expect(screen.queryByTestId('revalidate-panel')).toBeNull();
@@ -152,7 +152,7 @@ describe('KT-1218 — the stale-section explanation is reachable everywhere', ()
 
   it('opens from the compact header primary action', async () => {
     render(card({ view: 'overview' }));
-    const header = document.querySelector('.project-detail-actions') as HTMLElement;
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
     fireEvent.click(await within(header).findByTestId('project-revalidate'));
     await expectStaleExplanation();
   });

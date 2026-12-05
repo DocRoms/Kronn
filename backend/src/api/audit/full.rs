@@ -744,6 +744,7 @@ pub async fn full_audit_opened(
         }
         drop_guard.set_run_id(audit_run_id.clone());
         agent_launcher.bind_run(&audit_run_id);
+        agent_launcher.bind_project(&project_id);
 
         // KT-931 — a resumed run INHERITS the steps its predecessor completed
         // cleanly, recorded on its own row before anything else can interrupt
@@ -1791,6 +1792,7 @@ pub async fn full_audit_opened(
                         tier: audit_tier,
                         project_path: project_path.clone(),
                         project_path_str: project_path_str.clone(),
+                        project_id: project_id.clone(),
                         tokens: tokens.clone(),
                         step_target: analysis_step.target_file.to_string(),
                     };

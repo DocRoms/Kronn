@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projects } from '../../lib/api';
 import type { ProjectDockerStatus } from '../../types/generated';
 import { ProjectDockerPanel } from '../ProjectDockerPanel';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
@@ -84,6 +85,24 @@ describe('ProjectDockerPanel', () => {
       output: '2026-08-30T08:00:00Z web ready',
       fetched_at: '2026-08-30T08:00:01Z',
     });
+  });
+
+  it('makes Start all the one solid button, in the accent primary, and no button green (KT-1899)', async () => {
+    render(<ProjectDockerPanel projectId="project-1" toast={vi.fn()} onOpenConfig={vi.fn()} />);
+    await screen.findByText('worker');
+    const startAll = expectOnePrimary('projects.docker.startAll');
+    expect(startAll).toHaveClass('ui-button');
+    // The uncreated worker's own Start is neutral now: no green, no second solid.
+    const start = screen.getByRole('button', { name: 'projects.docker.start' });
+    expect(start).not.toHaveClass('is-primary');
+    expect(start).not.toHaveAttribute('data-variant');
+  });
+
+  it('makes Retry the one solid button while Docker is unreachable (KT-1899)', async () => {
+    vi.mocked(projects.dockerStatus).mockResolvedValueOnce({ ...composeStatus, daemon_available: false, services: [] });
+    render(<ProjectDockerPanel projectId="project-1" toast={vi.fn()} onOpenConfig={vi.fn()} />);
+    await screen.findByText('projects.docker.unavailableTitle');
+    expectOnePrimary('projects.docker.retry');
   });
 
   it('explains how to enable the tab when the project has no Compose file', async () => {

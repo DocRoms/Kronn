@@ -654,6 +654,7 @@ pub async fn run_partial_pipeline(
         }
         drop_guard.set_run_id(audit_run_id.clone());
         agent_launcher.bind_run(&audit_run_id);
+        agent_launcher.bind_project(&project_id_for_progress);
         super::full::stop_validation_agents(&state, &project_id_for_progress).await;
         let provenance_writer = if revalidation.is_some() {
             crate::core::doc_provenance::DocWriter::Revalidation

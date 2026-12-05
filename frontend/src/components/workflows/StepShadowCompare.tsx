@@ -20,7 +20,7 @@ import type { ShadowExecution, ShadowMergeReport, StepShadowComparison } from '.
 import { useStepShadows } from './useStepShadows';
 import { StepFallbackHops } from '../FallbackNoticeLine';
 import { ExecutionArtifact, StepArtifactMosaic, type StepArtifactContext } from './StepArtifactControls';
-import '../QPHistoryDrawer.css';
+import '../VersionHistory.css';
 
 const MAX_OUTPUT = 6000;
 type Translate = (key: string, ...args: (string | number)[]) => string;

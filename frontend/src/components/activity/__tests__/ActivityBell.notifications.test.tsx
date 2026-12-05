@@ -66,8 +66,8 @@ describe('the orange dot', () => {
     expect(bell).toHaveAccessibleName('Activité — rien en cours — 1 non lue(s)');
 
     await act(async () => { fireEvent.click(bell); });
-    // Pending errors open the panel on Notifications: reading it clears the dot.
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'true');
+    // « Récemment » is in the panel: opening it reads it and clears the dot.
+    expect(screen.getByTestId('notifications-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('activity-bell-dot')).toBeNull();
   });
 });
@@ -85,12 +85,12 @@ describe('the panel that opens by itself', () => {
     expect(screen.queryByTestId('activity-panel')).toBeNull();
   });
 
-  it('opens on Notifications when the outage lasts about 10 s, and closes itself once it is resolved', async () => {
+  it('opens on « Récemment » when the outage lasts about 10 s, and closes itself once it is resolved', async () => {
     await renderBell();
     act(() => { confirmOutage(Date.now()); });
     await tick(OUTAGE_AUTO_OPEN_MS + 1_000);
     expect(screen.getByTestId('activity-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('notifications-tab')).toBeInTheDocument();
     expect(screen.getByTestId('notif-outage')).toBeInTheDocument();
 
     act(() => { noteBackendAnswered(); });
@@ -119,10 +119,10 @@ describe('the panel that opens by itself', () => {
   it('leaves a panel the owner already has open alone', async () => {
     const bell = await renderBell();
     await act(async () => { fireEvent.click(bell); });
-    expect(screen.getByTestId('activity-tab-progress')).toHaveAttribute('aria-selected', 'true');
+    const panel = screen.getByTestId('activity-panel');
     act(() => { confirmOutage(Date.now()); });
     await tick(OUTAGE_AUTO_OPEN_MS + 1_000);
-    expect(screen.getByTestId('activity-tab-progress')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('activity-panel')).toBe(panel);
     act(() => { noteBackendAnswered(); });
     expect(screen.getByTestId('activity-panel')).toBeInTheDocument();
   });
@@ -151,36 +151,42 @@ describe('the notices of the install (KT-1686)', () => {
   });
 });
 
-describe('what is in progress (KT-1684)', () => {
+describe('what is in progress (KT-1684) and what waits (KT-2247)', () => {
   const row = (id: string, compartment: string) => ({
     id, type: 'agent_turn', compartment, state: 'running', source: 'test', title: id,
     started_at: '2026-11-10T11:56:00Z', stalled: false, actions: [],
   });
 
-  it('shows the number in progress beside the bell, apart from what waits, and nothing on hover', async () => {
+  it('counts only what waits on the bell; what runs is in its name and in « En cours »', async () => {
     vi.mocked(activityApi.overview).mockResolvedValue({
       rows: [row('a', 'running'), row('b', 'running'), row('c', 'needs_decision')],
       stall_after_secs: 900, generated_at: '2026-11-10T12:00:00Z', unavailable_sources: [],
     } as never);
     const bell = await renderBell();
-    expect(screen.getByTestId('activity-bell-count')).toHaveTextContent('2');
     expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
+    expect(screen.queryByTestId('activity-bell-count')).toBeNull();
+    expect(bell).toHaveAccessibleName('Activité — 1 vous attendent, 2 en cours');
     expect(bell).not.toHaveAttribute('title');
 
-    fireEvent.click(bell);
-    expect(screen.getByTestId('activity-tab-in-progress')).toHaveTextContent('2');
+    await act(async () => { fireEvent.click(bell); });
+    expect(screen.getByTestId('activity-waiting')).toHaveTextContent('c');
+    expect(screen.getByRole('heading', { name: /^En cours/ })).toHaveTextContent('2');
   });
 
-  it('shows no number when nothing is in progress, nor during an outage', async () => {
-    await renderBell();
-    expect(screen.queryByTestId('activity-bell-count')).toBeNull();
-    cleanup();
+  it('shows no badge while nothing waits, however much runs, nor during an outage', async () => {
     vi.mocked(activityApi.overview).mockResolvedValue({
       rows: [row('a', 'running')], stall_after_secs: 900, generated_at: '2026-11-10T12:00:00Z', unavailable_sources: [],
     } as never);
+    const bell = await renderBell();
+    expect(bell).toHaveAttribute('data-running', 'true');
+    expect(screen.queryByTestId('activity-bell-badge')).toBeNull();
+    cleanup();
+    vi.mocked(activityApi.overview).mockResolvedValue({
+      rows: [row('c', 'needs_decision')], stall_after_secs: 900, generated_at: '2026-11-10T12:00:00Z', unavailable_sources: [],
+    } as never);
     await renderBell();
-    expect(screen.getByTestId('activity-bell-count')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-bell-badge')).toBeInTheDocument();
     act(() => { confirmOutage(); });
-    expect(screen.queryByTestId('activity-bell-count')).toBeNull();
+    expect(screen.queryByTestId('activity-bell-badge')).toBeNull();
   });
 });

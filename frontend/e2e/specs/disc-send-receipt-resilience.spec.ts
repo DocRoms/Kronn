@@ -102,7 +102,7 @@ test.describe('Discussion chat — durable send receipt', () => {
     await dashboard.goto();
     await dashboard.navDiscussions.click();
     await page
-      .locator('button.disc-item-open[aria-label^="E2E durable send receipt —"]')
+      .locator('button.collection-row-open[aria-label^="E2E durable send receipt —"]')
       .click();
 
     const composer = page.locator('.disc-composer-textarea');

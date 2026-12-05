@@ -1559,6 +1559,114 @@ async fn discussion_action_invalid_proposals_are_actionable_through_the_real_mes
             .contains("aucune cible")));
 }
 
+/// KT-1896 — Projects, Tasks and Plugins keep their favourite on the object,
+/// like the other lists: each update payload takes `pinned`, the list reads it
+/// back, and a pin alone is not an edit.
+#[tokio::test]
+async fn projects_tasks_and_plugin_configs_take_their_favourite_on_the_object() {
+    let state = test_state();
+    let app = build_router_with_auth(state.clone(), false);
+    let created_at = "2026-11-01T09:00:00+00:00";
+    state
+        .db
+        .with_conn(move |connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at)
+                 VALUES ('fav-project', 'Favourite', '/fixture/fav', ?1, ?1)",
+                [created_at],
+            )?;
+            connection.execute_batch(
+                "INSERT INTO mcp_servers (id, name, transport) VALUES ('fav-server', 'Server', 'stdio');
+                 INSERT INTO mcp_configs (id, server_id, label) VALUES ('fav-config', 'fav-server', 'Config');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, task) = post_json(
+        app.clone(),
+        "/api/planning/tasks",
+        serde_json::json!({"title": "Favourite task", "status": "todo"}),
+    )
+    .await;
+    assert_eq!(task["success"], true, "{task}");
+    let task_id = task["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(task["data"]["pinned"], false, "{task}");
+    let task_updated_at = task["data"]["updated_at"].clone();
+
+    let (status, project) = patch_json(
+        app.clone(),
+        "/api/projects/fav-project",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    assert_eq!(project["data"]["pinned"], true, "{project}");
+    assert_eq!(
+        project["data"]["updated_at"], "2026-11-01T09:00:00Z",
+        "{project}"
+    );
+    let (_, projects) = get_json(app.clone(), "/api/projects").await;
+    assert_eq!(projects["data"][0]["pinned"], true, "{projects}");
+    let (_, missing) = patch_json(
+        app.clone(),
+        "/api/projects/no-such-project",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(missing["success"], false, "{missing}");
+
+    let (_, pinned_task) = patch_json(
+        app.clone(),
+        &format!("/api/planning/tasks/{task_id}"),
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(pinned_task["data"]["pinned"], true, "{pinned_task}");
+    assert_eq!(
+        pinned_task["data"]["updated_at"], task_updated_at,
+        "{pinned_task}"
+    );
+    let journalled = pinned_task["data"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["action"] == "updated")
+        .count();
+    assert_eq!(journalled, 0, "a pin is not journalled: {pinned_task}");
+    let (_, tasks) = get_json(app.clone(), "/api/planning/tasks").await;
+    assert_eq!(tasks["data"]["items"][0]["pinned"], true, "{tasks}");
+
+    // A pin alone needs no encryption secret, and syncs nothing to the
+    // projects' agent files.
+    state.config.write().await.encryption_secret = None;
+    let (_, config) = patch_json(
+        app.clone(),
+        "/api/mcps/configs/fav-config",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(config["success"], true, "{config}");
+    assert_eq!(config["data"]["pinned"], true, "{config}");
+    let (_, overview) = get_json(app.clone(), "/api/mcps").await;
+    let listed = overview["data"]["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|config| config["id"] == "fav-config")
+        .cloned()
+        .unwrap();
+    assert_eq!(listed["pinned"], true, "{overview}");
+
+    let (_, unpinned) = patch_json(
+        app,
+        "/api/mcps/configs/fav-config",
+        serde_json::json!({"pinned": false}),
+    )
+    .await;
+    assert_eq!(unpinned["data"]["pinned"], false, "{unpinned}");
+}
+
 #[tokio::test]
 async fn automation_quick_items_share_a_persistent_favorite_patch() {
     let app = test_app();
@@ -4095,6 +4203,7 @@ async fn artifact_import_identities_are_scoped_per_project_and_deduplicated_on_r
     let now = chrono::Utc::now();
     for id in ["project-a", "project-b"] {
         let project = kronn::models::Project {
+            pinned: false,
             id: id.into(),
             name: id.into(),
             path: format!("/tmp/kronn-test-{id}"),
@@ -4187,6 +4296,7 @@ async fn artifact_import_reuses_a_pre_migration_global_identity_when_importing_i
     let state = test_state();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "proj-repo".into(),
         name: "proj-repo".into(),
         path: "/tmp/kronn-test-proj-repo".into(),
@@ -8716,6 +8826,7 @@ async fn a_project_can_switch_its_agent_files_outside_its_repository_and_back() 
     let repo = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "p-agent-files".into(),
         name: "agent-files".into(),
         path: repo.path().to_string_lossy().into_owned(),
@@ -8785,6 +8896,7 @@ async fn a_project_can_switch_its_agent_files_outside_its_repository_and_back() 
 fn docs_location_project(id: &str, path: &std::path::Path) -> kronn::models::Project {
     let now = chrono::Utc::now();
     kronn::models::Project {
+        pinned: false,
         id: id.into(),
         name: id.into(),
         path: path.to_string_lossy().into_owned(),
@@ -13655,6 +13767,7 @@ async fn bootstrap_find_common_parent_logic() {
     let now = chrono::Utc::now();
     for (name, subdir) in &[("Project A", "project-a"), ("Project B", "project-b")] {
         let project = kronn::models::Project {
+            pinned: false,
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
             path: parent.join(subdir).to_string_lossy().into_owned(),
@@ -14466,6 +14579,7 @@ async fn exec_returns_expected_fields() {
     let state = test_state();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "exec-test-proj".to_string(),
         name: "Exec Test".to_string(),
         path: "/tmp".to_string(),
@@ -16647,6 +16761,7 @@ async fn source_browser_lists_reads_and_searches_project_code() {
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "source-browser-project".into(),
         name: "Source Browser".into(),
         path: repo.path().to_string_lossy().to_string(),
@@ -20284,6 +20399,7 @@ async fn mcp_refresh_detects_project_mcp_json_with_explicit_host_sync_none() {
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "rescan-test-proj".to_string(),
         name: "Rescan Test".to_string(),
         path: project_path,
@@ -20411,6 +20527,7 @@ async fn mcp_refresh_dry_run_previews_without_persisting_then_a_real_run_creates
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "dry-run-test-proj".to_string(),
         name: "Dry Run Test".to_string(),
         path: project_path,
@@ -22741,6 +22858,7 @@ async fn audit_runs_cleanup_flips_running_to_interrupted() {
     // Seed a project + 2 Running audit_runs + 1 Completed.
     let pid = "p-cleanup".to_string();
     let proj = kronn::models::Project {
+        pinned: false,
         id: pid.clone(),
         name: "cleanup-test".into(),
         path: "/tmp/cleanup".into(),
@@ -24408,6 +24526,7 @@ mod cold_api_handlers_tests {
         let now = chrono::Utc::now();
         let project_id = format!("proj-disc-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "TestRepo".into(),
             path: repo_path.to_string_lossy().to_string(),
@@ -24637,6 +24756,7 @@ mod cold_api_handlers_tests {
         let now = chrono::Utc::now();
         let project_id = format!("proj-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "ProjTestRepo".into(),
             path: repo_path.to_string_lossy().to_string(),
@@ -28245,6 +28365,7 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
 
         let project_id = format!("proj-audit-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "AuditTestProj".into(),
             path: path.to_string_lossy().to_string(),
@@ -33598,18 +33719,54 @@ async fn workflow_export_lists_what_it_names_and_does_not_carry() {
         exported.get("referenced_directives").is_none(),
         "{exported}"
     );
+    // KT-2206 — the workflow the script names travels by default; what no
+    // longer exists here is named, apart.
     assert_eq!(
         exported["not_carried"],
         serde_json::json!([
             {"kind": "directive", "id": directive, "named_in": "Scripted › review"},
             {"kind": "skill", "id": gone, "named_in": "Scripted › review"},
-            {"kind": "workflow", "id": other, "named_in": "Scripted › ctx"},
         ]),
+        "{exported}"
+    );
+    assert_eq!(exported["referenced_workflows"][0]["id"], other.as_str());
+    let rows: Vec<_> = exported["cited"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["kind"].clone(),
+                row["included"].clone(),
+                row["missing"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("directive".into(), false.into(), true.into()),
+            ("skill".into(), false.into(), true.into()),
+            ("workflow".into(), true.into(), false.into()),
+        ],
         "{exported}"
     );
     let bundled = exported["referenced_skills"].as_array().unwrap();
     assert_eq!(bundled.len(), 1, "{exported}");
     assert_eq!(bundled[0]["id"], kept.as_str());
+
+    // Removed from the summary, it is named and not carried.
+    let (_, without) = get_json(
+        app.clone(),
+        &format!("/api/workflows/{workflow}/export?exclude={other}"),
+    )
+    .await;
+    assert!(without.get("referenced_workflows").is_none(), "{without}");
+    assert_eq!(
+        without["not_carried"][2],
+        serde_json::json!({"kind": "workflow", "id": other, "named_in": "Scripted › ctx"}),
+        "{without}"
+    );
 
     let (_, clean) = get_json(app, &format!("/api/workflows/{other}/export")).await;
     assert!(clean.get("not_carried").is_none(), "{clean}");
@@ -34846,6 +35003,7 @@ async fn project_using_review(state: &AppState, id: &str, root: &std::path::Path
     std::fs::write(dir.join("SKILL.md"), "---\nname: review\n---\nReview it.\n").unwrap();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: id.into(),
         name: id.into(),
         path: root.to_string_lossy().to_string(),
@@ -35251,4 +35409,1844 @@ async fn a_second_project_imports_the_same_repository_artifact() {
         })
         .await
         .unwrap();
+}
+
+/// KT-2206 — ids pasted in scripts: `ROOT`'s Exec step names `CITED` (in no
+/// typed field) and `CHILD` (also its sub-workflow), and `CITED`'s script
+/// names `DEEP`. Both exports carry all four, one summary row per object
+/// cited outside the typed fields; an excluded row leaves; both imports
+/// rewrite every pasted id to the copy and say how many in the preview.
+mod kt2206_pasted_ids {
+    use super::*;
+
+    const ROOT: &str = "7a1c0e52-3b4d-4e5f-8a9b-000000000001";
+    const CITED: &str = "0ceb120c-3b4d-4e5f-8a9b-000000000002";
+    const CHILD: &str = "a8d6ea42-3b4d-4e5f-8a9b-000000000003";
+    const DEEP: &str = "2ce54e58-3b4d-4e5f-8a9b-000000000004";
+    const PAGE: &str = "5339449f-3b4d-4e5f-8a9b-000000000005";
+
+    fn workflow(id: &str, name: &str, steps: Value) -> kronn::models::Workflow {
+        let now = chrono::Utc::now();
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": name, "project_id": "kt2206-project",
+            "trigger": {"type": "Manual"}, "steps": steps,
+            "actions": [], "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
+            "workspace_config": null, "concurrency_limit": null, "guards": null, "artifacts": {},
+            "on_failure": [], "exec_allowlist": ["echo"], "variables": [], "enabled": false, "pinned": false,
+            "created_at": now, "updated_at": now,
+        }))
+        .unwrap()
+    }
+
+    fn echo(name: &str, args: Value) -> Value {
+        serde_json::json!({"name": name, "step_type": {"type": "Exec"}, "exec_command": "echo", "exec_args": args})
+    }
+
+    /// The project folder lives as long as the returned guard.
+    async fn source() -> (AppState, tempfile::TempDir) {
+        let state = test_state();
+        let project_dir = tempfile::tempdir().unwrap();
+        let project_path = project_dir.path().to_string_lossy().into_owned();
+        let workflows = [
+            workflow(
+                ROOT,
+                "Suivi",
+                serde_json::json!([
+                    {
+                        "name": "cycle", "step_type": {"type": "Exec"}, "exec_command": "echo",
+                        "exec_args": [format!("WF_JIRA_LIRE='{CITED}'"), format!("WF_PHASE='{}'", CHILD.to_uppercase())],
+                        "exec_stdin": format!("trigger {CITED}"),
+                    },
+                    {"name": "phase", "step_type": {"type": "SubWorkflow"}, "sub_workflow_id": CHILD},
+                ]),
+            ),
+            workflow(
+                CITED,
+                "autoCode — lecture Jira",
+                serde_json::json!([echo("read", serde_json::json!([format!("NEXT={DEEP}")]))]),
+            ),
+            workflow(
+                CHILD,
+                "demo_web phase",
+                serde_json::json!([echo("go", serde_json::json!(["x"]))]),
+            ),
+            workflow(
+                DEEP,
+                "autoCode — transition Jira",
+                serde_json::json!([echo("go", serde_json::json!(["y"]))]),
+            ),
+        ];
+        let now = chrono::Utc::now();
+        let page = kronn::models::LivePage {
+            id: PAGE.into(),
+            project_id: None,
+            title: "Suivi de la team".into(),
+            slug: "suivi-de-la-team".into(),
+            current_revision_id: "kt2206-rev".into(),
+            data_revision: 0,
+            created_at: now,
+            updated_at: now,
+            last_published_at: None,
+            pinned: false,
+            archived: false,
+            html_size_bytes: 0,
+        };
+        let revision = kronn::models::LivePageRevision {
+            id: "kt2206-rev".into(),
+            page_id: PAGE.into(),
+            revision: 1,
+            html: format!(
+                r#"<script type="application/kronn-action" data-action-id="go">{{"kind":"workflow","target_id":"{ROOT}"}}</script>"#
+            ),
+            created_by_agent: None,
+            created_at: now,
+        };
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO projects (id,name,path,created_at,updated_at) VALUES ('kt2206-project','Équipe',?1,?2,?2)",
+                    rusqlite::params![
+                        project_path,
+                        now.to_rfc3339()
+                    ],
+                )?;
+                for workflow in &workflows {
+                    kronn::db::workflows::insert_workflow(conn, workflow)?;
+                }
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        (state, project_dir)
+    }
+
+    fn ids(list: &Value) -> Vec<String> {
+        let mut ids: Vec<String> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| item["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn assert_cited_rows(cited: &Value) {
+        assert_eq!(ids(cited), [CITED, DEEP], "{cited}");
+        let row = cited
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == CITED)
+            .unwrap();
+        assert_eq!(row["kind"], "workflow");
+        assert_eq!(row["name"], "autoCode — lecture Jira");
+        assert_eq!(row["project"], "Équipe");
+        assert_eq!(row["included"], true);
+        assert_eq!(row["missing"], false);
+        // Two texts of one step name it: one place.
+        assert_eq!(
+            row["named_in"],
+            serde_json::json!([{"workflow_id": ROOT, "owner": "Suivi", "step": "cycle"}])
+        );
+    }
+
+    /// Every id of a source object an imported workflow still writes.
+    async fn exporter_ids_left(target: &AppState) -> Vec<String> {
+        let workflows = target
+            .db
+            .with_conn(kronn::db::workflows::list_workflows)
+            .await
+            .unwrap();
+        assert_eq!(workflows.len(), 4, "the four workflows are imported");
+        let text = serde_json::to_string(&workflows).unwrap().to_lowercase();
+        [ROOT, CITED, CHILD, DEEP, PAGE]
+            .into_iter()
+            .filter(|id| text.contains(id))
+            .map(String::from)
+            .collect()
+    }
+
+    /// The imported root's script, with the ids of the copies of `CITED` and
+    /// `CHILD`; the other pasted ids are checked here.
+    async fn imported_script(target: &AppState) -> (Vec<String>, String, String) {
+        let workflows = target
+            .db
+            .with_conn(kronn::db::workflows::list_workflows)
+            .await
+            .unwrap();
+        let id_of = |name: &str| {
+            workflows
+                .iter()
+                .find(|w| w.name == name)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let root = workflows.iter().find(|w| w.name == "Suivi").unwrap();
+        let cited = workflows
+            .iter()
+            .find(|w| w.name == "autoCode — lecture Jira")
+            .unwrap();
+        assert_eq!(
+            root.steps[1].sub_workflow_id.as_deref(),
+            Some(id_of("demo_web phase").as_str())
+        );
+        assert_eq!(
+            root.steps[0].exec_stdin.as_deref(),
+            Some(format!("trigger {}", id_of("autoCode — lecture Jira")).as_str())
+        );
+        assert_eq!(
+            cited.steps[0].exec_args,
+            [format!("NEXT={}", id_of("autoCode — transition Jira"))]
+        );
+        (
+            root.steps[0].exec_args.clone(),
+            id_of("autoCode — lecture Jira"),
+            id_of("demo_web phase"),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_workflow_export_carries_what_its_scripts_cite_and_the_import_names_the_copies() {
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state, false);
+        let (status, exported) =
+            get_json(app.clone(), &format!("/api/workflows/{ROOT}/export")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ids(&exported["referenced_workflows"]), [CITED, DEEP, CHILD]);
+        assert_cited_rows(&exported["cited"]);
+        assert!(exported.get("not_carried").is_none(), "{exported}");
+
+        // Removing a row leaves it, and what only it cited, out of the file.
+        let (_, without) = get_json(
+            app.clone(),
+            &format!("/api/workflows/{ROOT}/export?exclude={CITED}"),
+        )
+        .await;
+        assert_eq!(ids(&without["referenced_workflows"]), [CHILD]);
+        assert_eq!(ids(&without["cited"]), [CITED]);
+        assert_eq!(without["cited"][0]["included"], false);
+        assert_eq!(without["not_carried"][0]["id"], CITED, "{without}");
+
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let request = serde_json::json!({"content": exported.to_string(), "project_id": null});
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        assert_eq!(preview["success"], true, "{preview}");
+        // CITED twice and CHILD once in ROOT's step, DEEP once in CITED's.
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 4, "{preview}");
+        let (_, imported) = post_json(target, "/api/workflows/import", request).await;
+        assert_eq!(imported["success"], true, "{imported}");
+        let (args, cited, child) = imported_script(&target_state).await;
+        assert_eq!(
+            args,
+            [
+                format!("WF_JIRA_LIRE='{cited}'"),
+                format!("WF_PHASE='{child}'")
+            ]
+        );
+        assert_eq!(exporter_ids_left(&target_state).await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn an_artifact_export_carries_what_its_scripts_cite_and_the_import_names_the_copies() {
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state, false);
+        let (_, exported) = get_json(app.clone(), &format!("/api/pages/{PAGE}/export")).await;
+        assert_eq!(exported["success"], true, "{exported}");
+        let bundle = &exported["data"];
+        assert_eq!(
+            ids(&bundle["referenced_workflows"]),
+            [CITED, DEEP, ROOT, CHILD]
+        );
+        assert_cited_rows(&bundle["cited"]);
+        assert!(bundle.get("not_carried").is_none(), "{bundle}");
+
+        let (_, without) = get_json(
+            app.clone(),
+            &format!("/api/pages/{PAGE}/export?exclude={CITED}"),
+        )
+        .await;
+        assert_eq!(ids(&without["data"]["referenced_workflows"]), [ROOT, CHILD]);
+        assert_eq!(without["data"]["cited"][0]["included"], false);
+
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let mut request = serde_json::json!({"content": bundle.to_string()});
+        let (_, preview) =
+            post_json(target.clone(), "/api/pages/import/preview", request.clone()).await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 4, "{preview}");
+        request["preview_digest"] = preview["data"]["digest"].clone();
+        let (_, imported) = post_json(target, "/api/pages/import", request).await;
+        assert_eq!(imported["success"], true, "{imported}");
+        let (args, cited, child) = imported_script(&target_state).await;
+        assert_eq!(
+            args,
+            [
+                format!("WF_JIRA_LIRE='{cited}'"),
+                format!("WF_PHASE='{child}'")
+            ]
+        );
+        assert_eq!(exporter_ids_left(&target_state).await, Vec::<String>::new());
+    }
+
+    const ROOT2: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000011";
+    const W2: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000012";
+    const W3: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000013";
+    const QP1: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000014";
+    const BROKEN: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000015";
+    const PAGE2: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000016";
+
+    fn row<'a>(cited: &'a Value, id: &str) -> &'a Value {
+        cited
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("no row {id}: {cited}"))
+    }
+
+    /// A page whose only action runs `workflow`.
+    fn page_running(
+        id: &str,
+        slug: &str,
+        workflow: &str,
+    ) -> (kronn::models::LivePage, kronn::models::LivePageRevision) {
+        let now = chrono::Utc::now();
+        let revision_id = format!("{id}-rev");
+        (
+            kronn::models::LivePage {
+                id: id.into(),
+                project_id: None,
+                title: slug.into(),
+                slug: slug.into(),
+                current_revision_id: revision_id.clone(),
+                data_revision: 0,
+                created_at: now,
+                updated_at: now,
+                last_published_at: None,
+                pinned: false,
+                archived: false,
+                html_size_bytes: 0,
+            },
+            kronn::models::LivePageRevision {
+                id: revision_id,
+                page_id: id.into(),
+                revision: 1,
+                html: format!(
+                    r#"<script type="application/kronn-action" data-action-id="go">{{"kind":"workflow","target_id":"{workflow}"}}</script>"#
+                ),
+                created_by_agent: None,
+                created_at: now,
+            },
+        )
+    }
+
+    /// [`source`], plus `ROOT2` (run by `PAGE2`), whose script cites `W2` and
+    /// `BROKEN`, a page whose first revision is not written. `W2` uses `QP1`
+    /// and `W3` by type.
+    async fn typed_source() -> (AppState, tempfile::TempDir) {
+        let (state, project_dir) = source().await;
+        let workflows = [
+            workflow(
+                ROOT2,
+                "Relais",
+                serde_json::json!([echo(
+                    "cycle",
+                    serde_json::json!([format!("W={W2}"), format!("P={BROKEN}")])
+                )]),
+            ),
+            workflow(
+                W2,
+                "Cité",
+                serde_json::json!([
+                    {"name": "ask", "step_type": {"type": "Agent"}, "prompt_template": "Go", "quick_prompt_id": QP1},
+                    {"name": "sub", "step_type": {"type": "SubWorkflow"}, "sub_workflow_id": W3},
+                ]),
+            ),
+            workflow(
+                W3,
+                "Sous",
+                serde_json::json!([echo("go", serde_json::json!(["z"]))]),
+            ),
+        ];
+        let now = chrono::Utc::now();
+        let prompt: kronn::models::QuickPrompt = serde_json::from_value(serde_json::json!({
+            "id": QP1, "name": "Ask", "icon": "x", "prompt_template": "Go", "variables": [],
+            "agent": "ClaudeCode", "project_id": null, "created_at": now, "updated_at": now,
+        }))
+        .unwrap();
+        let (page, revision) = page_running(PAGE2, "relais", ROOT2);
+        state
+            .db
+            .with_conn(move |conn| {
+                for workflow in &workflows {
+                    kronn::db::workflows::insert_workflow(conn, workflow)?;
+                }
+                kronn::db::quick_prompts::insert_quick_prompt(conn, &prompt)?;
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                conn.execute(
+                    "INSERT INTO live_pages(id, project_id, title, slug, created_at, updated_at) \
+                     VALUES (?1, NULL, 'Brouillon', 'brouillon', ?2, ?2)",
+                    rusqlite::params![BROKEN, now.to_rfc3339()],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        (state, project_dir)
+    }
+
+    /// Review KT-2206 #1 and #4 — what a cited workflow uses by type is no
+    /// row and leaves with it; a cited page that cannot be read is a row left
+    /// out with the reason, and the export still succeeds.
+    #[tokio::test]
+    async fn what_a_cited_workflow_uses_by_type_is_no_row_and_leaves_with_it() {
+        let (state, _project_dir) = typed_source().await;
+        let app = build_router_with_auth(state, false);
+        let (status, exported) =
+            get_json(app.clone(), &format!("/api/workflows/{ROOT2}/export")).await;
+        assert_eq!(status, StatusCode::OK, "{exported}");
+        assert_eq!(ids(&exported["referenced_workflows"]), [W2, W3]);
+        assert_eq!(ids(&exported["referenced_quick_prompts"]), [QP1]);
+        assert_eq!(
+            ids(&exported["cited"]),
+            [W2, BROKEN],
+            "{}",
+            exported["cited"]
+        );
+        assert_eq!(row(&exported["cited"], W2)["included"], true);
+        assert_eq!(row(&exported["cited"], BROKEN)["included"], false);
+
+        // Removing W2 removes what only it brought.
+        let (_, without) = get_json(
+            app.clone(),
+            &format!("/api/workflows/{ROOT2}/export?exclude={W2}"),
+        )
+        .await;
+        assert_eq!(ids(&without["referenced_workflows"]), Vec::<String>::new());
+        assert_eq!(
+            ids(&without["referenced_quick_prompts"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(ids(&without["cited"]), [W2, BROKEN]);
+        assert_eq!(row(&without["cited"], W2)["included"], false);
+
+        // The Artifact export: the same rows, the unreadable page with why.
+        let (_, exported) = get_json(app, &format!("/api/pages/{PAGE2}/export")).await;
+        assert_eq!(exported["success"], true, "{exported}");
+        let bundle = &exported["data"];
+        assert_eq!(ids(&bundle["referenced_workflows"]), [ROOT2, W2, W3]);
+        assert_eq!(ids(&bundle["referenced_quick_prompts"]), [QP1]);
+        assert_eq!(ids(&bundle["cited"]), [W2, BROKEN], "{}", bundle["cited"]);
+        let broken = row(&bundle["cited"], BROKEN);
+        assert_eq!(broken["kind"], "page");
+        assert_eq!(broken["included"], false);
+        assert_eq!(broken["reason"], "unreadable", "{broken}");
+    }
+
+    /// Review KT-2206 #3 — the MCP clone follows no citation and keeps the
+    /// pasted ids: its scripts call the originals, as before KT-2206.
+    #[tokio::test]
+    async fn a_clone_follows_no_citation_and_keeps_calling_the_originals() {
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let (_, exported) = get_json(
+            app.clone(),
+            &format!("/api/workflows/{ROOT}/export?follow_cited=false"),
+        )
+        .await;
+        assert_eq!(ids(&exported["referenced_workflows"]), [CHILD]);
+        assert_eq!(ids(&exported["cited"]), [CITED]);
+        assert_eq!(exported["cited"][0]["included"], false);
+        let request = serde_json::json!({
+            "content": exported.to_string(), "project_id": "kt2206-project", "keep_pasted": true,
+        });
+        let (_, preview) = post_json(
+            app.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 0, "{preview}");
+        let (_, imported) = post_json(app, "/api/workflows/import", request).await;
+        assert_eq!(imported["success"], true, "{imported}");
+        let clone = &imported["data"];
+        assert_eq!(
+            clone["steps"][0]["exec_args"],
+            serde_json::json!([
+                format!("WF_JIRA_LIRE='{CITED}'"),
+                format!("WF_PHASE='{}'", CHILD.to_uppercase())
+            ])
+        );
+        assert_ne!(
+            clone["steps"][1]["sub_workflow_id"], CHILD,
+            "the child is copied"
+        );
+    }
+
+    /// Review KT-2206 #9 — an object the import reuses keeps its pasted ids:
+    /// it stays reusable when one it names is created, as before KT-2206.
+    #[tokio::test]
+    async fn an_object_the_import_reuses_stays_reusable_when_one_it_names_is_created() {
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let (_, exported) = get_json(app.clone(), &format!("/api/pages/{PAGE}/export")).await;
+        let content = exported["data"].to_string();
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute("DELETE FROM workflows WHERE id = ?1", [DEEP])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let disposition = |preview: &Value, id: &str| {
+            preview["data"]["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["source_id"] == id)
+                .unwrap()["disposition"]
+                .clone()
+        };
+        for choices in [
+            serde_json::json!([]),
+            serde_json::json!([{"kind": "workflow", "source_id": CITED, "action": "reuse", "target_id": CITED}]),
+        ] {
+            let request = serde_json::json!({
+                "content": content, "project_id": "kt2206-project", "choices": choices,
+            });
+            let (_, preview) = post_json(app.clone(), "/api/pages/import/preview", request).await;
+            assert_eq!(preview["success"], true, "{preview}");
+            assert_eq!(preview["data"]["can_import"], true, "{preview}");
+            assert!(
+                preview["data"]["issues"]
+                    .as_array()
+                    .is_none_or(|issues| issues.is_empty()),
+                "{preview}"
+            );
+            assert_eq!(disposition(&preview, DEEP), "create");
+            assert_eq!(disposition(&preview, CITED), "reuse", "{preview}");
+        }
+    }
+
+    /// Review KT-2206 #2 — a bundled skill whose text names a workflow:
+    /// both exports follow it, and both imports write the skill with the
+    /// copy's id.
+    #[tokio::test]
+    async fn a_bundled_skill_names_the_copy_of_the_workflow_its_text_cites() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "a_bundled_skill_names_the_copy_of_the_workflow_its_text_cites",
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fresh_skill_dir(&root, "source");
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let skill = create_skill(app.clone(), "Relais", &format!("Trigger {CITED}.")).await;
+        let reviewed = skill_workflow(app.clone(), serde_json::json!([skill])).await;
+        let (page, revision) = page_running(PAGE2, "relais", &reviewed);
+        state
+            .db
+            .with_conn(move |conn| {
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (_, workflow_file) =
+            get_json(app.clone(), &format!("/api/workflows/{reviewed}/export")).await;
+        assert_eq!(ids(&workflow_file["referenced_workflows"]), [CITED, DEEP]);
+        let row = &workflow_file["cited"][0];
+        assert_eq!(row["id"], CITED);
+        assert_eq!(row["named_in"], serde_json::json!([{"owner": "Relais"}]));
+        let (_, artifact_file) = get_json(app, &format!("/api/pages/{PAGE2}/export")).await;
+        assert_eq!(artifact_file["success"], true, "{artifact_file}");
+        let artifact_file = artifact_file["data"].clone();
+        let mut carried = vec![CITED.to_string(), DEEP.to_string(), reviewed.clone()];
+        carried.sort();
+        assert_eq!(ids(&artifact_file["referenced_workflows"]), carried);
+
+        // What the imported skill says, and the id of the copy of CITED.
+        async fn imported(target: &AppState, app: Router) -> (String, String) {
+            let workflows = target
+                .db
+                .with_conn(kronn::db::workflows::list_workflows)
+                .await
+                .unwrap();
+            let cited = workflows
+                .iter()
+                .find(|w| w.name == "autoCode — lecture Jira")
+                .unwrap()
+                .id
+                .clone();
+            let (_, listed) = get_json(app, "/api/skills").await;
+            let skill = listed["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == "Relais")
+                .unwrap_or_else(|| panic!("{listed}"))["content"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            (skill, cited)
+        }
+
+        fresh_skill_dir(&root, "workflow-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let request = serde_json::json!({"content": workflow_file.to_string(), "project_id": null});
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        // CITED in the skill, DEEP in CITED's script.
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 2, "{preview}");
+        let (_, done) = post_json(target.clone(), "/api/workflows/import", request).await;
+        assert_eq!(done["success"], true, "{done}");
+        let (skill, cited) = imported(&target_state, target).await;
+        assert_eq!(skill, format!("Trigger {cited}."));
+
+        fresh_skill_dir(&root, "artifact-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let mut request = serde_json::json!({"content": artifact_file.to_string()});
+        let (_, preview) =
+            post_json(target.clone(), "/api/pages/import/preview", request.clone()).await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 2, "{preview}");
+        request["preview_digest"] = preview["data"]["digest"].clone();
+        let (_, done) = post_json(target.clone(), "/api/pages/import", request).await;
+        assert_eq!(done["success"], true, "{done}");
+        let (skill, cited) = imported(&target_state, target).await;
+        assert_eq!(skill, format!("Trigger {cited}."));
+    }
+
+    async fn create_binding(app: Router, path: &str, body: Value) -> String {
+        let (_, created) = post_json(app, path, body).await;
+        assert_eq!(created["success"], true, "{created}");
+        created["data"]["id"].as_str().unwrap().to_string()
+    }
+
+    /// The custom directive or profile named `Relais` here, and its text.
+    async fn bound_texts(app: Router, path: &str, field: &str) -> Vec<String> {
+        let (_, listed) = get_json(app, path).await;
+        listed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["name"].as_str().unwrap_or("").starts_with("Relais"))
+            .map(|entry| entry[field].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    async fn skill_texts(app: Router) -> Vec<String> {
+        let (_, listed) = get_json(app, "/api/skills").await;
+        listed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["name"].as_str().unwrap_or("").starts_with("Relais"))
+            .map(|s| s["content"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// `file` whose bundled skill says `to` where it said `from`.
+    fn skill_swapped(file: &Value, from: &str, to: &str) -> Value {
+        let mut file = file.clone();
+        let skill = &mut file["referenced_skills"][0];
+        let content = skill["content"].as_str().unwrap().replace(from, to);
+        assert_ne!(content, skill["content"].as_str().unwrap());
+        skill["sha256"] = Value::String(sha256_lower_hex(content.as_bytes()));
+        skill["content"] = Value::String(content);
+        file
+    }
+
+    fn actions(decisions: &Value) -> Vec<String> {
+        decisions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|decision| decision["action"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// Review KT-2206 round 1 — B1 and C6. A skill, a directive and a profile
+    /// whose texts name a bundled workflow: the first import writes them with
+    /// the copy's id; a second import of the same file reuses every object
+    /// (Artifact and workflow imports alike), and what it reuses keeps its
+    /// text. A real change of the source stays a conflict. A pasted id in a
+    /// field the import drops is not counted.
+    #[tokio::test]
+    async fn a_second_import_of_the_same_file_reuses_what_the_first_one_wrote() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "a_second_import_of_the_same_file_reuses_what_the_first_one_wrote",
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fresh_skill_dir(&root, "source");
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let skill = create_skill(app.clone(), "Relais", &format!("Trigger {CITED}.")).await;
+        let directive = create_binding(
+            app.clone(),
+            "/api/directives",
+            serde_json::json!({
+                "name": "Relais", "description": "", "icon": "MessageSquare",
+                "category": "Output", "content": format!("Call {CITED} first."),
+            }),
+        )
+        .await;
+        let profile = create_binding(
+            app.clone(),
+            "/api/profiles",
+            serde_json::json!({
+                "name": "Relais", "persona_name": "Relais", "role": "Runner", "avatar": "R",
+                "color": "#88dd88", "category": "Technical",
+                "persona_prompt": format!("You run {CITED}."),
+            }),
+        )
+        .await;
+        let (_, created) = post_json(
+            app.clone(),
+            "/api/workflows",
+            serde_json::json!({
+                "name": "Reviewed", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [{"name": "review", "step_type": {"type": "Agent"},
+                           "prompt_template": "Review", "skill_ids": [skill],
+                           "directive_ids": [directive], "profile_ids": [profile]}],
+            }),
+        )
+        .await;
+        assert_eq!(created["success"], true, "{created}");
+        let reviewed = created["data"]["id"].as_str().unwrap().to_string();
+        let (page, revision) = page_running(PAGE2, "relais", &reviewed);
+        state
+            .db
+            .with_conn(move |conn| {
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (_, workflow_file) =
+            get_json(app.clone(), &format!("/api/workflows/{reviewed}/export")).await;
+        assert_eq!(ids(&workflow_file["referenced_workflows"]), [CITED, DEEP]);
+        let (_, artifact_file) = get_json(app, &format!("/api/pages/{PAGE2}/export")).await;
+        assert_eq!(artifact_file["success"], true, "{artifact_file}");
+        let artifact_file = artifact_file["data"].clone();
+
+        // ── The workflow import, three times into the same instance.
+        fresh_skill_dir(&root, "workflow-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let request = serde_json::json!({"content": workflow_file.to_string(), "project_id": null});
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        // CITED in the skill, the directive and the profile; DEEP in CITED's script.
+        assert_eq!(preview["data"]["pasted_ids_replaced"], 4, "{preview}");
+        // A pasted id in a field the step's type does not keep is dropped,
+        // never counted.
+        let mut foreign = workflow_file.clone();
+        foreign["workflow"]["steps"][0]["exec_args"] = serde_json::json!([format!("X={CITED}")]);
+        let (_, dropped) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            serde_json::json!({"content": foreign.to_string(), "project_id": null}),
+        )
+        .await;
+        assert_eq!(dropped["data"]["pasted_ids_replaced"], 4, "{dropped}");
+        let (_, done) = post_json(target.clone(), "/api/workflows/import", request.clone()).await;
+        assert_eq!(done["success"], true, "{done}");
+        let first_copy = target_state
+            .db
+            .with_conn(kronn::db::workflows::list_workflows)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|w| w.name == "autoCode — lecture Jira")
+            .unwrap()
+            .id;
+        let written = (
+            skill_texts(target.clone()).await,
+            bound_texts(target.clone(), "/api/directives", "content").await,
+            bound_texts(target.clone(), "/api/profiles", "persona_prompt").await,
+        );
+        assert_eq!(
+            written,
+            (
+                vec![format!("Trigger {first_copy}.")],
+                vec![format!("Call {first_copy} first.")],
+                vec![format!("You run {first_copy}.")],
+            )
+        );
+        // Review round 3 — each import copies every workflow again; what an
+        // earlier import wrote names the first copy and stays reused, import
+        // after import, with no second copy.
+        for import in 2..=3 {
+            let (_, again) = post_json(
+                target.clone(),
+                "/api/workflows/import/preview",
+                request.clone(),
+            )
+            .await;
+            assert_eq!(
+                actions(&again["data"]["skills"]),
+                ["reuse"],
+                "import {import}: {again}"
+            );
+            assert_eq!(
+                actions(&again["data"]["bindings"]),
+                ["reuse", "reuse"],
+                "import {import}: {again}"
+            );
+            let (_, done) =
+                post_json(target.clone(), "/api/workflows/import", request.clone()).await;
+            assert_eq!(done["success"], true, "{done}");
+            // Reused, they keep naming the first import's copy: nothing is added.
+            assert_eq!(
+                (
+                    skill_texts(target.clone()).await,
+                    bound_texts(target.clone(), "/api/directives", "content").await,
+                    bound_texts(target.clone(), "/api/profiles", "persona_prompt").await,
+                ),
+                written,
+                "import {import}"
+            );
+        }
+        // After the third import the same file is still all reused...
+        let (_, fourth) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        assert_eq!(actions(&fourth["data"]["skills"]), ["reuse"], "{fourth}");
+        // ...but a teammate who makes the skill trigger another workflow of
+        // the file changes what it says: a conflict, never reused.
+        let swapped = skill_swapped(
+            &workflow_file,
+            &format!("Trigger {CITED}."),
+            &format!("Trigger {DEEP}."),
+        );
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            serde_json::json!({"content": swapped.to_string(), "project_id": null}),
+        )
+        .await;
+        assert_eq!(
+            actions(&preview["data"]["skills"]),
+            ["conflict"],
+            "{preview}"
+        );
+        // A local skill that pastes an unrelated id where the file pastes
+        // CITED's is another skill: a conflict.
+        relais_skill_says(target.clone(), UNRELATED).await;
+        let (_, preview) = post_json(target, "/api/workflows/import/preview", request).await;
+        assert_eq!(
+            actions(&preview["data"]["skills"]),
+            ["conflict"],
+            "{preview}"
+        );
+
+        // ── The Artifact import, three times into the same instance, of a
+        // file whose skill, directive and profile paste the root Artifact's
+        // id: each import makes a new root, so what the first one wrote
+        // names the first root.
+        let page_file = texts_swapped(&artifact_file, CITED, PAGE2);
+        fresh_skill_dir(&root, "artifact-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let import = |content: &Value| serde_json::json!({"content": content.to_string()});
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/pages/import/preview",
+            import(&page_file),
+        )
+        .await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        let mut request = import(&page_file);
+        request["preview_digest"] = preview["data"]["digest"].clone();
+        let (_, done) = post_json(target.clone(), "/api/pages/import", request).await;
+        assert_eq!(done["success"], true, "{done}");
+        let first_root = done["data"]["artifact"]["id"].as_str().unwrap().to_string();
+        let written = (
+            skill_texts(target.clone()).await,
+            bound_texts(target.clone(), "/api/directives", "content").await,
+            bound_texts(target.clone(), "/api/profiles", "persona_prompt").await,
+        );
+        assert_eq!(
+            written,
+            (
+                vec![format!("Trigger {first_root}.")],
+                vec![format!("Call {first_root} first.")],
+                vec![format!("You run {first_root}.")],
+            )
+        );
+        for import_number in 2..=3 {
+            let (_, again) = post_json(
+                target.clone(),
+                "/api/pages/import/preview",
+                import(&page_file),
+            )
+            .await;
+            let again = &again["data"];
+            assert_eq!(again["can_import"], true, "import {import_number}: {again}");
+            for entry in again["entries"].as_array().unwrap() {
+                let expected = if entry["source_id"] == PAGE2 {
+                    "create"
+                } else {
+                    "reuse"
+                };
+                assert_eq!(entry["disposition"], expected, "{entry}");
+            }
+            assert_eq!(
+                actions(&again["skills"]),
+                ["reuse"],
+                "import {import_number}: {again}"
+            );
+            assert_eq!(
+                actions(&again["bindings"]),
+                ["reuse", "reuse"],
+                "import {import_number}: {again}"
+            );
+            let mut request = import(&page_file);
+            request["preview_digest"] = again["digest"].clone();
+            let (_, done) = post_json(target.clone(), "/api/pages/import", request).await;
+            assert_eq!(done["success"], true, "{done}");
+            assert_ne!(done["data"]["artifact"]["id"], first_root.as_str());
+            assert_eq!(
+                (
+                    skill_texts(target.clone()).await,
+                    bound_texts(target.clone(), "/api/directives", "content").await,
+                    bound_texts(target.clone(), "/api/profiles", "persona_prompt").await,
+                ),
+                written,
+                "import {import_number}"
+            );
+        }
+
+        // After the third import: the skill made to trigger another workflow
+        // of the file is a conflict, never the local skill reused.
+        let swapped = skill_swapped(
+            &page_file,
+            &format!("Trigger {PAGE2}."),
+            &format!("Trigger {DEEP}."),
+        );
+        let (_, preview) = post_json(
+            target.clone(),
+            "/api/pages/import/preview",
+            import(&swapped),
+        )
+        .await;
+        assert_eq!(
+            actions(&preview["data"]["skills"]),
+            ["conflict"],
+            "{preview}"
+        );
+
+        // A real change of the source is still a conflict.
+        let mut changed = page_file.clone();
+        for workflow in changed["referenced_workflows"].as_array_mut().unwrap() {
+            if workflow["id"] == CITED {
+                let args = &mut workflow["steps"][0]["exec_args"][0];
+                *args = Value::String(format!("{} --verbose", args.as_str().unwrap()));
+            }
+        }
+        let changed = skill_swapped(
+            &changed,
+            &format!("Trigger {PAGE2}."),
+            &format!("Trigger {PAGE2} twice."),
+        );
+        let (_, after_change) = post_json(
+            target.clone(),
+            "/api/pages/import/preview",
+            import(&changed),
+        )
+        .await;
+        assert_eq!(after_change["success"], true, "{after_change}");
+        let after_change = &after_change["data"];
+        let cited = after_change["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["source_id"] == CITED)
+            .unwrap();
+        assert_eq!(cited["disposition"], "conflict", "{after_change}");
+        assert_eq!(after_change["can_import"], false);
+        assert_eq!(actions(&after_change["skills"]), ["conflict"]);
+
+        // A local skill that pastes an unrelated id where the file pastes
+        // the root's is another skill: a conflict.
+        relais_skill_says(target.clone(), UNRELATED).await;
+        let (_, preview) = post_json(target, "/api/pages/import/preview", import(&page_file)).await;
+        assert_eq!(
+            actions(&preview["data"]["skills"]),
+            ["conflict"],
+            "{preview}"
+        );
+    }
+
+    /// Review KT-2206 round 4 — a history row counts only while its copy
+    /// lives in the destination project. Import, delete the copy the
+    /// skill, directive and profile name, import again: the skill is a
+    /// conflict and the directive and profile are created, never reused.
+    /// Same on the Artifact path (delete the root copy they name), and for a
+    /// project deleted then recreated on the same repository.
+    #[tokio::test]
+    async fn a_deleted_copy_makes_the_texts_that_name_it_another_text_again() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "a_deleted_copy_makes_the_texts_that_name_it_another_text_again",
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fresh_skill_dir(&root, "source");
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let skill = create_skill(app.clone(), "Relais", &format!("Trigger {CITED}.")).await;
+        let directive = create_binding(
+            app.clone(),
+            "/api/directives",
+            serde_json::json!({
+                "name": "Relais", "description": "", "icon": "MessageSquare",
+                "category": "Output", "content": format!("Call {CITED} first."),
+            }),
+        )
+        .await;
+        let profile = create_binding(
+            app.clone(),
+            "/api/profiles",
+            serde_json::json!({
+                "name": "Relais", "persona_name": "Relais", "role": "Runner", "avatar": "R",
+                "color": "#88dd88", "category": "Technical",
+                "persona_prompt": format!("You run {CITED}."),
+            }),
+        )
+        .await;
+        let (_, created) = post_json(
+            app.clone(),
+            "/api/workflows",
+            serde_json::json!({
+                "name": "Reviewed", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [{"name": "review", "step_type": {"type": "Agent"},
+                           "prompt_template": "Review", "skill_ids": [skill],
+                           "directive_ids": [directive], "profile_ids": [profile]}],
+            }),
+        )
+        .await;
+        assert_eq!(created["success"], true, "{created}");
+        let reviewed = created["data"]["id"].as_str().unwrap().to_string();
+        let (page, revision) = page_running(PAGE2, "relais", &reviewed);
+        state
+            .db
+            .with_conn(move |conn| {
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (_, workflow_file) =
+            get_json(app.clone(), &format!("/api/workflows/{reviewed}/export")).await;
+        let (_, artifact_file) = get_json(app, &format!("/api/pages/{PAGE2}/export")).await;
+        let artifact_file = artifact_file["data"].clone();
+        let copies_named = |state: &kronn::AppState| {
+            let state = state.clone();
+            async move {
+                state
+                    .db
+                    .with_conn(kronn::db::workflows::list_workflows)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|w| w.name == "autoCode — lecture Jira")
+                    .map(|w| w.id)
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        // ── The workflow import: import twice, delete the first copy.
+        fresh_skill_dir(&root, "workflow-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let request = serde_json::json!({"content": workflow_file.to_string(), "project_id": null});
+        for _ in 0..2 {
+            let (_, done) =
+                post_json(target.clone(), "/api/workflows/import", request.clone()).await;
+            assert_eq!(done["success"], true, "{done}");
+        }
+        let first_copy = skill_texts(target.clone()).await[0]
+            .trim_start_matches("Trigger ")
+            .trim_end_matches('.')
+            .to_string();
+        assert!(copies_named(&target_state).await.contains(&first_copy));
+        let (_, still) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        assert_eq!(actions(&still["data"]["skills"]), ["reuse"], "{still}");
+        let deleted = first_copy.clone();
+        target_state
+            .db
+            .with_conn(move |conn| kronn::db::workflows::delete_workflow(conn, &deleted))
+            .await
+            .unwrap();
+        let (_, after) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            request.clone(),
+        )
+        .await;
+        assert_eq!(actions(&after["data"]["skills"]), ["conflict"], "{after}");
+        assert_eq!(
+            actions(&after["data"]["bindings"]),
+            ["create", "create"],
+            "{after}"
+        );
+
+        // ── A project deleted then recreated on the same repository does
+        // not inherit the history of the first one.
+        fresh_skill_dir(&root, "project-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let insert_project = |id: &'static str| {
+            let state = target_state.clone();
+            async move {
+                state
+                    .db
+                    .with_conn(move |conn| {
+                        conn.execute(
+                            "INSERT INTO projects (id, name, path, created_at, updated_at)
+                             VALUES (?1, 'Team', '/nonexistent/team', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                            [id],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+        };
+        insert_project("proj-old").await;
+        let into = |project: &str| serde_json::json!({"content": workflow_file.to_string(), "project_id": project});
+        let (_, done) = post_json(target.clone(), "/api/workflows/import", into("proj-old")).await;
+        assert_eq!(done["success"], true, "{done}");
+        let (_, again) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            into("proj-old"),
+        )
+        .await;
+        assert_eq!(actions(&again["data"]["skills"]), ["reuse"], "{again}");
+        target_state
+            .db
+            .with_conn(|conn| kronn::db::projects::delete_project(conn, "proj-old"))
+            .await
+            .unwrap();
+        insert_project("proj-new").await;
+        let (_, recreated) = post_json(
+            target.clone(),
+            "/api/workflows/import/preview",
+            into("proj-new"),
+        )
+        .await;
+        // The skill belonged to the deleted project, so the new one has none
+        // to weigh; the global directive and profile still name the old
+        // project's copy, which the new project does not own: both created.
+        assert_eq!(
+            actions(&recreated["data"]["skills"]),
+            ["create"],
+            "{recreated}"
+        );
+        assert_eq!(
+            actions(&recreated["data"]["bindings"]),
+            ["create", "create"],
+            "{recreated}"
+        );
+
+        // ── The Artifact import of a file whose texts paste the root's id:
+        // import twice, delete the first root copy they name.
+        let page_file = texts_swapped(&artifact_file, CITED, PAGE2);
+        fresh_skill_dir(&root, "artifact-target");
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let import = |content: &Value| serde_json::json!({"content": content.to_string()});
+        let mut first_root = None;
+        for _ in 0..2 {
+            let (_, preview) = post_json(
+                target.clone(),
+                "/api/pages/import/preview",
+                import(&page_file),
+            )
+            .await;
+            assert_eq!(preview["data"]["can_import"], true, "{preview}");
+            let mut request = import(&page_file);
+            request["preview_digest"] = preview["data"]["digest"].clone();
+            let (_, done) = post_json(target.clone(), "/api/pages/import", request).await;
+            assert_eq!(done["success"], true, "{done}");
+            first_root.get_or_insert_with(|| {
+                done["data"]["artifact"]["id"].as_str().unwrap().to_string()
+            });
+        }
+        let first_root = first_root.unwrap();
+        assert_eq!(
+            skill_texts(target.clone()).await,
+            [format!("Trigger {first_root}.")]
+        );
+        let deleted = first_root.clone();
+        target_state
+            .db
+            .with_conn(move |conn| kronn::db::live_pages::delete_live_page(conn, &deleted))
+            .await
+            .unwrap();
+        let (_, after) = post_json(target, "/api/pages/import/preview", import(&page_file)).await;
+        assert_eq!(actions(&after["data"]["skills"]), ["conflict"], "{after}");
+        assert_eq!(
+            actions(&after["data"]["bindings"]),
+            ["create", "create"],
+            "{after}"
+        );
+    }
+
+    /// A page cited by the texts of [`paged_file`], not the root.
+    const CITED_PAGE: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000017";
+
+    /// The export of `PAGE2`, which runs `Reviewed`, whose step binds a
+    /// skill, a directive and a profile `Relais` pasting `CITED_PAGE`, another
+    /// page: the file carries `CITED_PAGE` as a cited page, not as its root.
+    async fn paged_file(root: &tempfile::TempDir) -> Value {
+        fresh_skill_dir(root, "paged-source");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        let skill = create_skill(app.clone(), "Relais", &format!("Trigger {CITED_PAGE}.")).await;
+        let directive = create_binding(
+            app.clone(),
+            "/api/directives",
+            serde_json::json!({
+                "name": "Relais", "description": "", "icon": "MessageSquare",
+                "category": "Output", "content": format!("Call {CITED_PAGE} first."),
+            }),
+        )
+        .await;
+        let profile = create_binding(
+            app.clone(),
+            "/api/profiles",
+            serde_json::json!({
+                "name": "Relais", "persona_name": "Relais", "role": "Runner", "avatar": "R",
+                "color": "#88dd88", "category": "Technical",
+                "persona_prompt": format!("You run {CITED_PAGE}."),
+            }),
+        )
+        .await;
+        let (_, created) = post_json(
+            app.clone(),
+            "/api/workflows",
+            serde_json::json!({
+                "name": "Reviewed", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [{"name": "review", "step_type": {"type": "Agent"},
+                           "prompt_template": "Review", "skill_ids": [skill],
+                           "directive_ids": [directive], "profile_ids": [profile]}],
+            }),
+        )
+        .await;
+        assert_eq!(created["success"], true, "{created}");
+        let reviewed = created["data"]["id"].as_str().unwrap().to_string();
+        // The cited page runs nothing: it does not depend on the texts that
+        // paste it (one that ran `Reviewed` would be copied again by a
+        // project import, and the texts naming the old copy rightly differ).
+        let (cited_page, mut cited_revision) = page_running(CITED_PAGE, "cible", &reviewed);
+        cited_revision.html = "<p>cible</p>".into();
+        let pages = [
+            page_running(PAGE2, "relais", &reviewed),
+            (cited_page, cited_revision),
+        ];
+        state
+            .db
+            .with_conn(move |conn| {
+                for (page, revision) in &pages {
+                    kronn::db::live_pages::create_live_page(conn, page, revision, &[], None)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (_, file) = get_json(app, &format!("/api/pages/{PAGE2}/export")).await;
+        let file = file["data"].clone();
+        assert!(file.to_string().contains(CITED_PAGE), "{file}");
+        file
+    }
+
+    /// Previews then imports `file` into `project`; the import's answer. An
+    /// entry in conflict (a global workflow copy seen from a project) is
+    /// chosen as a new copy; texts are left to the import's own plan.
+    async fn import_page(app: Router, file: &Value, project: Option<&str>) -> Value {
+        let mut request = serde_json::json!({"content": file.to_string(), "project_id": project});
+        let (_, preview) =
+            post_json(app.clone(), "/api/pages/import/preview", request.clone()).await;
+        let choices: Vec<Value> = preview["data"]["entries"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{preview}"))
+            .iter()
+            .filter(|entry| entry["disposition"] == "conflict")
+            .map(|entry| {
+                serde_json::json!({"kind": entry["kind"], "source_id": entry["source_id"],
+                                   "action": "create", "target_id": null})
+            })
+            .collect();
+        request["choices"] = Value::Array(choices);
+        let (_, preview) =
+            post_json(app.clone(), "/api/pages/import/preview", request.clone()).await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        request["preview_digest"] = preview["data"]["digest"].clone();
+        let (_, done) = post_json(app, "/api/pages/import", request).await;
+        assert_eq!(done["success"], true, "{done}");
+        done["data"].clone()
+    }
+
+    async fn page_preview(app: Router, file: &Value, project: Option<&str>) -> Value {
+        let request = serde_json::json!({"content": file.to_string(), "project_id": project});
+        let (_, preview) = post_json(app, "/api/pages/import/preview", request).await;
+        assert_eq!(preview["success"], true, "{preview}");
+        preview["data"].clone()
+    }
+
+    /// The id the one local skill `Relais` triggers.
+    async fn triggered(app: Router) -> String {
+        let texts = skill_texts(app).await;
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        texts[0]
+            .trim_start_matches("Trigger ")
+            .trim_end_matches('.')
+            .to_string()
+    }
+
+    async fn delete_page(state: &AppState, id: &str) {
+        let id = id.to_string();
+        state
+            .db
+            .with_conn(move |conn| kronn::db::live_pages::delete_live_page(conn, &id))
+            .await
+            .unwrap();
+    }
+
+    async fn insert_project(state: &AppState, id: &'static str) {
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, path, created_at, updated_at)
+                     VALUES (?1, 'Team', '/nonexistent/team', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    /// Review KT-2206 round 5 — on the Artifact path, an earlier copy counts
+    /// only while it lives in the destination project, with ONE import
+    /// before the deletion (the identity still names the deleted copy):
+    /// the root, a cited page, a project recreated on the same repository.
+    /// And a target this very import reuses counts whoever owns it: a file
+    /// imported globally, then into a project, reuses its texts. A global
+    /// copy the project import reaches as a conflict does not count.
+    #[tokio::test]
+    async fn an_artifact_copy_counts_while_it_lives_or_while_this_import_reuses_it() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "an_artifact_copy_counts_while_it_lives_or_while_this_import_reuses_it",
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let file = paged_file(&root).await;
+        let root_file = texts_swapped(&file, CITED_PAGE, PAGE2);
+        let stale = |preview: &Value| {
+            assert_eq!(actions(&preview["skills"]), ["conflict"], "{preview}");
+            assert_eq!(
+                actions(&preview["bindings"]),
+                ["create", "create"],
+                "{preview}"
+            );
+        };
+
+        // ── The root: one import, delete its copy, import again.
+        fresh_skill_dir(&root, "root-target");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        let done = import_page(app.clone(), &root_file, None).await;
+        let r1 = done["artifact"]["id"].as_str().unwrap().to_string();
+        assert_eq!(triggered(app.clone()).await, r1);
+        delete_page(&state, &r1).await;
+        stale(&page_preview(app, &root_file, None).await);
+
+        // ── A cited page: one import, delete its copy, import again.
+        fresh_skill_dir(&root, "page-target");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        let done = import_page(app.clone(), &file, None).await;
+        let a1 = triggered(app.clone()).await;
+        assert_ne!(a1, CITED_PAGE);
+        assert_ne!(a1, done["artifact"]["id"].as_str().unwrap());
+        let again = page_preview(app.clone(), &file, None).await;
+        assert_eq!(actions(&again["skills"]), ["reuse"], "{again}");
+        assert_eq!(actions(&again["bindings"]), ["reuse", "reuse"], "{again}");
+        delete_page(&state, &a1).await;
+        stale(&page_preview(app, &file, None).await);
+
+        // ── A project deleted then recreated on the same repository does
+        // not inherit the copies of the first one, which turned global.
+        fresh_skill_dir(&root, "project-target");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        insert_project(&state, "proj-old").await;
+        import_page(app.clone(), &root_file, Some("proj-old")).await;
+        let again = page_preview(app.clone(), &root_file, Some("proj-old")).await;
+        assert_eq!(actions(&again["bindings"]), ["reuse", "reuse"], "{again}");
+        state
+            .db
+            .with_conn(|conn| kronn::db::projects::delete_project(conn, "proj-old"))
+            .await
+            .unwrap();
+        insert_project(&state, "proj-new").await;
+        let recreated = page_preview(app, &root_file, Some("proj-new")).await;
+        assert_eq!(
+            actions(&recreated["bindings"]),
+            ["create", "create"],
+            "{recreated}"
+        );
+
+        // ── Imported globally, then into a project: the cited page's global
+        // copy is what the project import reuses, so the texts naming it
+        // are reused too — one skill, one directive, one profile.
+        fresh_skill_dir(&root, "global-then-project");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        import_page(app.clone(), &file, None).await;
+        let g = triggered(app.clone()).await;
+        insert_project(&state, "proj-p").await;
+        for _ in 0..2 {
+            let preview = page_preview(app.clone(), &file, Some("proj-p")).await;
+            assert_eq!(actions(&preview["skills"]), ["reuse"], "{preview}");
+            assert_eq!(
+                actions(&preview["bindings"]),
+                ["reuse", "reuse"],
+                "{preview}"
+            );
+            import_page(app.clone(), &file, Some("proj-p")).await;
+            assert_eq!(triggered(app.clone()).await, g);
+            assert_eq!(
+                bound_texts(app.clone(), "/api/directives", "content").await,
+                [format!("Call {g} first.")]
+            );
+            assert_eq!(
+                bound_texts(app.clone(), "/api/profiles", "persona_prompt").await,
+                [format!("You run {g}.")]
+            );
+        }
+
+        // ── Review KT-2206 round 6 — imported globally, the cited page's
+        // global copy then edited here: a project import reaches it through
+        // the global fallback as a conflict it does not reuse. The texts
+        // naming it are not this import's wiring (another project's copy,
+        // no history in this project): a conflict and two new bindings.
+        // Choosing to reuse that copy makes them right again.
+        fresh_skill_dir(&root, "edited-global-copy");
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        import_page(app.clone(), &file, None).await;
+        let g = triggered(app.clone()).await;
+        let edited = g.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE live_pages SET title = 'Edited here' WHERE id = ?1",
+                    [&edited],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        insert_project(&state, "proj-q").await;
+        let preview = page_preview(app.clone(), &file, Some("proj-q")).await;
+        let page = preview["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["source_id"] == CITED_PAGE)
+            .unwrap_or_else(|| panic!("{preview}"))
+            .clone();
+        assert_eq!(page["disposition"], "conflict", "{preview}");
+        assert_eq!(page["existing_id"], g.as_str(), "{preview}");
+        stale(&preview);
+        let request = serde_json::json!({
+            "content": file.to_string(), "project_id": "proj-q",
+            "choices": [{"kind": page["kind"], "source_id": CITED_PAGE,
+                         "action": "reuse", "target_id": g}],
+        });
+        let (_, chosen) = post_json(app, "/api/pages/import/preview", request).await;
+        assert_eq!(chosen["success"], true, "{chosen}");
+        assert_eq!(actions(&chosen["data"]["skills"]), ["reuse"], "{chosen}");
+        assert_eq!(
+            actions(&chosen["data"]["bindings"]),
+            ["reuse", "reuse"],
+            "{chosen}"
+        );
+    }
+
+    /// An id no file of these tests carries.
+    const UNRELATED: &str = "3f0e9d1c-3b4d-4e5f-8a9b-0000000000ff";
+
+    /// `file` whose bundled skill, directive and profile paste `to` where
+    /// they pasted `from`.
+    fn texts_swapped(file: &Value, from: &str, to: &str) -> Value {
+        let mut file = skill_swapped(file, from, to);
+        for (list, field) in [
+            ("referenced_directives", "content"),
+            ("referenced_profiles", "persona_prompt"),
+        ] {
+            for entry in file[list].as_array_mut().unwrap() {
+                let text = entry[field].as_str().unwrap().replace(from, to);
+                entry[field] = Value::String(text);
+            }
+        }
+        file
+    }
+
+    /// The local skill `Relais` now says « Trigger `id`. ».
+    async fn relais_skill_says(app: Router, id: &str) {
+        let (_, listed) = get_json(app.clone(), "/api/skills").await;
+        let skill = listed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "Relais")
+            .unwrap_or_else(|| panic!("{listed}"))
+            .clone();
+        let skill_id = skill["id"].as_str().unwrap();
+        let (_, updated) = put_json_root(
+            app,
+            &format!("/api/skills/{skill_id}"),
+            serde_json::json!({
+                "id": skill_id, "name": "Relais", "description": skill["description"],
+                "icon": skill["icon"], "category": skill["category"],
+                "content": format!("Trigger {id}."),
+            }),
+        )
+        .await;
+        assert_eq!(updated["success"], true, "{updated}");
+    }
+
+    const LIMIT_PAGE: &str = "5d2f1b88-3b4d-4e5f-8a9b-000000000041";
+    const LIMIT_ROOT: &str = "5d2f1b88-3b4d-4e5f-8a9b-000000000042";
+    const LIMIT_CITED: &str = "5d2f1b88-3b4d-4e5f-8a9b-000000000043";
+    const FANNED: &str = "5d2f1b88-3b4d-4e5f-8a9b-000000000044";
+
+    fn reason<'a>(cited: &'a Value, id: &str) -> &'a Value {
+        &row(cited, id)["reason"]
+    }
+
+    /// Review KT-2206 round 2 — C5. Both exports hold cited objects to 512
+    /// objects (a cited workflow using 512 sub-workflows is a row left out,
+    /// through the real routes), and count the text of a directive a cited
+    /// workflow binds: under a low size limit, only that 200 KB text makes the
+    /// cited workflow too large.
+    #[tokio::test]
+    async fn both_exports_hold_cited_objects_to_their_limits_and_count_bound_texts() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "both_exports_hold_cited_objects_to_their_limits_and_count_bound_texts",
+        ) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fresh_skill_dir(&root, "limits");
+        let (state, _project_dir) = source().await;
+        let app = build_router_with_auth(state.clone(), false);
+        let directive = create_binding(
+            app.clone(),
+            "/api/directives",
+            serde_json::json!({
+                "name": "Long", "description": "", "icon": "MessageSquare",
+                "category": "Output", "content": "x".repeat(200 * 1024),
+            }),
+        )
+        .await;
+        let children: Vec<String> = (0..512)
+            .map(|n| format!("5d2f1b88-3b4d-4e5f-8a9b-1{n:011}"))
+            .collect();
+        let mut workflows = vec![
+            workflow(
+                LIMIT_ROOT,
+                "Limits",
+                serde_json::json!([echo(
+                    "go",
+                    serde_json::json!([format!("W={LIMIT_CITED}"), format!("F={FANNED}")])
+                )]),
+            ),
+            workflow(
+                LIMIT_CITED,
+                "Binds a long directive",
+                serde_json::json!([{
+                    "name": "ask", "step_type": {"type": "Agent"}, "prompt_template": "Go",
+                    "directive_ids": [directive],
+                }]),
+            ),
+            workflow(
+                FANNED,
+                "Fans out",
+                Value::Array(
+                    children
+                        .iter()
+                        .enumerate()
+                        .map(|(at, child)| {
+                            serde_json::json!({
+                                "name": format!("sub{at}"), "step_type": {"type": "SubWorkflow"},
+                                "sub_workflow_id": child,
+                            })
+                        })
+                        .collect(),
+                ),
+            ),
+        ];
+        for child in &children {
+            workflows.push(workflow(
+                child,
+                "Child",
+                serde_json::json!([echo("go", serde_json::json!(["x"]))]),
+            ));
+        }
+        let (page, revision) = page_running(LIMIT_PAGE, "limites", LIMIT_ROOT);
+        state
+            .db
+            .with_conn(move |conn| {
+                for workflow in &workflows {
+                    kronn::db::workflows::insert_workflow(conn, workflow)?;
+                }
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        // The real routes: FANNED and its 512 children break the 512 limit.
+        let (_, file) = get_json(app.clone(), &format!("/api/workflows/{LIMIT_ROOT}/export")).await;
+        assert_eq!(
+            reason(&file["cited"], FANNED),
+            "too_many",
+            "{}",
+            file["cited"]
+        );
+        assert!(row(&file["cited"], LIMIT_CITED)["reason"].is_null());
+        assert_eq!(ids(&file["referenced_workflows"]), [LIMIT_CITED]);
+        let (_, artifact) = get_json(app, &format!("/api/pages/{LIMIT_PAGE}/export")).await;
+        let artifact = &artifact["data"];
+        assert_eq!(reason(&artifact["cited"], FANNED), "too_many", "{artifact}");
+        assert_eq!(row(&artifact["cited"], LIMIT_CITED)["included"], true);
+
+        // Low limits: the cited workflow (about 1 KB) fits; with the 200 KB
+        // text of the directive it binds, it does not.
+        let limits = kronn::core::export_graph::Limits {
+            items: 512,
+            bytes: kronn::core::export_graph::REPORT_RESERVE + 100 * 1024,
+            items_error: "too many",
+            bytes_error: "too large",
+            bound_roots: false,
+        };
+        let response = kronn::api::workflows::export_workflow_within(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(LIMIT_ROOT.to_string()),
+            None,
+            None,
+            axum::extract::Query(kronn::models::ExportQuery {
+                exclude: FANNED.into(),
+                follow_cited: None,
+            }),
+            limits,
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let file: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            reason(&file["cited"], LIMIT_CITED),
+            "too_large",
+            "{}",
+            file["cited"]
+        );
+        let cited = state
+            .db
+            .with_conn(move |conn| {
+                let bundle = kronn::api::artifact_portability::export_bundle_within(
+                    conn,
+                    LIMIT_PAGE,
+                    &[FANNED.to_string()].into(),
+                    true,
+                    kronn::core::export_graph::Limits {
+                        bound_roots: true,
+                        ..limits
+                    },
+                )?;
+                Ok(serde_json::to_value(&bundle.cited)?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(reason(&cited, LIMIT_CITED), "too_large", "{cited}");
+    }
+
+    const PAGE3: &str = "4c1e0a77-3b4d-4e5f-8a9b-000000000031";
+    const NAMES_ROOT: &str = "4c1e0a77-3b4d-4e5f-8a9b-000000000032";
+    const NAMES_PUBLISHER: &str = "4c1e0a77-3b4d-4e5f-8a9b-000000000033";
+    const PUBLISHER: &str = "4c1e0a77-3b4d-4e5f-8a9b-000000000034";
+
+    /// Review KT-2206 round 2 — B2. Each import copies the root Artifact and
+    /// its publisher again. A workflow that pastes the root's id, and one that
+    /// pastes the publisher's, are the file wired to the previous copies: each
+    /// import copies them again ("retargeted"), wired to its own copies, and
+    /// the third import is as importable as the second.
+    #[tokio::test]
+    async fn every_import_copies_again_what_pastes_an_object_each_import_copies_again() {
+        let (state, _project_dir) = source().await;
+        let workflows = [
+            workflow(
+                NAMES_ROOT,
+                "Names the root",
+                serde_json::json!([echo("go", serde_json::json!([format!("PAGE={PAGE3}")]))]),
+            ),
+            workflow(
+                NAMES_PUBLISHER,
+                "Names the publisher",
+                serde_json::json!([echo("go", serde_json::json!([format!("PUB={PUBLISHER}")]))]),
+            ),
+            workflow(
+                PUBLISHER,
+                "Publisher",
+                serde_json::json!([{
+                    "name": "publish", "step_type": {"type": "PublishPageData"},
+                    "page_publish": {"page_id": PAGE3, "writes": [
+                        {"dataset": "summary", "operation": "clear"},
+                    ]},
+                }]),
+            ),
+        ];
+        let (page, mut revision) = page_running(PAGE3, "trois", NAMES_ROOT);
+        revision.html = [NAMES_ROOT, NAMES_PUBLISHER]
+            .iter()
+            .enumerate()
+            .map(|(at, id)| {
+                format!(
+                    r#"<script type="application/kronn-action" data-action-id="go{at}">{{"kind":"workflow","target_id":"{id}"}}</script>"#
+                )
+            })
+            .collect();
+        state
+            .db
+            .with_conn(move |conn| {
+                for workflow in &workflows {
+                    kronn::db::workflows::insert_workflow(conn, workflow)?;
+                }
+                let summary = kronn::models::CreateLivePageDataset {
+                    name: "summary".into(),
+                    kind: kronn::models::LivePageDatasetKind::Snapshot,
+                    initial: None,
+                    schema: None,
+                    max_points: None,
+                    max_age_days: None,
+                };
+                kronn::db::live_pages::create_live_page(conn, &page, &revision, &[summary], None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let app = build_router_with_auth(state, false);
+        let (_, exported) = get_json(app, &format!("/api/pages/{PAGE3}/export")).await;
+        assert_eq!(exported["success"], true, "{exported}");
+        let file = exported["data"].to_string();
+
+        let target_state = test_state();
+        let target = build_router_with_auth(target_state.clone(), false);
+        let list = || async {
+            target_state
+                .db
+                .with_conn(kronn::db::workflows::list_workflows)
+                .await
+                .unwrap()
+        };
+        for import in 1..=3 {
+            let before: Vec<String> = list().await.into_iter().map(|w| w.id).collect();
+            let mut request = serde_json::json!({"content": file});
+            let (_, answer) =
+                post_json(target.clone(), "/api/pages/import/preview", request.clone()).await;
+            let preview = &answer["data"];
+            assert_eq!(preview["can_import"], true, "import {import}: {answer}");
+            if import > 1 {
+                for source in [NAMES_ROOT, NAMES_PUBLISHER, PUBLISHER] {
+                    let entry = preview["entries"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|entry| entry["source_id"] == source)
+                        .unwrap();
+                    assert_eq!(entry["disposition"], "create", "import {import}: {entry}");
+                    assert_eq!(entry["reason"], "retargeted", "import {import}: {entry}");
+                }
+            }
+            request["preview_digest"] = preview["digest"].clone();
+            let (_, done) = post_json(target.clone(), "/api/pages/import", request).await;
+            assert_eq!(done["success"], true, "import {import}: {done}");
+            let artifact = done["data"]["artifact"]["id"].as_str().unwrap().to_string();
+            let made: Vec<kronn::models::Workflow> = list()
+                .await
+                .into_iter()
+                .filter(|w| !before.contains(&w.id))
+                .collect();
+            let copy = |name: &str| {
+                made.iter()
+                    .find(|w| w.name == name)
+                    .unwrap_or_else(|| panic!("import {import} made no {name}"))
+            };
+            let publisher = copy("Publisher");
+            assert_eq!(
+                publisher.steps[0].page_publish.as_ref().unwrap().page_id,
+                artifact
+            );
+            assert_eq!(
+                copy("Names the root").steps[0].exec_args,
+                [format!("PAGE={artifact}")],
+                "import {import}"
+            );
+            assert_eq!(
+                copy("Names the publisher").steps[0].exec_args,
+                [format!("PUB={}", publisher.id)],
+                "import {import}"
+            );
+        }
+    }
 }

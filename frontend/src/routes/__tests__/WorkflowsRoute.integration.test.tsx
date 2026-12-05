@@ -96,8 +96,10 @@ describe('Automation route — the last visit', () => {
     await waitFor(() => expect(openQuickPrompt()).toHaveTextContent('Release notes'));
     const depth = window.history.length;
 
-    fireEvent.click(document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]')!);
-    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[data-kind-option="quickPrompts"]')!); });
+    // KT-1894 — the Type choice sits in the Filter popover of the list.
+    fireEvent.click(document.querySelector<HTMLElement>('[data-tour-id="automation-filters"]')!);
+    const type = document.querySelector<HTMLSelectElement>('select[data-tour-id="automation-filter-type"]')!;
+    await act(async () => { fireEvent.change(type, { target: { value: 'quickPrompts' } }); });
     await waitFor(() => expect(window.location.pathname).toBe('/workflows/qp'));
     expect(window.history.length).toBe(depth + 1);
     expect(openQuickPrompt()).toBeNull();

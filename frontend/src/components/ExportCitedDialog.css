@@ -1,0 +1,155 @@
+/* What an export carries because its steps cite it by id (KT-2206). The
+ * overlay and the dialog shell are `ui/Dialog`'s. Tokens only; the warning
+ * hue stays on the border and the background, the text is
+ * `--kr-text-primary` (see the MCP origin badges in components.css). */
+
+/* The body is a column: the list of rows hugs its rows, and when they are
+ * more than the height the dialog has left it shrinks to that height and
+ * scrolls inside it, whatever the window (a phone included). It never grows
+ * past its rows, so a short list leaves no empty bordered box on a
+ * full-height phone dialog. The rest keeps its own height. */
+.export-cited .ui-overlay-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.export-cited .ui-overlay-body > * {
+  flex-shrink: 0;
+}
+
+.export-cited-intro {
+  margin: 0 0 var(--kr-sp-6);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-secondary);
+}
+
+.export-cited-status {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  margin: 0;
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-secondary);
+}
+
+.export-cited-status:not(:empty) {
+  margin-bottom: var(--kr-sp-4);
+}
+
+.export-cited-spinner {
+  flex-shrink: 0;
+  animation: spin 1s linear infinite;
+}
+
+.export-cited-list {
+  list-style: none;
+  margin: 0 0 var(--kr-sp-6);
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-r-md);
+}
+
+.export-cited .ui-overlay-body > .export-cited-list {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.export-cited-head .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+}
+
+.export-cited-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-4) var(--kr-sp-6);
+  border-bottom: 1px solid var(--kr-border-soft);
+}
+
+.export-cited-row:last-child {
+  border-bottom: none;
+}
+
+.export-cited-row[data-removed='true'] .export-cited-name {
+  text-decoration: line-through;
+  color: var(--kr-text-muted);
+}
+
+.export-cited-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-sp-4);
+}
+
+.export-cited-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.export-cited-name {
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.export-cited-meta {
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.export-cited-id {
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.export-cited-where {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-secondary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.export-cited-places {
+  margin: 0;
+  padding-left: var(--kr-sp-8);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-muted);
+}
+
+.export-cited-warning {
+  margin: 0;
+  padding: var(--kr-sp-2) var(--kr-sp-4);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-primary);
+  background: rgba(var(--kr-warning-rgb), 0.1);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+  border-radius: var(--kr-r-md);
+}
+
+.export-cited-missing-title {
+  margin: 0 0 var(--kr-sp-2);
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-primary);
+}
+
+.export-cited-hint {
+  margin: 0;
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-secondary);
+}

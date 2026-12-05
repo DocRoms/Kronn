@@ -4,6 +4,7 @@
 // shows one chip with the level in force and the requests waiting.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { expectOnePrimary } from '../../test/onePrimary';
 import type { DiscussionScope, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
 
 const api = vi.hoisted(() => ({
@@ -219,6 +220,18 @@ describe('DiscussionScopeSection', () => {
     await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'code' }));
     fireEvent.click(screen.getByText('access.requests.approveRead'));
     await waitFor(() => expect(api.approveScopeRequest).toHaveBeenCalledWith('d1', 'r1', { access: 'read' }));
+  });
+
+  it('shows one solid action: the first waiting request, else opening a project (KT-1899)', async () => {
+    api.scope.mockResolvedValue(scope({ requests: [request({ access: 'code' }), request({ id: 'r2', access: 'plan', project_id: 'p3', project_name: 'infra' })] }));
+    const { unmount } = renderSection();
+    await screen.findByText('access.requests.approvePlan');
+    expectOnePrimary('access.requests.approveCode', screen.getByTestId('disc-scope-section'));
+    unmount();
+    api.scope.mockResolvedValue(scope());
+    renderSection();
+    await screen.findByTestId('disc-scope-none');
+    expectOnePrimary('access.projects.open', screen.getByTestId('disc-scope-section'));
   });
 
   it('approves a tasks request as asked, and declines one', async () => {

@@ -68,6 +68,15 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
             {copied ? <Check size={12} /> : <Copy size={12} />}
           </button>
         )}
+        {toast.action && (
+          <button
+            type="button"
+            className="kr-toast-action"
+            onClick={() => { toast.action?.onSelect(); onDismiss(); }}
+          >
+            {toast.action.label}
+          </button>
+        )}
         {toast.persistent && (
           <button
             type="button"

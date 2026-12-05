@@ -23,13 +23,15 @@ test.describe('Quick Prompts section', () => {
     await dashboard.goto();
     await dashboard.clickWorkflows();
 
-    // The shared sidebar exposes the QP category on its type chip; the chip
-    // leaving "all" (`data-active`) confirms the list switched to it.
-    await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
-    await expect(workflows.kindChip).toHaveAttribute('data-active', 'false');
+    // The shared sidebar exposes the QP category in its Type filter; the
+    // Filter button turning active confirms the list switched to it.
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toBeVisible({ timeout: 5_000 });
+    await expect(workflows.filterButton).not.toHaveAttribute('data-active');
     await workflows.selectKind('quickPrompts');
-    await expect(workflows.kindChip).toHaveAttribute('data-value', 'quickPrompts');
-    await expect(workflows.kindChip).toHaveAttribute('data-active', 'true');
+    await expect(workflows.filterButton).toHaveAttribute('data-active', 'true');
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toHaveValue('quickPrompts');
   });
 
   test('section content renders the create-QP CTA when not empty', async ({ page }) => {

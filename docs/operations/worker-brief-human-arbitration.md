@@ -5,7 +5,7 @@ the latter stay with a human. A joined CLI checks durable answers before asking,
 publishes a numeric-version `kronn-question` card when needed, verifies its
 recording, and pauses only the affected scope. Narrower native and HTTP worker
 surfaces request that the principal relay the card; neither actor may decide for
-the human. [src: file: backend/src/api/orchestration.rs:15501-15553#human_arbitration]
+the human. [src: file: backend/src/api/orchestration.rs:15507-15559#human_arbitration]
 
 The parent-milestones section is transport-aware, not a single shared string, and
 the two joined-CLI tools do not share one restriction. `disc_append` defaults to
@@ -26,7 +26,7 @@ them to report any other verified notable fact (progress, a blocker, a result)
 through their actually available output and to explicitly ask the principal to
 relay it toward the parent room — without promising automatic visibility,
 guaranteed delivery, or a publication tool the surface does not declare.
-[src: file: backend/src/api/orchestration.rs:15574-15598#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:15580-15604#parent_milestones]
 [src: file: backend/src/db/orchestration.rs:8780-8824#get_execution_lineage]
 [src: file: backend/src/api/orchestration_tests_up.rs:297-449#worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware]
 [src: file: backend/src/models/orchestration.rs:1384-1397#TaskExecutionLineage]
@@ -38,5 +38,5 @@ runtime-bound one) while `disc_question_list` always resolves `_disc_id()` and
 ignores any id argument.
 [src: file: backend/scripts/disc-introspection-mcp.py:232-234#disc_question_list]
 [src: file: backend/scripts/disc-introspection-mcp.py:691-693#disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:5533-5551#call_disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py:5543-5561#call_disc_append]
 [src: file: backend/scripts/disc-introspection-mcp.py:4687-4697#call_disc_question_list]

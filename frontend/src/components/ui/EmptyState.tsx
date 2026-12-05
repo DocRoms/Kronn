@@ -20,6 +20,8 @@ export interface EmptyStateAction {
   label: string;
   onClick: () => void;
   icon?: ReactNode;
+  /** KT-1899 — false draws it neutral, when another solid action leads the screen. */
+  primary?: boolean;
 }
 
 /** First use: the action that creates the first item is required. */
@@ -36,9 +38,11 @@ export interface NoResultEmptyState extends EmptyStateBase {
   clearLabel?: string;
 }
 
-/** Nothing selected: no action, the list next to it is the way out. */
+/** Nothing selected: the list next to it is the way out; KT-1897 — the
+ *  optional action creates an item from the detail area. */
 export interface NothingSelectedEmptyState extends EmptyStateBase {
   kind: 'nothingSelected';
+  action?: EmptyStateAction;
 }
 
 export type EmptyStateProps = FirstUseEmptyState | NoResultEmptyState | NothingSelectedEmptyState;
@@ -55,8 +59,10 @@ export function EmptyState(props: EmptyStateProps) {
   const { t } = useT();
   const { kind, title, description, icon, className } = props;
   let action: ReactNode = null;
-  if (props.kind === 'firstUse') {
-    action = <Button variant="primary" icon={props.action.icon} onClick={props.action.onClick}>{props.action.label}</Button>;
+  const create = props.kind === 'noResult' ? undefined : props.action;
+  if (create) {
+    const { label, onClick, icon: actionIcon, primary = true } = create;
+    action = <Button variant={primary ? 'primary' : 'neutral'} icon={actionIcon} onClick={onClick}>{label}</Button>;
   } else if (props.kind === 'noResult') {
     action = <Button onClick={props.onClear}>{props.clearLabel ?? t('ui.emptyState.clear')}</Button>;
   }

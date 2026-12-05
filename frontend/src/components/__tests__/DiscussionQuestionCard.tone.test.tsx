@@ -1,0 +1,110 @@
+// KT-1867 — a waiting decision is not a failure: pending takes the attention
+// tokens, a resolved card the neutral ones, and only a refused fence is red.
+// jsdom does not apply stylesheets, so the rules are read from the file.
+import { cleanup, render, screen } from '@testing-library/react';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cssText } from '../../test/cssBlocks';
+
+const { questionsMock } = vi.hoisted(() => ({ questionsMock: vi.fn() }));
+
+vi.mock('../../lib/api', () => ({ discussions: { questions: questionsMock } }));
+vi.mock('../../lib/I18nContext', () => ({ useT: () => ({ t: (key: string) => key }) }));
+
+import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
+import { resetDiscussionQuestions } from '../../lib/discussionQuestions';
+
+const CARD_CSS = cssText(join(__dirname, '..', 'DiscussionQuestionCard.css'));
+const BANNER_CSS = cssText(join(__dirname, '..', 'DiscussionQuestionBanner.css'));
+
+const rule = (source: string, selector: string): string => {
+  const start = source.indexOf(`${selector} {`);
+  expect(start, `${selector} rule exists`).toBeGreaterThanOrEqual(0);
+  return source.slice(start, source.indexOf('}', start));
+};
+
+function question(over: Record<string, unknown> = {}) {
+  return {
+    id: 'q-1',
+    discussion_id: 'd-1',
+    source_message_id: 'm-1',
+    fence_index: 0,
+    key: 'k',
+    question: 'Which one?',
+    context: null,
+    td_errors: null,
+    options: [{ id: 'a', label: 'A', description: null }],
+    multiple: false,
+    recommended_option_ids: [],
+    task_ref: null,
+    state: 'pending',
+    answer: null,
+    created_at: '2026-09-06T08:00:00Z',
+    updated_at: '2026-09-06T08:00:00Z',
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetDiscussionQuestions();
+});
+afterEach(() => cleanup());
+
+describe('question card tone', () => {
+  it('draws a pending card and its banner with the attention tokens, never the error ones', async () => {
+    questionsMock.mockResolvedValue({ questions: [question()], pending_count: 1 });
+    render(<DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />);
+    expect(await screen.findByTestId('disc-question-q-1')).toHaveAttribute('data-state', 'pending');
+
+    const card = rule(CARD_CSS, '.disc-question-card');
+    expect(card).toMatch(/border: 1px solid var\(--kr-warning\)/);
+    expect(card).toMatch(/background: rgba\(var\(--kr-warning-rgb\)/);
+    expect(rule(CARD_CSS, '.disc-question-head')).toMatch(/color: var\(--kr-warning\)/);
+    expect(rule(CARD_CSS, '.disc-question-send')).not.toMatch(/--kr-error/);
+    expect(BANNER_CSS).not.toMatch(/--kr-error/);
+  });
+
+  it('draws a resolved card with the neutral style', async () => {
+    questionsMock.mockResolvedValue({
+      questions: [question({
+        state: 'answered',
+        answer: {
+          selected_option_ids: ['a'],
+          item_answers: [],
+          text: null,
+          author_pseudo: 'Romu',
+          answered_at: '2026-09-06T09:00:00Z',
+        },
+      })],
+      pending_count: 0,
+    });
+    render(<DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />);
+    expect(await screen.findByTestId('disc-question-q-1')).toHaveAttribute('data-state', 'answered');
+
+    const answered = rule(CARD_CSS, ".disc-question-card[data-state='answered']");
+    expect(answered).toMatch(/border-color: var\(--kr-border\)/);
+    expect(answered).toMatch(/background: var\(--kr-bg-subtle\)/);
+    expect(answered).not.toMatch(/--kr-error|--kr-warning/);
+    expect(rule(CARD_CSS, ".disc-question-card[data-state='answered'] .disc-question-head"))
+      .toMatch(/color: var\(--kr-text-tertiary\)/);
+  });
+
+  it('keeps the error tokens for a fence that could not be recorded', async () => {
+    questionsMock.mockResolvedValue({ questions: [], pending_count: 0 });
+    render(
+      <DiscussionQuestionCard
+        discussionId="d-1"
+        sourceMessageId="m-1"
+        fenceIndex={0}
+        source={JSON.stringify({ version: '1', key: 'k', question: 'Which one?' })}
+      />,
+    );
+    expect(await screen.findByTestId('disc-question-invalid')).toHaveAttribute('data-state', 'invalid');
+
+    const invalid = rule(CARD_CSS, ".disc-question-card[data-state='invalid']");
+    expect(invalid).toMatch(/border-color: var\(--kr-error\)/);
+    expect(rule(CARD_CSS, ".disc-question-card[data-state='invalid'] .disc-question-head"))
+      .toMatch(/color: var\(--kr-error\)/);
+  });
+});

@@ -11,7 +11,9 @@ import { effectiveLaunchChoice, runLaunchChoice, type ConnectionsStatus } from '
 import { AiDocViewer } from './AiDocViewer';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { onActivationKey } from '../lib/keyboardActivation';
-import AuditRecapPanel from './AuditRecapPanel';
+import AuditRecapPanel, { AuditRunHistory } from './AuditRecapPanel';
+import { DetailSidePanel } from './detailPanels';
+import { useDetailPanel } from './useDetailPanel';
 import { AuditTimeline, OVERRIDE_REQUIRED_PREFIX } from './AuditTimeline';
 import { TemplateMergeOfferSlot } from './TemplateMergePanel';
 import { PlaceholderDocsBadge, TemplateReinstall } from './TemplateReinstall';
@@ -37,11 +39,16 @@ import {
   FileCode, ShieldCheck, BookOpen, Rocket, Check, RefreshCw, Puzzle,
   FolderInput, Plug, X, FileText, DownloadCloud,
   Code2, GitBranch, Package, ListTodo,
-  CircleHelp, History, RotateCcw,
+  CircleHelp, History, RotateCcw, Info,
   Container,
   Copy,
 } from 'lucide-react';
 import { CopyIdPill } from './CopyIdPill';
+import { Button } from './ui/Button';
+import { DetailHeader } from './ui/DetailHeader';
+import { Dialog } from './ui/Dialog';
+import { StatusBadge } from './ui/StatusBadge';
+import type { StatusTone } from './ui/statusTones';
 import { ProjectCodePanel } from './ProjectCodePanel';
 import { ProjectGitPanel } from './ProjectGitPanel';
 import { ProjectTasksPanel } from './ProjectTasksPanel';
@@ -55,6 +62,7 @@ import { ProjectAgentFilesSetting } from './ProjectAgentFilesSetting';
 import { ProjectValidationsAccessSetting } from './ProjectValidationsAccessSetting';
 import { ProjectCommitPolicySetting } from './ProjectCommitPolicySetting';
 import { ProjectLaneWarmSetting } from './ProjectLaneWarmSetting';
+import { ProjectUserConfigSetting } from './ProjectUserConfigSetting';
 import { ProjectLaneSeedsSetting } from './ProjectLaneSeedsSetting';
 import { ProjectDocsLocationSetting } from './ProjectDocsLocationSetting';
 import { ProjectRepositoryResourcesPanel } from './ProjectRepositoryResourcesPanel';
@@ -76,6 +84,8 @@ interface FullAuditOptions {
 }
 
 const PROJECT_DETAIL_VIEWS = PROJECT_VIEWS;
+/** KT-1899 — the tabs whose own main action is the screen's one solid button. */
+const TABS_WITH_OWN_PRIMARY: ReadonlySet<ProjectDetailView> = new Set(['discussions', 'tasks', 'audit', 'docker']);
 const PROJECT_DETAIL_VIEW_STORAGE_KEY = 'kronn:projectDetailView';
 
 function readProjectDetailView(): ProjectDetailView {
@@ -95,6 +105,11 @@ function formatElapsedShort(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
+
+/** The header's audit states as StatusBadge tones. */
+const HEADER_STATUS_TONES: Record<string, StatusTone> = {
+  running: 'info', warning: 'warning', success: 'success', info: 'info', muted: 'neutral',
+};
 
 export interface ProjectCardProps {
   project: Project;
@@ -501,6 +516,8 @@ export function ProjectCard({
   // ── Delete state ──
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  // KT-1900 — « Details » opens the side panel: the project's state, then its past audits.
+  const sidePanel = useDetailPanel('project', 'properties', 'project-details-toggle');
 
   // ── Docs migration (legacy ai/ → docs/) state ──
   // Defaults to symlink ON because most projects have CLI tooling, scripts,
@@ -749,6 +766,8 @@ export function ProjectCard({
   // queue, but a fresh project must not hide it behind the template install.
   const shouldShowTrackerHint = !trackerHintDismissed
     && trackerMcps.length === 0;
+
+  const closeDeleteDialog = () => { setDeleteConfirmId(null); setDeleteConfirmInput(''); };
 
   const handleDeleteProject = async (id: string, hard: boolean) => {
     await projectsApi.delete(id, hard);
@@ -1537,6 +1556,10 @@ export function ProjectCard({
             ? { label: t('audit.revalidate.button'), run: () => setVerifyDocsOpen(true) }
             : { label: t('docState.action.openAudit'), run: openAuditView };
 
+  // KT-1899 — the next audit step is the project's solid action, except on a
+  // tab whose own main action takes that place.
+  const headerAuditSolid = !TABS_WITH_OWN_PRIMARY.has(detailView);
+
   const auditHeaderDetails = (
     <div className="project-audit-details-content">
       {dockerRunning && (
@@ -1566,9 +1589,6 @@ export function ProjectCard({
       {!auditActive && driftStatus?.audit_date && (
         <span className="dash-audit-date">{t('audit.auditDate', new Date(driftStatus.audit_date).toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' }))}</span>
       )}
-      <button type="button" className="dash-icon-btn" onClick={() => { onSetDiscPrefill({ projectId: proj.id, title: '', prompt: '' }); onNavigate('discussions'); }}>
-        <Plus size={12} /> {t('disc.newTitle')}
-      </button>
     </div>
   );
 
@@ -1580,56 +1600,138 @@ export function ProjectCard({
     >
       {detailMode && (
         <>
-          <header className="project-detail-header collection-detail-header">
-            <div className="project-detail-heading">
-              <div className="project-detail-icon"><FileCode size={18} /></div>
-              <div className="project-detail-title-block">
-                <div className="project-detail-title-row">
-                  <h2>{proj.name}</h2>
-                  <CopyIdPill id={proj.id} title={t('projects.master.copyId', proj.name)} />
-                  <ContextHelp title={t('contextHelp.project.title')}>
-                    <p>{t('contextHelp.project.intro')}</p>
-                    <ul>
-                      <li>{t('contextHelp.project.code')}</li>
-                      <li>{t('contextHelp.project.work')}</li>
-                      <li>{t('contextHelp.project.resources')}</li>
-                    </ul>
-                    <p className="kr-context-help-agent-note">{t('contextHelp.project.mcp')}</p>
-                  </ContextHelp>
-                  {(auditActive || validationInProgress) && (
-                    <Loader2 size={13} className="spin text-accent" aria-label={t('audit.activityInProgress')} />
-                  )}
-                </div>
-                <div className="project-detail-path" title={proj.path}>{proj.path}</div>
-              </div>
-            </div>
-            <div className="project-detail-actions">
-              <span
-                className="project-status-chip"
-                data-testid={auditActive ? 'project-audit-progress' : undefined}
-                data-tone={auditHeaderStatus.tone}
-              >
-                {auditHeaderStatus.icon} {auditHeaderStatus.label}
-                {auditActive && ` ${auditStep}/${auditTotalSteps}`}
+          <DetailHeader
+            className="project-detail-header collection-detail-header"
+            icon={<FileCode size={18} />}
+            title={proj.name}
+            idChip={<CopyIdPill id={proj.id} title={t('projects.master.copyId', proj.name)} />}
+            meta={<>
+              <ContextHelp title={t('contextHelp.project.title')}>
+                <p>{t('contextHelp.project.intro')}</p>
+                <ul>
+                  <li>{t('contextHelp.project.code')}</li>
+                  <li>{t('contextHelp.project.work')}</li>
+                  <li>{t('contextHelp.project.resources')}</li>
+                </ul>
+                <p className="kr-context-help-agent-note">{t('contextHelp.project.mcp')}</p>
+              </ContextHelp>
+              {(auditActive || validationInProgress) && (
+                <Loader2 size={13} className="spin text-accent" aria-label={t('audit.activityInProgress')} />
+              )}
+            </>}
+            status={(
+              <span className="project-detail-status" data-testid={auditActive ? 'project-audit-progress' : undefined}>
+                <StatusBadge tone={HEADER_STATUS_TONES[auditHeaderStatus.tone]} icon={auditHeaderStatus.icon}>
+                  {auditHeaderStatus.label}
+                  {auditActive && ` ${auditStep}/${auditTotalSteps}`}
+                </StatusBadge>
               </span>
-              <button
-                type="button"
-                className="project-audit-primary"
+            )}
+            description={<span className="project-detail-path" title={proj.path}>{proj.path}</span>}
+            primaryAction={(
+              <Button
+                variant={headerAuditSolid ? 'primary' : 'neutral'}
+                icon={<ShieldCheck size={14} />}
                 data-testid={(proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? 'project-revalidate' : 'project-audit-next-action'}
                 onClick={primaryAuditAction.run}
               >
-                <ShieldCheck size={11} /> {primaryAuditAction.label}
-              </button>
+                {primaryAuditAction.label}
+              </Button>
+            )}
+            secondaryActions={[
               <DocStateSummary
+                key="doc-state"
                 counts={docStateCounts}
                 onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
-              />
-              <details className="project-audit-details">
-                <summary>{t('common.details')} <ChevronDown size={11} /></summary>
-                {auditHeaderDetails}
-              </details>
+              />,
+            ]}
+            details={sidePanel.details}
+            menu={{
+              items: [{
+                id: 'new-discussion',
+                label: t('disc.newTitle'),
+                icon: <Plus size={14} />,
+                onSelect: () => { onSetDiscPrefill({ projectId: proj.id, title: '', prompt: '' }); onNavigate('discussions'); },
+              }],
+              // KT-1898 — Delete leaves the bottom of the overview tab: the menu's last item, everywhere.
+              destructiveItem: {
+                id: 'delete',
+                label: t('projects.master.deleteMenu'),
+                icon: <Trash2 size={14} />,
+                onSelect: () => setDeleteConfirmId(proj.id),
+              },
+              triggerTestId: 'project-detail-menu',
+            }}
+          />
+          {sidePanel.active && (
+            <DetailSidePanel
+              kind="project"
+              title={proj.name}
+              railLabel={t('projects.panel.group')}
+              activeId={sidePanel.active}
+              onSelect={sidePanel.open}
+              onClose={sidePanel.close}
+              closeLabel={t('projects.panel.close')}
+              returnFocusRef={sidePanel.buttonRef}
+              panels={{
+                properties: {
+                  label: t('projects.panel.properties'),
+                  icon: <Info size={18} />,
+                  render: () => <div className="project-detail-properties">{auditHeaderDetails}</div>,
+                },
+                audits: {
+                  label: t('projects.panel.audits'),
+                  icon: <History size={18} />,
+                  render: () => <AuditRunHistory projectId={proj.id} refreshTrigger={auditCompletedTick} />,
+                },
+              }}
+            />
+          )}
+          {/* The confirmation the overview's delete zone held: remove from Kronn, or delete the files after typing the name. */}
+          <Dialog
+            open={deleteConfirmId === proj.id}
+            onClose={closeDeleteDialog}
+            title={t('projects.master.deleteTitle', proj.name)}
+            role="alertdialog"
+            size="sm"
+            data-testid="project-delete-dialog"
+            footer={<Button onClick={closeDeleteDialog}>{t('audit.cancelAudit')}</Button>}
+          >
+            <div className="dash-delete-zone">
+              <div className="flex-row gap-4 mb-4">
+                <button
+                  className="dash-soft-delete-btn"
+                  onClick={() => handleDeleteProject(proj.id, false)}
+                >
+                  {t('projects.deleteSoft')}
+                </button>
+              </div>
+              <div className="dash-delete-panel">
+                <div className="dash-delete-warn">
+                  <AlertTriangle size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  {t('projects.deleteHardWarn')}
+                </div>
+                <div className="dash-delete-label">{t('projects.deleteHardConfirmLabel')}</div>
+                <input
+                  value={deleteConfirmInput}
+                  onChange={e => setDeleteConfirmInput(e.target.value)}
+                  placeholder={proj.name}
+                  aria-label={t('projects.deleteHardConfirmLabel')}
+                  className="dash-delete-input"
+                />
+                <div className="flex-row gap-4">
+                  <button
+                    className="dash-danger-btn"
+                    style={{ opacity: deleteConfirmInput === proj.name ? 1 : 0.4, pointerEvents: deleteConfirmInput === proj.name ? 'auto' : 'none' }}
+                    onClick={() => handleDeleteProject(proj.id, true)}
+                    disabled={deleteConfirmInput !== proj.name}
+                  >
+                    <Trash2 size={12} /> {t('projects.deleteHard')}
+                  </button>
+                </div>
+              </div>
             </div>
-          </header>
+          </Dialog>
           <nav className="project-detail-tabs" aria-label={t('projects.master.detailNav')}>
             {([
               ['overview', t('projects.master.tab.overview'), FileCode, undefined],
@@ -1695,14 +1797,16 @@ export function ProjectCard({
               {auditHeaderStatus.icon} {auditHeaderStatus.label}
               {auditActive && ` ${auditStep}/${auditTotalSteps}`}
             </span>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               className="project-audit-primary"
+              icon={<ShieldCheck size={12} />}
               data-testid={(proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? 'project-revalidate' : 'project-audit-next-action'}
               onClick={(event) => { event.stopPropagation(); primaryAuditAction.run(); }}
             >
-              <ShieldCheck size={11} /> {primaryAuditAction.label}
-            </button>
+              {primaryAuditAction.label}
+            </Button>
             <DocStateSummary
               counts={docStateCounts}
               onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
@@ -2355,56 +2459,8 @@ export function ProjectCard({
               <ProjectCommitPolicySetting projectId={proj.id} t={t} />
               <ProjectLaneSeedsSetting projectId={proj.id} t={t} />
               <ProjectLaneWarmSetting projectId={proj.id} t={t} />
+              <ProjectUserConfigSetting projectId={proj.id} t={t} />
               <ProjectDocsLocationSetting projectId={proj.id} t={t} />
-              <div className="dash-delete-zone" data-testid="project-overview-delete-zone">
-                {deleteConfirmId === proj.id ? (
-                  <div>
-                    <div className="flex-row gap-4 mb-4">
-                      <button
-                        className="dash-soft-delete-btn"
-                        onClick={() => handleDeleteProject(proj.id, false)}
-                      >
-                        {t('projects.deleteSoft')}
-                      </button>
-                    </div>
-                    <div className="dash-delete-panel">
-                      <div className="dash-delete-warn">
-                        <AlertTriangle size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                        {t('projects.deleteHardWarn')}
-                      </div>
-                      <div className="dash-delete-label">{t('projects.deleteHardConfirmLabel')}</div>
-                      <input
-                        value={deleteConfirmInput}
-                        onChange={e => setDeleteConfirmInput(e.target.value)}
-                        placeholder={proj.name}
-                        className="dash-delete-input"
-                      />
-                      <div className="flex-row gap-4">
-                        <button
-                          className="dash-danger-btn"
-                          style={{ opacity: deleteConfirmInput === proj.name ? 1 : 0.4, pointerEvents: deleteConfirmInput === proj.name ? 'auto' : 'none' }}
-                          onClick={() => handleDeleteProject(proj.id, true)}
-                          disabled={deleteConfirmInput !== proj.name}
-                        >
-                          <Trash2 size={12} /> {t('projects.deleteHard')}
-                        </button>
-                        <button
-                          className="dash-soft-delete-btn"
-                          onClick={() => { setDeleteConfirmId(null); setDeleteConfirmInput(''); }}
-                        >
-                          {t('audit.cancelAudit')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <button className="dash-danger-btn" onClick={() => setDeleteConfirmId(proj.id)}>
-                      <Trash2 size={12} /> {t('projects.delete')}
-                    </button>
-                  </div>
-                )}
-              </div>
             </section>
           )}
           {detailMode && detailView === 'code' && (
@@ -2585,13 +2641,14 @@ export function ProjectCard({
                   <span>{t('projects.master.discussions.loadSuffix')}</span>
                 </div>
               )}
-              <button
-                type="button"
-                className="dash-icon-btn"
+              <Button
+                variant="primary"
+                className="project-new-discussion"
+                icon={<Plus size={14} />}
                 onClick={() => { onSetDiscPrefill({ projectId: proj.id, title: '', prompt: '' }); onNavigate('discussions'); }}
               >
-                <Plus size={12} /> {t('disc.newTitle')}
-              </button>
+                {t('disc.newTitle')}
+              </Button>
             </div>
           </div>
 
@@ -2886,6 +2943,7 @@ export function ProjectCard({
                   projectId={proj.id}
                   refreshTrigger={auditCompletedTick}
                   selectedRunId={selectedAuditRunId}
+                  onOpenHistory={detailMode ? () => sidePanel.open('audits') : undefined}
                 />
               </>
             )}

@@ -12,13 +12,13 @@ the resolved npx executable and arguments. The version comes from that command's
 successful `--version` output; failed or empty output leaves it unknown. Settings
 shows the command and explicitly warns about npx fallback. Refreshing detection
 also clears cached fallback versions.
-[src: file: backend/src/models/setup.rs:2289-2292#fallback_command]
+[src: file: backend/src/models/setup.rs:2299-2302#fallback_command]
 [src: file: backend/src/agents/mod.rs:757#fallback_command]
 [src: file: backend/src/agents/mod.rs:1228-1298#probe_npx_invocation]
 [src: file: backend/src/agents/mod.rs:1593-1620#version_from_output]
 [src: file: backend/src/agents/mod.rs:441-448#detect_all_cached]
 [src: file: backend/src/agents/mod.rs:623-631#invalidate_detect_cache]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1268-1281#fallback_command]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1286-1299#fallback_command]
 
 A direct CLI spawn failure can also trigger npx. The launch records the fallback
 command and measured version in runtime provenance and emits a warning log;
@@ -27,12 +27,12 @@ five-minute cache keyed by command and working directory. Workflow attempts reta
 facts separately from the output, including through serialization and templates.
 Settings detection is a cached backend-level probe, not a record of a particular
 project's run. A missing version remains unknown.
-[src: file: backend/src/agents/runner.rs:5343-5378#record_npx_fallback]
+[src: file: backend/src/agents/runner.rs:5427-5462#record_npx_fallback]
 [src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
 [src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
-[src: file: backend/src/models/workflows.rs:2487-2521#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/steps.rs:1632-1653#npx_fallback_command]
-[src: file: backend/src/workflows/template.rs:191-232#set_step_provenance]
+[src: file: backend/src/models/workflows.rs:2517-2551#WorkflowAgentAttempt]
+[src: file: backend/src/workflows/steps.rs:1745-1766#npx_fallback_command]
+[src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:44-45#RUNTIME_CACHE]
 [src: file: backend/src/agents/mod.rs:1257#cache_key]
 [src: file: backend/src/agents/mod.rs:1187-1207#probe_runtime]

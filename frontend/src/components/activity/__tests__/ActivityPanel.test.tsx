@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../lib/I18nContext';
+import { getNotifications, markNotificationsSeen, recordServerError, resetNotifications, setNotices } from '../../../lib/notifications';
 import type { ActivityOverview, ActivityRow } from '../../../types/generated';
 import { ActivityPanel, type ActivityPanelProps } from '../ActivityPanel';
 
@@ -68,20 +69,21 @@ const FOUR_KINDS: ActivityRow[] = [
   }),
 ];
 
+beforeEach(() => { localStorage.clear(); resetNotifications(); });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-describe('ActivityPanel — the "En cours" tab', () => {
+describe('ActivityPanel — « En cours »', () => {
   it('lists discussions, workflow runs, audits and task workers with their state, project and elapsed time', () => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     renderPanel(FOUR_KINDS);
 
-    // "Tout" groups the list into one titled section per category (KT-1684).
-    const sections = Array.from(document.querySelectorAll('[data-section]'));
-    expect(sections.map(section => section.getAttribute('data-section'))).toEqual(['discussions', 'automations', 'kronn']);
+    // "Tout" groups « En cours » into one titled group per category (KT-1684).
+    const groups = Array.from(document.querySelectorAll('.activity-category'));
+    expect(groups.map(group => group.getAttribute('data-category'))).toEqual(['discussions', 'automations', 'kronn']);
     expect(screen.getByRole('region', { name: /Discussions/ })).toHaveTextContent('Fix the login');
     expect(screen.getByRole('region', { name: /Automatisations/ })).toHaveTextContent('Nightly review');
     expect(screen.getByRole('region', { name: /^Kronn/ })).toHaveTextContent('KT-12 · Ship the bell');
@@ -121,6 +123,9 @@ describe('ActivityPanel — the "En cours" tab', () => {
     expect(item).toHaveAttribute('data-state', 'paused');
     expect(within(item).getByTestId('activity-row-state')).toHaveTextContent('En pause');
     expect(within(item).getByTestId('activity-wake')).toHaveTextContent('Reprise automatique à');
+    // In the UI's language, not the browser's.
+    expect(within(item).getByTestId('activity-wake')).toHaveTextContent(/nov\. 2026/);
+    expect(within(item).getByTestId('activity-wake')).not.toHaveTextContent(/AM|PM/);
     fireEvent.click(within(item).getByRole('button', { name: /Reprendre maintenant/ }));
     expect(handler).toHaveBeenCalledWith({ run_id: 'paused' });
   });
@@ -200,12 +205,14 @@ describe('ActivityPanel — the "En cours" tab', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows an empty "En cours" with nothing running, and a loading hint before the first answer', () => {
+  it('says there is nothing to report when every section is empty, and shows a loading hint before the first answer', () => {
     renderPanel([]);
-    expect(screen.getByTestId('progress-tab')).toHaveTextContent('Rien ne tourne pour le moment.');
+    expect(screen.queryByTestId('progress-tab')).toBeNull();
+    expect(screen.getByTestId('activity-empty')).toHaveTextContent('Rien à signaler.');
     cleanup();
     renderPanel(null);
     expect(screen.getByTestId('progress-tab')).toHaveTextContent('Chargement…');
+    expect(screen.queryByTestId('activity-empty')).toBeNull();
   });
 
   it('says when the list may be incomplete or out of date', () => {
@@ -214,10 +221,12 @@ describe('ActivityPanel — the "En cours" tab', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Ce qui s\'affiche peut être périmé');
   });
 
-  it('is a labelled, non-modal dialog whose rows are reachable by keyboard', () => {
+  it('is the shared side panel, a labelled non-modal dialog whose rows are reachable by keyboard', () => {
     renderPanel(FOUR_KINDS);
     const dialog = screen.getByRole('dialog', { name: 'Activité' });
-    expect(dialog).toHaveAttribute('aria-modal', 'false');
+    expect(dialog).toHaveClass('side-panel-shell');
+    expect(dialog).toHaveAttribute('id', 'activity-panel');
+    expect(dialog).not.toHaveAttribute('aria-modal');
     for (const control of within(dialog).getAllByRole('button')) {
       expect(control).not.toHaveAttribute('tabindex', '-1');
       expect(control).toHaveAccessibleName();
@@ -253,8 +262,8 @@ describe('ActivityPanel — a row it has never seen (DoD 1)', () => {
   });
 });
 
-describe('ActivityPanel — the KT-334 compartments are reserved', () => {
-  it('tags a row of a later compartment and puts it first in its section, with no panel change', () => {
+describe('ActivityPanel — the KT-334 compartments', () => {
+  it('puts a row needing a decision in « Vous attend », and tags a finished, unseen one in « En cours »', () => {
     renderPanel([
       row({ id: 'run:1', type: 'agent_turn', title: 'Working now' }),
       row({ id: 'done:1', type: 'agent_turn', title: 'Finished earlier', compartment: 'unseen_done', state: 'running' }),
@@ -262,8 +271,10 @@ describe('ActivityPanel — the KT-334 compartments are reserved', () => {
     ]);
     const titles = screen.getAllByTestId('activity-row').map(r => within(r).getByText(/Working now|Finished earlier|Needs you/).textContent);
     expect(titles).toEqual(['Needs you', 'Working now', 'Finished earlier']);
+    expect(screen.getByTestId('activity-waiting')).toHaveTextContent('Needs you');
+    // The section names the decision: the row carries no tag of its own.
     const tags = screen.getAllByTestId('activity-row-compartment').map(tag => tag.textContent);
-    expect(tags).toEqual(['Attend une décision', 'Terminé non-vu']);
+    expect(tags).toEqual(['Terminé non-vu']);
   });
 
   it('orders a section working first, then queued, then paused, oldest first', () => {
@@ -275,5 +286,131 @@ describe('ActivityPanel — the KT-334 compartments are reserved', () => {
     ]);
     const titles = screen.getAllByTestId('activity-row').map(r => within(r).getByText(/Paused|Queued|Newer|Older/).textContent);
     expect(titles).toEqual(['Older', 'Newer', 'Queued', 'Paused']);
+  });
+});
+
+describe('ActivityPanel — three sections by urgency (KT-2247)', () => {
+  const APPROVAL = row({
+    id: 'workflow_approvals:wf-1', type: 'workflow_approval', compartment: 'needs_decision', state: 'paused',
+    title: 'PR Review v3.4', detail: '2', link: { target: 'workflow_review', id: 'wf-1' },
+  });
+  const RUN = FOUR_KINDS[1];
+  const sectionIds = () => Array.from(document.querySelectorAll('.activity-panel-scroll > section'))
+    .map(section => section.getAttribute('data-section'));
+
+  it('shows what waits, then what runs, then what happened, in one scroll and without tabs', () => {
+    recordServerError({ status: 500, method: 'GET', path: '/projects', message: 'db locked' });
+    renderPanel([RUN, APPROVAL]);
+    expect(sectionIds()).toEqual(['waiting', 'progress', 'recent']);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('heading', { name: /Vous attend/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^En cours/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Récemment/ })).toBeInTheDocument();
+    expect(screen.getByTestId('activity-waiting')).toHaveTextContent('PR Review v3.4');
+    expect(screen.getByTestId('progress-tab')).toHaveTextContent('Nightly review');
+    expect(screen.getByTestId('notifications-tab')).toHaveTextContent('db locked');
+    // The chips are drawn once, above the three sections.
+    expect(screen.getAllByRole('group', { name: 'Filtrer par catégorie' })).toHaveLength(1);
+  });
+
+  it('hides each section while it is empty', () => {
+    renderPanel([RUN]);
+    expect(sectionIds()).toEqual(['progress']);
+    cleanup();
+    renderPanel([APPROVAL]);
+    expect(sectionIds()).toEqual(['waiting']);
+    cleanup();
+    recordServerError({ status: 500, method: 'GET', path: '/projects' });
+    renderPanel([]);
+    expect(sectionIds()).toEqual(['recent']);
+  });
+
+  it('tints a decision and gives it a primary action that opens where it is taken', () => {
+    const { onOpenLink } = renderPanel([APPROVAL]);
+    const item = screen.getByTestId('activity-row');
+    expect(item).toHaveAttribute('data-decision', 'true');
+    const review = within(item).getByRole('button', { name: 'Examiner : PR Review v3.4' });
+    expect(review).toHaveAttribute('data-variant', 'primary');
+    fireEvent.click(review);
+    expect(onOpenLink).toHaveBeenCalledWith({ target: 'workflow_review', id: 'wf-1' });
+  });
+
+  it('applies the one row of chips to every section', () => {
+    recordServerError({ status: 500, method: 'GET', path: '/discussions/1/messages' });
+    renderPanel([FOUR_KINDS[0], RUN, APPROVAL]);
+    expect(screen.getByTestId('activity-chip-count-all')).toHaveTextContent('4');
+    expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('2');
+    expect(screen.getByTestId('activity-chip-count-automations')).toHaveTextContent('2');
+
+    fireEvent.click(screen.getByTestId('activity-chip-automations'));
+    expect(sectionIds()).toEqual(['waiting', 'progress']);
+    expect(screen.getByTestId('progress-tab')).not.toHaveTextContent('Fix the login');
+
+    fireEvent.click(screen.getByTestId('activity-chip-discussions'));
+    expect(sectionIds()).toEqual(['progress', 'recent']);
+    expect(screen.queryByTestId('activity-waiting')).toBeNull();
+  });
+
+  it('lists the unread notifications first, marked, and reads them by being shown', () => {
+    recordServerError({ status: 500, method: 'GET', path: '/projects' });
+    // The error was read in an earlier opening; the update arrives after.
+    markNotificationsSeen();
+    setNotices('update', [{ id: '0.15.4', kind: 'update_available', args: ['0.15.3', '0.15.4'], category: 'kronn' }]);
+    renderPanel([]);
+    const entries = within(screen.getByTestId('notifications-tab')).getAllByRole('listitem');
+    expect(entries.map(entry => entry.getAttribute('data-testid'))).toEqual(['notif-notice', 'notif-error']);
+    expect(entries[0]).toHaveAttribute('data-unread', 'true');
+    expect(within(entries[0]).getByText('Non lu')).toBeInTheDocument();
+    expect(entries[1]).not.toHaveAttribute('data-unread');
+    // Shown is read: the bell's dot goes, the order stays while the panel is open.
+    expect(getNotifications().notices[0].seen).toBe(true);
+    expect(within(screen.getByTestId('notifications-tab')).getAllByRole('listitem')[0]).toHaveAttribute('data-unread', 'true');
+  });
+});
+
+describe('ActivityPanel — nothing of the popover is lost (KT-2247 inventory)', () => {
+  it('keeps every row action, filter, note and notice reachable in the side panel', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    recordServerError({ status: 500, method: 'GET', path: '/projects', message: 'db locked' });
+    setNotices('key', [
+      { id: 'beside-data', kind: 'key_beside_data', link: '/config#settings-recovery', category: 'kronn', dismiss: () => {} },
+      { id: 'locked', kind: 'key_locked', args: ['Anthropic'], link: '/config#settings-recovery', category: 'kronn' },
+    ]);
+    setNotices('token', [{ id: 'cfg-1', kind: 'token_refused', label: 'GitHub', link: '/plugins/cfg-1', category: 'automations' }]);
+    setNotices('update', [{ id: '0.15.4', kind: 'update_available', args: ['0.15.3', '0.15.4'], link: 'https://example.test/r', external: true, category: 'kronn', dismiss: () => {} }]);
+    renderPanel([
+      ...FOUR_KINDS,
+      row({
+        id: 'workflow_runs:paused', type: 'workflow_run', title: 'Paused run', state: 'paused', wake_at: '2026-11-11T02:02:00Z',
+        actions: [{ id: 'resume_workflow_run', kind: 'resume_now', args: { run_id: 'paused' } }],
+      }),
+      row({ id: 'quiet', type: 'agent_turn', title: 'Quiet one', stalled: true, last_activity_at: ago(21) }),
+      row({
+        id: 'workflow_runs:gate', type: 'workflow_gate', compartment: 'needs_decision', state: 'paused',
+        title: 'Gate run', link: { target: 'workflow', id: 'wf-2', run_id: 'gate' },
+      }),
+    ], { failed: true }, { unavailable_sources: ['task_executions'] });
+
+    // In-progress actions, flags and the decision's action.
+    for (const name of [/Arrêter : Fix the login/, /Arrêter : Nightly review/, /Arrêter : Kronn/, /Annuler : KT-12/, /Reprendre maintenant : Paused run/, /Examiner : Gate run/]) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
+    expect(screen.getByTestId('activity-stalled')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-wake')).toBeInTheDocument();
+    // The four chips and the two notes about the read.
+    for (const chip of ['all', 'discussions', 'automations', 'kronn']) expect(screen.getByTestId(`activity-chip-${chip}`)).toBeInTheDocument();
+    expect(screen.getByText(/Lecture impossible : task_executions/)).toBeInTheDocument();
+    expect(screen.getByText(/Ce qui s'affiche peut être périmé/)).toBeInTheDocument();
+    // Every notice kind, with its link or its way to put it away, and the error's two actions.
+    const kinds = screen.getAllByTestId('notif-notice').map(el => el.getAttribute('data-kind'));
+    expect(kinds).toEqual(expect.arrayContaining(['key_beside_data', 'key_locked', 'token_refused', 'update_available']));
+    expect(screen.getByTestId('notif-notice-link-token:cfg-1')).toBeInTheDocument();
+    expect(screen.getByTestId('notif-notice-dismiss-key:beside-data')).toHaveTextContent('Plus tard');
+    expect(screen.getByTestId('notif-notice-link-update:0.15.4')).toHaveAttribute('target', '_blank');
+    expect(screen.getByTestId('notif-error-copy')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('notif-error-ack'));
+    // Acknowledged, it goes to the history, which can be cleared.
+    expect(screen.getByTestId('notif-history')).toBeInTheDocument();
+    expect(screen.getByTestId('notif-clear')).toBeInTheDocument();
   });
 });

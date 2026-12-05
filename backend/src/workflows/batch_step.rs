@@ -343,6 +343,7 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
             qp.connection_id.as_deref(),
             None,
         ),
+        owner_browser: None,
     });
     item
 }

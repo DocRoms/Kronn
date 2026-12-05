@@ -113,7 +113,7 @@ test.describe('Discussion — a message renders its pinned attachments', () => {
     await dashboard.goto();
     await dashboard.navDiscussions.click();
     await page
-      .locator('button.disc-item-open[aria-label^="E2E Attachment Render —"]')
+      .locator('button.collection-row-open[aria-label^="E2E Attachment Render —"]')
       .click();
 
     // The message bubble is on screen.

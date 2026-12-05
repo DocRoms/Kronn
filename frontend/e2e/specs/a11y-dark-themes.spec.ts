@@ -334,14 +334,15 @@ test.describe('a11y — no contrast violation in the dark themes', () => {
       await card.scrollIntoViewIfNeeded();
 
       await expect(launch).toBeEnabled();
-      const label = await launch.evaluate(el => {
-        const style = getComputedStyle(el);
-        return { color: style.color, background: style.backgroundColor };
-      });
-      const ratio = contrast(label.color, label.background);
+      // The launch button is tinted (KT-1899): its background is translucent,
+      // so the label is measured against the layers composited behind it.
+      const [label] = await remeasure(page, [`[data-testid="discussion-action-${action.id}"] .discussion-action-card__launch`]);
+      expect(label, `${theme} launch label not measured`).toBeDefined();
+      const ratio = contrast(label.fg, label.bg);
+      const expected = label.large ? 3 : 4.5;
       // eslint-disable-next-line no-console
-      console.log(`[contrast] ${theme} launch button: ${label.color} on ${label.background} = ${ratio.toFixed(2)}`);
-      expect(ratio, `${theme} launch label`).toBeGreaterThanOrEqual(4.5);
+      console.log(`[contrast] ${theme} launch button: ${label.fg} on ${label.bg} = ${ratio.toFixed(2)} (needs ${expected})`);
+      expect(ratio, `${theme} launch label`).toBeGreaterThanOrEqual(expected);
 
       const cardNodes = await contrastViolations(page, `${theme} action card`, [], `[data-testid="discussion-action-${action.id}"]`);
       const pageNodes = await contrastViolations(page, `${theme} open discussion`);

@@ -1977,6 +1977,36 @@ pub struct AgentSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fallback: Option<Vec<AgentFallback>>,
+    /// The step drives the owner's own browser: logged-in sessions, real
+    /// network, real console. Only a human sets it, it needs the Full trust
+    /// level when the step runs, and it is not available under Docker (the
+    /// browser lives on the host). Each agent satisfies it through its own
+    /// adapter: Claude Code through the Claude in Chrome extension
+    /// (`claude --chrome`); an agent with no such adapter is refused at save.
+    /// The extension is attached to one browser, so Kronn runs one such step
+    /// at a time across every run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner_browser: Option<bool>,
+}
+
+impl AgentSettings {
+    /// Whether the step asked for the owner's browser.
+    pub fn wants_owner_browser(settings: Option<&Self>) -> bool {
+        settings.and_then(|s| s.owner_browser).unwrap_or(false)
+    }
+
+    /// Why `agent` cannot drive the owner's browser; `None` when an adapter
+    /// provides it. Today only Claude Code does (Claude in Chrome): a browser
+    /// MCP server (Chrome DevTools, Playwright) would open a browser of its
+    /// own, not the owner's logged-in one.
+    pub fn owner_browser_refusal(agent: &AgentType) -> Option<String> {
+        (*agent != AgentType::ClaudeCode).then(|| {
+            format!(
+                "{agent:?} has no adapter for the owner's browser: Kronn provides it through Claude in Chrome, which only Claude Code uses"
+            )
+        })
+    }
 }
 
 /// What a workflow Agent step may call (KT-908). Both lists empty = no tool.
@@ -3244,6 +3274,16 @@ pub struct ImportWorkflowRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<super::SkillImportChoice>>")]
     pub skill_choices: Vec<super::SkillImportChoice>,
+    /// The local connection chosen for each missing one (KT-2203). A missing
+    /// connection without a choice keeps the legacy rebind.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<super::ConnectionImportChoice>>")]
+    pub connection_choices: Vec<super::ConnectionImportChoice>,
+    /// KT-2206 — leaves the ids pasted in scripts and prompts as they are:
+    /// a clone keeps calling the originals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_pasted: Option<bool>,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
@@ -3257,6 +3297,14 @@ pub struct WorkflowImportPreview {
     pub bindings: Vec<super::BindingImportDecision>,
     /// Skills the steps name that neither this Kronn nor the file has.
     pub missing_skills: Vec<String>,
+    /// The plugin and model connections the file names that this Kronn
+    /// lacks, to bind to a local one (KT-2203).
+    #[serde(default)]
+    pub connections: Vec<super::ConnectionImportNeed>,
+    /// KT-2206 — ids of bundled objects pasted in a step's text (a script,
+    /// a prompt, a JsonData payload) that the import rewrites to the copies.
+    #[serde(default)]
+    pub pasted_ids_replaced: u32,
 }
 
 /// 0.6.0 UX pass — optional payload for `POST /api/workflows/:id/trigger`.
@@ -3368,6 +3416,16 @@ pub struct WorkflowExportEnvelope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::models::NotCarried>>")]
     pub not_carried: Vec<crate::models::NotCarried>,
+    /// KT-2203 — the plugin each plugin config the steps name is for (config
+    /// id → plugin id), so an importer can offer its own of the same plugin.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
+    pub connection_plugins: std::collections::BTreeMap<String, String>,
+    /// KT-2206 — what the steps cite by id outside the typed fields and the
+    /// declared refs, one row per object, and the missing bound objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::models::CitedObject>>")]
+    pub cited: Vec<crate::models::CitedObject>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

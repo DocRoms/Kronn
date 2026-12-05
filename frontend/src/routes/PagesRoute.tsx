@@ -31,6 +31,7 @@ export function PagesRoute() {
   return (
     <PagesPage
       projects={ctx.projects}
+      workflows={ctx.workflowList}
       selectedPageId={pageId ?? null}
       onSelectedPageChange={selectPage}
       onNavigateWorkflow={nav.toWorkflow}

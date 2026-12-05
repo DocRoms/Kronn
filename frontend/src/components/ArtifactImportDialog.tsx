@@ -6,7 +6,9 @@ import { userError } from '../lib/userError';
 import { describeRedacted, redactedFieldsIn } from '../lib/redactedFields';
 import { invalidateEmbedAllowedOrigins } from '../hooks/useEmbedAllowedOrigins';
 import { SkillImportDecisions } from './SkillImportDecisions';
-import type { ArtifactImportChoice, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, LivePage, Project, SkillImportChoice } from '../types/generated';
+import { ConnectionImportFollowUps, ConnectionImportRows } from './ConnectionImportRows';
+import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
+import type { ArtifactImportChoice, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, SkillImportChoice } from '../types/generated';
 import './ArtifactImportDialog.css';
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -21,17 +23,20 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
   onImported: (page: LivePage) => void;
   initialProjectId?: string;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [content, setContent] = useState('');
   const [filename, setFilename] = useState('');
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
   const [choices, setChoices] = useState<ArtifactImportChoice[]>([]);
   const [skillChoices, setSkillChoices] = useState<SkillImportChoice[]>([]);
+  const [connectionPicks, setConnectionPicks] = useState<ConnectionPicks>({});
   const [approvedExecIds, setApprovedExecIds] = useState<string[]>([]);
   const [embedDecisions, setEmbedDecisions] = useState<Record<string, EmbedDecision>>({});
   // Imported, but some chosen sites could not be allowed: said before closing.
   const [partial, setPartial] = useState<ArtifactImportResult | null>(null);
+  // KT-2203 — the Quick Prompts this import stored without a connection.
+  const [followUps, setFollowUps] = useState<ConnectionImportNote[]>([]);
   const partialRef = useRef<ArtifactImportResult | null>(null);
   useEffect(() => { partialRef.current = partial; }, [partial]);
   // Once imported, closing the dialog in any way opens the new Artifact.
@@ -71,7 +76,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
   const readFile = async (file?: File) => {
     if (!file || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
-    setApprovedExecIds([]); setEmbedDecisions({});
+    setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({});
     try {
       if (file.size > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
       const text = await file.text();
@@ -91,6 +96,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
     content, project_id: projectId || null, choices, approved_quick_exec_ids: approvedExecIds,
     preview_digest: preview?.digest ?? null, allow_embed_origins: allowEmbedOrigins,
     skill_choices: skillChoices,
+    // The choices are checked when the import commits, not part of the digest.
+    connection_choices: connectionChoices(preview?.connections ?? [], connectionPicks),
   });
   const inspect = async () => {
     if (!content || inFlight.current) return;
@@ -99,15 +106,32 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
     catch (cause) { setError(userError(cause)); setDirty(true); }
     finally { inFlight.current = false; setBusy(false); }
   };
+  // Back from configuring a plugin the file needs (a new tab): the preview
+  // offers the connection just made.
+  const inspectRef = useRef(inspect);
+  useEffect(() => { inspectRef.current = inspect; });
+  // Not once the import is done: a partial commit keeps the dialog open.
+  const awaitsConnection = !partial && !!preview?.connections?.some(need => need.candidates.length === 0);
+  useEffect(() => {
+    if (!awaitsConnection) return;
+    const refresh = () => { void inspectRef.current(); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [awaitsConnection]);
   const commit = async () => {
     if (inFlight.current || dirty || !preview?.can_import) return;
     inFlight.current = true; setBusy(true); setError(null);
     try {
       const result = await pages.importArtifact(request());
+      // What the server stored and left to configure, from its notes alone.
+      const left = result.connection_notes ?? [];
       if (result.allowed_embed_origins.length > 0) void invalidateEmbedAllowedOrigins();
       window.dispatchEvent(new Event('kronn:pages-activated'));
-      if (result.not_allowed_embed_origins.length > 0) setPartial(result);
-      else onImported(result.artifact);
+      // Something is left to do: the dialog says what before it opens it.
+      if (result.not_allowed_embed_origins.length > 0 || left.length > 0) {
+        setFollowUps(left);
+        setPartial(result);
+      } else onImported(result.artifact);
     } catch (cause) { setError(userError(cause)); setDirty(true); }
     finally { inFlight.current = false; setBusy(false); }
   };
@@ -166,6 +190,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
         </div>
         <SkillImportDecisions decisions={preview.skills} bindings={preview.bindings} choices={skillChoices} disabled={busy} t={t}
           onChoose={next => { setSkillChoices(next); setDirty(true); }} />
+        {(preview.pasted_ids_replaced ?? 0) > 0 && <p className="artifact-import-note" data-testid="import-pasted-ids">
+          {tp('imp.pastedIds', preview.pasted_ids_replaced)}</p>}
         {preview.entries.some(entry => entry.quick_exec && !entry.quick_exec.approved)
           && <p className="artifact-import-note">{t('pages.import.execApprovalRequired')}</p>}
         {preview.embed_origins.length > 0 && <div className="artifact-import-embeds" data-testid="import-embed-origins">
@@ -194,12 +220,14 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
             <strong>{t('imp.redactedTitle')}</strong><p>{t('imp.redactedHint')}</p>
             <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}`}>{describeRedacted(field, t)}</li>)}</ul></div>;
         })()}
+        <ConnectionImportRows needs={preview.connections ?? []} picks={connectionPicks} onPick={setConnectionPicks} disabled={busy} t={t} />
         {preview.warnings.length > 0 && <div className="artifact-import-warning"><strong>{t('pages.import.configureLater')}</strong>
           <ul>{preview.warnings.map(warning => <li key={`${warning.kind}:${warning.id}`}>{t(`pages.import.warning.${warning.kind}`, warning.id)}</li>)}</ul></div>}
         <p className="artifact-import-note">{t('pages.import.boundaries')}</p>
       </>}
       {error && <p className="artifact-import-error" role="alert">{error}</p>}
-      {partial && <div className="artifact-import-warning" role="alert" data-testid="import-embed-not-allowed">
+      {partial && <ConnectionImportFollowUps notes={followUps} t={t} />}
+      {partial && partial.not_allowed_embed_origins.length > 0 && <div className="artifact-import-warning" role="alert" data-testid="import-embed-not-allowed">
         <strong>{t('pages.import.embeds.notAllowed')}</strong>
         <ul>{partial.not_allowed_embed_origins.map(origin => <li key={origin}><code>{origin}</code></li>)}</ul>
         {partial.embed_origins_error && <p>{partial.embed_origins_error}</p>}
@@ -211,7 +239,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
         <button type="button" onClick={() => void inspect()} disabled={busy || !content}>
           {busy && <Loader2 size={14} className="spin" />}{t('pages.import.preview')}</button>
         {preview && <button type="button" onClick={() => void commit()} disabled={busy || dirty || !preview.can_import}>
-          <Upload size={14} />{t(preview.warnings.length ? 'pages.import.confirmWithSetup' : 'pages.import.confirm')}</button>}
+          <Upload size={14} />{t(preview.warnings.length || connectionsPending(preview.connections ?? [], connectionPicks)
+            ? 'pages.import.confirmWithSetup' : 'pages.import.confirm')}</button>}
       </footer>}
     </section>
   </div>;

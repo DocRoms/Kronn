@@ -1,12 +1,13 @@
 // AuditRecapPanel — 0.8.4 (#298 + #332) regression suite.
 //
 // The latest run and its steps are visible directly in the Audit tab. A
-// compact CTA still opens the complete history drawer for older runs.
+// compact CTA opens the project's side panel on the past runs (KT-1900:
+// `AuditRunHistory`, formerly a drawer of its own).
 // Tests below pin both surfaces:
 //   - hides itself when auditHistory is empty
 //   - shows a "Voir les audits précédents (N)" button when history exists
-//   - clicking the button opens the drawer (overlay + aside)
-//   - drawer shows one card per run, most recent first
+//   - clicking the button asks the project to open its history panel
+//   - the history shows one card per run, most recent first
 //   - clicking a card expands its per-step table
 //   - default-collapsed: no step table renders until a card is clicked
 //   - refetches history when refreshTrigger changes
@@ -25,7 +26,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { projects as projectsApi } from '../../lib/api';
-import AuditRecapPanel from '../AuditRecapPanel';
+import AuditRecapPanel, { AuditRunHistory } from '../AuditRecapPanel';
 import type { ReactElement } from 'react';
 
 const wrap = (ui: ReactElement) => render(<I18nProvider>{ui}</I18nProvider>);
@@ -85,7 +86,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
+describe('AuditRecapPanel (0.8.4 #332, KT-1900 history in the side panel)', () => {
   it('shows the drafted repository profile read-only and copies it', async () => {
     const draft = 'schema_version = 1\n\n[forge]\nbase_branch = "main"\n';
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -127,13 +128,25 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     });
   });
 
-  it('shows the compact CTA button when history exists', async () => {
+  it('shows the compact CTA button when history exists, and it opens the history panel', async () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun, rgaaRun]);
-    wrap(<AuditRecapPanel projectId="p1" />);
+    const onOpenHistory = vi.fn();
+    wrap(<AuditRecapPanel projectId="p1" onOpenHistory={onOpenHistory} />);
     const btn = await screen.findByTestId('audit-recap-toggle');
     expect(btn.textContent).toMatch(/2/);
-    // Drawer is closed by default.
-    expect(screen.queryByTestId('audit-recap-drawer')).toBeNull();
+    // No drawer of its own any more: the past runs are in the project's side panel.
+    expect(screen.queryByTestId('audit-recap-chip-run-42')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(btn);
+    expect(onOpenHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no CTA where there is no side panel to open', async () => {
+    (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
+    (projectsApi.auditRunSteps as ReturnType<typeof vi.fn>).mockResolvedValueOnce(sampleSteps);
+    wrap(<AuditRecapPanel projectId="p1" />);
+    await screen.findByTestId('audit-recap-latest');
+    expect(screen.queryByTestId('audit-recap-toggle')).toBeNull();
   });
 
   it('shows the latest audit details and steps directly without opening history', async () => {
@@ -147,7 +160,6 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     expect(await screen.findByTestId('audit-recap-latest-table')).toBeInTheDocument();
     expect(latest).toHaveTextContent('37.0k');
     expect(screen.getByTestId('audit-recap-latest-row-3')).toHaveTextContent('docs/architecture.md');
-    expect(screen.queryByTestId('audit-recap-drawer')).toBeNull();
   });
 
   it('shows the explicitly selected terminal run when a newer run is still running', async () => {
@@ -174,16 +186,13 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     expect(await screen.findByTestId('audit-recap-latest')).toHaveTextContent(label);
   });
 
-  it('opens the drawer on CTA click + lists one card per run, newest first', async () => {
+  it('lists one card per run in the history, newest first, with the count', async () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([rgaaRun, fullRun]);
-    wrap(<AuditRecapPanel projectId="p1" />);
+    wrap(<AuditRunHistory projectId="p1" />);
 
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
-    await screen.findByTestId('audit-recap-drawer');
-
-    // Both cards present.
-    expect(screen.getByTestId('audit-recap-chip-run-42')).toBeInTheDocument();
-    expect(screen.getByTestId('audit-recap-chip-run-77')).toBeInTheDocument();
+    const cards = await screen.findAllByTestId(/^audit-recap-chip-/);
+    expect(cards.map(card => card.dataset.testid)).toEqual(['audit-recap-chip-run-77', 'audit-recap-chip-run-42']);
+    expect(cards[0]).toHaveAttribute('aria-expanded', 'false');
 
     // No step table rendered yet — cards are collapsed by default.
     expect(screen.queryByTestId('audit-recap-table')).toBeNull();
@@ -193,8 +202,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
     (projectsApi.auditRunSteps as ReturnType<typeof vi.fn>).mockResolvedValueOnce(sampleSteps);
 
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
 
     // Click the Full card → fetches steps and renders the table.
     const card = await screen.findByTestId('audit-recap-chip-run-42');
@@ -209,25 +217,20 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     expect(screen.getByTestId('audit-recap-row-3')).toBeInTheDocument();
   });
 
-  it('closing the drawer hides the run cards (Escape key + close button)', async () => {
-    (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
-    await screen.findByTestId('audit-recap-drawer');
+  it('says so when the project has no audit yet', async () => {
+    (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
+    wrap(<AuditRunHistory projectId="p1" />);
+    expect(await screen.findByTestId('audit-recap-history-empty')).toBeInTheDocument();
+  });
 
-    // Close via the X button.
-    fireEvent.click(screen.getByTestId('audit-recap-drawer-close'));
-    await waitFor(() => {
-      expect(screen.queryByTestId('audit-recap-drawer')).toBeNull();
-    });
-
-    // Re-open + close via Escape.
-    fireEvent.click(screen.getByTestId('audit-recap-toggle'));
-    await screen.findByTestId('audit-recap-drawer');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('audit-recap-drawer')).toBeNull();
-    });
+  it('shows a failed history read with "Réessayer", which reads it again', async () => {
+    (projectsApi.auditHistory as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([fullRun]);
+    wrap(<AuditRunHistory projectId="p1" />);
+    expect(await screen.findByTestId('audit-recap-error')).toHaveTextContent('offline');
+    fireEvent.click(screen.getByTestId('audit-recap-retry'));
+    expect(await screen.findByTestId('audit-recap-chip-run-42')).toBeInTheDocument();
   });
 
   it('refetches history when refreshTrigger changes', async () => {
@@ -236,7 +239,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     const { rerender } = wrap(
       <AuditRecapPanel projectId="p1" refreshTrigger={0} />
     );
-    await screen.findByTestId('audit-recap-toggle');
+    await screen.findByTestId('audit-recap-latest');
     expect(projectsApi.auditHistory).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -254,8 +257,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
     (projectsApi.auditRunSteps as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
 
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
     fireEvent.click(await screen.findByTestId('audit-recap-chip-run-42'));
     await screen.findByTestId('audit-recap-empty');
   });
@@ -264,8 +266,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
     (projectsApi.auditRunSteps as ReturnType<typeof vi.fn>).mockResolvedValueOnce(sampleSteps);
 
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
     fireEvent.click(await screen.findByTestId('audit-recap-chip-run-42'));
 
     const table = await screen.findByTestId('audit-recap-table');
@@ -288,8 +289,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     }));
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(many);
 
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
 
     await waitFor(() => {
       const cards = screen.queryAllByTestId(/^audit-recap-chip-run-/);
@@ -315,8 +315,7 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
     ];
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mixed);
 
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
 
     await screen.findByTestId('audit-recap-kind-filter');
     expect(screen.getByTestId('audit-recap-filter-all')).toBeInTheDocument();
@@ -335,36 +334,17 @@ describe('AuditRecapPanel (0.8.4 #332 drawer)', () => {
 
   it('filter row hides when only one kind in history (Full-only project)', async () => {
     (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
-    wrap(<AuditRecapPanel projectId="p1" />);
-    fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+    wrap(<AuditRunHistory projectId="p1" />);
     await waitFor(() => {
       expect(screen.queryByTestId('audit-recap-kind-filter')).toBeNull();
     });
   });
 
   describe('accessibility (KT-1072)', () => {
-    it('the drawer is modal, takes focus, keeps it, closes on Escape and returns focus to its trigger', async () => {
-      (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun, rgaaRun]);
-      wrap(<AuditRecapPanel projectId="p1" />);
-      const trigger = await screen.findByTestId('audit-recap-toggle');
-      await userEvent.click(trigger);
-      const drawer = await screen.findByTestId('audit-recap-drawer');
-      expect(drawer).toHaveAttribute('aria-modal', 'true');
-      expect(drawer.contains(document.activeElement)).toBe(true);
-      for (let i = 0; i < 8; i++) {
-        await userEvent.tab();
-        expect(drawer.contains(document.activeElement)).toBe(true);
-      }
-      await userEvent.keyboard('{Escape}');
-      expect(screen.queryByTestId('audit-recap-drawer')).toBeNull();
-      expect(trigger).toHaveFocus();
-    });
-
     it('sortable columns expose aria-sort and sort from the keyboard', async () => {
       (projectsApi.auditHistory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([fullRun]);
       (projectsApi.auditRunSteps as ReturnType<typeof vi.fn>).mockResolvedValueOnce(sampleSteps);
-      wrap(<AuditRecapPanel projectId="p1" />);
-      await userEvent.click(await screen.findByTestId('audit-recap-toggle'));
+      wrap(<AuditRunHistory projectId="p1" />);
       await userEvent.click(await screen.findByTestId('audit-recap-chip-run-42'));
       const table = await screen.findByTestId('audit-recap-table');
       const headers = Array.from(table.querySelectorAll('thead th'));

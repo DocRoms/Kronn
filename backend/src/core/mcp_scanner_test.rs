@@ -3931,6 +3931,7 @@ args = ["@example/old-mcp"]
         crate::db::projects::insert_project(
             &conn,
             &Project {
+                pinned: false,
                 id: "p-files".into(),
                 name: "files".into(),
                 path: repo.to_string_lossy().into_owned(),
@@ -4025,6 +4026,7 @@ args = ["@example/old-mcp"]
         crate::db::projects::insert_project(
             &conn,
             &Project {
+                pinned: false,
                 id: "p-refs".into(),
                 name: "refs".into(),
                 path: repo.to_string_lossy().into_owned(),
@@ -4146,6 +4148,7 @@ args = ["@example/old-mcp"]
         crate::db::projects::insert_project(
             &conn,
             &Project {
+                pinned: false,
                 id: "p-refs-existing".into(),
                 name: "refs".into(),
                 path: repo.to_string_lossy().into_owned(),

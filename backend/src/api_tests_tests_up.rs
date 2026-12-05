@@ -2561,6 +2561,7 @@ async fn projects_crud_lifecycle() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "test-proj".into(),
                 name: "Test Project".into(),
                 path: "/tmp/test-project".into(),
@@ -3783,6 +3784,7 @@ async fn a_skill_names_a_known_project_and_an_update_keeps_or_clears_it() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "skill-proj".into(),
                 name: "Skill Project".into(),
                 path: "/tmp/skill-project".into(),
@@ -4905,6 +4907,7 @@ async fn drift_check_route_exists() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "drift-proj".into(),
                 name: "Drift Test Project".into(),
                 path: tmp_project("kronn-drift-test"),
@@ -4965,6 +4968,7 @@ async fn partial_audit_invalid_steps() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "partial-proj".into(),
                 name: "Partial Audit Test".into(),
                 path: tmp_project("kronn-partial-test"),
@@ -5111,6 +5115,7 @@ async fn partial_audit_route_exists() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "partial-ok-proj".into(),
                 name: "Partial OK Test".into(),
                 path: tmp_project("kronn-partial-ok-test"),
@@ -5175,6 +5180,7 @@ async fn briefing_get_set() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "briefing-proj".into(),
                 name: "Briefing Test".into(),
                 path: "/tmp/briefing-test".into(),
@@ -5282,6 +5288,7 @@ async fn insert_briefing_project(state: &AppState, id: &str, root: &std::path::P
         .with_conn(move |conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id,
                 name: "Briefing Test".into(),
                 path,
@@ -5516,6 +5523,7 @@ async fn start_briefing_route_exists() {
         .with_conn(|conn| {
             let now = chrono::Utc::now();
             let project = crate::models::Project {
+                pinned: false,
                 id: "briefing-start-proj".into(),
                 name: "Start Briefing Test".into(),
                 path: "/tmp/kronn-start-briefing-test".into(),
@@ -6595,6 +6603,7 @@ async fn linked_repos_put_round_trips_via_get_project() {
     let pid = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now();
     let project = crate::models::Project {
+        pinned: false,
         id: pid.clone(),
         name: "test-with-linked".into(),
         path: project_path.clone(),
@@ -6681,6 +6690,7 @@ async fn linked_repos_put_rejects_unknown_kind() {
     let pid = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now();
     let project = crate::models::Project {
+        pinned: false,
         id: pid.clone(),
         name: "p".into(),
         path: "/tmp/p".into(),
@@ -8001,6 +8011,7 @@ async fn insert_test_project(state: &AppState, id: &str, name: &str) {
                 let now = chrono::Utc::now();
                 let path = format!("/tmp/kt-243-test-project-{id}");
                 let project = crate::models::Project {
+                    pinned: false,
                     id,
                     name,
                     path,

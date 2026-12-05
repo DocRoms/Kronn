@@ -109,9 +109,9 @@ function mockProjectsList(page: Page, projectId: string) {
 /** Select the mocked project explicitly: mobile starts on the master list,
  *  and persisted desktop selection may point at a project outside this fixture. */
 async function selectFixtureProject(page: Page, projectId: string) {
-  const row = page.getByTestId(`project-list-item-${projectId}`);
+  const row = page.locator(`[data-section-id="all"] [data-row-id="${projectId}"] .collection-row-open`);
   await expect(row).toBeVisible({ timeout: 10_000 });
-  await row.locator('.disc-item-open').click();
+  await row.click();
   await expect(page.locator(`#project-detail-${projectId}`)).toBeVisible({ timeout: 10_000 });
 }
 
@@ -329,10 +329,10 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       };
 
       const controls = [
-        '.project-detail-actions > .project-status-chip',
-        '.project-detail-actions > .project-audit-primary',
-        '.project-detail-actions > .doc-state-summary',
-        '.project-detail-actions > .project-audit-details > summary',
+        '.project-detail-header .ui-status-badge',
+        '.project-detail-header [data-testid="project-audit-next-action"], .project-detail-header [data-testid="project-revalidate"]',
+        '.project-detail-header .doc-state-summary',
+        '.project-detail-header [data-testid="project-details-toggle"]',
         '.dash-card-header .project-status-chip',
         '.dash-card-header .project-audit-primary',
         '.dash-card-header .doc-state-summary',
@@ -341,12 +341,16 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       await expect(page.locator(controls)).toHaveCount(4);
       expectNoOverlap(await measure(controls));
 
-      // Opening « Détails » reveals the rest without colliding with the essentials.
-      await page.locator('.project-detail-actions > .project-audit-details > summary').click();
-      await expect(page.locator('.project-detail-actions .project-audit-details-content')).toBeVisible();
+      // Opening « Détails » shows the rest in the side panel, without colliding with the essentials.
+      await page.locator('.project-detail-header [data-testid="project-details-toggle"]').click();
+      await expect(page.locator('.project-detail-properties .project-audit-details-content')).toBeVisible();
+      // KT-1900 — the side panel is a Drawer that slides in: measure where it lands, not mid-slide.
+      await page.locator('.ui-drawer').filter({ has: page.locator('.project-detail-properties') }).evaluate(node => Promise.all(node.getAnimations()
+        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
+        .map(animation => animation.finished)));
       expectNoOverlap(await measure([
         controls,
-        '.project-detail-actions .project-audit-details-content > *',
+        '.project-detail-properties .project-audit-details-content > *',
       ].join(', ')));
     });
   }

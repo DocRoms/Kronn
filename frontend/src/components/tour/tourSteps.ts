@@ -246,31 +246,34 @@ function openDemoDiscussion() {
   closeNewDiscussionForm();
   const id = demoDiscussion?.id;
   if (!id) return;
-  const row = document.querySelector<HTMLElement>(`[data-tour-disc-id="${id}"]`);
+  const row = document.querySelector<HTMLElement>(`.disc-sidebar [data-row-id="${id}"]`);
   if (!row) return;
-  // KT-90 moved activation from the swipe wrapper to a nested real button. A
-  // synthetic keydown on the wrapper no longer opened anything, which silently
-  // skipped the five discussion-demo steps and left a finished tour incomplete.
-  const openButton = row.querySelector<HTMLButtonElement>('.disc-item-open');
+  // KT-90 — activate the row's real open button: a synthetic keydown on a
+  // wrapper opened nothing and silently skipped the discussion-demo steps.
+  const openButton = row.querySelector<HTMLButtonElement>('.collection-row-open');
   openButton?.focus();
   openButton?.click();
 }
 
-/** The Automation types are one chip in the sidebar (KT-916): it shows the
- *  chosen type (`data-value`) and opens the list of types on a click. Open that
- *  list, then pick the type as a click on its row does; the chip stays in place
- *  as the step's anchor. */
-async function openAutomationKind(kind: string) {
-  const chip = document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]');
-  if (!chip || chip.getAttribute('data-value') === kind) return;
-  if (chip.getAttribute('aria-expanded') !== 'true') chip.click();
-  // React renders the list after the click returns, not during it: wait for
-  // the row (bounded) before picking it.
-  const optionSelector = `[data-kind-option="${kind}"]`;
-  for (let attempt = 0; attempt < 20 && !document.querySelector(optionSelector); attempt += 1) {
+/** Waits (bounded) for an element React renders after a click returns. */
+async function waitForElement(selector: string): Promise<HTMLElement | null> {
+  for (let attempt = 0; attempt < 20 && !document.querySelector(selector); attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  document.querySelector<HTMLElement>(optionSelector)?.click();
+  return document.querySelector<HTMLElement>(selector);
+}
+
+/** The Automation type is a choice of the list's Filter popover (KT-1894).
+ *  Open the popover when it is closed, then pick the type as the select does;
+ *  the select is the step's anchor. */
+async function openAutomationKind(kind: string) {
+  const selectSelector = 'select[data-tour-id="automation-filter-type"]';
+  if (!document.querySelector(selectSelector)) {
+    document.querySelector<HTMLElement>('[data-tour-id="automation-filters"][aria-expanded="false"]')?.click();
+  }
+  const select = await waitForElement(selectSelector) as HTMLSelectElement | null;
+  if (!select || select.value === kind) return;
+  setControlledValue(select, kind, 'change');
 }
 
 function revealCopyableIds() {
@@ -321,40 +324,33 @@ async function waitForTourElement<T extends HTMLElement>(
   });
 }
 
-function setControlledInputValue(field: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLInputElement.prototype,
-    'value',
-  )?.set;
-  setter?.call(field, value);
-  field.dispatchEvent(new Event('input', { bubbles: true }));
+function setControlledValue(field: HTMLInputElement | HTMLSelectElement, value: string, event: 'input' | 'change') {
+  const prototype = field instanceof HTMLSelectElement ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
+  field.dispatchEvent(new Event(event, { bubbles: true }));
 }
 
-/** Demonstrate the real global message search against the deterministic demo.
- *  The exact launcher prompt is unique and comes from the backend, so this
- *  never teaches with a fake result or depends on the user's existing data. */
+const DISCUSSION_SEARCH = '.disc-sidebar .collection-shell-search input';
+
+/** Demonstrate the real message search against the deterministic demo: the
+ *  list's search field, then Enter (KT-1894). The exact launcher prompt is
+ *  unique and comes from the backend, so this never teaches with a fake result
+ *  or depends on the user's existing data. */
 async function searchForDemoMessage() {
   if (!demoDiscussion?.prompt) return;
 
   // Selecting the demo closes the mobile sidebar. Reopen it before looking for
-  // the shared quick/advanced search control.
-  if (!document.querySelector('[data-tour-id="global-search-open"]')) {
+  // the search field.
+  if (!document.querySelector(DISCUSSION_SEARCH)) {
     document.querySelector<HTMLButtonElement>('.disc-mobile-sidebar-btn')?.click();
   }
-  const openButton = await waitForTourElement<HTMLButtonElement>(
-    '[data-tour-id="global-search-open"]',
-  );
-  openButton?.click();
-
-  const input = await waitForTourElement<HTMLInputElement>(
-    '[data-testid="global-search-input"]',
-  );
+  const input = await waitForTourElement<HTMLInputElement>(DISCUSSION_SEARCH);
   if (!input) return;
-  setControlledInputValue(input, demoDiscussion.prompt);
+  setControlledValue(input, demoDiscussion.prompt, 'input');
 
-  // Let React commit the controlled value before submitting the real form.
+  // Let React commit the controlled value before pressing Enter on it.
   await new Promise(resolve => setTimeout(resolve, 0));
-  input.closest('form')?.requestSubmit();
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
   const result = await waitForTourElement<HTMLElement>(
     `[data-tour-id="global-search-result"][data-disc-id="${demoDiscussion.id}"]`,
@@ -363,8 +359,10 @@ async function searchForDemoMessage() {
   result?.scrollIntoView({ behavior: 'auto', block: 'center' });
 }
 
-function closeAdvancedSearch() {
-  document.querySelector<HTMLButtonElement>('.disc-global-search-close')?.click();
+/** An emptied field closes the message matches and shows every row again. */
+function closeMessageSearch() {
+  const input = document.querySelector<HTMLInputElement>(DISCUSSION_SEARCH);
+  if (input) setControlledValue(input, '', 'input');
 }
 
 export const TOUR_STEPS: TourStep[] = [
@@ -540,7 +538,7 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'global-search',
     page: 'discussions',
     beforeStep: searchForDemoMessage,
-    afterStep: closeAdvancedSearch,
+    afterStep: closeMessageSearch,
     selector: '[data-tour-demo-result="true"]',
     titleKey: 'tour.globalSearch.title',
     descKey: 'tour.globalSearch.desc',

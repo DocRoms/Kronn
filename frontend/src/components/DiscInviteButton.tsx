@@ -12,6 +12,7 @@ import { discussions as discussionsApi } from '../lib/api';
 import { browserCopyEnv, copyAsset } from '../lib/copyAsset';
 import type { ToastFn } from '../hooks/useToast';
 import { UserPlus, Copy, X } from 'lucide-react';
+import { Button } from './ui/Button';
 
 export interface DiscInviteButtonProps {
   discId: string;
@@ -150,17 +151,16 @@ export function DiscInviteButton({ discId, toast, t, onInvited }: DiscInviteButt
 
   return (
     <>
-      <button
-        type="button"
-        className="disc-participants-invite-btn disc-chat-header-btn disc-chat-header-btn--primary"
+      {/* KT-1898 — neutral: the discussion's primary action is Send, in the composer. */}
+      <Button
+        className="disc-participants-invite-btn"
+        icon={<UserPlus />}
         onClick={handleInvite}
         disabled={inviting}
         title={t('disc.invitePeerTooltip')}
-        aria-label={t('disc.invitePeerTooltip')}
       >
-        <UserPlus size={13} />
-        <span>{t('disc.invitePeer')}</span>
-      </button>
+        {t('disc.invitePeer')}
+      </Button>
 
       {showModal && invite && (
         <div
@@ -226,14 +226,17 @@ export function DiscInviteButton({ discId, toast, t, onInvited }: DiscInviteButt
               </pre>
               <div className="disc-invite-modal-actions">
                 <p className="disc-invite-handoff-hint">{t(TAB_HINT[tab])}</p>
-                <button
-                  type="button"
+                {/* KT-1899 — the invite dialog is a screen of its own: Copy is its one primary. */}
+                <Button
+                  variant="primary"
+                  size="sm"
                   className="disc-invite-copy-btn"
                   data-testid={`disc-invite-copy-${tab}`}
+                  icon={<Copy />}
                   onClick={handleCopy}
                 >
-                  <Copy size={11} /> {t(TAB_COPY[tab])}
-                </button>
+                  {t(TAB_COPY[tab])}
+                </Button>
               </div>
             </div>
             <p className="disc-invite-expires-hint">

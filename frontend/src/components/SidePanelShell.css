@@ -1,27 +1,17 @@
-/* Shared side panel: fixed to the window's right edge over the top navigation.
-   Width = the rail plus the content, so content keeps --kr-panel-w. The rail is
-   60px, and only grows when a label needs it (« Synchronisation »). */
+/* KT-1900 — the side panel of every detail: a `Drawer` (ui/Drawer.css) at
+   the window's end edge. Above the first breakpoint it sits beside the page
+   (not modal; the app shell gives up its width, Dashboard.css) and is at
+   least the drawer's small width, wider when a view needs it (the Git diff);
+   under it the Drawer fills the screen. */
 .side-panel-shell {
   --side-panel-rail-w: 60px;
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: calc(var(--kr-z-sticky) + 10);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  max-width: 100vw;
   overflow: hidden;
-  border-left: 1px solid var(--kr-border);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-primary);
-  box-shadow: -10px 0 24px rgba(0, 0, 0, 0.08), var(--kr-shadow-popover);
 }
 
-.side-panel-shell-spacer {
-  flex-shrink: 0;
-  align-self: stretch;
+.ui-drawer.side-panel-shell {
+  width: auto;
+  min-width: var(--kr-overlay-w-sm);
+  max-width: 100vw;
 }
 
 /* KT-1884 — the one header (a compact `DrawerHeader`) above the rail and the
@@ -104,6 +94,11 @@
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+/* A single view draws no rail (SidePanelShell): its width goes back to the view. */
+.side-panel-shell-main[data-rail='false'] {
+  --side-panel-rail-w: 0px;
 }
 
 .side-panel-shell-rail {
@@ -190,6 +185,8 @@
      z-index of its own) can cover neither the header nor the rail. */
   position: relative;
   isolation: isolate;
+  /* The panel's whole width beside the rail, or alone when there is none. */
+  flex: 1 1 auto;
   min-width: min(var(--kr-panel-w), calc(100vw - var(--side-panel-rail-w)));
   min-height: 0;
   display: flex;
@@ -221,13 +218,15 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 639px) {
   .side-panel-shell {
     --side-panel-rail-w: 48px;
-    left: 0;
-    width: 100vw;
   }
-  .side-panel-shell-spacer { display: none; }
+  /* The Drawer's full screen, which the content-sized width above would undo. */
+  .ui-drawer.side-panel-shell {
+    width: 100%;
+    min-width: 0;
+  }
   .side-panel-shell-body { flex: 1; min-width: 0; }
   .side-panel-shell-tab { min-height: 42px; }
   /* Icons only; the label stays the tab's accessible name. */

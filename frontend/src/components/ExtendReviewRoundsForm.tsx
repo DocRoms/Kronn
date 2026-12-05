@@ -4,6 +4,7 @@
 // an execution the limit had escalated is re-offered to its worker by the backend.
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { Button } from './ui/Button';
 import { MAX_REVIEW_ROUNDS, MIN_REVIEW_ROUNDS, clampRounds, roundsLimitLabel } from '../lib/reviewRounds';
 
 interface Props {
@@ -57,15 +58,14 @@ export function ExtendReviewRoundsForm({ t, reviewRounds, maxReviewRounds, busy,
       <p className="text-sm text-faint">{t('orch.extend.hint')}</p>
       <div>
         <button type="button" onClick={onCancel} disabled={busy}>{t('common.cancel')}</button>
-        <button
-          type="button"
-          className="btn btn-primary"
+        {/* KT-1899 — neutral: an inline form of the plan panel, whose one primary is Launch. */}
+        <Button
           disabled={busy || !valid}
           data-testid="orch-extend-confirm"
           onClick={() => onConfirm(unlimited ? 'unlimited' : clampRounds(count))}
         >
           {t('orch.exec.extendRounds')}
-        </button>
+        </Button>
       </div>
     </div>
   );

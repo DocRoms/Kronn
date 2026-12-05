@@ -1,81 +1,25 @@
-/* The attention center's panel (KT-1658; two tabs and category chips, KT-1684). Rendered into document.body by
- * ActivityPanel (the sticky nav would clip it) and positioned under the bell by
- * useActivityPopover, which sets left/top/width/maxHeight inline. Tokens only. */
+/* The attention center (KT-1658) as the content of the shared side panel
+ * (SidePanelShell, KT-2247): the chips, then one scroll of three sections by
+ * urgency, then the notes about the read itself. Tokens only. */
 
 .activity-panel {
-  position: fixed;
-  z-index: var(--kr-z-popover);
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  max-width: 360px;
-  background: var(--kr-bg-raised);
-  border: 1px solid var(--kr-border-soft);
-  border-radius: var(--kr-r-lg);
-  box-shadow: var(--kr-shadow-lg);
+  min-height: 0;
   overflow: hidden;
+  font-size: var(--kr-fs-sm);
 }
 
-.activity-panel-header {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kr-sp-3);
-  padding: 0 var(--kr-sp-4) 0 var(--kr-sp-2);
-  border-bottom: 1px solid var(--kr-border-soft);
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  color: var(--kr-text-secondary);
+.activity-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
-/* ── Tabs (In progress / Notifications) ─────────────────── */
-.activity-tabs {
-  display: flex;
-  min-width: 0;
-}
-
-.activity-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-4) var(--kr-sp-5);
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--kr-text-secondary);
-  font: inherit;
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.activity-tab:hover {
-  color: var(--kr-text-primary);
-}
-
-.activity-tab[aria-selected="true"] {
-  color: var(--kr-text-primary);
-  border-bottom-color: var(--kr-accent);
-}
-
-.activity-tab-counter {
-  min-width: 14px;
-  padding: 0 var(--kr-sp-3);
-  border-radius: var(--kr-r-pill);
-  background: var(--kr-warning-amber);
-  color: var(--kr-on-warning);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 800;
-  line-height: 14px;
-  text-align: center;
-}
-
-/* What is in progress is a fact, not an alert: no warning colour. */
-.activity-tab-counter-neutral {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-secondary);
-  font-weight: 600;
+/* Pinned: the toggle stays lit, like a selected rail view. */
+.activity-pin[aria-pressed="true"] {
+  color: var(--kr-accent);
+  background: rgba(var(--kr-accent-rgb), 0.12);
 }
 
 /* ── Category chips (All / Discussions / Automations / Kronn) ── */
@@ -119,45 +63,8 @@
   opacity: 0.8;
 }
 
-.activity-panel-close {
-  display: inline-flex;
-  padding: var(--kr-sp-2);
-  background: transparent;
-  border: none;
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-  border-radius: var(--kr-r-sm);
-}
-
-.activity-panel-close:hover {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-
-.activity-panel-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.activity-tabpanel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-/* Only the list scrolls: the chips and the pinned outage stay in view. */
-.activity-tabbody {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* An outage: what In progress shows is the last known state, so it is greyed. */
-.activity-tabpanel[data-stale="true"] .activity-progress-body {
+/* An outage: the rows are the last known state, so they are greyed. */
+.activity-section[data-stale="true"] .activity-list {
   opacity: 0.55;
   filter: grayscale(1);
 }
@@ -172,9 +79,40 @@
   font-weight: 600;
 }
 
-/* ── Compartments ───────────────────────────────────────── */
+/* ── Sections by urgency (KT-2247) ─────────────────────── */
 .activity-section + .activity-section {
   border-top: 1px solid var(--kr-border-soft);
+}
+
+/* « Vous attend »: the attention colour on its title and its rows. */
+.activity-waiting .activity-section-title {
+  color: var(--kr-warning);
+}
+
+.activity-waiting .activity-compartment-count {
+  background: var(--kr-warning-bg);
+  color: var(--kr-warning);
+}
+
+.activity-row[data-decision="true"] {
+  background: var(--kr-warning-bg);
+}
+
+.activity-decision-btn {
+  flex-shrink: 0;
+  margin-inline-start: var(--kr-sp-4);
+}
+
+/* A category inside « En cours » when the filter is All. */
+.activity-category-title {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-3);
+  margin: 0;
+  padding: var(--kr-sp-2) var(--kr-sp-6);
+  font-size: var(--kr-fs-2xs);
+  font-weight: 600;
+  color: var(--kr-text-secondary);
 }
 
 .activity-section-title {
@@ -381,9 +319,7 @@ button.activity-row-link:hover .activity-row-name {
 }
 
 @media (pointer: coarse) {
-  .activity-panel-close,
   .activity-action-btn,
-  .activity-tab,
   .activity-chip,
   .notif-btn,
   button.activity-row-link {
@@ -391,18 +327,11 @@ button.activity-row-link:hover .activity-row-name {
     min-height: 44px;
     align-items: center;
   }
-  .activity-panel-close {
-    justify-content: center;
-  }
 }
 
-/* ── Notifications tab (KT-1684) ────────────────────────── */
+/* ── « Récemment », the notifications (KT-1684) ─────────── */
 
-/* The outage is pinned above the chips and the list, whatever the filter. */
-.notif-pinned {
-  flex-shrink: 0;
-}
-
+/* The outage leads the section, whatever the filter. */
 .notif-outage {
   display: flex;
   align-items: center;
@@ -429,6 +358,16 @@ button.activity-row-link:hover .activity-row-name {
 
 .notif-row:last-child {
   border-bottom: none;
+}
+
+/* Not read when the panel opened. */
+.notif-unread {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin: 6px calc(-1 * var(--kr-sp-2)) 0 0;
+  border-radius: var(--kr-r-full);
+  background: var(--kr-accent);
 }
 
 .notif-error-icon {

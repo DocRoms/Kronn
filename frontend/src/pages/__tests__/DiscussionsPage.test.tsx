@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef, useState } from 'react';
 import { I18nProvider } from '../../lib/I18nContext';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { loadDraft } from '../../lib/chat-drafts';
 import { clearReplyDraft, loadReplyDraft } from '../../lib/chat-reply-drafts';
 import type { DiscussionMessage } from '../../types/generated';
@@ -455,22 +456,65 @@ describe('DiscussionsPage', () => {
     return { view, page, discussion, other };
   }
 
+  describe('one solid button per screen (KT-1899)', () => {
+    const installedClaude: AgentDetection = {
+      ...unavailableNative, installed: true, enabled: true, path: '/usr/bin/claude', version: '1.0.0',
+    };
+
+    it('offers New discussion as the one solid button when nothing is open', async () => {
+      const discussion = makeListDiscussion('d-idle', 0);
+      await wrap(
+        <DiscussionsPage
+          projects={[]} agents={[installedClaude]} allDiscussions={[discussion]}
+          configLanguage="fr" agentAccess={null}
+          refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
+          toast={toastFn} {...liftedProps()}
+        />,
+      );
+      const create = expectOnePrimary('Nouvelle discussion');
+      fireEvent.click(create);
+      // The new discussion dialog is a screen of its own, with its own one primary.
+      await screen.findByRole('dialog');
+      expectOnePrimary(/Démarrer la discussion|Créer la discussion/);
+    });
+
+    it('makes Send the one solid button of an open discussion', async () => {
+      const discussion: Discussion = {
+        ...makeListDiscussion('d-open', 1),
+        messages: [
+          { id: 'm1', role: 'User', channel: 'main', content: 'Hello', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        ],
+      };
+      vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+      await wrap(
+        <DiscussionsPage
+          projects={[]} agents={[installedClaude]} allDiscussions={[discussion]}
+          configLanguage="fr" agentAccess={null}
+          refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
+          toast={toastFn} initialActiveDiscussionId={discussion.id} {...liftedProps()}
+        />,
+      );
+      await waitFor(() => expect(document.querySelector('.disc-composer-textarea')).not.toBeNull());
+      expectOnePrimary('Envoyer le message');
+    });
+  });
+
   it('opens the address again under a new token, even when its id did not change', async () => {
     // Back after a click: the address goes A → B → A while the page moved to
     // B on its own. As a prop the id never changed; the token says the
     // address was set again.
     const { view, page, discussion, other } = await renderWithoutNativeProvider();
-    const row = (id: string) => document.querySelector(`[data-tour-disc-id="${id}"]`);
+    const row = (id: string) => document.querySelector(`.disc-sidebar [data-row-id="${id}"]`);
     await act(async () => { view.rerender(<I18nProvider>{page(discussion.id, {})}</I18nProvider>); });
-    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-active', 'true'));
+    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-selected', 'true'));
 
-    fireEvent.click(document.querySelector(`[data-tour-disc-id="${other.id}"] .disc-item-open`) as HTMLElement);
-    await waitFor(() => expect(row(other.id)).toHaveAttribute('data-active', 'true'));
+    fireEvent.click(document.querySelector(`.disc-sidebar [data-row-id="${other.id}"] .collection-row-open`) as HTMLElement);
+    await waitFor(() => expect(row(other.id)).toHaveAttribute('data-selected', 'true'));
 
     await act(async () => { view.rerender(<I18nProvider>{page(discussion.id, {})}</I18nProvider>); });
 
-    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-active', 'true'));
-    expect(row(other.id)).toHaveAttribute('data-active', 'false');
+    await waitFor(() => expect(row(discussion.id)).toHaveAttribute('data-selected', 'true'));
+    expect(row(other.id)).toHaveAttribute('data-selected', 'false');
   });
 
   it('shows why a discussion could not be opened and loads it on retry', async () => {
@@ -811,9 +855,9 @@ describe('DiscussionsPage', () => {
         {...liftedProps()}
       />
     );
-    // The "Nouvelle" button (disc.new in FR) should be a button element
+    // The list bar's "+" (disc.new in FR) is an icon button named by its label.
     const allButtons = Array.from(document.body.querySelectorAll('button'));
-    const newDiscBtn = allButtons.find(b => b.textContent?.includes('Nouvelle'));
+    const newDiscBtn = allButtons.find(b => b.getAttribute('aria-label')?.includes('Nouvelle'));
     expect(newDiscBtn).toBeTruthy();
   });
 
@@ -950,6 +994,35 @@ describe('DiscussionsPage', () => {
     await waitFor(() => expect(screen.queryByTestId('git-panel')).toBeNull());
   });
 
+  // KT-1900 — Notes closes on Escape like the other panels; its unsent draft
+  // waits for the next opening, and the focus goes back to Details.
+  it('Escape closes Notes, the focus returns to Details, and the draft is there on reopen', async () => {
+    const discussion = makeListDiscussion('d-notes-draft', 0);
+    vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    await wrap(
+      <DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[discussion]} configLanguage="fr"
+        agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-notes-draft"
+        {...liftedProps()}
+      />,
+    );
+    await openPanel(/^Notes$/);
+    const details = screen.getByTestId('disc-header-details-btn');
+    const draft = await screen.findByTestId('disc-note-draft');
+    fireEvent.change(draft, { target: { value: 'Check the TTL' } });
+    fireEvent.keyDown(draft, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('disc-notes-panel')).toBeNull());
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    expect(details).toHaveFocus();
+
+    await openPanel(/^Notes$/);
+    expect(await screen.findByTestId('disc-note-draft')).toHaveValue('Check the TTL');
+    // Details closes whichever tab shows.
+    fireEvent.click(details);
+    await waitFor(() => expect(screen.queryByTestId('panel-switcher')).toBeNull());
+  });
+
   it('shows a single close button on every panel: the shell\'s own', async () => {
     const discussion = makeListDiscussion('d-one-close', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
@@ -1027,6 +1100,13 @@ describe('DiscussionsPage', () => {
       expect(within(rail()).getAllByRole('tab'), label).toHaveLength(tabs.length);
       expect(within(header).getByTestId('side-panel-menu-btn'), label).toBeInTheDocument();
     }
+    // KT-1898 — Delete is the last item of the header's "…" menu, and nowhere else.
+    fireEvent.click(within(shell).getByTestId('side-panel-menu-btn'));
+    expect(document.querySelector('[role="menuitem"][data-destructive]')).toBeNull();
+    fireEvent.click(within(shell).getByTestId('side-panel-menu-btn'));
+    fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+    const items = screen.getAllByRole('menuitem');
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
   });
 
   it('keeps the side panel out from under the full-screen mobile sidebar', async () => {
@@ -1092,8 +1172,8 @@ describe('DiscussionsPage', () => {
       />
     );
 
-    // The sidebar should show "5 msg" from message_count, not "0 msg"
-    expect(screen.getByText(/5 msg/)).toBeTruthy();
+    // The sidebar counts from message_count, not messages.length.
+    expect(document.querySelector('.disc-sidebar .collection-row-meta')).toHaveTextContent(/^5 messages/);
   });
 
   it('keeps notes interleaved but lets the user hide them globally', async () => {
@@ -1695,7 +1775,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -1792,7 +1872,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -2852,8 +2932,8 @@ describe('DiscussionsPage', () => {
     );
 
     // On mobile, when sidebar is initially open, a close button should be visible
-    // OR when a discussion is active, a hamburger menu button with aria-label "Open sidebar" should exist
-    const menuBtn = document.querySelector('button[aria-label="Open sidebar"], button[aria-label="Close sidebar"]');
+    // OR with no discussion open, the way back to the list (KT-1897: named in the locale)
+    const menuBtn = document.querySelector('button.disc-placeholder-menu-btn[aria-label="Ouvrir la liste"], button[aria-label="Close sidebar"]');
     expect(menuBtn).toBeTruthy();
 
     // Restore default matchMedia
@@ -2998,8 +3078,8 @@ describe('DiscussionsPage', () => {
   });
 
   it('groups project discussions by org when multiple orgs exist', async () => {
-    const proj1 = { id: 'p1', name: 'web-app', path: '/repos/web-app', repo_url: 'git@github.com:acme-org/web-app.git', token_override: null, ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate' as AiAuditStatus, ai_todo_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', path_exists: true, tech_debt_count: 0, needs_docs_migration: false };
-    const proj2 = { id: 'p2', name: 'api-server', path: '/repos/api-server', repo_url: 'git@github.com:johndoe/api-server.git', token_override: null, ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate' as AiAuditStatus, ai_todo_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', path_exists: true, tech_debt_count: 0, needs_docs_migration: false };
+    const proj1 = { id: 'p1', name: 'web-app', path: '/repos/web-app', repo_url: 'git@github.com:acme-org/web-app.git', token_override: null, ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate' as AiAuditStatus, ai_todo_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', path_exists: true, tech_debt_count: 0, needs_docs_migration: false, pinned: false };
+    const proj2 = { id: 'p2', name: 'api-server', path: '/repos/api-server', repo_url: 'git@github.com:johndoe/api-server.git', token_override: null, ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate' as AiAuditStatus, ai_todo_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', path_exists: true, tech_debt_count: 0, needs_docs_migration: false, pinned: false };
 
     const disc1 = { ...makeListDiscussion('d1', 1), project_id: 'p1', messages: [{ id: 'm1', role: 'User' as const, channel: 'main' as const, content: 'test', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null }] };
     const disc2 = { ...makeListDiscussion('d2', 1), project_id: 'p2', messages: [{ id: 'm2', role: 'User' as const, channel: 'main' as const, content: 'test', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null }] };
@@ -3478,7 +3558,7 @@ describe('DiscussionsPage', () => {
     expect(chatInput).toBeTruthy();
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'Another question' } }); });
 
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3548,7 +3628,7 @@ describe('DiscussionsPage', () => {
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'New message' } }); });
 
     // Click send button
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3592,7 +3672,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Stable optimistic id' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
     expect(sentPayload?.client_message_id).toMatch(
@@ -3657,7 +3737,7 @@ describe('DiscussionsPage', () => {
     const chatInput = document.querySelector('textarea') as HTMLTextAreaElement;
     fireEvent.change(chatInput, { target: { value: 'Follow-up answer' } });
     const sendBtn = document.querySelector(
-      'button[aria-label="Send message"]',
+      'button[aria-label="Envoyer le message"]',
     ) as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3709,7 +3789,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(chatInput, { target: { value: 'Retry after reconnect' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Send message"]',
+        'button[aria-label="Envoyer le message"]',
       ) as HTMLButtonElement);
     });
 
@@ -3727,21 +3807,22 @@ describe('DiscussionsPage', () => {
       vi.mocked(discussionsApi.delete).mockImplementation(() => new Promise((resolve, reject) => {
         answers.push({ resolve: kept => resolve(kept as never), reject });
       }));
-      vi.stubGlobal('confirm', vi.fn(() => true));
       return {
         deleted: (index: number, kept: string | null = null) => act(async () => { answers[index].resolve(kept); }),
         refused: (index: number, error: unknown) => act(async () => { answers[index].reject(error); }),
       };
     };
-    /** Delete the open discussion from its side panel, the `count`-th delete asked. */
+    /** Delete the open discussion from its header's "…" menu (KT-1898), the `count`-th delete asked. */
     const clickDelete = async (count: number) => {
-      if (!screen.queryByTestId('side-panel-menu-btn')) {
-        fireEvent.click(await screen.findByTestId('disc-header-details-btn'));
-      }
-      fireEvent.click(await screen.findByTestId('side-panel-menu-btn'));
+      fireEvent.click(await screen.findByTestId('disc-header-menu-btn'));
       await act(async () => {
-        // The panel menu's one destructive item is the delete.
+        // The menu's one destructive item, last, is the delete.
         fireEvent.click(document.querySelector('[role="menuitem"][data-destructive]') as HTMLElement);
+      });
+      // KT-1895 — a ConfirmDialog, never the native confirm, guards it.
+      const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer cette discussion ?' });
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer la discussion' }));
       });
       await waitFor(() => expect(discussionsApi.delete).toHaveBeenCalledTimes(count));
     };
@@ -3776,7 +3857,7 @@ describe('DiscussionsPage', () => {
       const textarea = document.querySelector('textarea') as HTMLTextAreaElement;
       fireEvent.change(textarea, { target: { value: 'Une question' } });
       await act(async () => {
-        fireEvent.click(document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement);
+        fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
       });
       await waitFor(() => expect(discussionsApi.sendMessageStream).toHaveBeenCalledTimes(1));
 
@@ -3967,7 +4048,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(textarea, { target: { value: 'Message pendant la récupération' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Send message"]',
+        'button[aria-label="Envoyer le message"]',
       ) as HTMLButtonElement);
     });
     return textarea;
@@ -4192,7 +4273,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Phantom message' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Send message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 
@@ -4246,7 +4327,7 @@ describe('DiscussionsPage', () => {
     );
 
     // Click the "Nouvelle" button to open the new discussion form
-    const newBtns = screen.getAllByText(/Nouvelle/);
+    const newBtns = screen.getAllByRole('button', { name: /Nouvelle/ });
     const newBtn = newBtns[0]; // First match is the sidebar button
     await act(async () => { fireEvent.click(newBtn); });
 
@@ -4330,7 +4411,7 @@ describe('DiscussionsPage', () => {
     );
 
     // Open the new-disc form.
-    const newBtn = screen.getAllByText(/Nouvelle/)[0];
+    const newBtn = screen.getAllByRole('button', { name: /Nouvelle/ })[0];
     await act(async () => { fireEvent.click(newBtn); });
 
     // Uncheck the "Lancer un agent tout de suite" checkbox. Real i18n
@@ -4424,7 +4505,7 @@ describe('DiscussionsPage', () => {
         {...liftedProps()}
       />
     );
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     const prompt = document.querySelector('.disc-new-prompt-wrap textarea') as HTMLTextAreaElement;
     await act(async () => {
       fireEvent.change(prompt, { target: { value: '@codex @claude vérifiez ceci.' } });
@@ -4487,7 +4568,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     fireEvent.click(await screen.findByTestId('new-disc-media-mode'));
     expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.change(document.querySelector('.media-generate-form textarea') as HTMLTextAreaElement, {
@@ -4557,7 +4638,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     fireEvent.click(await screen.findByTestId('new-disc-media-mode'));
     fireEvent.change(document.querySelector('.media-generate-form textarea') as HTMLTextAreaElement, {
       target: { value: 'a watercolor lighthouse' },
@@ -4633,7 +4714,7 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    await act(async () => { fireEvent.click(screen.getAllByText(/Nouvelle/)[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Nouvelle/ })[0]); });
     const prompt = document.querySelector(
       'textarea[aria-label="Prompt initial"]',
     ) as HTMLTextAreaElement;
@@ -4798,13 +4879,11 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', {
-      name: 'Recherche avancée dans tous les messages',
-    }));
-    const input = await screen.findByTestId('global-search-input');
+    // KT-1894 — the list's own field: Enter searches the messages too.
+    const input = await screen.findByRole('searchbox', { name: 'Rechercher des discussions…' });
     fireEvent.change(input, { target: { value: 'Fastly' } });
     await act(async () => {
-      fireEvent.submit(input.closest('form')!);
+      fireEvent.keyDown(input, { key: 'Enter' });
       await Promise.resolve();
     });
     fireEvent.click(await screen.findByRole('button', { name: /Discussion d-global-target/ }));
@@ -4922,7 +5001,7 @@ describe('DiscussionsPage', () => {
 
   // ─── Global discussion search entry point ────────────────────────────
 
-  it('search input exists and does not remount the local tree while composing', async () => {
+  it('filters the rows by title as the search is typed, in the same field (KT-1894)', async () => {
     const disc1: Discussion = { ...makeListDiscussion('d-alpha', 1), title: 'Alpha project chat' };
     const disc2: Discussion = { ...makeListDiscussion('d-beta', 2), title: 'Beta refactoring' };
 
@@ -4946,21 +5025,18 @@ describe('DiscussionsPage', () => {
     expect(bodyBefore).toContain('Alpha project chat');
     expect(bodyBefore).toContain('Beta refactoring');
 
-    // Find the search input by placeholder
-    const searchInput = document.querySelector(
-      'input[placeholder="Chercher dans tous les messages…"]',
-    ) as HTMLInputElement;
-    expect(searchInput).toBeTruthy();
-
-    // Type "Alpha" in the search
+    const searchInput = screen.getByRole('searchbox', { name: 'Rechercher des discussions…' });
+    searchInput.focus();
     await act(async () => { fireEvent.change(searchInput, { target: { value: 'Alpha' } }); });
 
-    // The primary field runs the bounded backend search on Enter. Merely
-    // composing must keep the canonical tree stable, especially with hundreds
-    // of discussions.
+    // Typing narrows the list at once; the messages are searched only on Enter.
     const bodyAfter = document.body.textContent!;
     expect(bodyAfter).toContain('Alpha project chat');
-    expect(bodyAfter).toContain('Beta refactoring');
+    expect(bodyAfter).not.toContain('Beta refactoring');
+    expect(discussionsApi.searchMessages).not.toHaveBeenCalled();
+    // The field is not remounted while composing: it keeps the focus.
+    expect(screen.getByRole('searchbox', { name: 'Rechercher des discussions…' })).toBe(searchInput);
+    expect(searchInput).toHaveFocus();
   });
 
   // ─── Agent switch dropdown tests ─────────────────────────────────────
@@ -5207,7 +5283,7 @@ describe('DiscussionsPage', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 50)); });
 
     // Click the + button to show add contact form
-    const addBtn = document.querySelector('button[title="Ajouter un contact"]');
+    const addBtn = document.querySelector('button[aria-label="Ajouter un contact"]');
     expect(addBtn).toBeTruthy();
     fireEvent.click(addBtn!);
 
@@ -5273,7 +5349,7 @@ describe('DiscussionsPage', () => {
     default_skill_ids: [],
     briefing_notes: briefing ?? null,
     linked_repos: [],
-    created_at: '2026-01-01T00:00:00Z',
+    pinned: false, created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
   });
 

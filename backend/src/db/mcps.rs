@@ -375,6 +375,25 @@ pub fn list_config_preferences(conn: &Connection) -> Result<HashMap<String, Plug
     Ok(preferences)
 }
 
+/// KT-1896 — the favourite configs. Read apart from `list_configs`, like the
+/// preferred interface: an internal `McpConfig` has no use for it.
+pub fn list_config_pins(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut statement = conn.prepare("SELECT id FROM mcp_configs WHERE pinned = 1")?;
+    let pins = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(pins)
+}
+
+/// Pin or unpin as favourite: nothing else about the config changes.
+pub fn set_config_pinned(conn: &Connection, id: &str, pinned: bool) -> Result<bool> {
+    let affected = conn.execute(
+        "UPDATE mcp_configs SET pinned = ?1 WHERE id = ?2",
+        params![pinned, id],
+    )?;
+    Ok(affected > 0)
+}
+
 pub fn delete_config(conn: &Connection, id: &str) -> Result<bool> {
     let affected = conn.execute("DELETE FROM mcp_configs WHERE id = ?1", params![id])?;
     Ok(affected > 0)
@@ -751,6 +770,7 @@ pub fn list_configs_display(
     let mut auth_failures = list_auth_failures(conn)?;
     let mut token_checks = list_token_checks(conn)?;
     let preferences = list_config_preferences(conn)?;
+    let pins = list_config_pins(conn)?;
     let servers = list_servers(conn)?;
     let registry = crate::core::registry::builtin_registry();
 
@@ -885,6 +905,7 @@ pub fn list_configs_display(
             let token_probe = server_map
                 .get(&c.server_id)
                 .is_some_and(|server| crate::core::registry::has_token_probe(server));
+            let pinned = pins.contains(&c.id);
 
             McpConfigDisplay {
                 id: c.id,
@@ -904,6 +925,7 @@ pub fn list_configs_display(
                 project_names,
                 secrets_broken,
                 host_sync: c.host_sync,
+                pinned,
                 preferred_interface,
                 registry_drift,
                 interfaces,

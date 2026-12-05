@@ -42,6 +42,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 import { McpPage } from '../McpPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { mcps as mcpsApi, discussions as discussionsApi, assistantConversations as assistantApi, config as configApi } from '../../lib/api';
 import { dictionaries } from '../../lib/i18n/testing';
 import type { McpOverview, McpConfigDisplay, McpServer, McpDefinition, Project, AgentType, McpProbeResponse } from '../../types/generated';
@@ -87,6 +88,7 @@ const makeConfig = (id: string, serverId: string, serverName: string, opts?: Par
   project_names: opts?.project_names ?? [],
   secrets_broken: opts?.secrets_broken ?? false,
   host_sync: opts?.host_sync ?? 'None',
+  pinned: opts?.pinned ?? false,
   preferred_interface: opts?.preferred_interface ?? 'mcp',
   registry_drift: opts?.registry_drift,
   // KT-828 — these mirror what the backend computes once
@@ -111,7 +113,7 @@ const makeProject = (id: string, name: string): Project => ({
   ai_config: { detected: false, configs: [] },
   audit_status: 'NoTemplate',
   ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
-  created_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 });
 
@@ -125,16 +127,18 @@ const openPlugin = (label: string) => {
   fireEvent.click(screen.getAllByRole('button', { name: `${label} — Voir les détails` })[0]);
 };
 const openFilters = () => {
-  const trigger = screen.getByRole('button', { name: 'Filtrer les plugins' });
+  const trigger = screen.getByRole('button', { name: 'Filtres' });
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
 };
 const setFilter = (name: string, value: string) => {
   openFilters();
   fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
 };
+/** KT-1894 — the list's saved view: its filters and its sort. */
+const pluginView = () => JSON.parse(localStorage.getItem('kronn:collection-view:plugins') ?? '{}');
 const listedConfigIds = (container: HTMLElement) => Array.from(
-  container.querySelectorAll<HTMLElement>('.mcp-sidebar-plugin-row'),
-  row => row.dataset.configId,
+  container.querySelectorAll<HTMLElement>('.collection-row'),
+  row => row.dataset.rowId,
 );
 
 describe('McpPage', () => {
@@ -142,9 +146,31 @@ describe('McpPage', () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     expect(screen.getByTestId('mcp-kronn-internal-card')).toHaveTextContent('Intégré');
-    // The sidebar's own empty-filter message (KT-855: Plugins now has its own
-    // "mcp.filter.empty" copy, distinct from Automation's) is expected here —
-    // the static built-in card below the shell stays the one thing to check.
+    // KT-1868 — no plugin and no filter: the "nothing yet" state, not a filter miss.
+    const first = screen.getByText('Aucun plugin pour l’instant').closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(within(first).getByRole('button', { name: 'Ajouter un plugin' })).toHaveAttribute('data-variant', 'neutral');
+    expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
+    // KT-1897 — nothing open: the detail offers Add a plugin, the one solid button, above the overview.
+    const nothing = screen.getByText('Aucun plugin ouvert').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(expectOnePrimary('Ajouter un plugin')).toBe(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
+    expect(nothing.nextElementSibling?.querySelector('[data-testid="mcp-project-overview"]')).not.toBeNull();
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
+    expect(screen.getByRole('dialog', { name: 'Ajouter un plugin' })).toBeInTheDocument();
+  });
+
+  it('says "no result" only when a search hides the plugins there are (KT-1868)', () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')],
+      configs: [makeConfig('github-config', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
+    expect(screen.getByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
+    expect(screen.queryByText('Aucun plugin pour l’instant')).toBeNull();
   });
 
   it('flags an endpoint that keeps failing, and says which kind of fault it is', async () => {
@@ -283,17 +309,17 @@ describe('McpPage', () => {
     vi.mocked(mcpsApi.testAll).mockResolvedValue({ results: [] });
     wrap(<McpPage projects={[makeProject('p1', 'Alpha'), makeProject('p2', 'Beta')]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester tout');
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester tout');
 
     setFilter('Projet', 'p1');
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester le projet');
-    await act(async () => { fireEvent.click(screen.getByTestId('mcp-test-project')); });
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester le projet');
+    await act(async () => { fireEvent.click(screen.getByTestId('mcp-list-test-all')); });
     expect(mcpsApi.probeConfig).toHaveBeenCalledTimes(1);
     expect(mcpsApi.probeConfig).toHaveBeenCalledWith('alpha-config');
 
     setFilter('Projet', '__all__');
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester tout');
-    await act(async () => { fireEvent.click(screen.getByTestId('mcp-test-project')); });
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester tout');
+    await act(async () => { fireEvent.click(screen.getByTestId('mcp-list-test-all')); });
     expect(mcpsApi.testAll).toHaveBeenCalledTimes(1);
   });
 
@@ -311,6 +337,30 @@ describe('McpPage', () => {
     expect(mcpsApi.refresh).toHaveBeenLastCalledWith(false);
   });
 
+  // KT-1899 — one solid button per screen: Add on the overview, Test on a plugin.
+  it('shows Add as the overview\'s one solid button, with Test all a neutral bar button', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    expectOnePrimary('Ajouter un plugin');
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAttribute('data-variant', 'neutral');
+  });
+
+  it('shows Test as an open plugin\'s one solid button, the list\'s Add turning neutral', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('GitHub');
+    await act(async () => {});
+    expect(expectOnePrimary('Tester')).toHaveAttribute('data-testid', 'mcp-header-probe');
+    expect(getAddPluginButton()).toHaveAttribute('data-variant', 'neutral');
+  });
+
   it('surfaces a label save failure and keeps the editor open', async () => {
     const config = makeConfig('c1', 'github', 'GitHub');
     const overview: McpOverview = {
@@ -319,7 +369,8 @@ describe('McpPage', () => {
     vi.mocked(mcpsApi.updateConfig).mockRejectedValueOnce(new Error('save unavailable'));
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('GitHub');
-    fireEvent.click(screen.getByRole('heading', { name: /GitHub/ }));
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Renommer' }));
     const input = screen.getByDisplayValue('GitHub');
     fireEvent.change(input, { target: { value: 'GitHub renamed' } });
     await act(async () => { fireEvent.blur(input); });
@@ -346,7 +397,7 @@ describe('McpPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fermer la liste' }));
     expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'Ouvrir la liste' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Sélection multiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
     expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
   });
@@ -364,24 +415,33 @@ describe('McpPage', () => {
     await act(async () => {});
     expect(screen.getByText('Plugins').closest('.collection-shell-title')).toHaveTextContent('Plugins · 2');
     const addPluginButton = document.querySelector('[data-tour-id="add-plugin-btn"]');
-    expect(addPluginButton).toHaveClass('collection-shell-primary-action');
-    expect(addPluginButton).toHaveAccessibleName('Ajouter');
+    // KT-1897 — the + is never solid: with nothing open, the detail's Add leads.
+    expect(addPluginButton).toHaveAttribute('data-variant', 'neutral');
+    expectOnePrimary('Ajouter un plugin');
+    expect(addPluginButton).toHaveAccessibleName('Ajouter un plugin');
     expect(addPluginButton).toHaveTextContent(/^$/);
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter aux favoris · GitHub Main' }));
-    expect(localStorage.getItem('kronn:collection-favorites:plugins')).toContain('c1');
-    const favoritesSection = container.querySelector('.disc-sidebar-favorites') as HTMLElement;
+    // KT-1896 — the favourite is the config's `pinned`, written through its API.
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('c1', { pinned: true });
+    expect(localStorage.getItem('kronn:collection-favorites:plugins')).toBeNull();
+    const favoritesSection = container.querySelector('[data-section-id="favorites"]') as HTMLElement;
     expect(favoritesSection).toBeInTheDocument();
     expect(within(favoritesSection).getByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeInTheDocument();
-    const favoritesHeader = within(favoritesSection).getByRole('button', { name: 'Favoris 1' });
-    expect(favoritesHeader).toHaveClass('collection-favorites-header');
+    const favoritesHeader = within(favoritesSection).getByRole('button', { name: /Favoris\s*1/ });
+    expect(favoritesHeader).toHaveClass('collection-section-toggle');
     fireEvent.click(favoritesHeader);
     expect(favoritesHeader).toHaveAttribute('aria-expanded', 'false');
     expect(within(favoritesSection).queryByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Sélection multiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Supprimer la sélection' }));
+    // KT-1895 — the ConfirmDialog names the count and the plugins first.
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer 2 plugins ?' });
+    expect(dialog).toHaveAccessibleDescription('« GitHub Main » et « Slack Main »\nCette action est irréversible.');
+    expect(mcpsApi.deleteConfig).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 2 plugins' }));
     await act(async () => {});
     expect(mcpsApi.deleteConfig).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: 'Fermer la liste' }));
@@ -389,23 +449,36 @@ describe('McpPage', () => {
     expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-sidebar-rail');
   });
 
-  it('keeps restored favorites while the plugin overview is still loading', () => {
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['c1']));
-    const emptyOverview: McpOverview = {
-      servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
-    };
-    const loadedOverview: McpOverview = {
-      servers: [makeServer('github', 'GitHub')],
-      configs: [makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' })],
+  it('orders the list bar as help, Test all, add, more actions, then collapse (KT-1893)', () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
       customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
     };
-    const { rerender } = wrap(<McpPage projects={[]} mcpOverview={emptyOverview} mcpRegistry={[]} refetchMcps={noop} overviewLoaded={false} />);
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    const bar = container.querySelector('.collection-shell-title-actions') as HTMLElement;
+    const order = Array.from(bar.querySelectorAll('button')).map(button =>
+      button.dataset.tourId === 'add-plugin-btn' ? '+'
+        : button.classList.contains('kr-context-help-trigger') ? '?'
+          : button.classList.contains('collection-shell-collapse-button') ? '‹'
+            : button.getAttribute('aria-label') ?? button.textContent);
+    expect(order).toEqual(['?', 'Tester tout', '+', 'Plus d’actions', '‹']);
+  });
 
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:plugins') ?? '[]')).toEqual(['c1']);
-
-    rerender(<I18nProvider><McpPage projects={[]} mcpOverview={loadedOverview} mcpRegistry={[]} refetchMcps={noop} overviewLoaded /></I18nProvider>);
-    const favoritesSection = document.querySelector('.disc-sidebar-favorites') as HTMLElement;
-    expect(within(favoritesSection).getByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeInTheDocument();
+  it('reads favourites from the config, never from this browser', () => {
+    // A set left by an older version names c1: the list does not read it.
+    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['c1']));
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub'), makeServer('slack', 'Slack')],
+      configs: [
+        makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }),
+        makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main', pinned: true }),
+      ],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    const favoritesSection = document.querySelector('[data-section-id="favorites"]') as HTMLElement;
+    expect(within(favoritesSection).getByRole('button', { name: 'Slack Main — Voir les détails' })).toBeInTheDocument();
+    expect(within(favoritesSection).queryByRole('button', { name: 'GitHub Main — Voir les détails' })).toBeNull();
   });
 
   it('uses the shared row menu and complete keyboard footer', async () => {
@@ -420,7 +493,7 @@ describe('McpPage', () => {
     const { container } = wrap(
       <McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetchMcps} />,
     );
-    const row = screen.getByRole('button', { name: 'GitHub Main — Voir les détails' }).closest('.disc-item') as HTMLElement;
+    const row = screen.getByRole('button', { name: 'GitHub Main — Voir les détails' }).closest('.collection-row') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Plus d’actions · GitHub Main' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' }));
     await act(async () => {});
@@ -435,7 +508,6 @@ describe('McpPage', () => {
   });
 
   it('lists every plugin once, Favorites first, with no project tree', () => {
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['general-config']));
     const configs = [
       makeConfig('global-config', 'global', 'Global plugin', {
         is_global: true,
@@ -443,7 +515,7 @@ describe('McpPage', () => {
         project_ids: ['p1', 'p2', 'p3'],
         project_names: ['Alpha', 'Beta', 'Gamma'],
       }),
-      makeConfig('general-config', 'general', 'General plugin'),
+      makeConfig('general-config', 'general', 'General plugin', { pinned: true }),
       makeConfig('shared-config', 'shared', 'Shared plugin', {
         include_general: false,
         project_ids: ['p1', 'p2'],
@@ -461,11 +533,11 @@ describe('McpPage', () => {
     const projects = [makeProject('p1', 'Alpha'), makeProject('p2', 'Beta'), makeProject('p3', 'Gamma')];
     const first = wrap(<McpPage projects={projects} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
-    const list = first.container.querySelector('.mcp-sidebar-items') as HTMLElement;
-    const topSections = list.querySelectorAll(':scope > .disc-sidebar-section');
+    const list = first.container.querySelector('.collection-shell-sections') as HTMLElement;
+    const topSections = list.querySelectorAll(':scope > .collection-section');
     expect(topSections).toHaveLength(2);
-    expect(topSections[0]).toHaveClass('disc-sidebar-favorites');
-    expect(topSections[1]).toHaveClass('mcp-sidebar-all');
+    expect(topSections[0]).toHaveAttribute('data-section-id', 'favorites');
+    expect(topSections[1]).toHaveAttribute('data-section-id', 'all');
     expect(within(topSections[0] as HTMLElement).getByRole('button', { name: 'General plugin — Voir les détails' })).toBeInTheDocument();
 
     // A global plugin visible to three projects is still one row, and so is every other plugin.
@@ -473,7 +545,7 @@ describe('McpPage', () => {
       expect(screen.getAllByRole('button', { name: `${label} — Voir les détails` })).toHaveLength(1);
     }
     expect(listedConfigIds(first.container)).toHaveLength(4);
-    const globalRow = list.querySelector('[data-config-id="global-config"]') as HTMLElement;
+    const globalRow = list.querySelector('[data-row-id="global-config"]') as HTMLElement;
     expect(within(globalRow).getByText('Tous les projets · 3 projets')).toBeInTheDocument();
 
     // No per-project tree, group or selector any more.
@@ -492,7 +564,7 @@ describe('McpPage', () => {
     wrap(<McpPage projects={projects} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     const restoredHeader = screen.getByRole('button', { name: /Tous les plugins/ });
     expect(restoredHeader).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' }), {
       target: { value: 'Shared plugin' },
     });
     expect(restoredHeader).toHaveAttribute('aria-expanded', 'true');
@@ -500,10 +572,9 @@ describe('McpPage', () => {
   });
 
   it('keeps favorite and recently tested plugins out of the full list', () => {
-    localStorage.setItem('kronn:collection-favorites:plugins', JSON.stringify(['fav-config']));
     const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
     const configs = [
-      makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe }),
+      makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe, pinned: true }),
       makeConfig('tested-config', 'tested', 'Tested plugin', { last_probes: probe }),
       makeConfig('plain-config', 'plain', 'Plain plugin'),
     ];
@@ -514,12 +585,12 @@ describe('McpPage', () => {
     const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
     const idsIn = (selector: string) => Array.from(
-      container.querySelectorAll<HTMLElement>(`${selector} .mcp-sidebar-plugin-row`),
-      row => row.dataset.configId,
+      container.querySelectorAll<HTMLElement>(`${selector} .collection-row`),
+      row => row.dataset.rowId,
     );
-    expect(idsIn('.disc-sidebar-favorites')).toEqual(['fav-config']);
-    expect(idsIn('.mcp-sidebar-recent')).toEqual(['tested-config']);
-    expect(idsIn('.mcp-sidebar-all')).toEqual(['plain-config']);
+    expect(idsIn('[data-section-id="favorites"]')).toEqual(['fav-config']);
+    expect(idsIn('[data-section-id="recent"]')).toEqual(['tested-config']);
+    expect(idsIn('[data-section-id="all"]')).toEqual(['plain-config']);
     expect(listedConfigIds(container)).toHaveLength(3);
   });
 
@@ -540,29 +611,31 @@ describe('McpPage', () => {
     };
     const { container } = wrap(<McpPage projects={[makeProject('p1', 'Alpha'), makeProject('p2', 'Beta')]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     const ids = () => listedConfigIds(container).sort();
-    const trigger = screen.getByRole('button', { name: 'Filtrer les plugins' });
-    const panelClear = () => within(document.getElementById('mcp-filter-options') as HTMLElement)
-      .queryByRole('button', { name: 'Effacer les filtres' });
+    const trigger = screen.getByRole('button', { name: 'Filtres' });
+    // The filters in force are chips under the field, with their own "Clear".
+    const chipsClear = () => screen.queryByRole('group', { name: 'Filtres actifs' })
+      ?.querySelector<HTMLButtonElement>('.collection-shell-clear') ?? null;
 
     expect(ids()).toEqual(['alpha-config', 'beta-config', 'shared-config']);
-    expect(trigger).toHaveAttribute('data-active', 'false');
+    expect(trigger).not.toHaveAttribute('data-active');
 
-    // The panel offers Type, Project, Health and Local sync.
+    // The popover offers Favourites only, Type, Project, Health and Local sync.
     openFilters();
-    expect(screen.getByRole('combobox', { name: 'Filtrer les plugins par type' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Favoris seulement' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Type' })).toBeInTheDocument();
     const projectOptions = within(screen.getByRole('combobox', { name: 'Projet' })).getAllByRole('option');
     expect(projectOptions.map(option => option.textContent)).toEqual(['Tous les projets', 'Sans projet', 'Alpha', 'Beta']);
     expect(within(screen.getByRole('combobox', { name: 'Santé' })).getAllByRole('option')).toHaveLength(4);
     expect(screen.getByRole('combobox', { name: 'Synchro locale' })).toBeInTheDocument();
-    expect(panelClear()).toBeNull();
+    expect(chipsClear()).toBeNull();
 
     // Project: restricts the list, the summary and the test button.
     setFilter('Projet', 'p2');
     expect(ids()).toEqual(['beta-config', 'shared-config']);
     expect(screen.getByRole('heading', { name: 'Ce que reçoivent les agents de Beta' })).toBeInTheDocument();
     expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent('2 plugins');
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester le projet');
-    expect(localStorage.getItem('kronn:mcpSelectedProject')).toBe('p2');
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester le projet');
+    expect(pluginView().filters).toEqual({ project: 'p2' });
 
     // Health, then local sync, narrow it down further.
     setFilter('Santé', 'error');
@@ -570,7 +643,7 @@ describe('McpPage', () => {
     expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent('1 en erreur');
     setFilter('Synchro locale', 'local');
     expect(ids()).toEqual([]);
-    expect(screen.getByText('Aucun plugin ne correspond à ce filtre.')).toBeInTheDocument();
+    expect(screen.getByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
 
     // The filter icon stays active while the panel is closed.
     fireEvent.click(trigger);
@@ -578,26 +651,31 @@ describe('McpPage', () => {
     expect(trigger).toHaveAttribute('data-active', 'true');
 
     // Clearing from the empty state resets every filter.
-    fireEvent.click(screen.getByRole('button', { name: 'Effacer les filtres' }));
+    fireEvent.click(within(container.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement)
+      .getByRole('button', { name: 'Effacer les filtres' }));
     expect(ids()).toEqual(['alpha-config', 'beta-config', 'shared-config']);
-    expect(trigger).toHaveAttribute('data-active', 'false');
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester tout');
-    expect(localStorage.getItem('kronn:mcpSelectedProject')).toBe('__all__');
+    expect(trigger).not.toHaveAttribute('data-active');
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester tout');
+    expect(pluginView().filters).toEqual({});
     openFilters();
-    expect(screen.getByRole('combobox', { name: 'Filtrer les plugins par type' })).toHaveValue('all');
-    expect(screen.getByRole('combobox', { name: 'Projet' })).toHaveValue('__all__');
-    expect(screen.getByRole('combobox', { name: 'Santé' })).toHaveValue('all');
-    expect(screen.getByRole('combobox', { name: 'Synchro locale' })).toHaveValue('all');
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Projet' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Santé' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Synchro locale' })).toHaveValue('');
 
-    // ... and so does the panel's own button.
+    // ... and so does the "Clear" of the chips, which name each filter in force.
     setFilter('Projet', 'p1');
     setFilter('Santé', 'ok');
     expect(ids()).toEqual(['alpha-config']);
-    fireEvent.click(panelClear() as HTMLElement);
+    const chips = screen.getByRole('group', { name: 'Filtres actifs' });
+    expect(within(chips).getByText('Projet : Alpha')).toBeInTheDocument();
+    expect(within(chips).getByText('Santé : Prêt')).toBeInTheDocument();
+    fireEvent.click(chipsClear() as HTMLElement);
     expect(ids()).toEqual(['alpha-config', 'beta-config', 'shared-config']);
-    expect(screen.getByRole('combobox', { name: 'Projet' })).toHaveValue('__all__');
-    expect(screen.getByRole('combobox', { name: 'Santé' })).toHaveValue('all');
-    expect(panelClear()).toBeNull();
+    openFilters();
+    expect(screen.getByRole('combobox', { name: 'Projet' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Santé' })).toHaveValue('');
+    expect(chipsClear()).toBeNull();
   });
 
   it('falls back to all projects when the filtered project no longer exists', () => {
@@ -617,7 +695,7 @@ describe('McpPage', () => {
       <McpPage projects={[makeProject('p2', 'Beta')]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />
     </I18nProvider>);
     expect(listedConfigIds(view.container).sort()).toEqual(['alpha-config', 'beta-config']);
-    expect(screen.getByTestId('mcp-test-project')).toHaveTextContent('Tester tout');
+    expect(screen.getByTestId('mcp-list-test-all')).toHaveAccessibleName('Tester tout');
   });
 
   it('opens plugin creation in an accessible modal and restores focus when it closes', () => {
@@ -666,13 +744,15 @@ describe('McpPage', () => {
     );
 
     const openRow = screen.getAllByRole('button', { name: 'GitHub Main — Voir les détails' })[0];
-    const pluginRow = openRow.closest('.mcp-sidebar-plugin-row');
-    expect(pluginRow).toHaveClass('disc-item');
-    expect(pluginRow).toHaveAttribute('data-kind', 'mcp');
+    const pluginRow = openRow.closest('.collection-row');
+    expect(pluginRow).toHaveAttribute('data-row-id', 'c1');
     expect(pluginRow).toHaveTextContent('GitHub Main');
     expect(pluginRow).toHaveTextContent('GitHub · Général · 1 projet');
-    expect(pluginRow).toHaveTextContent('MCP');
-    expect(openRow).toHaveClass('collection-shell-row-button', 'disc-item-open');
+    expect(within(openRow).getByText('🔌 MCP')).toHaveAttribute('title');
+    expect(pluginRow).toHaveTextContent('CLI locales');
+    expect(pluginRow).toHaveTextContent('1 clé');
+    expect(within(openRow).getByTestId('mcp-row-health')).toHaveTextContent('À vérifier');
+    expect(openRow).toHaveClass('collection-shell-row-button', 'collection-row-open');
     expect(within(pluginRow as HTMLElement).getByRole('button', { name: 'Ajouter aux favoris · GitHub Main' })).toBeInTheDocument();
   });
 
@@ -786,12 +866,12 @@ describe('McpPage', () => {
     };
 
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
-    const search = screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' });
+    const search = screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' });
     fireEvent.change(search, { target: { value: 'missing' } });
     expect(screen.queryByRole('button', { name: 'GitHub — Voir les détails' })).toBeNull();
     fireEvent.change(search, { target: { value: 'github' } });
     fireEvent.click(screen.getByRole('button', { name: 'GitHub — Voir les détails' }));
-    expect(document.querySelector('.mcp-sidebar-plugin-row[data-active="true"]')).not.toBeNull();
+    expect(document.querySelector('.collection-row[data-selected="true"]')).not.toBeNull();
     expect(document.querySelector('.mcp-detail-inline')).not.toBeNull();
   });
 
@@ -813,14 +893,14 @@ describe('McpPage', () => {
     // Controlled: the page asks, and opens nothing until it is given the config.
     openPlugin('GitHub');
     expect(onSelectedConfigChange).toHaveBeenCalledWith('github-config', 'change');
-    expect(document.querySelector('.mcp-sidebar-plugin-row[data-active="true"]')).toBeNull();
+    expect(document.querySelector('.collection-row[data-selected="true"]')).toBeNull();
 
     view.rerender(<I18nProvider>{page('github-config')}</I18nProvider>);
-    expect(document.querySelector('.mcp-sidebar-plugin-row[data-active="true"]')).toHaveAttribute('data-config-id', 'github-config');
+    expect(document.querySelector('.collection-row[data-selected="true"]')).toHaveAttribute('data-row-id', 'github-config');
 
     // Back, a link: the address changes without a click in the page.
     view.rerender(<I18nProvider>{page('linear-config')}</I18nProvider>);
-    expect(document.querySelector('.mcp-sidebar-plugin-row[data-active="true"]')).toHaveAttribute('data-config-id', 'linear-config');
+    expect(document.querySelector('.collection-row[data-selected="true"]')).toHaveAttribute('data-row-id', 'linear-config');
     expect(onSelectedConfigChange).toHaveBeenCalledTimes(1);
   });
 
@@ -836,7 +916,7 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop}
       selectedConfigId="github-config" onSelectedConfigChange={onSelectedConfigChange} />);
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
 
     expect(onSelectedConfigChange).toHaveBeenCalledWith(null, 'change');
   });
@@ -880,82 +960,78 @@ describe('McpPage', () => {
     const { container } = wrap(
       <McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />,
     );
-    const search = screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' });
+    const search = screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' });
     const searchHeader = search.closest('.collection-shell-header');
-    const filterTrigger = screen.getByRole('button', { name: 'Filtrer les plugins' });
-    const sortTrigger = screen.getByRole('button', { name: 'Trier les plugins' });
+    const filterTrigger = screen.getByRole('button', { name: 'Filtres' });
 
-    expect(filterTrigger).toHaveClass('collection-shell-search-action', 'collection-shell-search-action-icon');
-    expect(sortTrigger).toHaveClass('collection-shell-search-action', 'collection-shell-search-action-icon');
-    expect(filterTrigger).not.toHaveClass('collection-shell-icon');
-    expect(filterTrigger.querySelector('span')).toBeNull();
-    expect(sortTrigger.querySelector('span')).toBeNull();
+    // KT-1893 — the shell's filter button; the sort left the bar for the "…" menu.
+    expect(filterTrigger).toHaveClass('collection-shell-filter-action');
+    expect(screen.queryByRole('button', { name: 'Trier les plugins' })).toBeNull();
     expect(filterTrigger).toHaveAttribute('aria-expanded', 'false');
-    expect(sortTrigger).toHaveAttribute('aria-expanded', 'false');
-    expect(searchHeader?.querySelector('.list-controls')).toBeNull();
-    expect(document.querySelector('.collection-shell-search-options')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
 
     fireEvent.keyDown(window, { key: '/' });
     expect(search).toHaveFocus();
     fireEvent.change(search, { target: { value: 'missing' } });
-    const clearSearch = searchHeader?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Effacer les filtres"]',
-    );
-    expect(clearSearch).not.toBeNull();
-    fireEvent.click(clearSearch!);
+    fireEvent.click(within(searchHeader as HTMLElement).getByRole('button', { name: 'Effacer la recherche' }));
     expect(search).toHaveValue('');
 
     fireEvent.click(filterTrigger);
     expect(filterTrigger).toHaveAttribute('aria-expanded', 'true');
-    expect(sortTrigger).toHaveAttribute('aria-expanded', 'false');
-    const filterOptions = document.querySelector('.collection-shell-search-options');
-    expect(filterOptions).toBe(searchHeader?.nextElementSibling);
-    expect(filterOptions?.nextElementSibling).toHaveClass('mcp-collection-toolbar');
-    expect(filterOptions?.querySelector('.mcp-filter-stack')).not.toBeNull();
+    // The popover opens under the field, inside the list.
+    const filterOptions = screen.getByRole('dialog', { name: 'Filtres' });
+    expect(filterOptions.closest('.collection-shell-header')).toBe(searchHeader);
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer les plugins par type' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: 'Type' }), {
       target: { value: 'api' },
     });
     expect(screen.getByRole('button', { name: 'Chartbeat — Voir les détails' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'GitHub — Voir les détails' })).toBeNull();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer les plugins par type' }), {
-      target: { value: 'all' },
+    fireEvent.change(screen.getByRole('combobox', { name: 'Type' }), {
+      target: { value: '' },
     });
+    fireEvent.click(filterTrigger);
+    expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
 
-    fireEvent.click(sortTrigger);
-    expect(filterTrigger).toHaveAttribute('aria-expanded', 'false');
-    expect(sortTrigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByRole('combobox', { name: 'Filtrer les plugins par type' })).toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Trier les plugins' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    const sortGroup = screen.getByRole('group', { name: 'Trier par' });
+    expect(within(sortGroup).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'true');
     const rowLabels = () => [...container.querySelectorAll('.collection-shell-row-button')]
       .map(row => row.textContent);
     expect(rowLabels()[0]).toContain('Chartbeat');
-    fireEvent.click(screen.getByRole('button', { name: 'Inverser l’ordre' }));
+    fireEvent.click(within(sortGroup).getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
     expect(rowLabels()[0]).toContain('GitHub');
-
-    fireEvent.click(sortTrigger);
-    expect(sortTrigger).toHaveAttribute('aria-expanded', 'false');
-    expect(document.querySelector('.collection-shell-search-options')).toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('contains plugin search options without imposing an intrinsic sidebar width', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/pages/McpPage.css'), 'utf8');
-    const panelRule = css.match(/\.mcp-page \.collection-shell-search-options\s*\{([^}]+)\}/)?.[1] ?? '';
-    const controlsRule = css.match(/\.mcp-page \.collection-shell-search-options \.list-controls\s*\{([^}]+)\}/)?.[1] ?? '';
-    const controlRule = css.match(/\.mcp-page \.collection-shell-search-options \.list-control\s*\{([^}]+)\}/)?.[1] ?? '';
-    const selectRule = css.match(/\.mcp-page \.collection-shell-search-options \.list-control select\s*\{([^}]+)\}/)?.[1] ?? '';
+  it('contains the filter popover without imposing an intrinsic sidebar width', () => {
+    // KT-1894 — the shell's popover, the same on every list: pinned to the
+    // list's two edges, never sized by its content.
+    const css = readFileSync(resolve(process.cwd(), 'src/components/CollectionShell.css'), 'utf8');
+    const panelRule = css.match(/\.collection-shell-filter-panel\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(panelRule).toContain('position: absolute');
+    expect(panelRule).toMatch(/right: 12px; left: 12px/);
+    expect(panelRule).not.toMatch(/(^|[\s;])(min-)?width:/);
+  });
 
-    expect(panelRule).toContain('min-width: 0');
-    expect(panelRule).toContain('overflow-x: clip');
-    expect(panelRule).not.toContain('padding:');
-    expect(panelRule).not.toContain('background:');
-    expect(controlsRule).toContain('min-width: 0');
-    expect(controlsRule).not.toContain('display: grid');
-    expect(controlRule).toContain('flex: 1');
-    expect(selectRule).toContain('flex: 1');
-    expect(selectRule).toContain('min-width: 0');
-    expect(selectRule).toContain('max-width: 100%');
+  it('moves the former sort direction and project filter into the saved view, once (KT-1894)', () => {
+    localStorage.setItem('kronn:mcpSort', 'za');
+    localStorage.setItem('kronn:mcpSelectedProject', 'p2');
+    const configs = [
+      makeConfig('alpha-config', 'alpha', 'Alpha plugin', { include_general: false, project_ids: ['p2'], project_names: ['Beta'] }),
+      makeConfig('beta-config', 'beta', 'Beta plugin', { include_general: false, project_ids: ['p2'], project_names: ['Beta'] }),
+      makeConfig('other-config', 'other', 'Other plugin', { include_general: false, project_ids: ['p1'], project_names: ['Alpha'] }),
+    ];
+    const overview: McpOverview = {
+      servers: [makeServer('alpha', 'Alpha plugin'), makeServer('beta', 'Beta plugin'), makeServer('other', 'Other plugin')],
+      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    const { container } = wrap(<McpPage projects={[makeProject('p1', 'Alpha'), makeProject('p2', 'Beta')]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    expect(listedConfigIds(container)).toEqual(['beta-config', 'alpha-config']);
+    expect(pluginView()).toMatchObject({ sort: 'name', sortReversed: true, filters: { project: 'p2' } });
+    expect(localStorage.getItem('kronn:mcpSort')).toBeNull();
+    expect(localStorage.getItem('kronn:mcpSelectedProject')).toBeNull();
   });
 
   it('keeps plugin rows in the shared keyboard and active-row contract', () => {
@@ -1015,7 +1091,7 @@ describe('McpPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'GitHub — Voir les détails' }));
     expect(document.querySelector('.mcp-detail-inline')).not.toBeNull();
     act(() => {
-      fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
     });
     expect(document.querySelector('.mcp-detail-inline')).toBeNull();
   });
@@ -1031,7 +1107,7 @@ describe('McpPage', () => {
 
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Sélection multiple' })).toBeTruthy();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })).toBeTruthy();
   });
 
   it('shows real plugin capabilities and persists only selectable preferences', async () => {
@@ -1139,7 +1215,9 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Alpha — Voir les détails' }));
     expect(document.querySelector('[data-testid="mcp-plugin-detail"]')).toHaveAttribute('aria-label', 'Alpha');
-    expect(document.querySelector('.mcp-detail-header')).toHaveClass('collection-detail-header');
+    // KT-1898 — the plugin is a centre detail: its name is the page h1, the overview gives way.
+    expect(screen.getByRole('heading', { level: 1, name: 'Alpha' })).toBeInTheDocument();
+    expect(document.querySelector('.mcp-project-overview')).toBeNull();
 
     // No close step: the second card is reachable because nothing blocks it.
     fireEvent.click(screen.getByRole('button', { name: 'Bravo — Voir les détails' }));
@@ -1182,22 +1260,23 @@ describe('McpPage', () => {
       <McpPage projects={[]} mcpOverview={overview} mcpRegistry={[cliDefinition]} refetchMcps={noop} />,
     );
     const cardOrder = () => Array.from(
-      container.querySelectorAll<HTMLElement>('.mcp-sidebar-plugin-row'),
-      card => card.dataset.configId,
+      container.querySelectorAll<HTMLElement>('.collection-row'),
+      card => card.dataset.rowId,
     ).filter((id): id is string => id !== undefined);
 
     expect(cardOrder()).toEqual(['api-config', 'cli-config', 'mcp-config']);
-    fireEvent.click(screen.getByRole('button', { name: 'Trier les plugins' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Trier les plugins' }), {
-      target: { value: 'kind' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Type de plugin' }));
     expect(cardOrder()).toEqual(['mcp-config', 'api-config', 'cli-config']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Inverser l’ordre' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
     expect(cardOrder()).toEqual(['cli-config', 'api-config', 'mcp-config']);
+    // KT-1894 — the sort is part of the list's saved view.
+    expect(pluginView()).toMatchObject({ sort: 'kind', sortReversed: true });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Filtrer les plugins' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer les plugins par type' }), {
+    fireEvent.click(screen.getByRole('button', { name: 'Filtres' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Type' }), {
       target: { value: 'api' },
     });
     expect(cardOrder()).toEqual(['api-config']);
@@ -1425,6 +1504,31 @@ describe('McpPage', () => {
     });
   });
 
+  it('Custom API « Retour » goes back to the catalogue on its tile, and Escape still closes the dialog (KT-1876)', () => {
+    const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
+    const customApi: McpDefinition = {
+      id: 'api-custom', name: 'Custom API', description: 'Define your own API.', transport: 'ApiOnly',
+      env_keys: [], tags: ['custom', 'api'], token_url: null, token_help: null, publisher: 'You', official: false,
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[customApi]} refetchMcps={noop} />);
+    const trigger = getAddPluginButton();
+    fireEvent.click(trigger);
+    const tile = () => document.querySelector<HTMLElement>('[data-tour-id="custom-api-tile"]')!;
+    fireEvent.click(tile());
+    fireEvent.change(screen.getByPlaceholderText(/Salesforce Sales API/), { target: { value: 'MyAPI' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(document.querySelector('.mcp-registry-grid')).not.toBeNull();
+    expect(tile()).toHaveFocus();
+
+    fireEvent.click(tile());
+    expect(screen.getByPlaceholderText(/Salesforce Sales API/)).toHaveValue('MyAPI');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
   it('names the installed state of a registry card with a word, part of the card name (KT-2006 review)', () => {
     const overview: McpOverview = {
       servers: [makeServer('test-mcp', 'Test MCP')],
@@ -1485,10 +1589,10 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
-    const rows = screen.getAllByTestId('mcp-kronn-internal-card');
-    expect(rows).toHaveLength(1);
-    expect(rows.every(row => row.dataset.configId === 'kronn-config')).toBe(true);
-    expect(rows.every(row => row.textContent?.includes('Intégré'))).toBe(true);
+    const badges = screen.getAllByRole('img', { name: /MCP intégré/ });
+    expect(badges).toHaveLength(1);
+    expect(badges[0].closest('.collection-row')).toHaveAttribute('data-row-id', 'kronn-config');
+    expect(badges[0]).toHaveTextContent('Intégré');
   });
 
   it('shows incompatibility badge in detail panel when card is clicked', () => {
@@ -1876,8 +1980,8 @@ describe('McpPage', () => {
     expect(container.textContent).toContain('Redis Ltd');
   });
 
-  // ─── Delete confirmation in the Advanced danger zone ──────
-  it('danger-zone cancel keeps the plugin sheet open without deleting', async () => {
+  // ─── KT-1898 — Delete is the last item of the header's "…" menu ──────
+  it('ends the header menu with Delete; Cancel keeps the plugin open without deleting', async () => {
     const servers = [makeServer('mcp-redis', 'Redis')];
     const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];
     const overview: McpOverview = { servers, configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
@@ -1885,16 +1989,23 @@ describe('McpPage', () => {
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('Redis');
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['État', 'Accès', 'Identifiants', 'Avancé']);
+    // Delete left the Advanced tab: it lives in the menu only.
     fireEvent.click(screen.getByRole('tab', { name: 'Avancé' }));
+    expect(screen.queryByText(/Supprimer cette config/)).toBeNull();
 
-    const deleteBtn = screen.getByText(/Supprimer cette config/);
-    await act(async () => { fireEvent.click(deleteBtn); });
-    expect(screen.getByText(/Cette action est irréversible/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['Renommer', 'Vue d’ensemble des plugins', 'Supprimer cette config']);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    // Every entry has its icon, so the labels line up.
+    for (const item of items) expect(item.querySelector('.ui-menu-item-icon svg'), item.textContent ?? '').not.toBeNull();
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    expect(screen.getByRole('alertdialog', { name: /Cette action est irréversible/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
 
     expect(mcpsApi.deleteConfig).not.toHaveBeenCalled();
     expect(screen.getByTestId('mcp-plugin-detail')).toBeInTheDocument();
-    expect(screen.queryByText(/Cette action est irréversible/)).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('Delete confirmed → API called + success toast', async () => {
@@ -1906,16 +2017,28 @@ describe('McpPage', () => {
 
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('Redis');
-    fireEvent.click(screen.getByRole('tab', { name: 'Avancé' }));
-
-    const deleteBtn = screen.getByText(/Supprimer cette config/);
-    fireEvent.click(deleteBtn);
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer cette config' })); });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
       await Promise.resolve();
     });
 
     expect(mcpsApi.deleteConfig).toHaveBeenCalledWith('c1');
+  });
+
+  it('opens a plugin as a centre detail: h1, Test in the header, no cross, Escape back to the overview', () => {
+    const servers = [makeServer('mcp-redis', 'Redis')];
+    const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];
+    const overview: McpOverview = { servers, configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('Redis');
+    expect(screen.getByRole('heading', { level: 1, name: 'Redis' })).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-header-probe')).toHaveTextContent('Tester');
+    expect(within(screen.getByTestId('mcp-plugin-detail')).queryByRole('button', { name: 'Fermer' })).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('mcp-plugin-detail')).toBeNull();
+    expect(document.querySelector('.mcp-project-overview')).not.toBeNull();
   });
 
   it('Incomplete-config banner lists each broken plugin with its missing keys', async () => {
@@ -2286,7 +2409,7 @@ describe('McpPage', () => {
     // Click "Modifier le plugin" (FR). The label appears in 3 places
     // (button text, button title, helper sentence), so target the
     // actual <button> via title to be unambiguous.
-    const editBtn = screen.getByTitle('Modifier le plugin');
+    const editBtn = screen.getByRole('button', { name: 'Modifier le plugin' });
     await act(async () => {
       fireEvent.click(editBtn);
     });
@@ -2344,7 +2467,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Notion — Voir les détails' }));
-    await act(async () => { fireEvent.click(screen.getByTitle('Modifier le plugin')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier le plugin' })); });
     await screen.findByText(/Enregistrer les modifications/, undefined, { timeout: 2000 });
 
     expect(screen.getByDisplayValue('Notion-Version')).toBeTruthy();
@@ -2375,7 +2498,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Notion — Voir les détails' }));
-    await act(async () => { fireEvent.click(screen.getByTitle('Modifier le plugin')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier le plugin' })); });
     await screen.findByText(/Enregistrer les modifications/, undefined, { timeout: 2000 });
   };
   const saveAndReadTestEndpoint = async () => {
@@ -2629,7 +2752,7 @@ describe('McpPage', () => {
     };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     fireEvent.click(screen.getByRole('button', { name: 'Chartbeat — Voir les détails' }));
-    expect(screen.queryByTitle('Modifier le plugin')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Modifier le plugin' })).toBeNull();
   });
 
   // ─── 0.8.6 (#29) — Endpoints autodiscovery banner ─────────────────────
@@ -2745,8 +2868,8 @@ describe('McpPage', () => {
 
   it('labels the toolbar rescan instead of calling it a sync', () => {
     wrap(<McpPage projects={[]} mcpOverview={customOverview()} mcpRegistry={[]} refetchMcps={noop} />);
-    const toolbarButton = document.querySelector('.mcp-collection-toolbar button[aria-label="Rescanner les .mcp.json des projets"]');
-    expect(toolbarButton).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Rescanner les .mcp.json des projets' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Synchroniser' })).toBeNull();
   });
 
@@ -2985,5 +3108,98 @@ describe('McpPage', () => {
         expect(badge.textContent).not.toMatch(/\bmcp\.kind\./);
       }
     });
+  });
+});
+
+// KT-1893 — inventory of what a Plugins row and its list offered before the
+// shell drew them, and where each one is now. A feature that disappears fails here.
+//
+//   row "…" menu   copy ID (single delete stays in the detail sheet)
+//   row star       add to / remove from Favorites
+//   row status     health: ready / to check / error (the former dot)
+//   row badges     built-in, broken secrets, token refused, stale config, failing endpoint
+//   row meta       server · scope, kind, local CLI sync, key count
+//   sections       Favorites, Recently tested (5), All plugins; folding persisted, undone by a search
+//   list bar       ? help, "Test all", "+" add, "…" sort / select several / export / import / rescan, filter → panel
+describe('Plugins list row (KT-1893 inventory)', () => {
+  it('keeps a selected plugin selected while a search hides it', () => {
+    const configs = [makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }), makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main' })];
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub'), makeServer('slack', 'Slack')],
+      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
+    const search = screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' });
+    fireEvent.change(search, { target: { value: 'Slack' } });
+    expect(screen.queryByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeNull();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
+  });
+
+  it('keeps every row action, badge, section and list-bar entry', async () => {
+    const { apiCallLogs } = await import('../../lib/api');
+    vi.mocked(apiCallLogs.drift).mockResolvedValueOnce([
+      { plugin_slug: 'github', endpoint_path: '/v1/gone', http_status: 404, failures: 3, successes: 0, last_seen: '2026-08-20T10:00:00Z' },
+    ]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
+    const configs = [
+      makeConfig('fav', 'github', 'GitHub', { label: 'GitHub', secrets_broken: true, env_keys: ['A', 'B'], pinned: true }),
+      makeConfig('tested', 'tested', 'Tested', { last_probes: probe }),
+      {
+        ...makeConfig('builtin', 'kronn-internal', 'kronn-internal', {
+          registry_drift: { orphaned: false, stored_env_keys: [], expected_env_keys: [], unexpected_env_keys: [], missing_env_keys: [] },
+        }),
+        auth_failure: { kind: 'refused' as const, message: 'denied', failed_at: '2026-09-27T12:00:00Z' },
+      },
+    ];
+    const overview: McpOverview = {
+      servers: configs.map(config => makeServer(config.server_id, config.server_name)),
+      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+
+    // Sections.
+    const sections = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), section => section.getAttribute('data-section-id'));
+    expect(sections).toEqual(['favorites', 'recent', 'all']);
+
+    // Row: status, meta, badges, star and "…".
+    const fav = document.querySelector('[data-row-id="fav"]') as HTMLElement;
+    expect(within(fav).getByTestId('mcp-row-health')).toBeInTheDocument();
+    expect(fav).toHaveTextContent('2 clés');
+    expect(within(fav).getByRole('img', { name: /secrets de ce plugin/ })).toHaveTextContent('Secrets');
+    expect(within(fav).getByTestId('mcp-endpoint-drift-github')).toHaveTextContent('spec à vérifier');
+    const builtin = document.querySelector('[data-row-id="builtin"]') as HTMLElement;
+    expect(within(builtin).getByRole('img', { name: /MCP intégré/ })).toHaveTextContent('Intégré');
+    expect(within(builtin).getByTestId('mcp-token-refused-badge-builtin')).toBeInTheDocument();
+    expect(within(builtin).getByText('Config obsolète')).toBeInTheDocument();
+    fireEvent.click(within(fav).getByRole('button', { name: 'Retirer des favoris · GitHub' }));
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('fav', { pinned: false });
+    const tested = document.querySelector('[data-row-id="tested"]') as HTMLElement;
+    fireEvent.click(within(tested).getByRole('button', { name: 'Plus d’actions · Tested' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledWith('tested');
+
+    // List bar.
+    vi.mocked(mcpsApi.testAll).mockResolvedValue({ results: [] });
+    const testAll = screen.getByTestId('mcp-list-test-all');
+    expect(testAll).toHaveAccessibleName('Tester tout');
+    await act(async () => { fireEvent.click(testAll); });
+    expect(mcpsApi.testAll).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-tour-id="add-plugin-btn"]')).toHaveAttribute('data-variant', 'neutral');
+    expect(expectOnePrimary('Ajouter un plugin').closest('.collection-shell-detail')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Filtres' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    const menu = screen.getByRole('menu');
+    expect(Array.from(menu.querySelectorAll('[role^="menuitem"]'), item => item.textContent)).toEqual([
+      'Nom', 'Type de plugin', 'Portée', 'Ordre inversé',
+      'Sélectionner', 'Exporter des plugins', 'Importer des plugins', 'Rescanner les .mcp.json des projets',
+    ]);
   });
 });

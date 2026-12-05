@@ -7318,10 +7318,15 @@ class WorkflowQpCrudToolTests(unittest.TestCase):
         with mock.patch.object(self.mod, "_http_text", fake_text), \
              mock.patch.object(self.mod, "_http", fake_http):
             self.mod.call_workflow_clone({"workflow_id": "wf-1", "project_id": "proj-1"})
-        self.assertEqual(fake_text.call_args.args, ("GET", "/api/workflows/wf-1/export"))
+        # KT-2206 — a clone follows no pasted id and keeps it as it is.
+        self.assertEqual(
+            fake_text.call_args.args,
+            ("GET", "/api/workflows/wf-1/export?follow_cited=false"),
+        )
         m1, p1, b1 = fake_http.call_args_list[0].args
         self.assertEqual((m1, p1), ("POST", "/api/workflows/import"))
         self.assertEqual(b1["content"], '{"kind":"x"}')
+        self.assertIs(b1["keep_pasted"], True)
         self.assertEqual(b1["project_id"], "proj-1")
         m2, p2, b2 = fake_http.call_args_list[1].args
         self.assertEqual((m2, p2), ("PUT", "/api/workflows/wf-new"))
@@ -13969,6 +13974,18 @@ class TaskAckTests(unittest.TestCase):
     def test_a_non_dict_payload_passes_through_untouched(self):
         # An error body must never be silently reshaped into a fake receipt.
         self.assertEqual(self.mod._task_ack("boom"), "boom")
+
+    def test_a_kept_board_tag_is_named(self):
+        # KT-2210 — the update succeeded but kept a tag the agent left out.
+        ack = self.mod._task_ack(dict(self.task, kept_board_tags=["todo"]))
+        self.assertEqual(ack["kept_board_tags"], ["todo"])
+        self.assertIn("board tag kept", ack["kept_board_tags_note"])
+        self.assertIn("human removes the tag", ack["kept_board_tags_note"])
+
+    def test_no_kept_board_tag_says_nothing(self):
+        ack = self.mod._task_ack(self.task)
+        self.assertNotIn("kept_board_tags", ack)
+        self.assertNotIn("kept_board_tags_note", ack)
 
     def test_every_narrow_write_returns_a_receipt(self):
         # The failure this guards: adding a sixth narrow write and forgetting to

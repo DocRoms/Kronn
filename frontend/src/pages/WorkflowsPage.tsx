@@ -19,15 +19,17 @@ import type {
   QuickApi, CreateQuickApiRequest, QuickExec, CreateQuickExecRequest,
   JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep, PendingApprovalLine, UpdateWorkflowRequest,
 } from '../types/generated';
-import type { NotCarried, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { CitedObject, ConnectionImportNote, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
+import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
+import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 import {
-  Plus, Play, Loader2, ChevronLeft, ChevronRight, ChevronDown,
-  Clock, GitBranch, Zap, Eye, Layers, X, Square,
+  Play, Loader2, ChevronRight, ChevronDown,
+  Clock, GitBranch, Zap, Eye, Layers, X, Square, Plus,
   ToggleLeft, ToggleRight, Star, Trash2,
   Upload, Download, AlertTriangle, Workflow as WorkflowIcon,
-  PlugZap, MessageSquareText, TerminalSquare, Sparkles,
+  PlugZap, MessageSquareText, TerminalSquare, Sparkles, History, Copy, Circle,
 } from 'lucide-react';
 import { WatchStatusLine } from '../components/workflows/WatchStatusLine';
 import { QuotaPauseNotice } from '../components/workflows/QuotaPauseControls';
@@ -51,7 +53,9 @@ import { PromptVariableInput } from '../components/workflows/PromptVariableInput
 import { promptVariableEffectiveValue } from '../lib/promptVariableControl';
 import { RunStatusCard } from '../components/RunStatusCard';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
-import QPHistoryDrawer from '../components/QPHistoryDrawer';
+import { QPVersionHistory } from '../components/QPVersionHistory';
+import { DetailSidePanel } from '../components/detailPanels';
+import { useDetailPanel } from '../components/useDetailPanel';
 import QPCardMetricsChip from '../components/QPCardMetricsChip';
 import { parseBatchQAItems } from '../components/workflows/parseBatchQAItems';
 import { ImportDropzone } from '../components/workflows/ImportDropzone';
@@ -59,8 +63,8 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
 import { describeRedacted, exportRedactionNotice, redactedFieldsIn } from '../lib/redactedFields';
-import { notCarriedIn } from '../lib/exportReport';
-import { ExportNotCarriedDialog } from '../components/ExportNotCarriedDialog';
+import { citedIn } from '../lib/exportReport';
+import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { AGENT_LABELS } from '../lib/constants';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { isHeavyOutput } from '../lib/heavyOutput';
@@ -70,19 +74,21 @@ import type { AgentSwitchTarget } from '../components/AgentSwitchPicker';
 import type { ShadowEdit } from '../lib/shadowMerge';
 import { AgentCompareSelector } from '../components/AgentCompareSelector';
 import { defaultCompareTargets, type CompareTarget } from '../lib/compareTargets';
-import { CollectionRowActions } from '../components/CollectionRowActions';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { ListControls } from '../components/ListControls';
 import { CopyIdPill } from '../components/CopyIdPill';
-import { ConfirmDeleteButton } from '../components/ConfirmDeleteButton';
+import { useConfirm } from '../components/ui/useConfirm';
+import { registerLayer } from '../hooks/useDialogFocus';
+import { DetailHeader } from '../components/ui/DetailHeader';
+import { Button } from '../components/ui/Button';
+import { EmptyState } from '../components/ui/EmptyState';
+import { IconButton } from '../components/ui/IconButton';
 import { deleteAllRunsConfirmation, deleteRunConfirmation, workflowDeleteImpact } from '../lib/stepArtifacts';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell } from '../components/CollectionShell';
-import {
-  AutomationSidebarControls,
-  AutomationSortMenuItems,
-  type AutomationControlsState,
-} from '../components/AutomationSidebarControls';
+import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext } from '../components/CollectionShell';
+import { useCollectionView } from '../hooks/useCollectionView';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
 import {
   SKILL_UPDATED_AT,
   automationSkillEntries,
@@ -94,18 +100,17 @@ import {
 } from '../lib/automationSkills';
 import { catalogSkillTraits, groupSkills, skillGroupLabelKey } from '../lib/skillGroups';
 import {
+  AUTOMATION_GROUP_BYS,
+  AUTOMATION_KIND_FILTERS,
   AUTOMATION_KIND_LABEL_KEYS,
-  NO_AUTOMATION_FILTERS,
-  activeAutomationFilterCount,
+  AUTOMATION_NO_PROJECT,
   countAutomationKinds,
   countAutomationProjects,
   groupAutomations,
   matchesAutomationFilters,
   type AutomationFilters,
-  type AutomationGroup,
   type AutomationGroupBy,
   type AutomationKindFilter,
-  withAutomationStatus,
 } from '../lib/automationFilters';
 import {
   readAutomationGroupBy,
@@ -170,103 +175,27 @@ type AutomationResource = {
 };
 
 const AUTOMATION_COLLAPSED_STORAGE_KEY = 'kronn:automationCollapsedSections';
+const AVAILABLE_SKILLS_SECTION = 'skills:available';
 
-interface AutomationResourceRowProps {
-  resourceId: string;
-  name: string;
-  meta: string;
-  icon: string;
-  /** Draws the working ring around the icon. Around it, never instead of it:
-   *  replacing the icon would hide which automation is running — the one thing
-   *  the ring exists to tell you. */
-  running?: boolean;
-  active: boolean;
-  pinned: boolean;
-  openLabel: string;
-  pinLabel: string;
-  unpinLabel: string;
-  actionItemName?: string;
-  onOpen: () => void;
-  onTogglePinned: () => void;
-  rowProps?: { className: string; 'aria-current'?: 'true'; onClick: () => void };
-  /** Present only in selection mode: a row that cannot be picked shows no box. */
-  selection?: { checked: boolean; onToggle: () => void; label: string };
-  /** Deletes this one from the row's own menu, where the eye already looks —
-   *  the per-card control sits at the bottom of a card in a grid. */
-  onDelete?: () => Promise<void>;
-}
+const AUTOMATION_GROUP_BY_LABEL_KEYS = {
+  kind: 'automation.groupBy.kind',
+  project: 'automation.groupBy.project',
+  none: 'automation.groupBy.none',
+} as const satisfies Record<AutomationGroupBy, string>;
 
-function AutomationResourceRow({
-  resourceId,
-  name,
-  meta,
-  icon,
-  running,
-  active,
-  pinned,
-  openLabel,
-  pinLabel,
-  unpinLabel,
-  actionItemName,
-  onOpen,
-  onTogglePinned,
-  rowProps,
-  selection,
-  onDelete,
-}: AutomationResourceRowProps) {
-  const { t } = useT();
-  return (
-    <div className="disc-swipe-wrap automation-resource-row">
-      <div className="disc-item" data-active={active} data-multi-selected={selection?.checked || undefined}>
-        {selection && (
-          <input
-            type="checkbox"
-            className="automation-resource-select"
-            checked={selection.checked}
-            onChange={selection.onToggle}
-            aria-label={selection.label}
-          />
-        )}
-        <button
-          type="button"
-          {...rowProps}
-          className={`${rowProps?.className ?? ''} disc-item-open`.trim()}
-          onClick={rowProps?.onClick ?? onOpen}
-          aria-label={openLabel}
-        >
-          <span
-            className="automation-resource-icon"
-            data-running={running || undefined}
-            aria-hidden="true"
-          >{icon}</span>
-          {running && <span className="automation-resource-running-label">{t('wf.rowRunning')}</span>}
-          <span className="disc-item-content">
-            <span className="disc-item-title">
-              <span className="disc-item-title-text">{name}</span>
-            </span>
-            <span className="disc-item-meta">
-              <span className="disc-item-meta-summary">{meta}</span>
-            </span>
-          </span>
-        </button>
-        <CollectionRowActions
-          itemName={actionItemName ?? name}
-          favorite={{ active: pinned, onToggle: onTogglePinned, activeLabel: unpinLabel, inactiveLabel: pinLabel }}
-          menuLabel={t('collection.moreActions')}
-          copyId={resourceId}
-          copyLabel={t('disc.copyId')}
-          actions={onDelete ? [{
-            id: 'delete',
-            label: t('disc.delete'),
-            icon: <Trash2 size={12} />,
-            danger: true,
-            onSelect: onDelete,
-          }] : []}
-        />
-      </div>
-    </div>
-  );
-}
+const AUTOMATION_SORT_LABEL_KEYS = [
+  ['name', 'automation.sort.name'],
+  ['updated', 'automation.sort.updated'],
+  ['opened', 'automation.sort.opened'],
+] as const satisfies ReadonlyArray<readonly [AutomationSort, string]>;
+
+const AUTOMATION_KIND_ICONS = {
+  workflows: WorkflowIcon,
+  quickPrompts: MessageSquareText,
+  quickApis: PlugZap,
+  quickExecs: TerminalSquare,
+  skills: Sparkles,
+} as const satisfies Record<AutomationTab, unknown>;
 
 function readCollapsedAutomationSections(): Set<string> {
   try {
@@ -379,20 +308,25 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   );
   const [automationQuery, setAutomationQuery] = useState('');
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:automation:sidebarCollapsed', isMobile);
-  const [automationProjectFilter, setAutomationProjectFilter] = useState('all');
+  // KT-1894 — the filters (but the type, which is the address's tab) and the
+  // sort survive a reload.
+  const automationView = useCollectionView('automation', {
+    sort: 'name', sorts: AUTOMATION_SORT_LABEL_KEYS.map(([value]) => value),
+  });
+  const automationProjectFilter = automationView.view.filters.project ?? 'all';
   const [automationKindFilter, setAutomationKindFilter] = useState<AutomationTab | 'all'>(
     postImprovedQpId ? 'quickPrompts' : 'all',
   );
-  const [automationPinnedFilter, setAutomationPinnedFilter] = useState(false);
-  const [automationActiveFilter, setAutomationActiveFilter] = useState(false);
-  const [automationDisabledFilter, setAutomationDisabledFilter] = useState(false);
-  const [automationRecentFilter, setAutomationRecentFilter] = useState(false);
+  const automationPinnedFilter = automationView.view.favoritesOnly;
+  const automationActiveFilter = automationView.view.filters.state === 'active';
+  const automationDisabledFilter = automationView.view.filters.state === 'disabled';
+  const automationRecentFilter = automationView.view.filters.recent === '1';
   // "Group by" is remembered per user (this browser), the last openings feed
   // the Recent chip and the "last opened" sort.
   const [automationGroupBy, setAutomationGroupByState] = useState<AutomationGroupBy>(readAutomationGroupBy);
   const [automationLastOpened, setAutomationLastOpened] = useState<AutomationLastOpened>(readAutomationLastOpened);
-  const [automationSort, setAutomationSort] = useState<AutomationSort>('name');
-  const [automationSortReversed, setAutomationSortReversed] = useState(false);
+  const automationSort = automationView.view.sort as AutomationSort;
+  const automationSortReversed = automationView.view.sortReversed;
   const [collapsedAutomationSections, setCollapsedAutomationSections] = useState<Set<string>>(
     readCollapsedAutomationSections,
   );
@@ -527,6 +461,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         ? initialAutomationNavigation.resourceId
         : null),
   );
+  // KT-1900 — the Quick Prompt detail's side panel; it closes when another QP opens.
+  const qpSidePanel = useDetailPanel('quickPrompt', 'versions', 'qp-details-btn');
+  const [qpPanelFor, setQpPanelFor] = useState(selectedQuickPromptId);
+  if (qpPanelFor !== selectedQuickPromptId) {
+    setQpPanelFor(selectedQuickPromptId);
+    qpSidePanel.close();
+  }
+  const openQuickPromptVersions = (id: string) => {
+    setSelectedQuickPromptId(id);
+    setQpPanelFor(id);
+    qpSidePanel.open('versions');
+  };
   const [selectedQuickApiId, setSelectedQuickApiId] = useState<string | null>(
     initialAutomationNavigation.tab === 'quickApis'
       ? initialAutomationNavigation.resourceId
@@ -710,14 +656,26 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const [showCreateQE, setShowCreateQE] = useState(false);
   const [editingQE, setEditingQE] = useState<QuickExec | null>(null);
   const [showAutomationActions, setShowAutomationActions] = useState(false);
+  const automationActionsRef = useRef<HTMLDivElement>(null);
+  const automationActionsTriggerRef = useRef<HTMLButtonElement>(null);
+  // Dismissing the chooser gives focus back to the + it was opened from.
+  const dismissAutomationActions = useCallback(() => {
+    setShowAutomationActions(false);
+    automationActionsTriggerRef.current?.focus();
+  }, []);
   useEffect(() => {
     if (!showAutomationActions) return;
+    // KT-1898 — on the layer stack: its Escape does not also leave the open detail.
+    const unregister = automationActionsRef.current ? registerLayer(automationActionsRef.current) : undefined;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowAutomationActions(false);
+      if (event.key === 'Escape') dismissAutomationActions();
     };
     window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [showAutomationActions]);
+    return () => {
+      unregister?.();
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [dismissAutomationActions, showAutomationActions]);
   const [runningQE, setRunningQE] = useState<QuickExec | null>(null);
   const [runVarsQE, setRunVarsQE] = useState<Record<string, string>>({});
   const [runQEState, setRunQEState] = useState<{ runId: string | null; busy: boolean; data: unknown | null; error: string | null; durationMs: number | null }>({ runId: null, busy: false, data: null, error: null, durationMs: null });
@@ -825,11 +783,19 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     content: string;
     preview: { name: string; stepCount?: number; qpVarsCount?: number; trigger?: string; execSteps?: number; execAllowlist?: string[] };
     targetProjectId: string;
+    // KT-2203 — set once a workflow import left connections to configure: the
+    // drawer stays open on them (a toast per note would evict the others).
+    done?: ConnectionImportNote[];
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
   // KT-1446 — the server's view of the file's custom skills, for its project.
   const [importSkillPreview, setImportSkillPreview] = useState<{ key: string; preview: WorkflowImportPreview } | null>(null);
   const [importSkillChoices, setImportSkillChoices] = useState<SkillImportChoice[]>([]);
+  // KT-2203 — the local connection chosen for each one the file lacks.
+  const [importConnectionPicks, setImportConnectionPicks] = useState<ConnectionPicks>({});
+  // Bumped when the window comes back while a connection has nothing to bind
+  // to: the user may have just configured its plugin in another tab.
+  const [importPreviewRound, setImportPreviewRound] = useState(0);
   const importWorkflowContent = importing?.kind === 'workflow' ? importing.content : '';
   const importTargetProject = importing?.targetProjectId ?? '';
   // A preview answers one file for one project: an older one is never shown.
@@ -843,7 +809,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       .then(preview => { if (active) setImportSkillPreview({ key, preview }); })
       .catch(e => console.warn('Workflow import preview failed:', e));
     return () => { active = false; };
-  }, [importWorkflowContent, importTargetProject]);
+  }, [importWorkflowContent, importTargetProject, importPreviewRound]);
+  const importConnections = importSkills?.connections ?? [];
+  // Not once the import is done: the drawer then only lists what it left.
+  const importAwaitsConnection = !importing?.done && importConnections.some(need => need.candidates.length === 0);
+  useEffect(() => {
+    if (!importAwaitsConnection) return;
+    const refresh = () => setImportPreviewRound(round => round + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [importAwaitsConnection]);
   // 0.6.0 UX pass — Launch modal state for workflows declaring variables.
   // null = no modal open. submitting=true = trigger in flight, fields disabled.
   const [launchingWorkflow, setLaunchingWorkflow] = useState<{
@@ -877,9 +852,21 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const triggeringRef = useRef(false);
   const [cancellingRunIds, setCancellingRunIds] = useState<Set<string>>(new Set());
 
-  // A workflow export waiting for the "named but not in the file" dialog (KT-1843).
+  // A workflow export waiting for the summary of what its steps cite by id
+  // (KT-1843, KT-2206).
   type WorkflowExportFile = { filename: string; blob: Blob; name: string };
-  const [pendingExport, setPendingExport] = useState<(WorkflowExportFile & { notCarried: NotCarried[] }) | null>(null);
+  const [pendingExport, setPendingExport] = useState<(WorkflowExportFile & { workflowId: string; cited: CitedObject[]; excluded: string[] }) | null>(null);
+  const [pendingExportBusy, setPendingExportBusy] = useState(false);
+  const [pendingExportError, setPendingExportError] = useState<string | null>(null);
+  // KT-2206 — the latest rebuild of the summary's file: an older answer, or
+  // one that lands after Cancel or Download, is dropped.
+  const exportRebuild = useRef(0);
+  const closeExportSummary = () => {
+    exportRebuild.current += 1;
+    setPendingExportBusy(false);
+    setPendingExportError(null);
+    setPendingExport(null);
+  };
   const finishExport = async ({ filename, blob, name }: WorkflowExportFile) => {
     triggerDownload(filename, blob);
     if (toastProp) toastProp(t('wf.exportDone').replace('{name}', name), 'success');
@@ -920,6 +907,28 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   // not at deletion time; the person deleting would otherwise never learn why.
   const usageImpact = (count: number, key: 'qp.deleteImpact' | 'qa.deleteImpact') =>
     count === 0 ? t('automation.deleteImpactNone') : t(key, count);
+  // KT-1898 — Delete is the last item of each detail's menu: the impact is read
+  // first, then said in the confirmation; a refusal is reported, never swallowed.
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
+  const confirmDelete = async (name: string, impact: () => string | Promise<string>, remove: () => Promise<void>) => {
+    let message: string;
+    try {
+      message = await impact();
+    } catch {
+      message = t('automation.deleteImpactUnknown');
+    }
+    const confirmed = await askConfirm({
+      title: t('automation.deleteConfirmTitle', name),
+      message,
+      confirmLabel: t('automation.deleteConfirmButton'),
+    });
+    if (!confirmed) return;
+    try {
+      await remove();
+    } catch (e) {
+      toastProp?.(userError(e), 'error');
+    }
+  };
   // Persist collapse state across reloads — same convention as the
   // discussions sidebar (`kronn:discCollapsedGroups`). Without this the
   // user re-collapses every project group on every nav back to this
@@ -1019,6 +1028,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       { pinnedFirst: !automationRecentFilter },
     );
   }, [automationLastOpened, automationRecentFilter, automationSort, automationSortReversed, quickApiList, quickExecList, quickPromptList, skillEntries, skillFavorites, t, workflows]);
+  const selectedQuickPrompt = selectedQuickPromptId
+    ? quickPromptList?.find(item => item.id === selectedQuickPromptId) ?? null
+    : null;
   const visibleQuickPrompts = selectedQuickPromptId
     ? (quickPromptList ?? []).filter(item => item.id === selectedQuickPromptId)
     : sortedQuickPrompts;
@@ -1141,14 +1153,21 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     try {
       const projectId = current.targetProjectId || null;
       if (current.kind === 'workflow') {
-        const imported = await workflowsApi.importWorkflow({
+        const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
+          connection_choices: connectionChoices(importConnections, importConnectionPicks),
         });
         if (toastProp) toastProp(t('imp.workflowDone').replace('{name}', current.preview.name), 'success');
         refetch();
         setTab('workflows');
         window.dispatchEvent(new Event('kronn:pages-activated'));
         void openDetail(imported.id);
+        // KT-2203 — what the server stored and left to configure, from its
+        // notes alone: the drawer stays open on them, as the Artifact dialog.
+        if (notes && notes.length > 0) {
+          setImporting({ ...current, done: notes });
+          return;
+        }
       } else if (current.kind === 'qp') {
         const imported = await quickPromptsApi.importQp({ content: current.content, project_id: projectId });
         if (toastProp) toastProp(t('imp.qpDone').replace('{name}', current.preview.name), 'success');
@@ -2430,7 +2449,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   const toggleAutomationSection = (section: string) => {
-    if (automationQuery.trim()) return;
     setCollapsedAutomationSections(current => {
       const next = new Set(current);
       if (next.has(section)) next.delete(section);
@@ -2440,7 +2458,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   const toggleAvailableSkills = () => {
-    // A search lays the section open (see `renderList`).
+    // A search lays the section open (see `automationSections`).
     if (automationQuery.trim()) return;
     setAvailableSkillsOpen(open => !open);
   };
@@ -2491,7 +2509,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   // What the list shows on its own: the skills no project uses are counted
-  // only once a search brings them in (see `renderList`).
+  // only once a search brings them in (see `automationSections`).
   const searching = Boolean(automationQuery.trim());
   const listedAutomationResources = searching
     ? automationResources
@@ -2515,39 +2533,154 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     if (kind === 'all') setAutomationKindFilter('all');
     else selectAutomationKind(kind);
   };
-  // "Actifs" and "Désactivés" exclude each other.
-  const selectAutomationStatusFilter = (status: 'active' | 'disabled', on: boolean) => {
-    const next = withAutomationStatus(automationFilters, status, on);
-    setAutomationActiveFilter(next.active);
-    setAutomationDisabledFilter(next.disabled);
-  };
-  const clearAutomationFilters = () => {
-    setAutomationKindFilter(NO_AUTOMATION_FILTERS.kind);
-    setAutomationPinnedFilter(NO_AUTOMATION_FILTERS.pinned);
-    setAutomationActiveFilter(NO_AUTOMATION_FILTERS.active);
-    setAutomationDisabledFilter(NO_AUTOMATION_FILTERS.disabled);
-    setAutomationProjectFilter(NO_AUTOMATION_FILTERS.projectId);
-    setAutomationRecentFilter(NO_AUTOMATION_FILTERS.recent);
-  };
-  const automationControls: AutomationControlsState = {
-    groupBy: automationGroupBy,
-    onGroupByChange: setAutomationGroupBy,
-    filters: automationFilters,
-    kindCounts: countAutomationKinds(listedAutomationResources, automationFilters),
-    projectCounts: countAutomationProjects(listedAutomationResources, automationFilters),
-    projects,
-    onKindChange: selectAutomationKindFilter,
-    onPinnedChange: setAutomationPinnedFilter,
-    onActiveChange: on => selectAutomationStatusFilter('active', on),
-    onDisabledChange: on => selectAutomationStatusFilter('disabled', on),
-    onRecentChange: setAutomationRecentFilter,
-    onProjectChange: setAutomationProjectFilter,
-    onClear: clearAutomationFilters,
+  // KT-1894 — the list's filters. The shell draws them; the page applies
+  // them (`matchesAutomationFilters`), with the counts each choice would show.
+  const automationKindCounts = countAutomationKinds(listedAutomationResources, automationFilters);
+  const automationProjectCounts = countAutomationProjects(listedAutomationResources, automationFilters);
+  const automationFilterGroups: CollectionFilterGroup<AutomationResource>[] = [
+    {
+      id: 'kind', label: t('automation.filter.kind'), anyLabel: `${t('automation.allTypes')} (${automationKindCounts.all})`,
+      tourId: 'automation-filter-type',
+      options: AUTOMATION_KIND_FILTERS.map(kind => ({ value: kind, label: t(AUTOMATION_KIND_LABEL_KEYS[kind]), count: automationKindCounts[kind] })),
+    },
+    {
+      id: 'project', label: t('automation.chip.project'), anyLabel: t('automation.filter.anyProject'),
+      options: [{ id: AUTOMATION_NO_PROJECT, name: t('disc.noProject') }, ...projects]
+        .filter(project => (automationProjectCounts[project.id] ?? 0) > 0 || project.id === automationProjectFilter)
+        .map(project => ({ value: project.id, label: project.name, count: automationProjectCounts[project.id] ?? 0 })),
+    },
+    {
+      id: 'state', label: t('automation.filter.state'), anyLabel: t('automation.filter.anyState'),
+      options: [{ value: 'active', label: t('automation.chip.active') }, { value: 'disabled', label: t('automation.chip.disabled') }],
+    },
+    { id: 'recent', label: t('disc.recent') },
+  ];
+  const automationFilterValues: Record<string, string> = { ...automationView.view.filters };
+  if (automationKindFilter !== 'all') automationFilterValues.kind = automationKindFilter;
+  const setAutomationFilterValue = (id: string, value: string) => {
+    if (id === 'kind') selectAutomationKindFilter((value || 'all') as AutomationKindFilter);
+    else automationView.setFilter(id, value);
   };
   // Project groups are listed by name; the resources are already sorted.
   const automationProjectOrder = [...projects]
     .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base', numeric: true }))
     .map(project => project.id);
+  const openAutomationId = tab === 'workflows' && selectedId ? `workflows:${selectedId}`
+    : tab === 'quickApis' && selectedQuickApiId ? `quickApis:${selectedQuickApiId}`
+      : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
+        : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
+          : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null;
+  const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
+  const refetchAutomations = () => {
+    refetch();
+    refetchQP();
+    refetchQA();
+    refetchQE();
+    refetchSkills();
+  };
+  // KT-1895 — a delete asks first, from the selection bar or a row's menu.
+  const automationDeleteConfirm = (items: AutomationResource[]) => ({
+    title: tp('automation.bulk.deleteTitle', items.length),
+    confirmLabel: tp('automation.bulk.deleteAction', items.length),
+    message: t('collection.confirm.irreversible'),
+  });
+  const deleteOneAutomation = async (resource: AutomationResource) => {
+    const request = automationDeleteConfirm([resource]);
+    const confirmed = await askConfirm({ ...request, message: `${t('collection.confirm.itemName', resource.name)}\n${request.message}` });
+    if (!confirmed) return;
+    try {
+      await deleteAutomationResource(resource);
+    } catch (e) {
+      // Reported where the operator is looking; the row stays until the
+      // server actually removed it.
+      toastProp?.(userError(e), 'error');
+      return;
+    }
+    refetchAutomations();
+  };
+  const toggleAutomationPinned = (resource: AutomationResource) => {
+    if (resource.workflow) void handleTogglePin(resource.workflow);
+    else if (resource.quickApi) void toggleQuickFavorite('quickApis', resource.quickApi.id, resource.quickApi.pinned, quickApisApi.setPinned, refetchQA);
+    else if (resource.quickPrompt) void toggleQuickFavorite('quickPrompts', resource.quickPrompt.id, resource.quickPrompt.pinned, quickPromptsApi.setPinned, refetchQP);
+    else if (resource.quickExec) void toggleQuickFavorite('quickExecs', resource.quickExec.id, resource.quickExec.pinned, quickExecsApi.setPinned, refetchQE);
+    else if (resource.skill) toggleSkillFavorite(resource.skill.id);
+  };
+  const copyAutomationId = (id: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(id))
+      .then(() => toastProp?.(t('disc.idCopied'), 'success'), () => toastProp?.(t('disc.idCopyFailed'), 'error'));
+  };
+  // Every former row feature: the type icon, the run in progress and the
+  // disabled state as the status, the star, Copy ID, Delete when allowed.
+  const automationRow: CollectionRowModel<AutomationResource> = {
+    getAccessibleLabel: resource => t('automation.openResource', resource.name),
+    getMarkers: resource => (resource.icon ? [{ id: 'icon', icon: resource.icon }] : []),
+    // A type section already says the type: the row keeps the rest.
+    getMeta: (resource, { sectionId }) => (
+      sectionId?.startsWith('kind:') || sectionId === AVAILABLE_SKILLS_SECTION
+        ? resource.meta
+        : `${kindName(resource.kind)} · ${resource.meta}`
+    ),
+    getStatus: resource => {
+      if (!resource.workflow) return null;
+      if (isWorkflowRunning(resource.workflow.last_run?.status)) {
+        return { tone: 'info', label: t('wf.rowRunning'), icon: <Loader2 size={11} className="spin" />, testId: 'automation-row-running' };
+      }
+      return resource.workflow.enabled ? null : { tone: 'neutral', label: t('wf.disabledChip'), testId: 'automation-row-disabled' };
+    },
+    rowActions: resource => [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyAutomationId(resource.resourceId) }],
+    destructiveRowAction: resource => (deletable(resource)
+      ? { id: 'delete', label: t('disc.delete'), icon: <Trash2 />, onSelect: () => { void deleteOneAutomation(resource); } }
+      : null),
+    // Built-in and repository skills cannot be deleted, so they take no box.
+    isSelectable: deletable,
+  };
+  const automationSections = ({ visibleItems, selectionMode }: CollectionSectionsContext<AutomationResource>) => {
+    // A search or a selection shows every row; any other fold is the user's,
+    // the section of the open automation included.
+    const unfolded = selectionMode || searching;
+    const sections: CollectionSection<AutomationResource>[] = groupAutomations(
+      visibleItems.filter(resource => !resource.available),
+      automationGroupBy,
+      automationProjectOrder,
+    ).map(group => {
+      const KindIcon = group.by === 'kind' ? AUTOMATION_KIND_ICONS[group.id as AutomationTab] : Layers;
+      return {
+        id: group.key,
+        label: group.by === 'kind' ? kindName(group.id as AutomationTab)
+          : group.by === 'none' ? t('automation.allTypes')
+            : group.id === null ? t('disc.noProject')
+              : projects.find(project => project.id === group.id)?.name ?? group.id,
+        icon: group.by === 'project'
+          ? <Circle size={8} fill="currentColor" style={{ color: projectDotColor(group.id) }} />
+          : <KindIcon size={12} />,
+        items: group.items,
+        collapsed: !unfolded && collapsedAutomationSections.has(group.key),
+        onToggle: () => { if (!unfolded) toggleAutomationSection(group.key); },
+      };
+    });
+    // The skills no project uses wait below the groups, folded, in the three
+    // groupings; a search (which found them) lays them open.
+    const available = visibleItems.filter(resource => resource.available);
+    if (available.length > 0) sections.push({
+      id: AVAILABLE_SKILLS_SECTION,
+      label: t('automation.skill.availableToggle', available.length),
+      count: '',
+      icon: <Sparkles size={12} />,
+      items: available,
+      collapsed: !unfolded && !availableSkillsOpen,
+      onToggle: () => { if (!unfolded) toggleAvailableSkills(); },
+    });
+    return sections;
+  };
+  const groupByLabel = t('automation.groupBy.label');
+  const automationMenuActions: CollectionMenuAction[] = [
+    ...AUTOMATION_GROUP_BYS.map(by => ({
+      id: `group-${by}`, group: groupByLabel, label: t(AUTOMATION_GROUP_BY_LABEL_KEYS[by]),
+      checked: automationGroupBy === by, onSelect: () => setAutomationGroupBy(by),
+    })),
+  ];
+  const automationSorts = AUTOMATION_SORT_LABEL_KEYS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
       <CollectionShell<AutomationResource>
@@ -2557,14 +2690,27 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         items={automationResources}
         getId={resource => resource.id}
         getItemPath={resource => automationPath({ tab: resource.kind, resourceId: resource.resourceId })}
-        getLabel={resource => resource.searchText}
-        // The search is applied by the shell; the chips own the rest.
-        itemFilter={resource => matchesAutomationFilters(resource, automationFilters, ['query'])}
+        getLabel={resource => resource.name}
+        // The search reads the description, project and endpoint too; a
+        // selected row a search hides stays selected (`items` is never shrunk).
+        itemFilter={resource => matchesAutomationFilters(resource, automationFilters)}
+        filterQuery={false}
+        isFavorite={resource => resource.pinned}
+        onToggleFavorite={toggleAutomationPinned}
+        filters={automationFilterGroups}
+        sorts={automationSorts}
+        filterTourId="automation-filters"
         persistence={{
           query: automationQuery,
           onQueryChange: setAutomationQuery,
-          favoritesOnly: false,
-          onFavoritesOnlyChange: () => {},
+          favoritesOnly: automationView.view.favoritesOnly,
+          onFavoritesOnlyChange: automationView.setFavoritesOnly,
+          filterValues: automationFilterValues,
+          onFilterValueChange: setAutomationFilterValue,
+          sort: automationSort,
+          onSortChange: automationView.setSort,
+          sortReversed: automationSortReversed,
+          onSortReversedChange: automationView.setSortReversed,
         }}
         // The tour anchors on the library title, which the shell now owns.
         title={<span data-tour-id="automation-library">{t('wf.title')}</span>}
@@ -2577,8 +2723,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           icon: <Trash2 size={15} />,
           danger: true,
           disabled: items => items.length === 0,
+          confirm: automationDeleteConfirm,
           onSelect: async items => {
-            if (!confirm(t('collection.deleteConfirm', items.length))) return;
             // Each one is deleted on its own: a failure on the third must not
             // hide that the first two are gone, and the list is reloaded from
             // the server rather than guessed at.
@@ -2590,11 +2736,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 failures.push(`${resource.name}: ${userError(e)}`);
               }
             }
-            refetch();
-            refetchQP();
-            refetchQA();
-            refetchQE();
-            refetchSkills();
+            refetchAutomations();
             if (failures.length) {
               toastProp?.(t('automation.bulkDeleteFailed', failures.length, failures[0]), 'error');
               // Thrown so the shell keeps the selection: the operator can see
@@ -2604,45 +2746,41 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             toastProp?.(t('automation.bulkDeleteDone', items.length), 'success');
           },
         }]}
-        selectedId={tab === 'workflows' && selectedId ? `workflows:${selectedId}`
-          : tab === 'quickApis' && selectedQuickApiId ? `quickApis:${selectedQuickApiId}`
-            : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
-              : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
-                : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null}
+        selectedId={openAutomationId}
         onSelect={id => {
           const resource = automationResources.find(item => item.id === id);
           if (resource) openAutomationResource(resource);
         }}
         globalSearchShortcut
-        showSearchClear
-        showControls={false}
         isMobile={isMobile}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
         labels={{
           search: t('automation.search'),
           favorites: t('disc.favorites'),
-          clearFilters: t('automation.clearSearch'),
           moreActions: t('automation.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
-          selectItem: t('automation.openResource', ''),
-          selectMultiple: t('automation.selectMultiple'),
-          cancelSelection: t('automation.cancelSelection'),
-          selectedCount: count => t('automation.selectedCount', count),
+          selectItem: t('collection.selectItem'),
+          rowActions: t('collection.moreActions'),
+          addFavorite: t('wf.pin'),
+          removeFavorite: t('wf.unpin'),
         }}
+        createAction={{
+          label: t('tour.automationActions.title'),
+          tourId: 'automation-actions',
+          onSelect: () => setShowAutomationActions(true),
+        }}
+        empty={{
+          firstUse: { title: t('automation.empty.title'), description: t('automation.empty.description') },
+          noResult: { title: t('automation.noSearchResults') },
+        }}
+        loadState={automationResources.length > 0 ? undefined : workflowListPending ? 'loading' : workflowListError ? 'failed' : undefined}
+        createActionRef={automationActionsTriggerRef}
+        menuActions={automationMenuActions}
+        row={automationRow}
+        sections={automationSections}
         headerActions={<>
-          <button
-            type="button"
-            className="disc-icon-btn disc-sidebar-new-btn collection-shell-primary-action"
-            data-tour-id="automation-actions"
-            onClick={() => setShowAutomationActions(true)}
-            aria-label={t('tour.automationActions.title')}
-            title={t('tour.automationActions.title')}
-          >
-            <Plus size={16} />
-            <span className="disc-sidebar-visually-hidden">{t('tour.automationActions.title')}</span>
-          </button>
           <ContextHelp title={t('contextHelp.automation.title')}>
             <p>{t('contextHelp.automation.intro')}</p>
             <ul>
@@ -2655,162 +2793,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           </ContextHelp>
         </>}
         slots={{
-          // Under the search: the "Group by" control and the filter chips (KT-916).
-          afterSidebarHeader: <AutomationSidebarControls controls={automationControls} />,
-          // The order of the list is set from the ⋯ menu of the header.
-          moreActionsMenuExtra: () => (
-            <AutomationSortMenuItems
-              sort={automationSort}
-              onSortChange={setAutomationSort}
-              reversed={automationSortReversed}
-              onReversedChange={setAutomationSortReversed}
-            />
-          ),
-          renderList: ({ visibleItems, getRowProps, canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-            const deleteFor = (resource: AutomationResource) => async () => {
-              if (!confirm(t('collection.deleteConfirm', 1))) return;
-              try {
-                await deleteAutomationResource(resource);
-              } catch (e) {
-                // Reported where the operator is looking; the row stays until
-                // the server actually removed it.
-                toastProp?.(userError(e), 'error');
-                return;
-              }
-              refetch();
-              refetchQP();
-              refetchQA();
-              refetchQE();
-              refetchSkills();
-            };
-            const selectionFor = (resource: AutomationResource) => {
-              if (!canMultiSelect || !deletable(resource)) return undefined;
-              return {
-                checked: isMultiSelected(resource),
-                onToggle: () => toggleMultiSelection(resource.id),
-                label: t('automation.selectResource', resource.name),
-              };
-            };
-            const activeResource = (resource: AutomationResource) => (
-              resource.kind === 'workflows' ? tab === 'workflows' && selectedId === resource.resourceId
-                : resource.kind === 'quickApis' ? tab === 'quickApis' && selectedQuickApiId === resource.resourceId
-                  : resource.kind === 'quickPrompts' ? tab === 'quickPrompts' && selectedQuickPromptId === resource.resourceId
-                    : resource.kind === 'skills' ? tab === 'skills' && selectedSkillId === resource.resourceId
-                      : tab === 'quickExecs' && selectedQuickExecId === resource.resourceId
-            );
-            const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
-            const togglePinned = (resource: AutomationResource) => {
-              if (resource.workflow) void handleTogglePin(resource.workflow);
-              else if (resource.quickApi) void toggleQuickFavorite('quickApis', resource.quickApi.id, resource.quickApi.pinned, quickApisApi.setPinned, refetchQA);
-              else if (resource.quickPrompt) void toggleQuickFavorite('quickPrompts', resource.quickPrompt.id, resource.quickPrompt.pinned, quickPromptsApi.setPinned, refetchQP);
-              else if (resource.quickExec) void toggleQuickFavorite('quickExecs', resource.quickExec.id, resource.quickExec.pinned, quickExecsApi.setPinned, refetchQE);
-              else if (resource.skill) toggleSkillFavorite(resource.skill.id);
-            };
-            // A type group already says the type: the row keeps the rest.
-            const rowMeta = (resource: AutomationResource, typeGroup: boolean) => (
-              typeGroup ? resource.meta : `${kindName(resource.kind)} · ${resource.meta}`
-            );
-            const renderResource = (resource: AutomationResource, groupKey: string, typeGroup = automationGroupBy === 'kind') => (
-              <AutomationResourceRow
-                key={`${groupKey}-${resource.id}`}
-                resourceId={resource.resourceId}
-                name={resource.name}
-                meta={rowMeta(resource, typeGroup)}
-                icon={resource.icon}
-                running={resource.workflow ? isWorkflowRunning(resource.workflow.last_run?.status) : false}
-                active={activeResource(resource)}
-                pinned={resource.pinned}
-                openLabel={t('automation.openResource', resource.name)}
-                pinLabel={t('wf.pin')}
-                unpinLabel={t('wf.unpin')}
-                onOpen={() => openAutomationResource(resource)}
-                onTogglePinned={() => togglePinned(resource)}
-                rowProps={getRowProps(resource)}
-                selection={selectionFor(resource)}
-                onDelete={deletable(resource) ? deleteFor(resource) : undefined}
-              />
-            );
-            // The skills no project uses are not part of the groups: they wait
-            // below them, folded, for "Voir les skills disponibles". The same
-            // in the three groupings.
-            const availableSkills = visibleItems.filter(resource => resource.available);
-            const groups = groupAutomations(
-              visibleItems.filter(resource => !resource.available),
-              automationGroupBy,
-              automationProjectOrder,
-            );
-            const groupName = (group: AutomationGroup<AutomationResource>) => (
-              group.by === 'kind' ? kindName(group.id as AutomationTab)
-                : group.id === null ? t('disc.noProject')
-                  : projects.find(project => project.id === group.id)?.name ?? group.id
-            );
-            // A group stays open while searching and while selecting several
-            // rows. Any other fold is the user's, the group of the automation
-            // that is open included: it must fold like the others.
-            const isGroupCollapsed = (group: AutomationGroup<AutomationResource>) => (
-              !canMultiSelect && !searching && collapsedAutomationSections.has(group.key)
-            );
-            // Closed unless asked for; a search (which found them) lays it open.
-            const availableCollapsed = !canMultiSelect && !searching && !availableSkillsOpen;
-            const availableLabel = t('automation.skill.availableToggle', availableSkills.length);
-            return (
-              <div className="disc-sidebar-list automation-sidebar-items" data-tour-id="automation-kinds">
-                {groups.map(group => {
-                  const collapsed = isGroupCollapsed(group);
-                  return (
-                    <div key={group.key} className="automation-group" data-group={group.key}>
-                      {group.by !== 'none' && (
-                        <button
-                          type="button"
-                          className="automation-group-header"
-                          aria-expanded={!collapsed}
-                          aria-label={`${groupName(group)} ${group.items.length}`}
-                          onClick={() => toggleAutomationSection(group.key)}
-                        >
-                          <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsed} aria-hidden="true" />
-                          <span
-                            className="automation-group-dot"
-                            data-kind={group.by === 'kind' ? group.id ?? undefined : undefined}
-                            style={group.by === 'project' ? { background: projectDotColor(group.id) } : undefined}
-                            aria-hidden="true"
-                          />
-                          <span className="automation-group-name">{groupName(group)}</span>
-                          <span className="automation-group-count">{group.items.length}</span>
-                        </button>
-                      )}
-                      {!collapsed && group.items.map(resource => renderResource(resource, group.key))}
-                    </div>
-                  );
-                })}
-                {availableSkills.length > 0 && (
-                  <div className="automation-group" data-group="skills:available">
-                    <button
-                      type="button"
-                      className="automation-group-header"
-                      aria-expanded={!availableCollapsed}
-                      aria-label={availableLabel}
-                      onClick={toggleAvailableSkills}
-                    >
-                      <ChevronRight size={10} className="disc-chevron" data-expanded={!availableCollapsed} aria-hidden="true" />
-                      <span className="automation-group-dot" data-kind="skills" aria-hidden="true" />
-                      <span className="automation-group-name">{availableLabel}</span>
-                    </button>
-                    {!availableCollapsed && availableSkills.map(resource => renderResource(resource, 'skills:available', true))}
-                  </div>
-                )}
-                {groups.length === 0 && availableSkills.length === 0 && (
-                  <div className="disc-empty">
-                    {t('automation.noSearchResults')}
-                    {activeAutomationFilterCount(automationFilters) > 0 && (
-                      <button type="button" className="automation-chip-clear" onClick={clearAutomationFilters}>
-                        {t('collection.clearFilters')}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          },
           sidebarFooter: <CollectionSidebarFooter
             label={t('automation.sidebarHint')}
             navigateLabel={t('disc.sidebar.navigate')}
@@ -2821,12 +2803,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       />
 
       <section className="automation-viewer">
+      {/* KT-1897 — with nothing open, creating is the viewer's one primary; the gallery of the kind stays under it. */}
+      {!automationHasSelection && !showCreateSkill && !editingSkill && <EmptyState
+        kind="nothingSelected"
+        title={t('automation.select.title')}
+        description={t('automation.select.description')}
+        action={{ label: t('tour.automationActions.title'), icon: <Plus />, onClick: () => setShowAutomationActions(true) }}
+      />}
       {showAutomationActions && (
         <div
           className="wf-import-modal-backdrop"
-          onClick={() => setShowAutomationActions(false)}
+          onClick={dismissAutomationActions}
         >
           <div
+            ref={automationActionsRef}
             className="automation-action-modal"
             role="dialog"
             aria-modal="true"
@@ -2841,7 +2831,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               <button
                 type="button"
                 className="disc-icon-btn"
-                onClick={() => setShowAutomationActions(false)}
+                onClick={dismissAutomationActions}
                 aria-label={t('imp.cancel')}
                 title={t('imp.cancel')}
               >
@@ -3007,16 +2997,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       {/* Workflow list */}
       {!showCreate && !editingWorkflow && workflowListPending && (
         <LoadingState message={t('common.loading')} />
-      )}
-
-      {!showCreate && !editingWorkflow && !workflowListPending && workflows.length === 0 && (
-        <div className="wf-empty">
-          <Zap size={32} className="text-ghost mb-4" />
-          <p>{t('wf.empty')}</p>
-          <p className="text-sm text-muted mt-2">
-            {t('wf.emptyHint')}
-          </p>
-        </div>
       )}
 
       {!showCreate && !editingWorkflow && workflows.length > 0 && (
@@ -3223,22 +3203,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           {triggering === wf.id ? <Loader2 size={11} className="spin" /> : <Play size={11} fill="currentColor" />}
                           {t('wf.trigger')}
                         </button>
-                        <ConfirmDeleteButton
-                          className="wf-card-delete-btn"
-                          label={t('wf.delete')}
-                          confirmLabel={t('automation.deleteConfirmAction')}
-                          itemName={wf.name}
-                          testId={`wf-delete-${wf.id}`}
-                          impact={async () => {
-                            const runs = await workflowsApi.countRuns(wf.id);
-                            const artifacts = runs === 0 ? 0 : await workflowsApi.stepArtifactCount(wf.id)
-                              .then(answer => answer.count, () => null);
-                            return workflowDeleteImpact(t, runs, artifacts);
-                          }}
-                          impactUnknown={t('automation.deleteImpactUnknown')}
-                          onError={message => toastProp?.(message, 'error')}
-                          onConfirm={() => handleDelete(wf.id)}
-                        />
                       </div>
                     </div>
                   </div>
@@ -3256,14 +3220,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             className="wf-workflow-detail-pane"
             data-testid="workflow-detail-pane"
           >
-            {isMobile && selectedId && (
-              <button
-                className="wf-back-btn"
-                onClick={() => setSelectedId(null)}
-              >
-                <ChevronLeft size={14} /> {t('wf.back') ?? 'Back'}
-              </button>
-            )}
             {selectedId && loadingDetail && (
               <LoadingState message={t('common.loading')} />
             )}
@@ -3320,27 +3276,63 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   }
                 }}
                 onGateDecided={() => setLiveRun(null)}
+                onBack={() => setSelectedId(null)}
+                onClose={() => setSelectedId(null)}
+                onDelete={() => {
+                  const wf = detailWorkflow;
+                  void confirmDelete(wf.name, async () => {
+                    const runCount = await workflowsApi.countRuns(wf.id);
+                    const artifacts = runCount === 0 ? 0 : await workflowsApi.stepArtifactCount(wf.id)
+                      .then(answer => answer.count, () => null);
+                    return workflowDeleteImpact(t, runCount, artifacts);
+                  }, () => handleDelete(wf.id));
+                }}
                 onExport={async () => {
+                  // Two quick exports (or of two workflows): only the last
+                  // one's answer opens the summary or downloads.
+                  const request = ++exportRebuild.current;
                   try {
                     const { filename, blob } = await workflowsApi.exportWorkflow(detailWorkflow.id);
                     const pending = { filename, blob, name: detailWorkflow.name };
-                    // What the file names and does not hold is shown before it leaves.
-                    const notCarried = notCarriedIn(await blob.text());
-                    if (notCarried.length > 0) setPendingExport({ ...pending, notCarried });
+                    // What the steps cite by id is summed up before the file leaves.
+                    const cited = citedIn(await blob.text());
+                    if (request !== exportRebuild.current) return;
+                    if (cited.length > 0) setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [] });
                     else await finishExport(pending);
                   } catch (e) {
-                    if (toastProp) toastProp(userError(e), 'error');
+                    if (request === exportRebuild.current && toastProp) toastProp(userError(e), 'error');
                   }
                 }}
               />
             )}
             {pendingExport && (
-              <ExportNotCarriedDialog
-                items={pendingExport.notCarried}
-                onCancel={() => setPendingExport(null)}
+              <ExportCitedDialog
+                cited={pendingExport.cited}
+                excluded={pendingExport.excluded}
+                busy={pendingExportBusy}
+                error={pendingExportError}
+                onCancel={closeExportSummary}
+                onChange={async excluded => {
+                  // A row removed or put back: the file is built again, and
+                  // the summary describes the file that downloads.
+                  const pending = pendingExport;
+                  const request = ++exportRebuild.current;
+                  setPendingExportBusy(true);
+                  setPendingExportError(null);
+                  try {
+                    const { filename, blob } = await workflowsApi.exportWorkflow(pending.workflowId, excluded);
+                    const cited = citedIn(await blob.text());
+                    if (request !== exportRebuild.current) return;
+                    setPendingExport({ ...pending, filename, blob, cited, excluded });
+                  } catch (e) {
+                    if (request === exportRebuild.current) setPendingExportError(userError(e));
+                  } finally {
+                    if (request === exportRebuild.current) setPendingExportBusy(false);
+                  }
+                }}
                 onDownload={() => {
                   const pending = pendingExport;
-                  setPendingExport(null);
+                  closeExportSummary();
                   void finishExport(pending);
                 }}
               />
@@ -3373,12 +3365,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           {/* Quick prompt list */}
           {!showCreateQP && !editingQP && (
             <>
-              {(!quickPromptList || quickPromptList.length === 0) ? (
-                <div className="wf-empty">
-                  <p className="wf-empty-title">{t('qp.empty')}</p>
-                  <p className="wf-empty-hint">{t('qp.emptyHint')}</p>
-                </div>
-              ) : (
+              {(!quickPromptList || quickPromptList.length === 0) ? null : (
                 <>
                   {!selectedQuickPromptId && <div className="automation-list-toolbar">
                     <ListControls
@@ -3415,92 +3402,217 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         : 'automation.sort.reverseDirection')}
                     />
                   </div>}
+                  <div className="wf-detail-layout">
                   <div className="qp-list">
                   {visibleQuickPrompts.length === 0 && (
-                    <div className="automation-filter-empty">{t('automation.filter.empty')}</div>
+                    <EmptyState kind="noResult" title={t('automation.filter.empty')} clearLabel={t('collection.clearFilters')} onClear={() => setQuickPromptAgentFilter('all')} />
                   )}
-                  {visibleQuickPrompts.map(qp => (
+                  {visibleQuickPrompts.map(qp => {
+                    const isDetail = selectedQuickPromptId === qp.id;
+                    const compareOpen = launchingQP?.id === qp.id && qpLaunchMode === 'compare';
+                    const compareCount = (compareTargets ?? compareAgentChoices).length;
+                    const launch = () => {
+                      if (compareOpen) {
+                        handleCompareAgents(qp);
+                        return;
+                      }
+                      // Guard against a double click on a no-variable QP: `handleLaunchQP`
+                      // creates a discussion, which is not idempotent.
+                      if (qp.variables.length === 0) {
+                        if (launching) return;
+                        setQpLaunchMode('single');
+                        setLaunchingQP(qp);
+                        setLaunchVars({});
+                        handleLaunchQP(qp);
+                      } else {
+                        const closing = launchingQP?.id === qp.id && qpLaunchMode === 'single';
+                        setLaunchingQP(closing ? null : qp);
+                        setQpLaunchMode('single');
+                        setLaunchVars({});
+                      }
+                    };
+                    const launchDisabled = compareOpen
+                      ? launching || compareCount === 0
+                      : launching && qp.variables.length === 0;
+                    const launchTitle = compareOpen ? t('qp.compareAgents.tooltip', compareCount) : undefined;
+                    const launchLabel = compareOpen ? t('qp.compareAgents.cta', compareCount) : t('qp.launch');
+                    // KT-1899 — an open launch or batch form holds the submit: the header steps back.
+                    const formHoldsSubmit = batchingQP?.id === qp.id
+                      || (launchingQP?.id === qp.id && qpLaunchMode === 'single' && qp.variables.length > 0);
+                    const toggleCompare = () => {
+                      setLaunchingQP(compareOpen ? null : qp);
+                      setQpLaunchMode('compare');
+                      setLaunchVars({});
+                      setCompareTargets(null);
+                    };
+                    const toggleBatch = () => {
+                      setBatchingQP(batchingQP?.id === qp.id ? null : qp);
+                      setBatchInputLines('');
+                    };
+                    const exportQp = async () => {
+                      try {
+                        const { filename, blob } = await quickPromptsApi.exportQp(qp.id);
+                        triggerDownload(filename, blob);
+                        if (toastProp) toastProp(t('qp.exportDone').replace('{name}', qp.name), 'success');
+                      } catch (e) {
+                        if (toastProp) toastProp(userError(e), 'error');
+                      }
+                    };
+                    const pinLabel = `${qp.pinned ? t('wf.unpin') : t('wf.pin')} · ${qp.name}`;
+                    const togglePin = () => { void toggleQuickFavorite('quickPrompts', qp.id, qp.pinned, quickPromptsApi.setPinned, refetchQP); };
+                    const agentPicker = (
+                      <AgentSwitchPicker
+                        currentAgent={qp.agent}
+                        availableAgents={installedAgentTypes ?? []}
+                        availableTargets={compareAgentChoices}
+                        currentConnectionId={qp.connection_id}
+                        currentTier={qp.tier ?? 'default'}
+                        currentModel={qp.agent_settings?.model}
+                        onTargetSelectionChange={(target, tier) => changeQuickPromptAgent(qp, target, tier)}
+                        tierLabels={{
+                          economy: t('disc.tier.economy'),
+                          default: t('disc.tier.default'),
+                          reasoning: t('disc.tier.reasoning'),
+                        }}
+                        modelTiers={agentAccess?.model_tiers}
+                        defaultModelLabel={t('config.defaultModel')}
+                        title={t('disc.switchAgentAndTier')}
+                        ariaLabel={t('qp.agentSwitchLabel', qp.name, AGENT_LABELS[qp.agent] ?? qp.agent)}
+                        staticClassName="qp-card-agent-static"
+                      />
+                    );
+                    return (
                     <Fragment key={qp.id}>
                     <div
-                      className={`qp-card${selectedQuickPromptId === qp.id ? ' collection-detail-header' : ''}`}
+                      className="qp-card"
                       data-kind="prompt"
-                      data-detail={selectedQuickPromptId === qp.id}
+                      data-detail={isDetail}
                       data-qp-id={qp.id}
                     >
+                      {isDetail ? (
+                        <DetailHeader
+                          icon={qp.icon}
+                          title={qp.name}
+                          favorite={(
+                            <IconButton
+                              size="sm"
+                              label={pinLabel}
+                              icon={<Star fill={qp.pinned ? 'currentColor' : 'none'} />}
+                              aria-pressed={qp.pinned}
+                              onClick={togglePin}
+                            />
+                          )}
+                          idChip={<CopyIdPill id={qp.id} title={t('automation.copyId', qp.name)} />}
+                          description={<>
+                            {agentPicker}
+                            {qp.variables.length > 0 && <span className="qp-card-vars">{t('qp.vars', qp.variables.length)}</span>}
+                            <QPCardMetricsChip qpId={qp.id} onUsageLoaded={recordQuickPromptUsage} />
+                          </>}
+                          primaryAction={(
+                            <Button
+                              variant={formHoldsSubmit ? 'neutral' : 'primary'}
+                              icon={compareOpen ? undefined : <Play />}
+                              data-testid={compareOpen ? 'qp-compare-agents-launch' : undefined}
+                              onClick={launch}
+                              disabled={launchDisabled}
+                              title={launchTitle}
+                            >
+                              {launchLabel}
+                            </Button>
+                          )}
+                          secondaryActions={[
+                            <Button
+                              key="compare"
+                              data-testid="qp-compare-agents-btn"
+                              disabled={compareAgentChoices.length === 0}
+                              aria-pressed={compareOpen}
+                              onClick={toggleCompare}
+                              title={t('qp.compareAgents.button', compareAgentChoices.length)}
+                            >
+                              {t('qp.compareAgents.short')}
+                            </Button>,
+                          ]}
+                          details={qpSidePanel.details}
+                          menu={{
+                            triggerTestId: 'qp-detail-menu',
+                            items: [
+                              ...(qp.variables.length > 0 ? [{ id: 'batch', label: t('qp.batch.launch'), icon: <Layers />, onSelect: toggleBatch }] : []),
+                              {
+                                id: 'improve',
+                                label: t('qp.improveWithAi'),
+                                icon: <Sparkles />,
+                                disabled: !installedAgentTypes || installedAgentTypes.length === 0,
+                                onSelect: () => handleImproveQP(qp),
+                              },
+                              { id: 'export', label: t('qp.export'), icon: <Download />, onSelect: () => { void exportQp(); } },
+                            ],
+                            destructiveItem: {
+                              id: 'delete',
+                              label: t('automation.deleteMenuItem'),
+                              icon: <Trash2 />,
+                              onSelect: () => {
+                                void confirmDelete(qp.name, async () => usageImpact(await quickPromptsApi.usage(qp.id), 'qp.deleteImpact'), async () => {
+                                  await quickPromptsApi.delete(qp.id);
+                                  setSelectedQuickPromptId(null);
+                                  refetchQP();
+                                });
+                              },
+                            },
+                          }}
+                          onClose={() => setSelectedQuickPromptId(null)}
+                        />
+                      ) : (
                       <div className="qp-card-header">
                         <div className="qp-card-identity">
                           <span className="qp-card-icon">{qp.icon}</span>
-                          {selectedQuickPromptId === qp.id
-                            ? <h2 className="qp-card-name">{qp.name}</h2>
-                            : <span className="qp-card-name">{qp.name}</span>}
+                          <span className="qp-card-name">{qp.name}</span>
                         </div>
                         <div className="qp-card-head-controls">
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
                             data-active={qp.pinned}
-                            onClick={() => { void toggleQuickFavorite('quickPrompts', qp.id, qp.pinned, quickPromptsApi.setPinned, refetchQP); }}
+                            onClick={togglePin}
                             title={qp.pinned ? t('wf.unpin') : t('wf.pin')}
                             aria-pressed={qp.pinned}
-                            aria-label={`${qp.pinned ? t('wf.unpin') : t('wf.pin')} · ${qp.name}`}
+                            aria-label={pinLabel}
                           >
                             <Star size={14} fill={qp.pinned ? 'currentColor' : 'none'} />
                           </button>
                           <CopyIdPill id={qp.id} title={t('automation.copyId', qp.name)} />
-                          <AgentSwitchPicker
-                            currentAgent={qp.agent}
-                            availableAgents={installedAgentTypes ?? []}
-                            availableTargets={compareAgentChoices}
-                            currentConnectionId={qp.connection_id}
-                            currentTier={qp.tier ?? 'default'}
-                            currentModel={qp.agent_settings?.model}
-                            onTargetSelectionChange={(target, tier) => changeQuickPromptAgent(qp, target, tier)}
-                            tierLabels={{
-                              economy: t('disc.tier.economy'),
-                              default: t('disc.tier.default'),
-                              reasoning: t('disc.tier.reasoning'),
-                            }}
-                            modelTiers={agentAccess?.model_tiers}
-                            defaultModelLabel={t('config.defaultModel')}
-                            title={t('disc.switchAgentAndTier')}
-                            ariaLabel={t('qp.agentSwitchLabel', qp.name, AGENT_LABELS[qp.agent] ?? qp.agent)}
-                            staticClassName="qp-card-agent-static"
-                          />
+                          {agentPicker}
                         </div>
                       </div>
+                      )}
 
                       {qp.description && (
                         <p className="qp-card-desc">{qp.description}</p>
                       )}
 
-                      <div className="qp-card-meta">
+                      {!isDetail && <div className="qp-card-meta">
                         {qp.variables.length > 0 && (
                           <span className="qp-card-vars">{t('qp.vars', qp.variables.length)}</span>
                         )}
-                        {/* 0.8.5 — fitness chip: current-version avg
-                            tokens / duration + launch count. Hidden
-                            until the QP has ≥ 1 launch. */}
+                        {/* 0.8.5 — fitness chip: current-version avg tokens / duration
+                            + launch count. Hidden until the QP has ≥ 1 launch. */}
                         <QPCardMetricsChip
                           qpId={qp.id}
                           onUsageLoaded={recordQuickPromptUsage}
                         />
-                      </div>
+                      </div>}
 
-                      <div className="qp-card-footer">
+                      {/* KT-1898 — the open Quick Prompt's actions are in its header; a list card keeps its row of tools, without Delete. */}
+                      {!isDetail && <div className="qp-card-footer">
                         <div className="qp-card-tools">
-                          {selectedQuickPromptId !== qp.id && <button
+                          <button
                             className="wf-icon-btn qp-card-tool-btn"
                             onClick={() => setEditingQP(qp)}
                             title={t('qp.edit')}
                             aria-label={`${t('qp.edit')} ${qp.name}`}
                           >
                             <Eye size={12} />
-                          </button>}
-                          {/* 0.8.5 — "Improve with AI" — opens a discussion
-                              seeded with the QP body + the qp-improver
-                              skill. The agent audits the prompt, emits a
-                              refactored version, and a DiscussionsPage CTA
-                              deploys it in one click via PUT
-                              /api/quick-prompts/:id. */}
+                          </button>
+                          {/* 0.8.5 — "Improve with AI": a discussion seeded with the QP body
+                              and the qp-improver skill, whose CTA deploys the rewrite. */}
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
                             data-testid="qp-improve-btn"
@@ -3511,80 +3623,48 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           >
                             ✨
                           </button>
-                          {/* 0.8.5 — version history + metrics drawer.
-                              Reads /api/quick-prompts/:id/{history,metrics}.
-                              Hides itself when the QP has no snapshot
-                              (legacy pre-0.8.5 QPs). */}
-                          <QPHistoryDrawer qpId={qp.id} qpName={qp.name} />
+                          {/* KT-1900 — the history lives in the detail's Versions panel. */}
+                          <button
+                            type="button"
+                            className="wf-icon-btn qp-card-tool-btn"
+                            data-testid="qp-history-toggle"
+                            onClick={() => openQuickPromptVersions(qp.id)}
+                            title={t('qp.history.openTitle', qp.name)}
+                            aria-label={t('qp.history.openTitle', qp.name)}
+                          >
+                            <History size={12} />
+                          </button>
 
                           {/* 0.7.0 UX pass — export QP as JSON file. */}
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
-                            onClick={async () => {
-                              try {
-                                const { filename, blob } = await quickPromptsApi.exportQp(qp.id);
-                                triggerDownload(filename, blob);
-                                if (toastProp) toastProp(t('qp.exportDone').replace('{name}', qp.name), 'success');
-                              } catch (e) {
-                                if (toastProp) toastProp(userError(e), 'error');
-                              }
-                            }}
+                            onClick={() => { void exportQp(); }}
                             title={t('qp.export')}
                             aria-label={`${t('qp.export')} ${qp.name}`}
                           >
                             <Download size={12} />
                           </button>
-                          <ConfirmDeleteButton
-                            className="wf-icon-btn qp-card-tool-btn"
-                            label={t('qp.delete')}
-                            confirmLabel={t('automation.deleteConfirmAction')}
-                            itemName={qp.name}
-                            testId={`qp-delete-${qp.id}`}
-                            impact={async () => usageImpact(await quickPromptsApi.usage(qp.id), 'qp.deleteImpact')}
-                            impactUnknown={t('automation.deleteImpactUnknown')}
-                            onError={message => toastProp?.(message, 'error')}
-                            onConfirm={async () => {
-                              await quickPromptsApi.delete(qp.id);
-                              if (selectedQuickPromptId === qp.id) setSelectedQuickPromptId(null);
-                              refetchQP();
-                            }}
-                          />
                         </div>
 
                         <div className="qp-card-primary-actions">
-                          {/* Batch button — fans out N discussions from a list
-                              of values for the first QP variable. Only meaningful
-                              for QPs with at least one variable. */}
+                          {/* Batch: N discussions from a list of values for the first variable. */}
                           {qp.variables.length > 0 && (
                             <button
                               className="qp-card-secondary-btn"
-                              onClick={() => {
-                                setBatchingQP(batchingQP?.id === qp.id ? null : qp);
-                                setBatchInputLines('');
-                              }}
+                              onClick={toggleBatch}
                               title={t('qp.batch.launch')}
                               aria-label={`${t('qp.batch.launch')} ${qp.name}`}
                             >
                               <Layers size={12} /> {t('qp.batch.short')}
                             </button>
                           )}
-                          {/* Compare-agents button — opens the launch form
-                              regardless of whether the QP has variables, so
-                              the user can pick which subset of agents to
-                              compare against (chip selector inside the form).
-                              The combined catalogue may be empty during boot
-                              detection — disable in that case. */}
+                          {/* Compare agents: opens the launch form with the agent chips,
+                              disabled while the catalogue is still empty (boot detection). */}
                           <button
                             className="qp-card-secondary-btn"
                             data-testid="qp-compare-agents-btn"
                             disabled={compareAgentChoices.length === 0}
-                            onClick={() => {
-                              const closing = launchingQP?.id === qp.id && qpLaunchMode === 'compare';
-                              setLaunchingQP(closing ? null : qp);
-                              setQpLaunchMode('compare');
-                              setLaunchVars({});
-                              setCompareTargets(null);
-                            }}
+                            onClick={toggleCompare}
                             title={t('qp.compareAgents.button', compareAgentChoices.length)}
                             aria-label={`${t('qp.compareAgents.button', compareAgentChoices.length)} — ${qp.name}`}
                           >
@@ -3592,62 +3672,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           </button>
                           <button
                             className="qp-launch-btn"
-                            data-testid={launchingQP?.id === qp.id && qpLaunchMode === 'compare'
-                              ? 'qp-compare-agents-launch'
-                              : undefined}
-                            onClick={() => {
-                              const compareOpen = launchingQP?.id === qp.id
-                                && qpLaunchMode === 'compare';
-                              if (compareOpen) {
-                                handleCompareAgents(qp);
-                                return;
-                              }
-                              // Guard against double / triple click on
-                              // no-variable QPs — `handleLaunchQP` creates
-                              // a discussion via `discussions.create`,
-                              // which is not idempotent. Pre-fix a fast
-                              // operator click ended up with 2-3 discussions
-                              // launched in parallel for the same prompt.
-                              // For QPs with variables this branch only
-                              // toggles the launch form open/close so the
-                              // disabled state isn't needed.
-                              if (qp.variables.length === 0) {
-                                if (launching) return;
-                                setQpLaunchMode('single');
-                                setLaunchingQP(qp);
-                                setLaunchVars({});
-                                handleLaunchQP(qp);
-                              } else {
-                                const closing = launchingQP?.id === qp.id && qpLaunchMode === 'single';
-                                setLaunchingQP(closing ? null : qp);
-                                setQpLaunchMode('single');
-                                setLaunchVars({});
-                              }
-                            }}
-                            disabled={launchingQP?.id === qp.id && qpLaunchMode === 'compare'
-                              ? launching || (compareTargets ?? compareAgentChoices).length === 0
-                              : launching && qp.variables.length === 0}
-                            title={launchingQP?.id === qp.id && qpLaunchMode === 'compare'
-                              ? t(
-                                  'qp.compareAgents.tooltip',
-                                  (compareTargets ?? compareAgentChoices).length,
-                                )
-                              : undefined}
+                            data-testid={compareOpen ? 'qp-compare-agents-launch' : undefined}
+                            onClick={launch}
+                            disabled={launchDisabled}
+                            title={launchTitle}
                           >
-                            {launchingQP?.id === qp.id && qpLaunchMode === 'compare' ? (
-                              <>
-                                🤝 {t(
-                                  'qp.compareAgents.cta',
-                                  (compareTargets ?? compareAgentChoices).length,
-                                )}
-                              </>
-                            ) : (
-                              <><Play size={12} /> {t('qp.launch')}</>
-                            )}
+                            {compareOpen ? <>🤝 {launchLabel}</> : <><Play size={12} /> {launchLabel}</>}
                           </button>
                         </div>
-                      </div>
-
+                      </div>}
                       {/* Batch launch form — list of values, one per line,
                           each becomes the first variable for one child disc. */}
                       {batchingQP?.id === qp.id && (
@@ -3694,14 +3727,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             {t('qp.batch.worktree')}
                           </label>
                           <div className="flex-row gap-4">
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               onClick={() => handleBatchLaunch(qp)}
                               disabled={batchLaunching || !batchInputLines.trim()}
                             >
                               {batchLaunching ? <Loader2 size={14} className="spin" /> : <Layers size={14} />}
                               {batchLaunching ? '...' : t('qp.batch.launch')}
-                            </button>
+                            </Button>
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQP(null); setBatchInputLines(''); }}
@@ -3766,14 +3800,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           )}
                           {qpLaunchMode === 'single' && qp.variables.length > 0 && (
                             <div className="flex-row gap-3">
-                              <button
+                              <Button
+                                variant="primary"
                                 className="qp-launch-go-btn"
                                 onClick={() => handleLaunchQP(qp)}
                                 disabled={launching}
                               >
                                 {launching ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                                 {launching ? '...' : t('qp.launch')}
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </div>
@@ -3795,7 +3830,29 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                       </div>
                     )}
                     </Fragment>
-                  ))}
+                    );
+                  })}
+                  </div>
+                  {selectedQuickPrompt && qpSidePanel.active && (
+                    <DetailSidePanel
+                      kind="quickPrompt"
+                      title={selectedQuickPrompt.name}
+                      railLabel={t('qp.panel.group')}
+                      activeId={qpSidePanel.active}
+                      onSelect={qpSidePanel.open}
+                      onClose={qpSidePanel.close}
+                      closeLabel={t('qp.panel.close')}
+                      returnFocusRef={qpSidePanel.buttonRef}
+                      panels={{
+                        versions: {
+                          label: t('qp.panel.versions'),
+                          description: t('qp.history.openTitle', selectedQuickPrompt.name),
+                          icon: <History size={18} />,
+                          render: () => <QPVersionHistory key={selectedQuickPrompt.id} qpId={selectedQuickPrompt.id} />,
+                        },
+                      }}
+                    />
+                  )}
                   </div>
                 </>
               )}
@@ -3847,12 +3904,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 </div>
               )}
 
-              {(!quickApiList || quickApiList.length === 0) ? (
-                <div className="wf-empty">
-                  <p className="wf-empty-title">{t('qa.empty')}</p>
-                  <p className="wf-empty-hint">{t('qa.emptyHint')}</p>
-                </div>
-              ) : (
+              {(!quickApiList || quickApiList.length === 0) ? null : (
                 <>
                   {!selectedQuickApiId && <div className="automation-list-toolbar">
                     <ListControls
@@ -3885,7 +3937,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   </div>}
                   <div className="qp-list">
                   {visibleQuickApis.length === 0 && (
-                    <div className="automation-filter-empty">{t('automation.filter.empty')}</div>
+                    <EmptyState kind="noResult" title={t('automation.filter.empty')} clearLabel={t('collection.clearFilters')} onClear={() => setQuickApiPluginFilter('all')} />
                   )}
                   {visibleQuickApis.map((qa, index) => {
                     const startsApiGroup = quickApiSort === 'endpoint'
@@ -3893,6 +3945,48 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     const apiLabel = availableApiPlugins.find(
                       option => option.server.id === qa.api_plugin_slug,
                     )?.server.name ?? qa.api_plugin_slug;
+                    const isDetail = selectedQuickApiId === qa.id;
+                    const launchQa = () => {
+                      if (qa.variables.length === 0) {
+                        setLaunchingQA(qa);
+                        setLaunchVarsQA({});
+                        setLaunchQAResult(null);
+                        handleLaunchQA(qa);
+                      } else {
+                        const same = launchingQA?.id === qa.id;
+                        setLaunchingQA(same ? null : qa);
+                        setLaunchVarsQA({});
+                        setLaunchQAResult(null);
+                      }
+                    };
+                    // KT-1899 — an open launch or batch form holds the submit: the header steps back.
+                    const qaFormHoldsSubmit = batchingQA?.id === qa.id || (launchingQA?.id === qa.id && qa.variables.length > 0);
+                    const toggleBatchQa = () => {
+                      setBatchingQA(batchingQA?.id === qa.id ? null : qa);
+                      setBatchQAInput('');
+                      setBatchQAResult(null);
+                    };
+                    const exportQa = async () => {
+                      try {
+                        const { filename, blob } = await quickApisApi.exportQa(qa.id);
+                        triggerDownload(filename, blob);
+                        if (toastProp) toastProp(t('qa.exportDone').replace('{name}', qa.name), 'success');
+                        const notice = await exportRedactionNotice(blob, t);
+                        if (notice && toastProp) toastProp(notice, 'info');
+                      } catch (e) {
+                        if (toastProp) toastProp(userError(e), 'error');
+                      }
+                    };
+                    const pinLabel = `${qa.pinned ? t('wf.unpin') : t('wf.pin')} · ${qa.name}`;
+                    const togglePin = () => { void toggleQuickFavorite('quickApis', qa.id, qa.pinned, quickApisApi.setPinned, refetchQA); };
+                    const endpoint = (
+                      <span className="qp-card-endpoint">
+                        <span className="qp-card-method" data-method={qa.api_method ?? 'GET'}>
+                          {qa.api_method ?? 'GET'}
+                        </span>
+                        <code>{qa.api_endpoint_path}</code>
+                      </span>
+                    );
                     return (
                     <Fragment key={qa.id}>
                     {startsApiGroup && (
@@ -3902,137 +3996,125 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                       </div>
                     )}
                     <div
-                      className={`qp-card${selectedQuickApiId === qa.id ? ' collection-detail-header' : ''}`}
+                      className="qp-card"
                       data-kind="api"
-                      data-detail={selectedQuickApiId === qa.id}
+                      data-detail={isDetail}
                       data-qa-id={qa.id}
                     >
+                      {isDetail ? (
+                        <DetailHeader
+                          icon={qa.icon}
+                          title={qa.name}
+                          favorite={(
+                            <IconButton
+                              size="sm"
+                              label={pinLabel}
+                              icon={<Star fill={qa.pinned ? 'currentColor' : 'none'} />}
+                              aria-pressed={qa.pinned}
+                              onClick={togglePin}
+                            />
+                          )}
+                          idChip={<CopyIdPill id={qa.id} title={t('automation.copyId', qa.name)} />}
+                          description={<>
+                            <span className="qp-card-api-plugin">{apiLabel}</span>
+                            {endpoint}
+                            {qa.variables.length > 0 && <span className="qp-card-vars">{t('qa.vars', qa.variables.length)}</span>}
+                          </>}
+                          primaryAction={<Button variant={qaFormHoldsSubmit ? 'neutral' : 'primary'} icon={<Play />} onClick={launchQa}>{t('qa.launch')}</Button>}
+                          menu={{
+                            triggerTestId: 'qa-detail-menu',
+                            items: [
+                              ...(qa.variables.length > 0 ? [{ id: 'batch', label: t('qa.batch.launch'), icon: <Layers />, onSelect: toggleBatchQa }] : []),
+                              { id: 'export', label: t('qa.export'), icon: <Download />, onSelect: () => { void exportQa(); } },
+                            ],
+                            destructiveItem: {
+                              id: 'delete',
+                              label: t('automation.deleteMenuItem'),
+                              icon: <Trash2 />,
+                              onSelect: () => {
+                                void confirmDelete(qa.name, async () => usageImpact(await quickApisApi.usage(qa.id), 'qa.deleteImpact'), async () => {
+                                  await quickApisApi.delete(qa.id);
+                                  setSelectedQuickApiId(null);
+                                  refetchQA();
+                                });
+                              },
+                            },
+                          }}
+                          onClose={() => setSelectedQuickApiId(null)}
+                        />
+                      ) : (
                       <div className="qp-card-header">
                         <div className="qp-card-identity">
                           <span className="qp-card-icon">{qa.icon}</span>
-                          {selectedQuickApiId === qa.id
-                            ? <h2 className="qp-card-name">{qa.name}</h2>
-                            : <span className="qp-card-name">{qa.name}</span>}
+                          <span className="qp-card-name">{qa.name}</span>
                         </div>
                         <div className="qp-card-head-controls">
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
                             data-active={qa.pinned}
-                            onClick={() => { void toggleQuickFavorite('quickApis', qa.id, qa.pinned, quickApisApi.setPinned, refetchQA); }}
+                            onClick={togglePin}
                             title={qa.pinned ? t('wf.unpin') : t('wf.pin')}
                             aria-pressed={qa.pinned}
-                            aria-label={`${qa.pinned ? t('wf.unpin') : t('wf.pin')} · ${qa.name}`}
+                            aria-label={pinLabel}
                           >
                             <Star size={14} fill={qa.pinned ? 'currentColor' : 'none'} />
                           </button>
                           <CopyIdPill id={qa.id} title={t('automation.copyId', qa.name)} />
                         </div>
                       </div>
+                      )}
 
                       {qa.description && (
                         <p className="qp-card-desc">{qa.description}</p>
                       )}
 
-                      <div className="qp-card-meta">
+                      {!isDetail && <div className="qp-card-meta">
                         <span className="qp-card-api-plugin">{apiLabel}</span>
-                        <span className="qp-card-endpoint">
-                          <span className="qp-card-method" data-method={qa.api_method ?? 'GET'}>
-                            {qa.api_method ?? 'GET'}
-                          </span>
-                          <code>{qa.api_endpoint_path}</code>
-                        </span>
+                        {endpoint}
                         {qa.variables.length > 0 && (
                           <span className="qp-card-vars">{t('qa.vars', qa.variables.length)}</span>
                         )}
-                      </div>
+                      </div>}
 
-                      <div className="qp-card-footer">
+                      {/* KT-1898 — the open Quick API's actions are in its header; a list card keeps its tools, without Delete. */}
+                      {!isDetail && <div className="qp-card-footer">
                         <div className="qp-card-tools">
-                          {selectedQuickApiId !== qa.id && <button
+                          <button
                             className="wf-icon-btn qp-card-tool-btn"
                             onClick={() => setEditingQA(qa)}
                             title={t('qa.edit')}
                             aria-label={`${t('qa.edit')} ${qa.name}`}
                           >
                             <Eye size={12} />
-                          </button>}
+                          </button>
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
-                            onClick={async () => {
-                              try {
-                                const { filename, blob } = await quickApisApi.exportQa(qa.id);
-                                triggerDownload(filename, blob);
-                                if (toastProp) toastProp(t('qa.exportDone').replace('{name}', qa.name), 'success');
-                                const notice = await exportRedactionNotice(blob, t);
-                                if (notice && toastProp) toastProp(notice, 'info');
-                              } catch (e) {
-                                if (toastProp) toastProp(userError(e), 'error');
-                              }
-                            }}
+                            onClick={() => { void exportQa(); }}
                             title={t('qa.export')}
                             aria-label={`${t('qa.export')} ${qa.name}`}
                           >
                             <Download size={12} />
                           </button>
-                          <ConfirmDeleteButton
-                            className="wf-icon-btn qp-card-tool-btn"
-                            label={t('qa.delete')}
-                            confirmLabel={t('automation.deleteConfirmAction')}
-                            itemName={qa.name}
-                            testId={`qa-delete-${qa.id}`}
-                            impact={async () => usageImpact(await quickApisApi.usage(qa.id), 'qa.deleteImpact')}
-                            impactUnknown={t('automation.deleteImpactUnknown')}
-                            onError={message => toastProp?.(message, 'error')}
-                            onConfirm={async () => {
-                              await quickApisApi.delete(qa.id);
-                              if (selectedQuickApiId === qa.id) setSelectedQuickApiId(null);
-                              refetchQA();
-                            }}
-                          />
                         </div>
 
                         <div className="qp-card-primary-actions">
-                          {/* Batch button — fans out N HTTP calls from a list
-                              of values for the QA's variables. Mirror of the
-                              QP Batch button. Only meaningful when the QA
-                              declares at least one variable. */}
+                          {/* Batch: N parallel HTTP calls from a list of values; needs a variable. */}
                           {qa.variables.length > 0 && (
                             <button
                               className="qp-card-secondary-btn"
-                              onClick={() => {
-                                setBatchingQA(batchingQA?.id === qa.id ? null : qa);
-                                setBatchQAInput('');
-                                setBatchQAResult(null);
-                              }}
+                              onClick={toggleBatchQa}
                               title={t('qa.batch.launch')}
                               aria-label={`${t('qa.batch.launch')} ${qa.name}`}
                             >
                               <Layers size={12} /> {t('qa.batch.short')}
                             </button>
                           )}
-                          {/* Launch button — same shape as QP for visual
-                              parity. With variables, expands an inline
-                              form below; without, fires immediately. */}
-                          <button
-                            className="qp-launch-btn"
-                            onClick={() => {
-                              if (qa.variables.length === 0) {
-                                setLaunchingQA(qa);
-                                setLaunchVarsQA({});
-                                setLaunchQAResult(null);
-                                handleLaunchQA(qa);
-                              } else {
-                                const same = launchingQA?.id === qa.id;
-                                setLaunchingQA(same ? null : qa);
-                                setLaunchVarsQA({});
-                                setLaunchQAResult(null);
-                              }
-                            }}
-                          >
+                          {/* Same shape as the QP launch: a form when there are variables, else it fires. */}
+                          <button className="qp-launch-btn" onClick={launchQa}>
                             <Play size={12} /> {t('qa.launch')}
                           </button>
                         </div>
-                      </div>
+                      </div>}
                       {/* Batch form — paste list of values, fan-out parallel HTTP.
                           For 1-variable QAs: one value per line.
                           For N-variable QAs: JSON array of objects.
@@ -4093,14 +4175,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             <span className="text-2xs text-ghost">{t('wiz.batchApiConcurrentLimitHint')}</span>
                           </div>
                           <div className="flex-row gap-4">
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               onClick={() => handleBatchLaunchQA(qa)}
                               disabled={batchQARunning || !batchQAInput.trim()}
                             >
                               {batchQARunning ? <Loader2 size={14} className="spin" /> : <Layers size={14} />}
                               {batchQARunning ? '...' : t('qa.batch.go')}
-                            </button>
+                            </Button>
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQA(null); setBatchQAInput(''); setBatchQAResult(null); }}
@@ -4253,14 +4336,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                               })}
                             />
                           )}
-                          <button
+                          <Button
+                            variant="primary"
                             className="qp-launch-go-btn"
                             onClick={() => handleLaunchQA(qa)}
                             disabled={launchingQARun || qa.variables.some(v => (v.source ?? 'user_input') === 'user_input' && (v.required ?? true) && !promptVariableEffectiveValue(v, launchVarsQA[v.name]).trim())}
                           >
                             {launchingQARun ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                             {launchingQARun ? '...' : t('qa.runGo')}
-                          </button>
+                          </Button>
                         </div>
                       )}
                       {launchingQA?.id === qa.id && (launchingQARun || launchQAResult) && (
@@ -4311,48 +4395,104 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             />
           )}
           {!showCreateQE && !editingQE && (
-            !quickExecList || quickExecList.length === 0 ? (
-              <div className="wf-empty">
-                <p className="wf-empty-title">{t('qe.empty')}</p>
-                <p className="wf-empty-hint">{t('qe.emptyHint')}</p>
-              </div>
-            ) : (
+            !quickExecList || quickExecList.length === 0 ? null : (
               <div className="qp-list">
                 {visibleQuickExecs.map(quickExec => {
                   const project = projects.find(item => item.id === quickExec.project_id);
                   const isOpen = runningQE?.id === quickExec.id;
                   const commandPreview = [quickExec.command, ...quickExec.args].join(' ');
+                  const isDetail = selectedQuickExecId === quickExec.id;
+                  const toggleRun = () => {
+                    if (isOpen) {
+                      setRunningQE(null);
+                      setRunQEState({ runId: null, busy: false, data: null, error: null, durationMs: null });
+                    } else {
+                      setRunningQE(quickExec);
+                      setRunVarsQE({});
+                      setRunQEState({ runId: null, busy: false, data: null, error: null, durationMs: null });
+                      if (quickExec.variables.length === 0) void handleRunQE(quickExec);
+                    }
+                  };
+                  const exportQe = async () => {
+                    const result = await quickExecsApi.export(quickExec.id);
+                    triggerDownload(result.filename, result.blob);
+                    const notice = await exportRedactionNotice(result.blob, t);
+                    if (notice && toastProp) toastProp(notice, 'info');
+                  };
+                  const pinLabel = `${quickExec.pinned ? t('wf.unpin') : t('wf.pin')} · ${quickExec.name}`;
+                  const togglePin = () => { void toggleQuickFavorite('quickExecs', quickExec.id, quickExec.pinned, quickExecsApi.setPinned, refetchQE); };
+                  const meta = <>
+                    <span>{quickExec.output_format.toUpperCase()}</span>
+                    <span>{quickExec.timeout_secs}s</span>
+                    {project && <span>{project.name}</span>}
+                    {quickExec.variables.length > 0 && <span>{t('qp.vars', quickExec.variables.length)}</span>}
+                  </>;
                   return (
                     <Fragment key={quickExec.id}>
                     <div
-                      className={`qp-card qe-card${selectedQuickExecId === quickExec.id ? ' collection-detail-header' : ''}`}
+                      className="qp-card qe-card"
                       data-kind="exec"
-                      data-detail={selectedQuickExecId === quickExec.id}
+                      data-detail={isDetail}
                     >
+                      {isDetail ? (
+                        <DetailHeader
+                          icon={quickExec.icon}
+                          title={quickExec.name}
+                          favorite={(
+                            <IconButton
+                              size="sm"
+                              label={pinLabel}
+                              icon={<Star fill={quickExec.pinned ? 'currentColor' : 'none'} />}
+                              aria-pressed={quickExec.pinned}
+                              onClick={togglePin}
+                            />
+                          )}
+                          idChip={<CopyIdPill id={quickExec.id} title={t('automation.copyId', quickExec.name)} />}
+                          description={meta}
+                          primaryAction={<Button variant={isOpen && quickExec.variables.length > 0 ? 'neutral' : 'primary'} icon={<Play />} aria-expanded={isOpen} onClick={toggleRun}>{t('qe.run')}</Button>}
+                          menu={{
+                            triggerTestId: 'qe-detail-menu',
+                            items: [{ id: 'export', label: t('qe.export'), icon: <Download />, onSelect: () => { void exportQe(); } }],
+                            destructiveItem: {
+                              id: 'delete',
+                              label: t('automation.deleteMenuItem'),
+                              icon: <Trash2 />,
+                              onSelect: () => {
+                                void confirmDelete(quickExec.name, () => t('automation.deleteImpactNone'), async () => {
+                                  await quickExecsApi.delete(quickExec.id);
+                                  if (runningQE?.id === quickExec.id) setRunningQE(null);
+                                  setSelectedQuickExecId(null);
+                                  refetchQE();
+                                });
+                              },
+                            },
+                          }}
+                          onClose={() => setSelectedQuickExecId(null)}
+                        />
+                      ) : (
                       <div className="qp-card-header">
                         <div className="qp-card-identity">
                           <span className="qp-card-icon">{quickExec.icon}</span>
-                          {selectedQuickExecId === quickExec.id
-                            ? <h2 className="qp-card-name">{quickExec.name}</h2>
-                            : <span className="qp-card-name">{quickExec.name}</span>}
+                          <span className="qp-card-name">{quickExec.name}</span>
                         </div>
                         <div className="qp-card-head-controls">
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
                             data-active={quickExec.pinned}
-                            onClick={() => { void toggleQuickFavorite('quickExecs', quickExec.id, quickExec.pinned, quickExecsApi.setPinned, refetchQE); }}
+                            onClick={togglePin}
                             title={quickExec.pinned ? t('wf.unpin') : t('wf.pin')}
                             aria-pressed={quickExec.pinned}
-                            aria-label={`${quickExec.pinned ? t('wf.unpin') : t('wf.pin')} · ${quickExec.name}`}
+                            aria-label={pinLabel}
                           >
                             <Star size={14} fill={quickExec.pinned ? 'currentColor' : 'none'} />
                           </button>
                           <CopyIdPill id={quickExec.id} title={t('automation.copyId', quickExec.name)} />
                         </div>
                       </div>
+                      )}
                       {quickExec.description && <p className="qp-card-desc">{quickExec.description}</p>}
                       <div className="qe-command-preview">
-                        {selectedQuickExecId === quickExec.id ? (
+                        {isDetail ? (
                           <code className="qe-command-line" title={commandPreview}>{commandPreview}</code>
                         ) : (
                           <>
@@ -4366,62 +4506,25 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           <strong>{t('qe.pendingBadge')}</strong> {t('qe.pendingHint', pendingByQE.get(quickExec.id)?.program ?? '')}
                         </p>
                       )}
-                      <div className="qp-card-meta">
-                        <span>{quickExec.output_format.toUpperCase()}</span>
-                        <span>{quickExec.timeout_secs}s</span>
-                        {project && <span>{project.name}</span>}
-                        {quickExec.variables.length > 0 && <span>{t('qp.vars', quickExec.variables.length)}</span>}
-                      </div>
-                      <div className="qp-card-footer">
+                      {!isDetail && <div className="qp-card-meta">{meta}</div>}
+                      {/* KT-1898 — the open Quick Exec's actions are in its header; a list card keeps its tools, without Delete. */}
+                      {!isDetail && <div className="qp-card-footer">
                         <div className="qp-card-tools">
-                          {selectedQuickExecId !== quickExec.id && <button className="wf-icon-btn qp-card-tool-btn" onClick={() => setEditingQE(quickExec)} title={t('qe.edit')}>
+                          <button className="wf-icon-btn qp-card-tool-btn" onClick={() => setEditingQE(quickExec)} title={t('qe.edit')}>
                             <Eye size={12} />
-                          </button>}
+                          </button>
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
                             title={t('qe.export')}
-                            onClick={async () => {
-                              const result = await quickExecsApi.export(quickExec.id);
-                              triggerDownload(result.filename, result.blob);
-                              const notice = await exportRedactionNotice(result.blob, t);
-                              if (notice && toastProp) toastProp(notice, 'info');
-                            }}
+                            onClick={() => { void exportQe(); }}
                           >
                             <Download size={12} />
                           </button>
-                          <ConfirmDeleteButton
-                            className="wf-icon-btn qp-card-tool-btn"
-                            label={t('qe.delete')}
-                            confirmLabel={t('automation.deleteConfirmAction')}
-                            itemName={quickExec.name}
-                            testId={`qe-delete-${quickExec.id}`}
-                            impact={() => t('automation.deleteImpactNone')}
-                            onError={message => toastProp?.(message, 'error')}
-                            onConfirm={async () => {
-                              await quickExecsApi.delete(quickExec.id);
-                              if (runningQE?.id === quickExec.id) setRunningQE(null);
-                              if (selectedQuickExecId === quickExec.id) setSelectedQuickExecId(null);
-                              refetchQE();
-                            }}
-                          />
                         </div>
-                        <button
-                          className="qp-launch-btn"
-                          onClick={() => {
-                            if (isOpen) {
-                              setRunningQE(null);
-                              setRunQEState({ runId: null, busy: false, data: null, error: null, durationMs: null });
-                            } else {
-                              setRunningQE(quickExec);
-                              setRunVarsQE({});
-                              setRunQEState({ runId: null, busy: false, data: null, error: null, durationMs: null });
-                              if (quickExec.variables.length === 0) void handleRunQE(quickExec);
-                            }
-                          }}
-                        >
+                        <button className="qp-launch-btn" onClick={toggleRun}>
                           <Play size={12} /> {t('qe.run')}
                         </button>
-                      </div>
+                      </div>}
                       {isOpen && (
                         <div className="qp-launch-form qe-run-form">
                           <h3 className="text-xs font-medium">{t('wf.launchInputTitle')}</h3>
@@ -4451,14 +4554,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             />
                           )}
                           {quickExec.variables.length > 0 && (
-                            <button
+                            <Button
+                              variant="primary"
                               className="qp-launch-go-btn"
                               disabled={runQEState.busy || quickExec.variables.some(variable => (variable.source ?? 'user_input') === 'user_input' && variable.required && !promptVariableEffectiveValue(variable, runVarsQE[variable.name]).trim())}
                               onClick={() => void handleRunQE(quickExec)}
                             >
                               {runQEState.busy ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                               {t('qe.run')}
-                            </button>
+                            </Button>
                           )}
                           {(runQEState.busy || runQEState.error || runQEState.data !== null) && (
                             <RunStatusCard
@@ -4538,12 +4642,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 }}
               />
             )
-          ) : skillEntries.length === 0 ? (
-            <div className="wf-empty">
-              <p className="wf-empty-title">{t('automation.skill.empty')}</p>
-              <p className="wf-empty-hint">{t('automation.skill.emptyHint')}</p>
-            </div>
-          ) : (
+          ) : skillEntries.length === 0 ? null : (
             <div className="qp-list">
               {skillGroups.map(({ group, items }) => (
                 <section key={group} className="skill-group" data-skill-group={group} aria-label={t(skillGroupLabelKey(group))}>
@@ -4776,6 +4875,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     };
                     const trigger = env.workflow?.trigger;
                     setImportSkillChoices([]);
+                    setImportConnectionPicks({});
                     setImporting({
                       ...importing,
                       kind: detection.kind,
@@ -4827,6 +4927,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   }
                 }}
               />
+            ) : importing.done ? (
+              <>
+                <ConnectionImportFollowUps notes={importing.done} t={t} />
+                <div className="flex-row gap-3 mt-6">
+                  <span className="flex-1" />
+                  <button className="wf-small-btn wf-small-btn-accent" onClick={() => setImporting(null)}>
+                    {t('common.close')}
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <div className="wf-import-preview">
@@ -4871,6 +4981,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           disabled={importingSubmit}
                           t={t}
                         />
+                      )}
+                      <ConnectionImportRows
+                        needs={importConnections}
+                        picks={importConnectionPicks}
+                        onPick={setImportConnectionPicks}
+                        disabled={importingSubmit}
+                        t={t}
+                      />
+                      {(importSkills?.pasted_ids_replaced ?? 0) > 0 && (
+                        <p className="text-sm text-muted mt-4" role="note" data-testid="import-pasted-ids">
+                          {tp('imp.pastedIds', importSkills?.pasted_ids_replaced ?? 0)}
+                        </p>
                       )}
                       <p className="text-sm text-muted mt-4" role="note" data-testid="import-disabled-note">
                         {t('imp.workflowDisabledNote')}
@@ -4937,7 +5059,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}
-                    {t('imp.confirm')}
+                    {t(importing.kind === 'workflow' && connectionsPending(importConnections, importConnectionPicks)
+                      ? 'pages.import.confirmWithSetup' : 'imp.confirm')}
                   </button>
                 </div>
               </>
@@ -4946,6 +5069,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         </div>
       )}
       </section>
+      {confirmDialog}
     </div>
   );
 }

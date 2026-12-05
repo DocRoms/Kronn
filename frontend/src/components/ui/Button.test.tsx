@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Button, type ButtonSize, type ButtonVariant } from './Button';
 
 describe('Button', () => {
@@ -66,5 +69,10 @@ describe('Button', () => {
     expect(ref.current).toBe(screen.getByTestId('b'));
     expect(ref.current).toHaveClass('ui-button', 'extra');
     expect(ref.current).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('draws a link carrying the button classes without the link underline', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'Button.css'), 'utf8');
+    expect(css).toMatch(/(^|\n)a\.ui-button\s*\{[^}]*text-decoration:\s*none/);
   });
 });

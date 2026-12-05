@@ -10,6 +10,7 @@ import type {
 } from '../types/generated';
 import type { AgentSwitchTarget } from './AgentSwitchPicker';
 import { AgentCompareSelector } from './AgentCompareSelector';
+import { Button } from './ui/Button';
 import { toMessageTargets, type CompareTarget } from '../lib/compareTargets';
 
 const POLL_MS = 4000;
@@ -165,14 +166,17 @@ export function TdTalkPanel({
             }
           }}
         />
-        <button
+        {/* KT-1899 — the review dialog's one solid action. */}
+        <Button
           type="submit"
-          className="td-primary-btn"
+          variant="primary"
+          className="td-talk-send"
+          icon={<Send size={12} />}
           disabled={sending || !draft.trim() || targets.length === 0}
           data-testid="td-talk-send"
         >
-          <Send size={12} /> {t('techDebt.talk.send')}
-        </button>
+          {t('techDebt.talk.send')}
+        </Button>
       </form>
       {talk?.discussion_id && (
         <button type="button" className="td-link-btn" onClick={() => { if (talk.discussion_id) onOpenDiscussion(talk.discussion_id); }}>

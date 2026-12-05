@@ -124,7 +124,9 @@ describe('SetupWizard — step 0 (agents detection)', () => {
     await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
     const body = document.body.textContent!;
     expect(body).toContain('Kronn');
-    expect(body).toContain('Enter the grid');
+    // KT-1872 — the French wizard shows no English text.
+    expect(body).toContain('Entrez dans la grille');
+    expect(body).not.toContain('Enter the grid');
   });
 
   it('shows step indicators for Agents, Depots, Termine', async () => {
@@ -186,7 +188,7 @@ describe('SetupWizard — step 0 (agents detection)', () => {
     expect(buttons.some(b => b.textContent?.includes('Installer'))).toBe(true);
     expect(buttons.some(b => b.textContent === 'Activé' || b.textContent === 'Désactivé')).toBe(false);
     // The "still usable via npx" hint is preserved.
-    expect(document.body.textContent).toContain('runtime OK');
+    expect(document.body.textContent).toContain('runtime disponible — via npx');
   });
 
   it('under Docker: disables Install and shows the host-CLI note', async () => {
@@ -334,6 +336,29 @@ describe('SetupWizard — navigation to step 1 (repos)', () => {
     await passAccessStep();
 
     expect(document.body.textContent).toContain('my-project');
+  });
+
+  // KT-1869/KT-1872 — counts in French, through the plural forms.
+  it('counts the repositories and their AI files in French', async () => {
+    const agent = makeAgent({ installed: true });
+    vi.mocked(agentsApi.detect).mockResolvedValue([agent]);
+    vi.mocked(setupApi.getStatus).mockResolvedValue(makeStatus({
+      repos_detected: [
+        makeRepo({ name: 'one', path: '/repos/one', ai_configs: ['ClaudeMd'] }),
+        makeRepo({ name: 'two', path: '/repos/two', ai_configs: ['ClaudeMd', 'McpJson'] }),
+      ],
+    }));
+
+    await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
+    const continuerBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
+    await act(async () => { continuerBtn!.click(); });
+    await passAccessStep();
+
+    const body = document.body.textContent!;
+    expect(body).toContain('2 dépôts git trouvés.');
+    expect(body).toContain('1 fichier IA');
+    expect(body).toContain('2 fichiers IA');
+    expect(body).not.toMatch(/configs? AI/);
   });
 });
 

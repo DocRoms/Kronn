@@ -550,6 +550,9 @@ pub struct McpConfigDisplay {
     /// See `McpConfig::host_sync`.
     #[serde(default = "default_host_sync")]
     pub host_sync: HostSyncMode,
+    /// Favourite on the Plugins page (KT-1896), like `Discussion::pinned`.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub preferred_interface: PluginInterface,
     /// Display-safe warning when a persisted registry config no longer matches
@@ -937,9 +940,13 @@ pub struct UpdateMcpConfigRequest {
     pub include_general: Option<bool>,
     pub host_sync: Option<HostSyncMode>,
     pub preferred_interface: Option<PluginInterface>,
+    /// Pin/unpin as favourite; omit to leave untouched. Alone in a request, it
+    /// changes nothing else (no host sync, no secret needed).
+    #[serde(default)]
+    pub pinned: Option<bool>,
 }
 
-crate::debug_without_secrets!(UpdateMcpConfigRequest { label, args_override, is_global, include_general, host_sync, preferred_interface; masked: env });
+crate::debug_without_secrets!(UpdateMcpConfigRequest { label, args_override, is_global, include_general, host_sync, preferred_interface, pinned; masked: env });
 
 #[derive(Debug, Deserialize, TS)]
 #[ts(export)]

@@ -1,8 +1,42 @@
-/* KT-1884 — detail kind: one size under the page title, a line under it. */
+/* KT-1884 / KT-1898 — detail kind: the page's title, a line under it. */
 .ui-detail-header {
   min-height: var(--kr-control-h-lg);
   padding: var(--kr-space-3) var(--kr-space-4);
   border-bottom: 1px solid var(--kr-border);
+  /* Short of room (a side panel open, a narrow window), the actions wrap
+     under the identity instead of squeezing the title to « a… ». */
+  flex-wrap: wrap;
+  row-gap: var(--kr-space-2);
+}
+
+/* The identity keeps room for a readable title; past that, the actions wrap. */
+.ui-detail-header .ui-header-identity {
+  min-width: min(16rem, 100%);
+}
+
+/* Then the title line wraps: the id, the favourite and the status chips go
+   under the title rather than over the actions. */
+.ui-detail-header .ui-header-title-row {
+  flex-wrap: wrap;
+  row-gap: var(--kr-space-1);
+}
+
+.ui-detail-header .ui-header-meta,
+.ui-detail-header .ui-header-status {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* A chip never wraps inside its pill: the row wraps instead. */
+.ui-detail-header .ui-header-meta > *,
+.ui-detail-header .ui-header-status > *,
+.ui-detail-header .ui-header-description > * {
+  white-space: nowrap;
+}
+
+.ui-detail-header .ui-header-actions {
+  flex-wrap: wrap;
 }
 
 .ui-detail-header .ui-header-title {
@@ -15,4 +49,71 @@
 
 .ui-detail-header[data-compact] .ui-header-title {
   font-size: var(--kr-type-lg);
+}
+
+.ui-detail-header .ui-header-leading {
+  gap: var(--kr-space-2);
+}
+
+.ui-detail-header-icon {
+  display: grid;
+  place-items: center;
+  width: var(--kr-control-h-md);
+  height: var(--kr-control-h-md);
+  border-radius: var(--kr-radius-surface);
+  background: var(--kr-accent-bg);
+  color: var(--kr-accent);
+}
+
+.ui-detail-header[data-compact] .ui-detail-header-icon {
+  width: var(--kr-control-h-sm);
+  height: var(--kr-control-h-sm);
+}
+
+/* The way back to the list exists only where the list is hidden (under 640 px). */
+.ui-detail-header .ui-detail-header-back {
+  display: none;
+}
+
+/* Variant A (owner): under the first breakpoint the header wraps instead of
+   clipping: the full title, then the identity and status, then the actions. */
+@media (max-width: 639px) {
+  .ui-detail-header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .ui-detail-header .ui-detail-header-back {
+    display: inline-flex;
+  }
+
+  .ui-detail-header .ui-header-identity {
+    flex: 1 1 100%;
+    align-items: flex-start;
+  }
+
+  .ui-detail-header .ui-header-title-row {
+    flex-wrap: wrap;
+  }
+
+  .ui-detail-header .ui-header-title {
+    flex: 1 1 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .ui-detail-header .ui-header-meta,
+  .ui-detail-header .ui-header-status {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+
+  .ui-detail-header[data-compact] .ui-header-description {
+    white-space: normal;
+  }
+
+  .ui-detail-header .ui-header-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
 }

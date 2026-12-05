@@ -411,7 +411,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   text: they are the fingerprints of the documents on disk, captured after the
   validation child stopped.
   The regression samples are `AS_WRITTEN` in `db::insert_redaction_measure`.
-  [src: file: backend/src/core/redact.rs:3570-3585#redact_agent_output]
+  [src: file: backend/src/core/redact.rs:4162-4177#redact_agent_output]
 - **Measured on a corpus, not yet on a database.** `db::insert_redaction_measure`
   (ignored) runs the insert path over every Agent message of a copy of a database
   and/or over text files cut into message-sized chunks. On this repository (prose,
@@ -576,7 +576,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   [src: file: backend/src/core/strong_confirm.rs:126-137#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1049-1071#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs:1059-1081#DESTRUCTIVE_POSTS]
 
 ## Files
 

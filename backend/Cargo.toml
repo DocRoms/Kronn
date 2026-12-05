@@ -45,6 +45,7 @@ kronn-l0 = { path = "crates/l0", default-features = false }
 kronn-l1 = { path = "crates/l1", default-features = false }
 kronn-audit = { path = "crates/audit", default-features = false }
 kronn-lanes = { path = "crates/lanes", default-features = false }
+kronn-portability = { path = "crates/portability", default-features = false }
 kronn-l2 = { path = "crates/l2", default-features = false }
 kronn-plugins = { path = "crates/plugins", default-features = false }
 kronn-l3 = { path = "crates/l3", default-features = false }
@@ -113,6 +114,7 @@ kronn-l0 = { path = "crates/l0", default-features = false, features = ["test-sup
 kronn-l1 = { path = "crates/l1", default-features = false, features = ["test-support"] }
 kronn-audit = { path = "crates/audit", default-features = false, features = ["test-support"] }
 kronn-lanes = { path = "crates/lanes", default-features = false, features = ["test-support"] }
+kronn-portability = { path = "crates/portability", default-features = false, features = ["test-support"] }
 kronn-l2 = { path = "crates/l2", default-features = false, features = ["test-support"] }
 kronn-plugins = { path = "crates/plugins", default-features = false, features = ["test-support"] }
 kronn-l3 = { path = "crates/l3", default-features = false, features = ["test-support"] }

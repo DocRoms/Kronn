@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { discussionPath, livePagePath, workflowPath } from '../lib/routes';
 import {
-  Activity, Archive, CheckCircle2, CheckSquare2, ChevronDown, ChevronRight,
-  Braces, Clock3, Database, Download, ExternalLink, FileCode2, FileDown, GitCompare,
-  History, Info, ListChecks, Loader2, MessageSquare, Pencil, Play, RefreshCw,
+  Activity, Archive, CheckCircle2, ChevronDown, ChevronRight,
+  Braces, Clock3, Copy, Database, Download, ExternalLink, FileCode2, FileDown, FlaskConical, Folder, GitCompare,
+  History, Info, LayoutGrid, Loader2, MessageSquare, Pencil, Play, RefreshCw,
   PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Workflow, X,
 } from 'lucide-react';
 import type {
   LivePage, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
-  LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder,
+  LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder, StepArtifactLink,
 } from '../types/generated';
-import { ArtifactRunFolders } from '../components/ArtifactRunFolders';
 import { artifactRowLabel, folderLabel, visibleRunFolders } from '../lib/stepArtifacts';
 import { docs as docsApi, pages as pagesApi, workflows as workflowsApi } from '../lib/api';
 import { datasetRecords, recordsToRows } from '../lib/live-page-csv';
@@ -18,7 +17,11 @@ import { formatBytes, pageHtmlWeight } from '../lib/live-page-weight';
 import { replayQueue } from '../lib/live-page-replay';
 import { HtmlWeightBadge } from '../components/HtmlWeightBadge';
 import { DatasetWeightBadge } from '../components/DatasetWeightBadge';
-import { DetailHeaderShell } from '../components/DetailHeaderShell';
+import { DetailHeader } from '../components/ui/DetailHeader';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
+import { StatusBadge } from '../components/ui/StatusBadge';
 import {
   buildSandboxDocument,
   hostTheme,
@@ -31,8 +34,9 @@ import {
 import { extractActionSkin } from '../lib/live-page-action-skin';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { ArtifactImportDialog } from '../components/ArtifactImportDialog';
-import { ExportNotCarriedDialog } from '../components/ExportNotCarriedDialog';
-import type { NotCarried } from '../types/generated';
+import { ExportCitedDialog } from '../components/ExportCitedDialog';
+import { citedIn } from '../lib/exportReport';
+import type { CitedObject, WorkflowSummary } from '../types/generated';
 import { triggerDownload } from '../lib/downloadBlob';
 import { exportRedactionNotice } from '../lib/redactedFields';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
@@ -48,12 +52,13 @@ import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
-import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
-import { CollectionRowActions } from '../components/CollectionRowActions';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
-import { SidePanelShell } from '../components/SidePanelShell';
-import { CollectionShell } from '../components/CollectionShell';
-import { CollectionProjectTree } from '../components/CollectionProjectTree';
+import { DetailSidePanel } from '../components/detailPanels';
+import { CollectionShell, type CollectionSectionsContext } from '../components/CollectionShell';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
+import { useToast } from '../hooks/useToast';
+import { getProjectGroup } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -73,6 +78,7 @@ import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
 import { userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
+import { useCollectionView } from '../hooks/useCollectionView';
 import {
   livePageMosaicLayouts,
   standaloneLivePageMosaicUrl,
@@ -84,7 +90,6 @@ import './DiscussionsPage.css';
 import './PagesPage.css';
 
 type ArtifactPanelTab = 'sync' | 'details';
-const ARTIFACT_PANEL_TABS: ArtifactPanelTab[] = ['sync', 'details'];
 
 const REFRESH_MS = 30_000;
 const PAGE_NAVIGATION_STORAGE_KEY = 'kronn:pageNavigation';
@@ -135,6 +140,11 @@ function readCollapsedPageSections(): Set<string> {
     return new Set(['archives']);
   }
 }
+
+// Section ids of the list; the collapsed ones persist under PAGE_COLLAPSED_STORAGE_KEY.
+const RUN_SECTION = 'run::';
+const RUN_FOLDERS_SECTION = 'run-folders';
+const NO_PROJECT_SECTION = '__global__';
 
 function byMostRecentlyUpdated(
   left: Pick<LivePage, 'updated_at'>,
@@ -187,6 +197,9 @@ function useDismissibleDetails<T extends HTMLDetailsElement>() {
 
 interface PagesPageProps {
   projects?: Project[];
+  /** The workflow list, to tell an Artifact refreshed on its own (cron, watch,
+   *  tracker) from one synced by hand. */
+  workflows?: WorkflowSummary[];
   /** A Page to open once the library is loaded, when the page keeps its own selection. */
   initialSelectedPageId?: string | null;
   onInitialSelectionConsumed?: () => void;
@@ -203,6 +216,7 @@ interface PagesPageProps {
 
 export function PagesPage({
   projects = [],
+  workflows,
   initialSelectedPageId,
   onInitialSelectionConsumed,
   selectedPageId,
@@ -210,7 +224,7 @@ export function PagesPage({
   onNavigateWorkflow,
   onNavigateDiscussion,
 }: PagesPageProps) {
-  const { locale, t } = useT();
+  const { locale, t, tp } = useT();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const isMobile = useIsMobile();
   const [initialPageNavigation] = useState(readPageNavigation);
@@ -232,6 +246,8 @@ export function PagesPage({
   const [loadedComparison, setLoadedComparison] = useState<LivePageRevision | null>(null);
   const requestedComparisonRef = useRef<string | null>(null);
   const [query, setQuery] = useState('');
+  // KT-1894 — "Favourites only" survives a reload.
+  const pageView = useCollectionView('pages');
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(readCollapsedPageSections);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [editingHtml, setEditingHtml] = useState(false);
@@ -274,9 +290,21 @@ export function PagesPage({
   const [importOpen, setImportOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<{ pageId: string; text: string } | null>(null);
   const closeImport = useCallback(() => setImportOpen(false), []);
+  const openImport = useCallback(() => setImportOpen(true), []);
   const artifactExportInFlight = useRef(false);
   type ArtifactExportFile = { pageId: string; filename: string; blob: Blob };
-  const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { notCarried: NotCarried[] }) | null>(null);
+  const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { cited: CitedObject[]; excluded: string[] }) | null>(null);
+  const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
+  const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
+  // KT-2206 — the latest rebuild of the summary's file: an older answer, or
+  // one that lands after Cancel or Download, is dropped.
+  const artifactRebuild = useRef(0);
+  const closeArtifactSummary = () => {
+    artifactRebuild.current += 1;
+    setPendingArtifactBusy(false);
+    setPendingArtifactError(null);
+    setPendingArtifactExport(null);
+  };
   const finishArtifactExport = async ({ pageId, filename, blob }: ArtifactExportFile) => {
     triggerDownload(filename, blob);
     const notice = await exportRedactionNotice(blob, t);
@@ -285,20 +313,22 @@ export function PagesPage({
   const exportArtifact = async () => {
     if (!detail || artifactExportInFlight.current) return;
     artifactExportInFlight.current = true; setExportBusy('json'); setExportNotice(null);
+    // Only the latest export's answer opens the summary or downloads.
+    const request = ++artifactRebuild.current;
     try {
       const bundle = await pagesApi.exportArtifact(detail.id);
+      if (request !== artifactRebuild.current) return;
       const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
       const pending = { pageId: detail.id, filename: `${detail.slug}.kronn-artifact.json`, blob };
       setError(null);
-      // What the file names and does not hold is shown before it leaves.
-      const notCarried = bundle.not_carried ?? [];
-      if (notCarried.length > 0) setPendingArtifactExport({ ...pending, notCarried });
+      // What the steps cite by id is summed up before the file leaves.
+      const cited = citedIn(bundle);
+      if (cited.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [] });
       else await finishArtifactExport(pending);
-    } catch (cause) { setError(userError(cause)); }
+    } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
   };
   const exportMenuRef = useDismissibleDetails<HTMLDetailsElement>();
-  const mosaicMenuRef = useDismissibleDetails<HTMLDetailsElement>();
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const [datasetUsage, setDatasetUsage] = useState<LivePageDatasetUsage[]>([]);
   const [datasetExportBusy, setDatasetExportBusy] = useState(false);
@@ -572,6 +602,11 @@ export function PagesPage({
 
   // What the button label counts and what a click replays: one definition
   // (`replayQueue`), so the count never promises a run the click skips.
+  // KT-1899 — Sync takes Open's place as the solid action only for an Artifact
+  // whose linked workflows all wait for a person (no cron, watch or tracker).
+  const syncByHand = workflows !== undefined && linkedWorkflows.length > 0
+    && !linkedWorkflows.some(link => link.enabled
+      && (workflows.find(summary => summary.id === link.id)?.trigger_type ?? 'manual') !== 'manual');
   const queuedWorkflows = replayQueue(linkedWorkflows, id => workflowRuns[id]?.state === 'running');
   const anyWorkflowRunning = linkedWorkflows.some(workflow => workflowRuns[workflow.id]?.state === 'running');
   // A run-all batch is global (its guard survives a Page switch), so it blocks
@@ -600,30 +635,6 @@ export function PagesPage({
     }
   });
 
-  // `document` is the iframe markup in this component, hence window.document.
-  // The side panel closes on Escape and on a click outside it (the trigger
-  // toggles it on its own).
-  useEffect(() => {
-    if (!sidePanel) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        sidePanelRef.current?.contains(target)
-        || syncTriggerRef.current?.contains(target)
-        || detailsTriggerRef.current?.contains(target)
-      ) return;
-      setSidePanel(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) closeSidePanel();
-    };
-    window.document.addEventListener('mousedown', onPointerDown);
-    window.document.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.document.removeEventListener('mousedown', onPointerDown);
-      window.document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [sidePanel, closeSidePanel]);
 
   // The detail alone: a panel that fails to load must not keep the HTML the
   // user is asked about out of the view.
@@ -849,14 +860,11 @@ export function PagesPage({
   }, [detail]);
 
   // Returns whether the action actually applied — the shell only leaves its
-  // own selection mode when this resolves `true` (a cancelled confirm or a
-  // failed request must leave the selection exactly as the user left it).
+  // own selection mode when this resolves `true` (a failed request must leave
+  // the selection exactly as the user left it). KT-1895 — the shell asks
+  // before an archive or a delete.
   const runBulkAction = useAsyncGuard(async (action: 'archive' | 'restore' | 'delete', ids: string[]): Promise<boolean> => {
     if (ids.length === 0) return false;
-    const confirmationKey = action === 'delete'
-      ? 'pages.bulk.confirmDelete'
-      : action === 'archive' ? 'pages.bulk.confirmArchive' : null;
-    if (confirmationKey && !window.confirm(t(confirmationKey, ids.length))) return false;
     try {
       if (action === 'delete') {
         await Promise.all(ids.map(id => pagesApi.delete(id)));
@@ -871,6 +879,22 @@ export function PagesPage({
       return false;
     }
   });
+
+  // KT-1895 — one Artifact, from its row or its header: archiving and
+  // deleting ask in a ConfirmDialog that names it, as the bulk actions do.
+  const runOneAction = useCallback(async (action: 'archive' | 'restore' | 'delete', target: { id: string; title: string }) => {
+    if (action !== 'restore') {
+      const named = t('collection.confirm.itemName', target.title);
+      const confirmed = await confirm({
+        title: tp(action === 'delete' ? 'pages.bulk.deleteTitle' : 'pages.bulk.archiveTitle', 1),
+        message: action === 'delete' ? `${named}\n${t('collection.confirm.irreversible')}` : named,
+        confirmLabel: tp(action === 'delete' ? 'pages.bulk.deleteAction' : 'pages.bulk.archiveAction', 1),
+        tone: action === 'delete' ? 'danger' : 'primary',
+      });
+      if (!confirmed) return false;
+    }
+    return runBulkAction(action, [target.id]);
+  }, [confirm, runBulkAction, t, tp]);
 
   // KT-1990 — « Delete the folder »: the run's Artifacts go, the run stays.
   const deleteRunFolder = useAsyncGuard(async (folder: StepArtifactFolder): Promise<boolean> => {
@@ -912,6 +936,175 @@ export function PagesPage({
       return next;
     });
   }, []);
+
+  // ─── The list: row data and sections, the shell draws them (KT-1893) ───
+  const { toast, ToastContainer } = useToast();
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const getPageId = useCallback((page: LivePage) => page.id, []);
+  const getPagePath = useCallback((page: LivePage) => livePagePath(page.id), []);
+  const getPageLabel = useCallback((page: LivePage) => page.title, []);
+  const isPageFavorite = useCallback((page: LivePage) => page.pinned, []);
+  const togglePageFavorite = useCallback((page: LivePage) => { void updatePage(page, { pinned: !page.pinned }); }, [updatePage]);
+  const getPageSearchText = useCallback((page: LivePage) => `${page.title} ${page.slug}`, []);
+  // A run's Artifact is named by its execution in the folder, by its title elsewhere.
+  const runLinks = useMemo(() => new Map<string, StepArtifactLink>(runFolders.flatMap(folder => folder.artifacts.map(
+    link => [`${RUN_SECTION}${folder.run_id}:${link.page_id}`, link] as const,
+  ))), [runFolders]);
+  const pageRow = useMemo<CollectionRowModel<LivePage>>(() => {
+    const linkIn = (page: LivePage, sectionId: string | null) => (
+      sectionId?.startsWith(RUN_SECTION) ? runLinks.get(`${sectionId}:${page.id}`) : undefined
+    );
+    const copyId = (id: string) => {
+      void Promise.resolve()
+        .then(() => navigator.clipboard.writeText(id))
+        .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+    };
+    return {
+      getAccessibleLabel: page => t('pages.open', page.title),
+      getTitle: (page, state) => {
+        const link = linkIn(page, state.sectionId);
+        return link ? artifactRowLabel(link, t('wf.shadow.compare.main')) : page.title;
+      },
+      getTitleHint: (page, state) => (linkIn(page, state.sectionId) ? page.title : undefined),
+      getMeta: (page, state) => <>
+        {linkIn(page, state.sectionId)?.step_name ?? page.slug}
+        <HtmlWeightBadge bytes={page.html_size_bytes} variant="list" />
+      </>,
+      rowActions: page => [
+        { id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(page.id) },
+        page.archived
+          ? { id: 'restore', label: t('pages.restore'), icon: <RotateCcw />, onSelect: () => { void runOneAction('restore', page); } }
+          : { id: 'archive', label: t('pages.archive'), icon: <Archive />, onSelect: () => { void runOneAction('archive', page); } },
+      ],
+      destructiveRowAction: page => ({ id: 'delete', label: t('pages.delete'), icon: <Trash2 />, onSelect: () => { void runOneAction('delete', page); } }),
+    };
+  }, [runOneAction, runLinks, t, toast]);
+
+  // KT-2033 — once the question closes, the focus comes back to the folders:
+  // the folder's « … » when nothing was deleted, else the next or the previous
+  // folder, the section that held them, the section after or before it, else
+  // the search field. The sections around are read before the delete.
+  const deleteFolderKeepingFocus = async (folder: StepArtifactFolder, runIds: string[]) => {
+    const sectionNode = (id: string) => [...window.document.querySelectorAll<HTMLElement>('.live-pages-list .collection-section')]
+      .find(node => node.dataset.sectionId === id) ?? null;
+    const toggleIn = (node: Element | null) => node?.querySelector<HTMLElement>(':scope > .collection-section-header > .collection-section-toggle') ?? null;
+    const sibling = (node: Element | null, side: 'nextElementSibling' | 'previousElementSibling') => {
+      for (let next = node?.[side] ?? null; next; next = next[side]) {
+        const toggle = toggleIn(next);
+        if (toggle) return toggle;
+      }
+      return null;
+    };
+    const index = runIds.indexOf(folder.run_id);
+    const neighbour = runIds[index + 1] ?? runIds[index - 1];
+    const group = sectionNode(RUN_FOLDERS_SECTION);
+    const following = sibling(group, 'nextElementSibling');
+    const preceding = sibling(group, 'previousElementSibling');
+    const search = group?.closest('.collection-shell-sidebar')?.querySelector<HTMLElement>('.collection-shell-search input') ?? null;
+    const deleted = await deleteRunFolder(folder).catch(() => false);
+    requestAnimationFrame(() => {
+      const target = !deleted
+        ? sectionNode(`${RUN_SECTION}${folder.run_id}`)?.querySelector<HTMLElement>(':scope > .collection-section-header [aria-haspopup="menu"]')
+        : [neighbour ? toggleIn(sectionNode(`${RUN_SECTION}${neighbour}`)) : null, toggleIn(sectionNode(RUN_FOLDERS_SECTION)), following, preceding, search]
+          .find(node => node?.isConnected);
+      target?.focus();
+    });
+  };
+
+  const pageSections = ({ visibleItems, selectionMode }: CollectionSectionsContext<LivePage>): CollectionSection<LivePage>[] => {
+    // A search unfolds every section; selection unfolds the full lists it keeps.
+    const searching = query.trim() !== '';
+    const folded = (id: string) => isSectionCollapsed(id);
+    const foldedInMode = (id: string) => !selectionMode && isSectionCollapsed(id);
+    const holdsOpenRow = (items: LivePage[]) => items.some(page => page.id === selectedId);
+    const active = visibleItems.filter(page => !page.archived);
+    const favorites = selectionMode ? [] : active.filter(page => page.pinned);
+    // KT-1990 — a run's renders live in its folder; selection mode lists them with the others.
+    const visibleIds = new Set(visibleItems.map(page => page.id));
+    const folders = selectionMode ? [] : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
+    const loose = active.filter(page => selectionMode || !runFolderPageIds.has(page.id));
+    const recent = selectionMode ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
+    const archived = visibleItems.filter(page => page.archived);
+    const toggle = (id: string) => () => toggleSection(id);
+
+    const runIds = folders.map(view => view.folder.run_id);
+    const runSections = folders.map(({ folder, items }): CollectionSection<LivePage> => {
+      const label = folderLabel(folder, t);
+      const runPages = items.map(item => item.page);
+      const ids = runPages.map(page => page.id);
+      return {
+        id: `${RUN_SECTION}${folder.run_id}`,
+        label,
+        hint: label,
+        items: runPages,
+        // A folder opens on request, or by itself while it holds the open row or a search runs.
+        collapsed: !(searching || openRuns.has(folder.run_id) || holdsOpenRow(runPages)),
+        onToggle: () => setOpenRuns(current => {
+          const next = new Set(current);
+          if (next.has(folder.run_id)) next.delete(folder.run_id); else next.add(folder.run_id);
+          return next;
+        }),
+        actionsLabel: `${t('pages.runFolders.actions')} · ${label}`,
+        actions: [{
+          id: 'mosaic', label: t('pages.runFolders.openMosaic'), icon: <LayoutGrid />, disabled: ids.length < 2,
+          hint: ids.length < 2 ? t('pages.mosaic.minimum') : undefined,
+          onSelect: () => { window.open(standaloneLivePageMosaicUrl(ids), '_blank', 'noopener,noreferrer'); },
+        }],
+        destructiveAction: {
+          id: 'delete-folder', label: t('pages.runFolders.deleteFolder'), icon: <Trash2 />,
+          onSelect: () => { void deleteFolderKeepingFocus(folder, runIds); },
+        },
+      };
+    });
+
+    // The project tree: no project first, then each organisation ("Local" last), headed only when there are several.
+    const treeCollapsed = (id: string) => !selectionMode && !searching && collapsedSections.has(id);
+    const byProject = new Map<string | null, LivePage[]>();
+    for (const page of loose) byProject.set(page.project_id, [...(byProject.get(page.project_id) ?? []), page]);
+    const projectSections: CollectionSection<LivePage>[] = [];
+    const noProject = byProject.get(null) ?? [];
+    if (noProject.length > 0) projectSections.push({
+      id: NO_PROJECT_SECTION, label: t('disc.noProject'), icon: <FileCode2 size={12} />, items: noProject,
+      collapsed: treeCollapsed(NO_PROJECT_SECTION), onToggle: toggle(NO_PROJECT_SECTION),
+    });
+    const local = t('disc.local');
+    const orgs = new Map<string, Project[]>();
+    for (const project of projects) {
+      if ((byProject.get(project.id) ?? []).length === 0) continue;
+      const org = getProjectGroup(project, local, local);
+      orgs.set(org, [...(orgs.get(org) ?? []), project]);
+    }
+    const orgEntries = [...orgs.entries()].sort(([a], [b]) => (a === local ? 1 : b === local ? -1 : a.localeCompare(b)));
+    for (const [org, orgProjects] of orgEntries) {
+      const folders = orgProjects.map((project): CollectionSection<LivePage> => {
+        const items = byProject.get(project.id) ?? [];
+        return {
+          id: project.id, label: project.name, icon: <Folder size={12} />, items,
+          collapsed: treeCollapsed(project.id) && !holdsOpenRow(items), onToggle: toggle(project.id),
+        };
+      });
+      if (orgEntries.length === 1) projectSections.push(...folders);
+      else projectSections.push({
+        id: `org::${org}`, label: org, count: folders.reduce((sum, folder) => sum + (folder.items?.length ?? 0), 0),
+        collapsed: treeCollapsed(`org::${org}`), onToggle: toggle(`org::${org}`), sections: folders,
+      });
+    }
+
+    const out: CollectionSection<LivePage>[] = [];
+    if (favorites.length > 0) out.push({ id: 'favorites', label: t('pages.filter.favorites'), icon: <Star size={12} />, items: favorites, collapsed: folded('favorites'), onToggle: toggle('favorites') });
+    if (recent.length > 0) out.push({ id: 'recent', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, collapsed: folded('recent'), onToggle: toggle('recent') });
+    if (runSections.length > 0) out.push({
+      id: RUN_FOLDERS_SECTION, label: t('pages.runFolders.title'), icon: <FlaskConical size={12} />,
+      count: folders.reduce((sum, view) => sum + view.items.length, 0),
+      collapsed: folded(RUN_FOLDERS_SECTION), onToggle: toggle(RUN_FOLDERS_SECTION), sections: runSections,
+    });
+    if (loose.length > 0) out.push({
+      id: 'projects', label: t('projects.title'), icon: <FileCode2 size={12} />, count: loose.length,
+      collapsed: foldedInMode('projects'), onToggle: toggle('projects'), sections: projectSections,
+    });
+    if (archived.length > 0) out.push({ id: 'archives', label: t('pages.filter.archived'), icon: <Archive size={12} />, items: archived, collapsed: foldedInMode('archives'), onToggle: toggle('archives') });
+    return out;
+  };
 
   const revisionHtml = detail?.revision.html ?? '';
   const actionSkin = useMemo(() => extractActionSkin(revisionHtml), [revisionHtml]);
@@ -957,50 +1150,6 @@ export function PagesPage({
       default: return t('pages.mosaic.layout.auto');
     }
   }, [t]);
-  const positionMosaicMenu = useCallback(() => {
-    const menu = mosaicMenuRef.current;
-    const trigger = menu?.querySelector('summary');
-    const popover = menu?.querySelector<HTMLElement>('.live-pages-mosaic-popover');
-    if (!menu || !trigger || !popover) return;
-
-    const viewportMargin = 8;
-    const triggerGap = 6;
-    const preferredWidth = 224;
-    const triggerRect = trigger.getBoundingClientRect();
-    const width = Math.min(preferredWidth, Math.max(0, window.innerWidth - viewportMargin * 2));
-    const desiredHeight = Math.min(
-      popover.scrollHeight || 260,
-      Math.max(0, window.innerHeight - viewportMargin * 2),
-    );
-    const availableBelow = Math.max(
-      0,
-      window.innerHeight - viewportMargin - triggerRect.bottom - triggerGap,
-    );
-    const availableAbove = Math.max(0, triggerRect.top - viewportMargin - triggerGap);
-    const opensUp = desiredHeight > availableBelow && availableAbove > availableBelow;
-    const maxHeight = opensUp ? availableAbove : availableBelow;
-    const renderedHeight = Math.min(desiredHeight, maxHeight);
-    const left = Math.min(
-      Math.max(viewportMargin, triggerRect.right - width),
-      Math.max(viewportMargin, window.innerWidth - viewportMargin - width),
-    );
-    const top = opensUp
-      ? Math.max(viewportMargin, triggerRect.top - triggerGap - renderedHeight)
-      : triggerRect.bottom + triggerGap;
-
-    menu.dataset.placement = opensUp ? 'up' : 'down';
-    menu.style.setProperty('--mosaic-popover-left', `${left}px`);
-    menu.style.setProperty('--mosaic-popover-top', `${top}px`);
-    menu.style.setProperty('--mosaic-popover-width', `${width}px`);
-    menu.style.setProperty('--mosaic-popover-max-height', `${maxHeight}px`);
-  }, [mosaicMenuRef]);
-  useEffect(() => {
-    const reposition = () => {
-      if (mosaicMenuRef.current?.open) positionMosaicMenu();
-    };
-    window.addEventListener('resize', reposition);
-    return () => window.removeEventListener('resize', reposition);
-  }, [mosaicMenuRef, positionMosaicMenu]);
   const document = useMemo(
     () => revisionHtml ? buildSandboxDocument(revisionHtml, bridgeChannel, hostTheme(), hostThemeTokens()) : '',
     [bridgeChannel, revisionHtml],
@@ -1062,40 +1211,111 @@ export function PagesPage({
   // La Page suit le thème de Kronn, pas celui du système.
   useLivePageTheme(iframeRef, bridgeChannel);
 
+  // The header's Open and Sync: one of them is the solid action (syncByHand).
+  const openAction = detail && (
+    <a
+      key="open"
+      className="ui-button"
+      data-variant={syncByHand ? 'neutral' : 'primary'}
+      data-size="md"
+      href={standaloneLivePageUrl(detail.id)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={t('pages.openInNewTab', detail.title)}
+      title={t('pages.openInNewTab', detail.title)}
+    >
+      <span className="ui-button-icon" aria-hidden="true"><ExternalLink /></span>
+      <span className="ui-button-label">{t('pages.openInNewTabLabel')}</span>
+    </a>
+  );
+  // Sync opens the side panel's sync tab, so it stays a toggle button.
+  const syncAction = (
+    <Button
+      key="sync"
+      variant={syncByHand ? 'primary' : 'neutral'}
+      icon={<RefreshCw />}
+      data-testid="live-page-refresh-menu"
+      data-state={lastRefreshAt ? 'synced' : 'waiting'}
+      title={lastRefreshAt
+        ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
+        : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
+      aria-expanded={sidePanel === 'sync'}
+      aria-controls="live-page-side-panel"
+      onClick={() => toggleSidePanel('sync')}
+      ref={syncTriggerRef}
+    >
+      {t('pages.syncAction')}
+    </Button>
+  );
+
   return (
     <div className="live-pages" data-testid="live-pages-page">
+      <ToastContainer />
       <CollectionShell<LivePage>
         sidebarOnly
         sidebarClassName="disc-sidebar live-pages-list"
         ariaLabel={t('pages.title')}
         items={pages}
-        getId={page => page.id}
-        getItemPath={page => livePagePath(page.id)}
-        getLabel={page => `${page.title} ${page.slug}`}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+        getId={getPageId}
+        getItemPath={getPagePath}
+        getLabel={getPageLabel}
+        // The search also reads the slug.
+        getSearchText={getPageSearchText}
+        isFavorite={isPageFavorite}
+        onToggleFavorite={togglePageFavorite}
+        persistence={{ query, onQueryChange: setQuery, favoritesOnly: pageView.view.favoritesOnly, onFavoritesOnlyChange: pageView.setFavoritesOnly }}
         selectedId={selectedId}
         onSelect={id => { const page = pages.find(item => item.id === id); if (page) void select(page); }}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         globalSearchShortcut
-        showSearchClear
         isMobile={isMobile}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
         title={t('pages.title')}
         titleCount={pages.length}
-        hideSelectMultipleMenu
-        headerActions={({ enterSelectionMode }) => <>
-          <button type="button" className="disc-icon-btn" onClick={() => setImportOpen(true)} title={t('pages.import.title')} aria-label={t('pages.import.title')}><Upload size={16} /></button>
-          <button type="button" className="disc-icon-btn" onClick={enterSelectionMode} title={t('pages.bulk.start')} aria-label={t('pages.bulk.start')}><ListChecks size={16} /></button>
-          <button type="button" className="disc-icon-btn collection-shell-primary-action" onClick={() => void refresh()} title={t('pages.refresh')} aria-label={t('pages.refresh')}><RefreshCw size={15} className={loading ? 'spin' : undefined} /></button>
-        </>}
+        // KT-1897 — importing is how a person adds an Artifact: the list's +.
+        createAction={{ label: t('pages.import.title'), onSelect: openImport }}
+        empty={{
+          firstUse: { title: t('pages.empty'), description: t('pages.emptyDescription') },
+          noResult: { title: t('pages.noSearchResults') },
+        }}
+        loadState={pages.length > 0 ? undefined : loading ? 'loading' : error ? 'failed' : undefined}
+        menuActions={[{
+          id: 'refresh',
+          label: t('pages.refresh'),
+          icon: <RefreshCw size={14} className={loading ? 'spin' : undefined} />,
+          onSelect: () => { void refresh(); },
+        }]}
+        row={pageRow}
+        sections={pageSections}
         actions={[
+          {
+            // KT-1895 — a mosaic of the selection, in the layout chosen from its menu.
+            id: 'mosaic',
+            label: t('pages.mosaic.open', selectedIds.size),
+            icon: <PanelsTopLeft size={14} />,
+            disabled: items => items.length < 2,
+            disabledTitle: () => t('pages.mosaic.minimum'),
+            choices: items => {
+              const ids = items.map(page => page.id);
+              return livePageMosaicLayouts(ids.length).map(layout => ({
+                id: layout,
+                label: mosaicLayoutLabel(layout),
+                icon: <span className="live-pages-mosaic-layout-preview" data-layout={layout}><i /><i /><i /></span>,
+                onSelect: () => { window.open(standaloneLivePageMosaicUrl(ids, layout), '_blank', 'noopener,noreferrer'); },
+              }));
+            },
+          },
           {
             id: 'archive',
             label: t('pages.archive'),
             icon: <Archive size={14} />,
             disabled: items => items.length === 0,
+            confirm: items => ({
+              title: tp('pages.bulk.archiveTitle', items.length),
+              confirmLabel: tp('pages.bulk.archiveAction', items.length),
+            }),
             onSelect: async items => {
               if (!await runBulkAction('archive', items.map(p => p.id))) throw new Error('archive not applied');
             },
@@ -1115,6 +1335,11 @@ export function PagesPage({
             icon: <Trash2 size={14} />,
             danger: true,
             disabled: items => items.length === 0,
+            confirm: items => ({
+              title: tp('pages.bulk.deleteTitle', items.length),
+              confirmLabel: tp('pages.bulk.deleteAction', items.length),
+              message: t('collection.confirm.irreversible'),
+            }),
             onSelect: async items => {
               if (!await runBulkAction('delete', items.map(p => p.id))) throw new Error('delete not applied');
             },
@@ -1123,204 +1348,24 @@ export function PagesPage({
         labels={{
           search: t('pages.search'),
           favorites: t('pages.filter.favorites'),
-          clearFilters: t('pages.clearSearch'),
-          moreActions: t('pages.title'),
+          moreActions: t('collection.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
-          selectItem: t('pages.bulk.selected', 1),
-          cancelSelection: t('pages.bulk.cancel'),
-          selectedCount: count => t('pages.bulk.selected', count),
+          selectItem: t('collection.selectItem'),
+          rowActions: t('collection.moreActions'),
+          addFavorite: t('pages.favorite'),
+          removeFavorite: t('pages.unfavorite'),
         }}
         slots={{
-          selectionActionsExtra: ({ items }) => {
-            const ids = items.map(p => p.id);
-            return <details
-              className="live-pages-mosaic-menu"
-              ref={mosaicMenuRef}
-              onToggle={event => { if (event.currentTarget.open) positionMosaicMenu(); }}
-            >
-              <summary
-                aria-label={ids.length >= 2 ? t('pages.mosaic.open', ids.length) : t('pages.mosaic.minimum')}
-                aria-disabled={ids.length < 2}
-                title={ids.length >= 2 ? t('pages.mosaic.open', ids.length) : t('pages.mosaic.minimum')}
-                onClick={event => { if (ids.length < 2) event.preventDefault(); }}
-              >
-                <PanelsTopLeft size={14} />
-              </summary>
-              {ids.length >= 2 && (
-                <div className="live-pages-mosaic-popover">
-                  <strong>{t('pages.mosaic.chooseLayout')}</strong>
-                  {livePageMosaicLayouts(ids.length).map(layout => (
-                    <a
-                      key={layout}
-                      href={standaloneLivePageMosaicUrl(ids, layout)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        if (mosaicMenuRef.current) mosaicMenuRef.current.open = false;
-                        setSelectedIds(new Set());
-                      }}
-                    >
-                      <span className="live-pages-mosaic-layout-preview" data-layout={layout} aria-hidden="true">
-                        <i /><i /><i />
-                      </span>
-                      <span>{mosaicLayoutLabel(layout)}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </details>;
-          },
-          renderList: ({ visibleItems, getRowProps, canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-            const visibleActive = visibleItems.filter(page => !page.archived);
-            const visibleFavorites = canMultiSelect ? [] : visibleActive.filter(page => page.pinned);
-            // KT-1990 — a run's renders live in its folder; selection mode lists them with the others.
-            const inRunFolder = (page: LivePage) => !canMultiSelect && runFolderPageIds.has(page.id);
-            const visibleIds = new Set(visibleItems.map(page => page.id));
-            const folderViews = canMultiSelect
-              ? []
-              : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
-            const visibleLoose = visibleActive.filter(page => !inRunFolder(page));
-            const visibleRecent = canMultiSelect
-              ? []
-              : visibleLoose
-                .filter(page => !page.pinned)
-                .sort(byMostRecentlyUpdated)
-                .slice(0, 10);
-            const visibleArchived = visibleItems.filter(page => page.archived);
-            const collapsedInCurrentMode = (section: string) => (
-              !canMultiSelect && isSectionCollapsed(section)
-            );
-            const row = (page: LivePage, keyPrefix: string, shown?: { title: string; meta: string }) => {
-              const rowProps = getRowProps(page);
-              const selected = isMultiSelected(page);
-              return <div className="disc-swipe-wrap live-page-row" key={`${keyPrefix}-${page.id}`}>
-                <div className="disc-item" data-active={page.id === selectedId} data-selected={selected}>
-                  <button
-                    type="button"
-                    {...rowProps}
-                    className={`${rowProps.className} disc-item-open`}
-                    // Selection mode toggles the row directly: going through
-                    // the shared row click would also auto-collapse a mobile
-                    // sidebar, closing the list after the very first pick.
-                    onClick={canMultiSelect ? () => toggleMultiSelection(page.id) : rowProps.onClick}
-                    aria-label={canMultiSelect ? t('pages.select', page.title) : t('pages.open', page.title)}
-                    role={canMultiSelect ? 'checkbox' : undefined}
-                    aria-checked={canMultiSelect ? selected : undefined}
-                  >
-                    {canMultiSelect && <span className="disc-item-selection-box" data-selected={selected} aria-hidden="true">{selected && <CheckSquare2 size={12} />}</span>}
-                    <span className="disc-item-content"><span className="disc-item-title"><span className="disc-item-title-text" title={shown ? page.title : undefined}>{shown?.title ?? page.title}</span></span><span className="disc-item-meta"><span className="disc-item-meta-summary">{shown?.meta ?? page.slug}</span><HtmlWeightBadge bytes={page.html_size_bytes} variant="list" /></span></span>
-                  </button>
-                  {!canMultiSelect && <CollectionRowActions
-                    itemName={page.title}
-                    favorite={{
-                      active: page.pinned,
-                      onToggle: () => void updatePage(page, { pinned: !page.pinned }),
-                      activeLabel: t('pages.unfavorite'),
-                      inactiveLabel: t('pages.favorite'),
-                    }}
-                    menuLabel={t('collection.moreActions')}
-                    copyId={page.id}
-                    copyLabel={t('disc.copyId')}
-                    actions={[
-                      {
-                        id: page.archived ? 'restore' : 'archive',
-                        label: t(page.archived ? 'pages.restore' : 'pages.archive'),
-                        icon: page.archived ? <RotateCcw size={12} /> : <Archive size={12} />,
-                        onSelect: () => { void runBulkAction(page.archived ? 'restore' : 'archive', [page.id]); },
-                      },
-                      {
-                        id: 'delete',
-                        label: t('pages.delete'),
-                        icon: <Trash2 size={12} />,
-                        danger: true,
-                        onSelect: () => { void runBulkAction('delete', [page.id]); },
-                      },
-                    ]}
-                  />}
-                </div>
-              </div>;
-            };
-            return <div className="disc-sidebar-list live-pages-items">
-          {visibleFavorites.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-favorites" data-expanded={!isSectionCollapsed('favorites')}>
-              <CollectionFavoritesHeader
-                label={t('pages.filter.favorites')}
-                count={visibleFavorites.length}
-                expanded={!isSectionCollapsed('favorites')}
-                onToggle={() => toggleSection('favorites')}
-              />
-              {!isSectionCollapsed('favorites') && visibleFavorites.map(page => row(page, 'favorite'))}
-            </div>
-          )}
-
-          {visibleRecent.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-recent" data-expanded={!isSectionCollapsed('recent')}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('recent')} aria-expanded={!isSectionCollapsed('recent')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!isSectionCollapsed('recent')} />
-                <Clock3 size={10} />
-                <span>{t('disc.recent')}</span><span className="disc-group-count">{visibleRecent.length}</span>
-              </button>
-              {!isSectionCollapsed('recent') && visibleRecent.map(page => row(page, 'recent'))}
-            </div>
-          )}
-
-          <ArtifactRunFolders
-            views={folderViews}
-            selectedId={selectedId}
-            renderRow={({ link, page }) => row(page, `run-${link.run_id}`, {
-              title: artifactRowLabel(link, t('wf.shadow.compare.main')),
-              meta: link.step_name,
-            })}
-            onDeleteFolder={async folder => Boolean(await deleteRunFolder(folder))}
-            collapsed={isSectionCollapsed('run-folders')}
-            onToggleSection={() => toggleSection('run-folders')}
-            searching={Boolean(query.trim())}
-            t={t}
-          />
-
-          {visibleLoose.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-projects" data-expanded={!collapsedInCurrentMode('projects')}>
-              <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('projects')} aria-expanded={!collapsedInCurrentMode('projects')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('projects')} />
-                <FileCode2 size={10} />
-                <span>{t('projects.title')}</span><span className="disc-group-count">{visibleLoose.length}</span>
-              </button>
-              {!collapsedInCurrentMode('projects') && (
-                <CollectionProjectTree
-                  projects={projects}
-                  items={visibleLoose}
-                  getProjectId={page => page.project_id}
-                  isItemActive={page => page.id === selectedId}
-                  collapsedGroups={canMultiSelect || query.trim() ? new Set() : collapsedSections}
-                  onToggleGroup={toggleSection}
-                  renderGroup={({ items }) => items.map(page => row(page, 'page'))}
-                  labels={{ noProject: t('disc.noProject'), local: t('disc.local') }}
-                  noProjectIcon={<FileCode2 size={10} />}
-                />
-              )}
-            </div>
-          )}
-
-          {visibleArchived.length > 0 && (
-            <div className="disc-sidebar-section disc-sidebar-archives" data-expanded={!collapsedInCurrentMode('archives')}>
-              <button type="button" className="disc-group-btn" data-variant="archive" onClick={() => toggleSection('archives')} aria-expanded={!collapsedInCurrentMode('archives')}>
-                <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('archives')} />
-                <Archive size={10} /><span>{t('pages.filter.archived')}</span><span className="disc-group-count">{visibleArchived.length}</span>
-              </button>
-              {!collapsedInCurrentMode('archives') && visibleArchived.map(page => row(page, 'archive'))}
-            </div>
-          )}
-
-          <DefaultTodoOffer refreshKey={pages} onInstalled={pageId => { void refresh(pageId); }} />
-          {visibleItems.length === 0 && <div className="disc-empty">{t(query ? 'pages.noSearchResults' : 'pages.empty')}</div>}
-            </div>;
-          },
-          sidebarFooter: <CollectionSidebarFooter
-            label={t('pages.sidebar.hint')}
-            navigateLabel={t('disc.sidebar.navigate')}
-            searchLabel={t('pages.sidebar.search')}
-          />,
+          // The offer of Kronn's own todo board is no row: it sits above the shortcut hints.
+          sidebarFooter: <>
+            <DefaultTodoOffer refreshKey={pages} onInstalled={pageId => { void refresh(pageId); }} />
+            <CollectionSidebarFooter
+              label={t('pages.sidebar.hint')}
+              navigateLabel={t('disc.sidebar.navigate')}
+              searchLabel={t('pages.sidebar.search')}
+            />
+          </>,
           renderDetail: () => null,
         }}
       />
@@ -1331,80 +1376,60 @@ export function PagesPage({
           && <div className="live-pages-notice" role="status" data-testid="artifact-export-redacted">{exportNotice.text}</div>}
         {detail ? (
           <>
-            {/* KT-1344 / KT-1530 — the discussion header's shell: the id next to
-                the title, « Synchroniser » (green) in the invite's slot and
-                « Détails » at the far right, both opening the side panel. */}
-            <DetailHeaderShell
-              className="live-pages-viewer-header"
-              detailsId="live-page-side-panel"
-              detailsLabel={t('pages.headerDetails')}
-              detailsShowTitle={t('pages.headerDetailsShow')}
-              detailsHideTitle={t('pages.headerDetailsHide')}
-              toggleTestId="live-page-header-details-toggle"
-              detailsButtonRef={detailsTriggerRef}
-              onOpenDetails={() => toggleSidePanel('details')}
-              detailsPanelOpen={sidePanel === 'details'}
-              idPill={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
+            {/* KT-1898 — the shared detail header: Open is the primary action, Sync and
+                Export the secondary ones, the rest in « … » with Delete last. */}
+            <DetailHeader
+              className="live-pages-viewer-header collection-detail-header"
+              icon={<PanelsTopLeft size={18} />}
               title={editingTitle ? (
-                <form
-                  className="live-pages-title-editor"
-                  onSubmit={(event) => { event.preventDefault(); saveTitle(); }}
-                >
+                // Phrasing content only inside the h1: Enter saves, Escape cancels.
+                <span className="live-pages-title-editor">
                   <input
                     value={titleDraft}
                     onChange={(event) => { setTitleDraft(event.target.value); setTitleError(null); }}
-                    onKeyDown={(event) => { if (event.key === 'Escape') cancelTitleEdit(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') { event.preventDefault(); saveTitle(); }
+                      if (event.key === 'Escape') { event.preventDefault(); cancelTitleEdit(); }
+                    }}
                     aria-label={t('pages.titleInput')}
                     maxLength={201}
                     autoFocus
                     disabled={savingTitle}
                   />
-                  <button type="submit" disabled={savingTitle} aria-label={t('pages.saveTitle')} title={t('pages.saveTitle')}>
+                  <button type="button" onClick={saveTitle} disabled={savingTitle} aria-label={t('pages.saveTitle')} title={t('pages.saveTitle')}>
                     {savingTitle ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
                   </button>
                   <button type="button" onClick={cancelTitleEdit} disabled={savingTitle} aria-label={t('pages.cancelTitle')} title={t('pages.cancelTitle')}>
                     <X size={14} />
                   </button>
                   {titleError && <small role="alert">{titleError}</small>}
-                </form>
-              ) : (
-                <div className="live-pages-title-display">
-                  <h1>{detail.title}</h1>
-                  <button type="button" onClick={startTitleEdit} aria-label={t('pages.renameTitle', detail.title)} title={t('pages.renameTitle', detail.title)}>
-                    <Pencil size={13} />
-                  </button>
-                </div>
+                </span>
+              ) : detail.title}
+              favorite={(
+                <IconButton
+                  label={detail.pinned ? t('pages.unfavorite') : t('pages.favorite')}
+                  icon={<Star fill={detail.pinned ? 'currentColor' : 'none'} />}
+                  aria-pressed={detail.pinned}
+                  size="sm"
+                  onClick={() => void updatePage(detail, { pinned: !detail.pinned })}
+                />
               )}
-              status={(
+              idChip={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
+              status={<>
                 <span
                   className="live-pages-sync-fresh"
                   data-testid="live-page-sync-freshness"
                   data-state={lastRefreshAt ? 'synced' : 'waiting'}
                 >
-                  {lastRefreshAt
-                    ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
-                    : t('pages.refreshWaiting')}
+                  <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
+                    {lastRefreshAt
+                      ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
+                      : t('pages.refreshWaiting')}
+                  </StatusBadge>
                 </span>
-              )}
-              primaryAction={(
-                <button
-                  type="button"
-                  className="disc-chat-header-btn disc-chat-header-btn--primary"
-                  data-testid="live-page-refresh-menu"
-                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
-                  title={lastRefreshAt
-                    ? `${t('pages.autoRefresh')} · ${t('pages.refreshSynced')} ${formatRelativeTime(lastRefreshAt, locale)}`
-                    : `${t('pages.autoRefresh')} · ${t('pages.refreshWaiting')}`}
-                  aria-expanded={sidePanel === 'sync'}
-                  aria-controls="live-page-side-panel"
-                  onClick={() => toggleSidePanel('sync')}
-                  ref={syncTriggerRef}
-                >
-                  <RefreshCw size={13} />
-                  <span>{t('pages.syncAction')}</span>
-                </button>
-              )}
-              sub={(
+                {detail.archived && <StatusBadge tone="neutral" icon={<Archive />}>{t('pages.archived')}</StatusBadge>}
+              </>}
+              description={(
                 <>
                   <button
                     type="button"
@@ -1423,50 +1448,58 @@ export function PagesPage({
                     <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                   )}
                   <DatasetWeightBadge bytes={totalDatasetSize} variant="header" />
-                  {detail.archived && <span className="live-pages-archived-badge"><Archive size={11} />{t('pages.archived')}</span>}
-                  <div className="live-pages-header-actions">
-                    <a
-                      className="live-pages-open-tab"
-                      href={standaloneLivePageUrl(detail.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={t('pages.openInNewTab', detail.title)}
-                      title={t('pages.openInNewTab', detail.title)}
-                    >
-                      <ExternalLink size={13} />
-                      <span className="live-pages-open-tab-label">{t('pages.openInNewTabLabel')}</span>
-                    </a>
-                    <button type="button" className="live-pages-header-icon" onClick={() => void updatePage(detail, { pinned: !detail.pinned })} title={detail.pinned ? t('pages.unfavorite') : t('pages.favorite')}>
-                      <Star size={14} fill={detail.pinned ? 'currentColor' : 'none'} />
-                    </button>
-                    <details className="live-pages-export-menu" data-testid="live-page-export-menu" ref={exportMenuRef}>
-                      <summary aria-label={t('pages.export')}><Download size={13} /><span className="live-pages-action-label">{t('pages.export')}</span><ChevronDown size={12} /></summary>
-                      <div className="live-pages-export-popover">
-                        <button type="button" onClick={() => void exportArtifact()} disabled={exportBusy !== null}>
-                          {exportBusy === 'json' ? <Loader2 size={13} className="spin" /> : <Braces size={13} />}{t('pages.exportArtifact')}
-                        </button>
-                        <button type="button" onClick={() => void exportPage('pdf')} disabled={exportBusy !== null}>
-                          {exportBusy === 'pdf' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} PDF
-                        </button>
-                        <button type="button" onClick={() => void exportPage('docx')} disabled={exportBusy !== null}>
-                          {exportBusy === 'docx' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} DOCX
-                        </button>
-                        {exportResult && <a href={exportResult.url} download={exportResult.filename} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} />{exportResult.filename}</a>}
-                      </div>
-                    </details>
-                    <button
-                      type="button"
-                      className="live-pages-editor-toggle"
-                      data-active={editingHtml}
-                      aria-label={editingHtml ? t('pages.closeEditor') : t('pages.editHtml')}
-                      onClick={toggleHtmlEditor}
-                    >
-                      {editingHtml ? <X size={13} /> : <Pencil size={13} />}
-                      <span className="live-pages-action-label">{editingHtml ? t('pages.closeEditor') : t('pages.editHtml')}</span>
-                    </button>
-                  </div>
                 </>
               )}
+              primaryAction={syncByHand ? syncAction : openAction}
+              secondaryActions={[
+                syncByHand ? openAction : syncAction,
+                <details key="export" className="live-pages-export-menu" data-testid="live-page-export-menu" ref={exportMenuRef}>
+                  <summary aria-label={t('pages.export')}><Download size={13} /><span className="live-pages-action-label">{t('pages.export')}</span><ChevronDown size={12} /></summary>
+                  <div className="live-pages-export-popover">
+                    <button type="button" onClick={() => void exportArtifact()} disabled={exportBusy !== null}>
+                      {exportBusy === 'json' ? <Loader2 size={13} className="spin" /> : <Braces size={13} />}{t('pages.exportArtifact')}
+                    </button>
+                    <button type="button" onClick={() => void exportPage('pdf')} disabled={exportBusy !== null}>
+                      {exportBusy === 'pdf' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} PDF
+                    </button>
+                    <button type="button" onClick={() => void exportPage('docx')} disabled={exportBusy !== null}>
+                      {exportBusy === 'docx' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} DOCX
+                    </button>
+                    {exportResult && <a href={exportResult.url} download={exportResult.filename} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} />{exportResult.filename}</a>}
+                  </div>
+                </details>,
+              ]}
+              details={{
+                onToggle: () => toggleSidePanel('details'),
+                expanded: sidePanel === 'details',
+                controls: 'live-page-side-panel',
+                testId: 'live-page-header-details-toggle',
+                buttonRef: detailsTriggerRef,
+              }}
+              menu={{
+                triggerTestId: 'live-page-header-menu',
+                items: [
+                  {
+                    id: 'edit-html',
+                    label: editingHtml ? t('pages.closeEditor') : t('pages.editHtml'),
+                    icon: editingHtml ? <X size={14} /> : <FileCode2 size={14} />,
+                    onSelect: toggleHtmlEditor,
+                  },
+                  { id: 'rename', label: t('pages.rename'), icon: <Pencil size={14} />, onSelect: startTitleEdit },
+                  {
+                    id: detail.archived ? 'restore' : 'archive',
+                    label: t(detail.archived ? 'pages.restore' : 'pages.archive'),
+                    icon: detail.archived ? <RotateCcw size={14} /> : <Archive size={14} />,
+                    onSelect: () => { void runOneAction(detail.archived ? 'restore' : 'archive', detail); },
+                  },
+                ],
+                destructiveItem: {
+                  id: 'delete',
+                  label: t('pages.delete'),
+                  icon: <Trash2 size={14} />,
+                  onSelect: () => { void runOneAction('delete', detail); },
+                },
+              }}
             />
             <div className="live-pages-relations">
               <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
@@ -1635,33 +1668,35 @@ export function PagesPage({
             )}
           </>
         ) : !loading && (
-          <div className="live-pages-empty">{t('pages.empty')}</div>
+          <EmptyState
+            kind="nothingSelected"
+            title={t('pages.selectTitle')}
+            description={t('pages.selectDescription')}
+            action={{ label: t('pages.import.title'), icon: <Upload />, onClick: openImport }}
+          />
         )}
       </section>
       {detail && sidePanel && (
-        <SidePanelShell
+        <DetailSidePanel
+          kind="artifact"
           id="live-page-side-panel"
           panelRef={sidePanelRef}
           className="live-pages-sync-panel"
           testId={sidePanel === 'sync' ? 'live-page-recent-refreshes' : 'live-page-details-panel'}
-          ariaLabel={sidePanel === 'sync' ? t('pages.autoRefresh') : t('pages.headerDetails')}
           title={detail.title}
           railLabel={t('pages.sidePanelTabs')}
           activeId={sidePanel}
-          onSelect={(tab) => setSidePanel(tab as ArtifactPanelTab)}
+          onSelect={setSidePanel}
           onClose={closeSidePanel}
           closeLabel={t('pages.closeSyncPanel')}
           bodyId="live-page-panel-body"
           tabIdPrefix="live-page-panel-tab-"
           tabTestIdPrefix="live-page-panel-tab-"
-          items={ARTIFACT_PANEL_TABS.map(tab => ({
-            id: tab,
-            label: tab === 'sync' ? t('pages.panelRail.sync') : t('pages.headerDetails'),
-            description: tab === 'sync' ? t('pages.syncAction') : t('pages.headerDetails'),
-            icon: tab === 'sync' ? <History size={18} /> : <Info size={18} />,
-          }))}
-        >
-          {sidePanel === 'details' ? (
+          panels={{
+            details: {
+              label: t('pages.headerDetails'),
+              icon: <Info size={18} />,
+              render: () => (
             <div className="disc-tool-panel-body live-pages-details-body">
               <section className="live-pages-details-section" aria-label={t('pages.headerDetails')}>
                 <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
@@ -1678,7 +1713,13 @@ export function PagesPage({
                 />
               </section>
             </div>
-          ) : (
+              ),
+            },
+            sync: {
+              label: t('pages.panelRail.sync'),
+              description: t('pages.syncAction'),
+              icon: <History size={18} />,
+              render: () => (
           <div className="disc-tool-panel-body live-pages-sync-body">
             <section className="live-pages-sync-section" data-testid="live-page-sync-workflows" aria-label={t('pages.linkedWorkflows')}>
               <header>
@@ -1866,16 +1907,39 @@ export function PagesPage({
                     </div>
             </section>
           </div>
-          )}
-        </SidePanelShell>
+              ),
+            },
+          }}
+        />
       )}
       {pendingArtifactExport && (
-        <ExportNotCarriedDialog
-          items={pendingArtifactExport.notCarried}
-          onCancel={() => setPendingArtifactExport(null)}
+        <ExportCitedDialog
+          cited={pendingArtifactExport.cited}
+          excluded={pendingArtifactExport.excluded}
+          busy={pendingArtifactBusy}
+          error={pendingArtifactError}
+          onCancel={closeArtifactSummary}
+          onChange={async excluded => {
+            // A row removed or put back: the bundle is built again, and the
+            // summary describes the file that downloads.
+            const pending = pendingArtifactExport;
+            const request = ++artifactRebuild.current;
+            setPendingArtifactBusy(true);
+            setPendingArtifactError(null);
+            try {
+              const bundle = await pagesApi.exportArtifact(pending.pageId, excluded);
+              if (request !== artifactRebuild.current) return;
+              const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
+              setPendingArtifactExport({ ...pending, blob, cited: citedIn(bundle), excluded });
+            } catch (cause) {
+              if (request === artifactRebuild.current) setPendingArtifactError(userError(cause));
+            } finally {
+              if (request === artifactRebuild.current) setPendingArtifactBusy(false);
+            }
+          }}
           onDownload={() => {
             const pending = pendingArtifactExport;
-            setPendingArtifactExport(null);
+            closeArtifactSummary();
             void finishArtifactExport(pending);
           }}
         />

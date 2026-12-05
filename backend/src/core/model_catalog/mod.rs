@@ -3054,6 +3054,7 @@ mod tests {
     fn project_at(id: &str, name: &str, path: &std::path::Path) -> crate::models::Project {
         let now = Utc::now();
         crate::models::Project {
+            pinned: false,
             id: id.into(),
             name: name.into(),
             path: path.to_string_lossy().into_owned(),

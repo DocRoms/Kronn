@@ -43,17 +43,17 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   `[src: file: backend/src/db/orchestration.rs:5253-5265#ReviewCheckpointOutcome]`
 - **Reassignment** is its own operation (`reassign_execution`), and a human
   decision has `human_review`. `[src: file: backend/src/api/orchestration.rs:19653-19665#reassign_execution]`
-  `[src: file: backend/src/api/orchestration.rs:23916-23925#human_review]`
+  `[src: file: backend/src/api/orchestration.rs:23917-23926#human_review]`
 - **Integration saga.** `run_integration` integrates an `Approved` execution
   into `run.target_branch`, through the single worktree where that branch is
   checked out (or by moving the ref when no worktree has it), refusing a dirty
   checkout, and sends a conflict back to the worker.
-  `[src: file: backend/src/api/orchestration.rs:5120-5540#run_integration]`
+  `[src: file: backend/src/api/orchestration.rs:5120-5542#run_integration]`
   `[src: file: backend/src/core/worktree.rs:5472-5494#IntegrationTarget]`
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
-  `[src: file: backend/src/workflows/steps.rs:2251-2285#evaluate_conditions]`
+  `[src: file: backend/src/workflows/steps.rs:2373-2407#evaluate_conditions]`
   `[src: file: backend/src/models/workflows.rs:1275-1279#room_id]`
   `[src: file: backend/src/workflows/sub_workflow_step.rs:1047-1064#record_foreach_done]`
 
@@ -147,7 +147,7 @@ Behaviour:
    500 ms, capped at 170 s).
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:42-45#IDLE_POLL]`
    `[src: file: backend/src/workflows/delegate_subtasks_step.rs:285-295#idle]`
-   `[src: file: backend/src/api/orchestration.rs:21567-21605#wait_for_execution_status]`
+   `[src: file: backend/src/api/orchestration.rs:21567-21608#wait_for_execution_status]`
 4. On each `AwaitingReview`: start **one fresh reviewer session** with a
    compact context (task title, DoD, delivered diff against `base_sha`, the
    worker's manifest and the validation results), no room history and no MCP

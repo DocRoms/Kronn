@@ -30,14 +30,14 @@ fails if a component lacks one of the three.
 | `SearchField` | `type="search"` with a required `label` (hidden unless `showLabel`) and a clear button. | Escape clears a non-empty field and stops there |
 | `Tooltip` | Wraps one focusable element; `describe` wires it as `aria-describedby`. | opens on hover and keyboard focus, hoverable (WCAG 1.4.13); every open tooltip hides on Escape. A tooltip the user put there (pointer, or a focus the user moved with Tab or the arrows) with no layer above it takes that Escape: a Dialog, a Drawer or an anchored layer around it stays open until the next one. A tooltip shown by a focus a layer placed (initial focus, focus given back on close) still shows, hides on the Escape and lets it through to the layer. Activating the anchor (Enter, Space, a press) hides it |
 | `Dialog` | Modal layer, centred. `title` (its name, an `h2`), optional `description`, `footer` for the actions, `size` sm / md / lg (480 / 640 / 960 px), `role` dialog / alertdialog. | focus on the first control of the body (or `initialFocus`), Tab kept inside, Escape / the cross / the scrim close it, focus back to the opener |
-| `Drawer` | The same props and keyboard as `Dialog`, as a side panel the full height of the window at its end edge. | as `Dialog` |
+| `Drawer` | The same props and keyboard as `Dialog`, as a side panel the full height of the window at its end edge; `header` draws a `DrawerHeader`, `modal={false}` puts it beside the page (no scrim, not `aria-modal`), the detail side panel's form ([header-kinds.md](header-kinds.md)). | as `Dialog` |
 | `ConfirmDialog` | In place of `window.confirm`: an alertdialog, `title` is the question, `message` what happens, `confirmLabel` the verb and the object ("Delete 3 projects", never "OK"), `tone` danger (default) or primary, `children` what the answer needs besides the question (KT-2103: the authenticator code of a level raise), in the body. `useConfirm()` gives it as a promise. | focus on Cancel (Enter at once answers no); Escape, the cross and the scrim cancel |
 | `Field` | One form field: `label` above the control and bound to it, `required` (an asterisk) or `optional` (the word), `help` and `error` lines under the control, `disabled`. Wraps one control element, or a render function `control => …` for a control it cannot clone. | the control's own |
 | `Select` | The native `<select>`, one look: `options` (an entry or a group), `value`, `onChange(value)`, `placeholder`, `size` sm / md. No label of its own: a `Field` names it, or an `aria-label`. | native |
 | `Switch` | An on/off setting that applies at once: a checkbox with `role="switch"`, named by its visible `label` (`hideLabel` keeps it for assistive technology only), `description` under it. | Space; a click on the label |
 | `FormFooter` | The end of a form: `blockers` (what still holds the action), then Cancel (`onCancel`), then the action (`submitLabel`, `tone` primary / danger, `busy`), on the right, `pinned` to the bottom of what scrolls (default). Without `onSubmit` the action submits the form around it. | a held action stays focusable |
 | `Notice` | A message inside the page it concerns (see [feedback-channels.md](feedback-channels.md)): `tone` info / warning / danger / success, optional `title`, one `action` (`{ label, onClick }`), `onDismiss` adds a cross named "Dismiss". Tone on the icon, the inline-start border and the tint; text in `--kr-text-primary`. `role="alert"` for danger only, `status` otherwise. | native |
-| `EmptyState` | `kind` firstUse (its `action`, the primary button, is required), noResult (`onClear`, required, "Clear the filters" unless `clearLabel`), nothingSelected (no action); `title`, `description`, `icon`. The type refuses a case without its way out. | native |
+| `EmptyState` | `kind` firstUse (its `action`, the primary button, is required), noResult (`onClear`, required, "Clear the filters" unless `clearLabel`), nothingSelected (an optional `action`, KT-1897); an action with `primary: false` is drawn neutral; `title`, `description`, `icon`. The type refuses a case without its way out. | native |
 | `LoadingState` | `size` sm (a ring beside the text, inline) / md (the mark over its sentence, a panel; default) / lg (a whole page); `fullscreen` (the window, lg), `phase`, `onRetry`. md and lg keep the cold-start screen of `index.html` instead of drawing a second one, unless `holdsBootScreen={false}` (a loader shown as content); the hold follows the current props, so a loader that turns sm or stops holding releases that screen and draws itself. Same file: `Skeleton`, `kind` list (`rows`) / detail, one named status (not marked busy, so its label is read), shapes hidden from assistive technology. | — |
 | `CopyButton` | `text` or `getText` (read at the click), required `label`; `form` icon (an `IconButton`) / text (a `Button`). A copy shows a check for 1.5 s and says "Copied" in a polite live region; a refused clipboard turns danger and says "Copy failed". | native |
 | `Table` | Required `caption` (`hideCaption`); `columns` (`header`, `align`, `numeric`, `sortable`, `truncate` ellipsis / wrap, `rowHeader`); controlled `sort` / `onSortChange`; `stickyHeader`, `maxHeight` sm / md / lg, `density` compact / normal, `rowTone`, `hover`, `selection`, `actions`, `onRowOpen`, `empty`, `loading`, `footer`, `narrow` scroll / cards. | sort and open buttons, checkboxes; the bounded area is a Tab stop |
@@ -45,7 +45,7 @@ fails if a component lacks one of the three.
 | `StatTile`, `StatGrid` | `label`, `value` (null: "—" and `unknownReason`), `unit`, `icon`, `hint`, `delta` (`text`, `direction`, `tone`), `loading`, `onClick` (a button) with `selected` (`aria-pressed`), `size` md / lg. `StatGrid` (`label` names the group) wraps its tiles by its own width. | native, when a button |
 | `ProgressBar` | Required `label` (`hideLabel`); `value`, `max`, `valueText`; no value is indeterminate; `tone` accent / success / warning / danger / info; `size` sm / md. Stacked: `segments` (`id`, `label`, `value`, `tone`), `max`, `legend`. | — |
 | `AgentIdentity` | An agent named the same way everywhere (KT-1936): `name` in its `color` (`agentTextColor`), `model` (a concrete id or an unknown state, always written), `role` as a neutral `StatusBadge`, optional `tier` icon, `size` full / inline / compact, `truncateModel` (17 characters). See below. | none: inline markup, it sits inside the caller's button |
-| `ListHeader`, `DetailHeader`, `TabHeader`, `SectionHeader`, `DrawerHeader`, `CardHeader` | One header per kind, one heading each at a fixed level (h1; h2 for detail, drawer, card; h3 for tab, section), slots `leading` / `title` / `meta` / `status` / `description` / `actions`, `compact`; `DrawerHeader` adds `onClose` + `closeLabel` (the last control), `titleId` names a drawer or a card. Which goes where: [header-kinds.md](header-kinds.md). | native |
+| `ListHeader`, `DetailHeader`, `TabHeader`, `SectionHeader`, `DrawerHeader`, `CardHeader` | One header per kind, one heading each at a fixed level (h1 for list and detail; h2 for drawer, card; h3 for tab, section); `DetailHeader` adds the detail slots (`icon`, `favorite`, `idChip`, `primaryAction`, `secondaryActions`, `details`, `menu` with Delete last, `onBack`, `onClose`), slots `leading` / `title` / `meta` / `status` / `description` / `actions`, `compact`; `DrawerHeader` adds `onClose` + `closeLabel` (the last control), `titleId` names a drawer or a card. Which goes where: [header-kinds.md](header-kinds.md). | native |
 
 `Menu` and `Tooltip` render into `document.body` at a fixed position
 (`anchor.ts`), so a container with `overflow: hidden` does not clip them.
@@ -66,7 +66,7 @@ a scrim, then a panel with `role`, `aria-modal="true"`, `aria-labelledby` on
 its heading, `aria-describedby` on its description, and one cross (an
 `IconButton` named "Close") at the top end, at the same size and place on
 every dialog and drawer
-`[src: file: frontend/src/components/ui/overlay.tsx:47#OverlayFrame]`.
+`[src: file: frontend/src/components/ui/overlay.tsx:59-63#OverlayFrame]`.
 Focus, Tab trap, Escape and focus return come from `useDialogFocus`: one
 Escape closes one layer, the innermost first; when the focus is lost to
 `body` (its control was removed) the top layer of the stack answers, modal or
@@ -125,7 +125,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   First screens moved (KT-1456): the promotion of a shadow version
   (`LivePageResources`), the restore of a skill version
   (`SkillHistoryDrawer`), the deletion of a Quick Prompt version
-  (`QPHistoryDrawer`).
+  (`QPVersionHistory`).
 
 ## Form components (KT-1882)
 
@@ -180,8 +180,8 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/components/ui/Notice.test.tsx:49]`.
 - **An empty state always has its way out.** `EmptyState` is a union on
   `kind`: a first use without `action`, a no-result without `onClear`, or a
-  nothing-selected with an action do not compile (`@ts-expect-error` lines
-  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:44#EmptyStateProps]`.
+  nothing-selected with an `onClear` do not compile (`@ts-expect-error` lines
+  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:48#EmptyStateProps]`.
 - **One LoadingState.** `components/LoadingState.tsx` re-exports
   `ui/LoadingState` (and `BootHold`) for its ten users; the sizes replace the
   14 sizes of `<Loader2>` as screens move (lots 2-5). Every animation stops
@@ -381,8 +381,17 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   IconButton in width too. The test reads the media blocks, which jsdom
   cannot evaluate.
 - **Primary text colour.** An accent fill writes its text in
-  `--kr-text-on-accent`, never `--kr-bg-base`: the primary `Button` and the
-  shared `.btn-primary` are pinned by `tokens-defined.test.ts`.
+  `--kr-text-on-accent`, never `--kr-bg-base`: the primary `Button` is
+  pinned by `tokens-defined.test.ts`.
+- **One solid action per screen (KT-1899).** Only `Button` / `IconButton`
+  `variant="primary"` is solid, and a screen shows one: an open modal dialog
+  is a screen of its own, and each section of a Settings sub-page too
+  (`data-solid-scope`). While nothing is open, the create button of the
+  detail's nothing-selected state is the primary; a list's "+" is never
+  solid (KT-1897).
+  Green marks a status, never a button. `solidButtons.test.ts` scans the
+  stylesheets for another solid or green button; in development,
+  `useSolidButtonCheck` warns in the console when a screen shows more than one.
 - **Text inside a component** goes through `useT()` (`ui.*` keys); the
   caller passes every other label.
 
@@ -443,7 +452,7 @@ A new section, a moved one or a new setting starts there.
   no hit is an `EmptyState` of kind `noResult`. A hit is a link to the
   section's address.
   `[src: file: frontend/src/lib/settingsSearch.ts:72#searchSettings]`
-- **A sub-page** opens on a `DetailHeader` (its name, its sentence) and a row
+- **A sub-page** opens on a `CardHeader` (its name as an `h2`, its sentence) and a row
   of links to its sections (`SettingsSubPageHead`). A section that used to
   sit inside another, or that folds, is a `SettingsListedSection` (a card
   with its anchor and a `SectionHeader`).
@@ -772,7 +781,7 @@ trims, it never re-validates.
 (agent, connection, mode or exact model), most recent first, hidden while
 searching. They are written when a choice is applied, in localStorage under
 `kronn:agentPicker:recents`, a synced UI preference mirrored server-side like
-the collection favourites. A recent row is disabled exactly when the row of
+the collection lists' filters and sort. A recent row is disabled exactly when the row of
 the same choice in its group is, with that row's title: its mode (an
 unavailable mode; in the shadow picker the step's own run, which is its
 explicit model, else the mode it runs on), or the catalogue entry of its exact
@@ -790,7 +799,7 @@ replies of the previous connection read as the new one's.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1131#renderRecent]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1665#isMain]`
 `[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
-`[src: file: frontend/src/components/ChatHeader.tsx:138#droppedExact]`
+`[src: file: frontend/src/components/ChatHeader.tsx:159#droppedExact]`
 `[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 

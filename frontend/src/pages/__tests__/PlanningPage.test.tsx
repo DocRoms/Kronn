@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { buildApiMock } from '../../test/apiMock';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -9,8 +10,13 @@ const mocks = vi.hoisted(() => ({
   removeBlocker: vi.fn(),
   updateDod: vi.fn(),
 }));
+const launchMocks = vi.hoisted(() => ({
+  discussionCampaign: vi.fn(),
+  workspaces: vi.fn(),
+}));
 
-vi.mock('../../lib/api', () => ({
+// The defaults cover the launch dialog the task header opens (KT-1901).
+vi.mock('../../lib/api', () => buildApiMock({
   planning: {
     ...mocks,
     linkDiscussion: vi.fn(),
@@ -18,19 +24,23 @@ vi.mock('../../lib/api', () => ({
     removeBlocker: mocks.removeBlocker,
     discussionPlan: vi.fn(),
     changes: vi.fn(),
-  },
+  } as never,
+  orchestration: { discussionCampaign: launchMocks.discussionCampaign as never },
+  discussions: { workspaces: launchMocks.workspaces as never },
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join('/')}` : key,
+    tp: (key: string, count: number) => `${key}:${count}`,
   }),
 }));
 
 import { PlanningPage } from '../PlanningPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
-import type { PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
+import type { Discussion, PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
 
 function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSummary {
   return {
@@ -50,6 +60,7 @@ function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSumm
     tags: ['platform'],
     blocker_count: 0,
     assignees: [],
+    pinned: false,
     created_at: '2026-07-25T00:00:00Z',
     updated_at: '2026-07-25T00:00:00Z',
     ...overrides,
@@ -91,18 +102,21 @@ function listPage(
 
 async function findCanonicalTaskRow(title: string): Promise<HTMLButtonElement> {
   const matches = await screen.findAllByText(title);
-  const match = matches.find(node => node.closest('.disc-sidebar-projects'));
+  const match = matches.find(node => node.closest('[data-section-id="projects"]'));
   const row = match?.closest<HTMLButtonElement>('button.collection-shell-row-button');
   if (!row) throw new Error(`Missing canonical Planning row: ${title}`);
   return row;
 }
+
+/** The list's + (KT-1897: the empty states offer the same action). */
+const quickCreate = () => within(document.querySelector('.collection-shell-titlebar') as HTMLElement)
+  .getByRole('button', { name: 'planning.quickCreate' });
 
 describe('PlanningPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
     localStorage.clear();
-    vi.stubGlobal('confirm', () => true);
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     mocks.list.mockResolvedValue(listPage([
       summary(),
@@ -124,6 +138,8 @@ describe('PlanningPage', () => {
     mocks.get.mockResolvedValue(detail());
     mocks.update.mockImplementation(async (_id, patch) => detail({ ...summary(), ...patch }));
     mocks.removeBlocker.mockResolvedValue(detail());
+    launchMocks.discussionCampaign.mockResolvedValue(null);
+    launchMocks.workspaces.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -208,42 +224,58 @@ describe('PlanningPage', () => {
     expect(await findCanonicalTaskRow('Old task')).toBeInTheDocument();
   });
 
-  it('puts the awaiting-merge chip on its own line under the meta row, with the full branch on its title', async () => {
+  it('shows "awaiting merge" as the row status, with the full branch in its hint', async () => {
     const branch = 'autocode/campaign/kt-1519-tasks-are-marked-done-too-early';
     mocks.list.mockResolvedValue(listPage([
       summary({ id: 'awaiting', reference: 'KT-1519', title: 'Integrated task', status: 'in_progress', awaiting_merge: { branch, sha: '0123456789abcdef' } }),
     ]));
-    const { container } = render(
-      <PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />,
-    );
-    await findCanonicalTaskRow('Integrated task');
-    const chip = container.querySelector('.planning-sidebar-awaiting') as HTMLElement;
-    expect(chip).not.toBeNull();
-    expect(chip.getAttribute('data-status')).toBe('awaiting_merge');
-    expect(chip.getAttribute('title')).toBe(`${branch} @ 01234567`);
-    expect(chip.textContent).toMatch(/^planning\.status\.awaitingMerge:….*done-too-early$/);
-    // Not a child of the meta row (which holds the reference): it follows it, so
-    // the reference can never wrap around the chip.
-    const meta = container.querySelector('.disc-item-meta') as HTMLElement;
-    expect(meta.contains(chip)).toBe(false);
-    expect(meta.nextElementSibling).toBe(chip);
-    expect(meta.querySelector('.planning-ref')?.textContent).toBe('KT-1519');
-    expect(meta.querySelector('.planning-status')).toBeNull();
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+    const row = await findCanonicalTaskRow('Integrated task');
+    // KT-1519 — the long branch name stays out of the row: a short status, the rest on hover.
+    const status = within(row).getByTestId('planning-row-status');
+    expect(status).toHaveTextContent('planning.row.awaitingMerge');
+    expect(status.getAttribute('title')).toMatch(/^planning\.status\.awaitingMerge:….*done-too-early — /);
+    expect(status.getAttribute('title')).toContain(`${branch} @ 01234567`);
+    expect(row.querySelector('.collection-row-meta')).toHaveTextContent(/^KT-1519$/);
   });
 
-  it('keeps the plain status pill in the meta row for a task that is not awaiting a merge', async () => {
-    const { container } = render(
-      <PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />,
-    );
-    await findCanonicalTaskRow('Upgrade PHP');
-    expect(container.querySelector('.planning-sidebar-awaiting')).toBeNull();
-    expect(container.querySelector('.disc-item-meta .planning-status')).not.toBeNull();
+  it('shows the task status as the row status for a task not awaiting a merge', async () => {
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+    const row = await findCanonicalTaskRow('Upgrade PHP');
+    expect(within(row).getByTestId('planning-row-status')).toHaveTextContent(/^planning\.status\./);
   });
 
-  it('renders the planning empty state through the real page adapter', async () => {
+  it('renders the planning empty states through the real page adapter', async () => {
     mocks.list.mockResolvedValueOnce(listPage([]));
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    // KT-1897 — an empty store: the list offers its create, the detail holds the solid one.
+    const first = (await screen.findByText('planning.empty.title')).closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('planning.empty.description');
+    fireEvent.click(within(first).getByRole('button', { name: 'planning.quickCreate' }));
+    expect(screen.getByRole('dialog', { name: 'planning.createTitle' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    const nothing = screen.getByText('planning.selectTitle').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(nothing).toHaveTextContent('planning.selectHint');
+    expect(expectOnePrimary('planning.quickCreate')).toBe(within(nothing).getByRole('button', { name: 'planning.quickCreate' }));
+  });
+
+  // KT-1868 — "no result" only once a search or a filter narrows the list.
+  it('says "nothing yet" with no filter and "no result" under a search or a filter', async () => {
+    mocks.list.mockResolvedValue(listPage([]));
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
+    expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'nothing' } });
+    expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'blocked' } });
+    expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
   });
 
   it('covers the narrow rail, empty backlog, selection, and open menu on the real Planning page', async () => {
@@ -251,7 +283,7 @@ describe('PlanningPage', () => {
     mocks.list.mockResolvedValueOnce(listPage([]));
     const props = { projects: [], discussions: [], toast: vi.fn(), onNavigateDiscussion: vi.fn() };
     const view = render(<PlanningPage {...props} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
 
     mocks.list.mockReset();
     mocks.list.mockResolvedValue(listPage([summary()]));
@@ -263,39 +295,40 @@ describe('PlanningPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ }));
     expect(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ })).toBeChecked();
   });
 
-  it('retains a favorite hidden by a filtered paginated response across remounts', async () => {
-    const favorite = summary({ id: 'task-later-page', title: 'Later-page favorite' });
-    const visible = summary({ id: 'task-visible', title: 'Visible task', status: 'done' });
-    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([favorite.id]));
-    // The saved favorite is not in the filtered answer, whatever the filter.
-    mocks.list.mockImplementation(async () => listPage([visible]));
+  it('reads favourites from the task, never from this browser', async () => {
+    const favorite = summary({ id: 'task-favorite', title: 'Pinned task', pinned: true });
+    const visible = summary({ id: 'task-visible', title: 'Visible task' });
+    // A set left by an older version names the other task: the list does not read it.
+    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([visible.id]));
+    mocks.list.mockImplementation(async () => listPage([favorite, visible]));
 
-    const props = { projects: [], discussions: [], toast: vi.fn(), onNavigateDiscussion: vi.fn() };
-    const first = render(<PlanningPage {...props} />);
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow(visible.title);
-    expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, limit: 100 }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'visible' } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({
-      search: 'visible',
-      limit: 100,
-    })));
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:planning') ?? '[]')).toEqual([favorite.id]);
+    const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
+    expect(within(favoriteSection).getByText('Pinned task')).toBeInTheDocument();
+    expect(within(favoriteSection).queryByText('Visible task')).toBeNull();
+  });
 
-    first.unmount();
-    render(<PlanningPage {...props} />);
-    await findCanonicalTaskRow(visible.title);
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:planning') ?? '[]')).toEqual([favorite.id]);
+  it('puts the star back and says so when the task refuses the pin', async () => {
+    const toast = vi.fn();
+    mocks.update.mockRejectedValueOnce(new Error('offline'));
+    render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
+    const taskRow = await findCanonicalTaskRow('Upgrade PHP');
+    fireEvent.click(within(taskRow.closest('.collection-row') as HTMLElement).getByRole('button', { name: /wf\.pin · Upgrade PHP/ }));
+    expect(mocks.update).toHaveBeenCalledWith('task-1', { pinned: true });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^collection\.favoriteError:/), 'error'));
+    expect(document.querySelector('[data-section-id="favorites"]')).toBeNull();
   });
 
   it('orders favorite and recent shortcuts while keeping the complete project tree', async () => {
     const favorite = summary({
       id: 'favorite-task', reference: 'KT-100', title: 'Favorite task',
-      project_ids: ['project-alpha'], updated_at: '2026-08-31T10:00:00Z',
+      project_ids: ['project-alpha'], updated_at: '2026-08-31T10:00:00Z', pinned: true,
     });
     const recentTasks = Array.from({ length: 11 }, (_, index) => summary({
       id: `recent-${index}`,
@@ -310,25 +343,24 @@ describe('PlanningPage', () => {
       { id: 'project-alpha', name: 'Alpha' },
       { id: 'project-beta', name: 'Beta' },
     ] as Project[];
-    localStorage.setItem('kronn:collection-favorites:planning', JSON.stringify([favorite.id]));
     mocks.list.mockResolvedValueOnce(listPage([favorite, ...recentTasks]));
 
     render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow(favorite.title);
 
-    const favoriteSection = screen.getByText('disc.favorites').closest('.disc-sidebar-section') as HTMLElement;
-    expect(within(favoriteSection).getByRole('button', { name: 'disc.favorites 1' })).toHaveClass('collection-favorites-header');
-    const recentSection = screen.getByText('disc.recent').closest('.disc-sidebar-section') as HTMLElement;
-    const projectsSection = screen.getByText('projects.title').closest('.disc-sidebar-section') as HTMLElement;
-    expect([...recentSection.querySelectorAll('.disc-item-title-text')].map(node => node.textContent))
+    const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
+    expect(within(favoriteSection).getByRole('button', { name: /disc\.favorites\s*1/ })).toHaveClass('collection-section-toggle');
+    const recentSection = screen.getByText('disc.recent').closest('.collection-section') as HTMLElement;
+    const projectsSection = screen.getByText('projects.title').closest('.collection-section') as HTMLElement;
+    expect([...recentSection.querySelectorAll('.collection-row-title-text')].map(node => node.textContent))
       .toEqual(recentTasks.slice(0, 10).map(task => task.title));
     expect(within(recentSection).queryByText(favorite.title)).toBeNull();
     expect(within(favoriteSection).getByText(favorite.title)).toBeInTheDocument();
     expect(within(projectsSection).getAllByText(favorite.title)).toHaveLength(1);
 
-    const alpha = projectsSection.querySelector<HTMLElement>('[data-planning-group="project:project-alpha"]')!;
-    const beta = projectsSection.querySelector<HTMLElement>('[data-planning-group="project:project-beta"]')!;
-    const general = projectsSection.querySelector<HTMLElement>('[data-planning-group="general"]')!;
+    const alpha = projectsSection.querySelector<HTMLElement>('[data-section-id="project:project-alpha"]')!;
+    const beta = projectsSection.querySelector<HTMLElement>('[data-section-id="project:project-beta"]')!;
+    const general = projectsSection.querySelector<HTMLElement>('[data-section-id="general"]')!;
     expect(within(alpha).getByText('Recent 0')).toBeInTheDocument();
     expect(within(beta).getByText('Recent 0')).toBeInTheDocument();
     expect(within(general).getByText('Recent 2')).toBeInTheDocument();
@@ -376,15 +408,15 @@ describe('PlanningPage', () => {
 
     expect(mocks.list).toHaveBeenCalledTimes(2);
     expect(mocks.list).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: 100, limit: 100 }));
-    const projectsSection = screen.getByText('projects.title').closest('.disc-sidebar-section') as HTMLElement;
-    const group = (name: string) => projectsSection.querySelector<HTMLElement>(`[data-planning-group="${name}"]`)!;
-    const count = (name: string) => group(name).querySelector('.disc-group-count')?.textContent;
+    const projectsSection = screen.getByText('projects.title').closest('.collection-section') as HTMLElement;
+    const group = (name: string) => projectsSection.querySelector<HTMLElement>(`[data-section-id="${name}"]`)!;
+    const count = (name: string) => group(name).querySelector(':scope > .collection-section-header .collection-section-count')?.textContent;
     const listed = (name: string) => group(name).querySelectorAll('button.collection-shell-row-button').length;
     expect(count('project:project-alpha')).toBe('150');
     expect(listed('project:project-alpha')).toBe(150);
     expect(count('general')).toBe('1');
     expect(listed('general')).toBe(1);
-    expect(projectsSection.querySelector('.disc-group-btn .disc-group-count')?.textContent).toBe('151');
+    expect(projectsSection.querySelector('.collection-section-toggle .collection-section-count')?.textContent).toBe('151');
   });
 
   it('counts a task linked to a project only through a discussion in that project, not in General', async () => {
@@ -409,9 +441,9 @@ describe('PlanningPage', () => {
     render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow('Via discussion');
 
-    const projectsSection = screen.getByText('projects.title').closest('.disc-sidebar-section') as HTMLElement;
-    const group = (name: string) => projectsSection.querySelector<HTMLElement>(`[data-planning-group="${name}"]`)!;
-    const count = (name: string) => group(name).querySelector('.disc-group-count')?.textContent;
+    const projectsSection = screen.getByText('projects.title').closest('.collection-section') as HTMLElement;
+    const group = (name: string) => projectsSection.querySelector<HTMLElement>(`[data-section-id="${name}"]`)!;
+    const count = (name: string) => group(name).querySelector(':scope > .collection-section-header .collection-section-count')?.textContent;
     const listed = (name: string) => group(name).querySelectorAll('button.collection-shell-row-button').length;
     expect(count('project:project-alpha')).toBe('2');
     expect(listed('project:project-alpha')).toBe(2);
@@ -446,13 +478,13 @@ describe('PlanningPage', () => {
 
     render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     await findCanonicalTaskRow('Other');
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'runtime' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'runtime' } });
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'runtime' })));
     await waitFor(() => expect(screen.queryByText('Other')).toBeNull());
 
-    const projectsSection = screen.getByText('projects.title').closest('.disc-sidebar-section') as HTMLElement;
-    const alpha = projectsSection.querySelector<HTMLElement>('[data-planning-group="project:project-alpha"]')!;
-    expect(alpha.querySelector('.disc-group-count')?.textContent).toBe('2');
+    const projectsSection = screen.getByText('projects.title').closest('.collection-section') as HTMLElement;
+    const alpha = projectsSection.querySelector<HTMLElement>('[data-section-id="project:project-alpha"]')!;
+    expect(alpha.querySelector(':scope > .collection-section-header .collection-section-count')?.textContent).toBe('2');
     expect(alpha.querySelectorAll('button.collection-shell-row-button')).toHaveLength(2);
     expect(within(alpha).getByText('Upgrade PHP')).toBeInTheDocument();
   });
@@ -467,7 +499,7 @@ describe('PlanningPage', () => {
 
     render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
     await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
-    fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'php' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'php' } });
     await findCanonicalTaskRow('Upgrade PHP');
     expect(mocks.list).toHaveBeenCalledTimes(2);
 
@@ -499,17 +531,25 @@ describe('PlanningPage', () => {
   it('uses the shared title, favorites, collapse, and bulk archive flow', async () => {
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
     const taskRow = await findCanonicalTaskRow('Upgrade PHP');
-    expect(screen.getByText('planning.title')).toHaveTextContent('planning.title · 2');
-    fireEvent.click(within(taskRow.closest('.disc-item') as HTMLElement).getByRole('button', { name: /wf\.pin · Upgrade PHP/ }));
-    expect(localStorage.getItem('kronn:collection-favorites:planning')).toContain('task-1');
-    const favoriteSection = screen.getByText('disc.favorites').closest('.disc-sidebar-section') as HTMLElement;
+    expect(document.querySelector('.collection-shell-title')).toHaveTextContent('planning.title · 2');
+    mocks.update.mockResolvedValueOnce(detail(summary({ pinned: true })));
+    fireEvent.click(within(taskRow.closest('.collection-row') as HTMLElement).getByRole('button', { name: /wf\.pin · Upgrade PHP/ }));
+    // KT-1896 — the favourite is the task's `pinned`, written through its API.
+    expect(mocks.update).toHaveBeenCalledWith('task-1', { pinned: true });
+    const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
     expect(within(favoriteSection).getByText('Upgrade PHP')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Old task.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.archiveSelected' }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    // KT-1895 — the ConfirmDialog names the count and the tasks first.
+    const dialog = screen.getByRole('alertdialog', { name: 'planning.bulk.archiveTitle:2' });
+    expect(dialog).toHaveAccessibleDescription(/collection\.confirm\.itemName:Upgrade PHP/);
+    // Nothing is archived before the confirmation: the pin is the only call.
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:2' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(3));
     expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' });
     expect(mocks.update).toHaveBeenCalledWith('task-done', { status: 'archived' });
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
@@ -524,11 +564,16 @@ describe('PlanningPage', () => {
       <PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />,
     );
     const taskRow = await findCanonicalTaskRow('Upgrade PHP');
-    const item = taskRow.closest('.disc-item') as HTMLElement;
+    const item = taskRow.closest('.collection-row') as HTMLElement;
     fireEvent.click(within(item).getByRole('button', { name: 'collection.moreActions · Upgrade PHP' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.copyId' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('task-1'));
+    fireEvent.click(within(item).getByRole('button', { name: 'collection.moreActions · Upgrade PHP' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
+    // KT-1895 — a row's archive asks too, in a ConfirmDialog naming the task.
+    const dialog = await screen.findByRole('alertdialog', { name: 'planning.bulk.archiveTitle:1' });
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Upgrade PHP');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' }));
 
     const footer = container.querySelector('.disc-sidebar-footer') as HTMLElement;
@@ -572,16 +617,16 @@ describe('PlanningPage', () => {
     }
     const projects = [{ id: 'project-alpha', name: 'Alpha' }] as Project[];
     const groupOf = (name: string) => screen.getByText('projects.title')
-      .closest('.disc-sidebar-section')!
-      .querySelector<HTMLElement>(`[data-planning-group="${name}"]`)!;
-    const countOf = (name: string) => groupOf(name).querySelector('.disc-group-count')?.textContent;
+      .closest('.collection-section')!
+      .querySelector<HTMLElement>(`[data-section-id="${name}"]`)!;
+    const countOf = (name: string) => groupOf(name).querySelector(':scope > .collection-section-header .collection-section-count')?.textContent;
     const listedIn = (name: string) => groupOf(name).querySelectorAll('button.collection-shell-row-button').length;
     const totalCount = () => screen.getByText('projects.title')
-      .closest('.disc-sidebar-section')!
-      .querySelector('.disc-group-count')?.textContent;
+      .closest('.collection-section')!
+      .querySelector(':scope > .collection-section-header .collection-section-count')?.textContent;
 
     async function createFromDialog(title: string) {
-      fireEvent.click(screen.getByRole('button', { name: 'planning.quickCreate' }));
+      fireEvent.click(quickCreate());
       fireEvent.change(screen.getByRole('textbox', { name: 'planning.taskTitle' }), { target: { value: title } });
       fireEvent.click(screen.getByRole('button', { name: 'planning.createAction' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -621,7 +666,7 @@ describe('PlanningPage', () => {
 
       render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
       await findCanonicalTaskRow('General one');
-      fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'general' } });
+      fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'general' } });
       await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'general' })));
       mocks.list.mockClear();
 
@@ -669,11 +714,11 @@ describe('PlanningPage', () => {
         mocks.get.mockImplementation(async id => detail(store.find(task => task.id === id)!));
         return store;
       }
-      const rowTitles = () => [...document.querySelectorAll('.disc-sidebar-projects button.collection-shell-row-button')]
+      const rowTitles = () => [...document.querySelectorAll('[data-section-id="projects"] button.collection-shell-row-button')]
         .map(row => (row.textContent ?? '').match(/(Alpha|Beta|Gamma) task/)?.[0])
         .sort();
       async function searchFor(value: string) {
-        fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value } });
+        fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value } });
         await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: value })));
         await waitFor(() => expect(rowTitles()).toEqual(['Beta task']));
       }
@@ -713,7 +758,7 @@ describe('PlanningPage', () => {
 
         render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
         await findCanonicalTaskRow('Alpha task');
-        fireEvent.click(screen.getByRole('button', { name: 'planning.quickCreate' }));
+        fireEvent.click(quickCreate());
         fireEvent.change(screen.getByRole('textbox', { name: 'planning.taskTitle' }), { target: { value: 'Gamma task' } });
         fireEvent.click(screen.getByRole('button', { name: 'planning.createAction' }));
         await waitFor(() => expect(mocks.create).toHaveBeenCalled());
@@ -740,9 +785,10 @@ describe('PlanningPage', () => {
       await findCanonicalTaskRow('Archive me');
       expect(countOf('project:project-alpha')).toBe('2');
       fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
       fireEvent.click(screen.getByRole('checkbox', { name: /Archive me.*collection\.selectItem/ }));
       fireEvent.click(screen.getByRole('button', { name: 'collection.archiveSelected' }));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
 
       await waitFor(() => expect(countOf('project:project-alpha')).toBe('1'));
       expect(totalCount()).toBe('1');
@@ -762,12 +808,16 @@ describe('PlanningPage', () => {
     await findCanonicalTaskRow('Upgrade PHP');
     expect(screen.queryByPlaceholderText('planning.newIdea')).toBeNull();
 
-    const trigger = screen.getByRole('button', { name: 'planning.quickCreate' });
-    expect(trigger).toHaveClass('collection-shell-icon', 'collection-shell-primary-action');
+    const trigger = quickCreate();
+    // KT-1897 — with no task open, the detail's create is the solid one, the + stays neutral.
+    expect(trigger).toHaveAttribute('data-variant', 'neutral');
+    expect(expectOnePrimary('planning.quickCreate').closest('.collection-shell-detail')).not.toBeNull();
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('dialog', { name: 'planning.createTitle' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
+    // KT-1899 — the dialog is a screen of its own: Create is its one solid button.
+    expectOnePrimary('planning.createAction', dialog);
     const input = screen.getByRole('textbox', { name: 'planning.taskTitle' });
     expect(input).toHaveFocus();
     fireEvent.change(input, { target: { value: 'New idea' } });
@@ -795,7 +845,7 @@ describe('PlanningPage', () => {
       />,
     );
     await findCanonicalTaskRow('Upgrade PHP');
-    const trigger = screen.getByRole('button', { name: 'planning.quickCreate' });
+    const trigger = quickCreate();
 
     fireEvent.click(trigger);
     const input = screen.getByRole('textbox', { name: 'planning.taskTitle' });
@@ -814,6 +864,26 @@ describe('PlanningPage', () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it('keeps its filters and "favourites only" across a reload, sent to the server or applied here (KT-1894)', async () => {
+    const page = () => <PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />;
+    const first = render(page());
+    await findCanonicalTaskRow('Upgrade PHP');
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'todo' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
+    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'todo' })));
+    first.unmount();
+
+    mocks.list.mockClear();
+    render(page());
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'todo' })));
+    const chips = screen.getByRole('group', { name: 'collection.activeFilters' });
+    expect(within(chips).getByText('collection.favoritesOnly')).toBeInTheDocument();
+    expect(within(chips).getByText('collection.filterChip:planning.filter.status/planning.status.todo')).toBeInTheDocument();
+    // No task is a favourite: none is listed, and the empty state says a filter hides them.
+    expect(screen.queryByText('Upgrade PHP')).toBeNull();
+  });
+
   it('labels filter controls for assistive technology', async () => {
     render(
       <PlanningPage
@@ -825,34 +895,33 @@ describe('PlanningPage', () => {
     );
     await findCanonicalTaskRow('Upgrade PHP');
 
-    const search = screen.getByRole('textbox', { name: 'planning.search' });
+    const search = screen.getByRole('searchbox', { name: 'planning.search' });
     fireEvent.keyDown(window, { key: '/' });
     expect(search).toHaveFocus();
     fireEvent.change(search, { target: { value: 'Upgrade' } });
     const searchHeader = search.closest<HTMLElement>('.collection-shell-header')!;
-    fireEvent.click(within(searchHeader).getByRole('button', { name: 'collection.clearFilters' }));
+    fireEvent.click(within(searchHeader).getByRole('button', { name: 'ui.searchField.clear' }));
     expect(search).toHaveValue('');
 
-    const filterButton = within(searchHeader).getByRole('button', { name: 'planning.filters' });
-    expect(filterButton).toHaveClass('collection-shell-search-action', 'collection-shell-search-action-icon');
-    expect(filterButton.querySelector('span')).toBeNull();
+    const filterButton = within(searchHeader).getByRole('button', { name: 'collection.filters' });
+    expect(filterButton).toHaveClass('collection-shell-filter-action');
     expect(filterButton).toHaveAttribute('aria-expanded', 'false');
     expect(filterButton).not.toHaveAttribute('aria-controls');
-    expect(screen.queryByRole('combobox', { name: 'planning.allStatuses' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'planning.filter.status' })).toBeNull();
 
     fireEvent.click(filterButton);
     expect(filterButton).toHaveAttribute('aria-expanded', 'true');
-    expect(filterButton).toHaveAttribute('aria-controls', 'planning-search-options');
-    expect(screen.getByRole('combobox', { name: 'planning.allStatuses' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'planning.allProjects' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'planning.allLinks' })).toBeInTheDocument();
+    expect(filterButton).toHaveAttribute('aria-controls', screen.getByRole('dialog', { name: 'collection.filters' }).id);
+    expect(screen.getByRole('combobox', { name: 'planning.filter.status' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'planning.filter.project' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'planning.filter.link' })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'planning.allStatuses' }), { target: { value: 'todo' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'planning.filter.status' }), { target: { value: 'todo' } });
     expect(filterButton).toHaveAttribute('data-active', 'true');
     expect(filterButton.querySelector('strong')).toBeNull();
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'todo' })));
     fireEvent.click(filterButton);
-    expect(screen.queryByRole('combobox', { name: 'planning.allStatuses' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'planning.filter.status' })).toBeNull();
   });
 
   it('opens the full detail only after a task is selected', async () => {
@@ -868,7 +937,13 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('task-1'));
     expect(await screen.findByText('Move the runtime forward.')).toBeInTheDocument();
     const panel = screen.getByRole('complementary', { name: 'planning.taskActions' });
-    expect(panel.querySelector(':scope > header')).toHaveClass('collection-detail-header');
+    const header = panel.querySelector(':scope > .ui-detail-header');
+    expect(header).toHaveClass('collection-detail-header');
+    // KT-1898 — the task is the page h1, its reference copyable, its state a badge, no cross.
+    expect(within(panel).getByRole('heading', { level: 1, name: 'Upgrade PHP' })).toBeInTheDocument();
+    expect(header!.querySelector('.ui-header-meta .copy-id-pill')).toHaveTextContent('KT-1');
+    expect(header!.querySelector('.ui-header-status')).toHaveTextContent('planning.status.');
+    expect(within(panel).queryByRole('button', { name: 'common.close' })).toBeNull();
     expect(panel.querySelector('.planning-detail-form')).not.toBeNull();
     expect(container.querySelector('.collection-shell-detail > .planning-detail')).toBe(panel);
   });
@@ -1069,8 +1144,80 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('task-1'));
     expect(await screen.findByText('Move the runtime forward.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
+    // KT-1898 — no cross on a centre detail: Escape leaves it.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onSelectedTaskChange).toHaveBeenLastCalledWith(null);
+  });
+
+  // KT-1900 — the task's activity left the form for the shared side panel.
+  it('opens the side panel from Details on the activity, which the centre no longer shows', async () => {
+    const task = detail(summary());
+    task.events = [
+      { id: 'ev-1', action: 'status', actor_kind: 'agent', actor_id: 'claude', actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-26T00:00:00Z' },
+      { id: 'ev-2', action: 'created', actor_kind: 'human', actor_id: null, actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-25T00:00:00Z' },
+    ];
+    mocks.get.mockResolvedValue(task);
+    const onSelectedTaskChange = vi.fn();
+    render(
+      <PlanningPage
+        selectedTaskId="task-1"
+        onSelectedTaskChange={onSelectedTaskChange}
+        projects={[]}
+        discussions={[]}
+        toast={vi.fn()}
+        onNavigateDiscussion={vi.fn()}
+      />,
+    );
+    const details = await screen.findByTestId('task-details-btn');
+    expect(screen.queryByText('planning.event.status')).toBeNull();
+    expect(details).toHaveAttribute('aria-controls', 'detail-panel-task');
+
+    fireEvent.click(details);
+    const panel = screen.getByTestId('detail-panel-task');
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toHaveAttribute('id', 'detail-panel-task');
+    expect(within(panel).getByRole('heading', { level: 2, name: 'Upgrade PHP' })).toBeInTheDocument();
+    const rows = within(within(panel).getByTestId('task-activity')).getAllByRole('listitem');
+    expect(rows.map(row => row.querySelector('.planning-detail-event-label')?.textContent))
+      .toEqual(['planning.event.status', 'planning.event.created']);
+    expect(rows[0].querySelector('.planning-detail-event-meta')).toHaveTextContent(/^claude · /);
+    // One panel: no rail, its name is the header's.
+    expect(within(panel).queryByRole('tablist')).toBeNull();
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('planning.activity');
+
+    // Escape closes the panel first, then leaves the task.
+    fireEvent.keyDown(within(panel).getByTestId('task-activity'), { key: 'Escape' });
+    expect(screen.queryByTestId('detail-panel-task')).toBeNull();
+    expect(details).toHaveFocus();
+    expect(onSelectedTaskChange).not.toHaveBeenCalledWith(null);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelectedTaskChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('names each activity event in words: a known action, an imported one, and one it does not know', async () => {
+    const task = detail(summary());
+    const event = (id: string, action: string) => ({
+      id, action, actor_kind: 'human' as const, actor_id: null, actor_session_id: null, changes: null, source_message_id: null, created_at: '2026-07-25T00:00:00Z',
+    });
+    task.events = [
+      event('ev-1', 'discussion_linked'),
+      event('ev-2', 'imported_source:updated'),
+      event('ev-3', 'archived_by_sweep'),
+    ];
+    mocks.get.mockResolvedValue(task);
+    render(
+      <PlanningPage
+        selectedTaskId="task-1"
+        onSelectedTaskChange={vi.fn()}
+        projects={[]}
+        discussions={[]}
+        toast={vi.fn()}
+        onNavigateDiscussion={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('task-details-btn'));
+    const labels = [...screen.getByTestId('task-activity').querySelectorAll('.planning-detail-event-label')].map(el => el.textContent);
+    expect(labels).toEqual(['planning.event.discussion_linked', 'planning.event.imported:planning.event.updated', 'Archived by sweep']);
   });
 
   it('shows the task the address names, never the previous one while it loads', async () => {
@@ -1253,10 +1400,10 @@ describe('PlanningPage', () => {
     );
     expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('common.loading');
-    expect(screen.queryByText('planning.emptyBacklog')).toBeNull();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
 
     answer(listPage([]));
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -1264,8 +1411,11 @@ describe('PlanningPage', () => {
     const toast = vi.fn();
     mocks.list.mockRejectedValueOnce(new Error('down'));
     render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
-    expect(toast).toHaveBeenCalledWith(expect.any(String), 'error');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.any(String), 'error'));
+    // KT-1897 — a failed load is never read as an empty backlog.
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
+    expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
   });
 
   it('still debounces the loads that follow a filter change', async () => {
@@ -1274,7 +1424,7 @@ describe('PlanningPage', () => {
     expect(mocks.list).toHaveBeenCalledTimes(1);
     vi.useFakeTimers();
     try {
-      fireEvent.change(screen.getByRole('textbox', { name: 'planning.search' }), { target: { value: 'php' } });
+      fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'php' } });
       expect(mocks.list).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(200);
       expect(mocks.list).toHaveBeenCalledTimes(2);
@@ -1282,5 +1432,163 @@ describe('PlanningPage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('the task header: its status step and "Hand to an agent" (KT-1901)', () => {
+    async function openTask(task: PlanningTaskDetail, discussions: Discussion[] = []) {
+      mocks.get.mockResolvedValue(task);
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={discussions} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      await screen.findByRole('heading', { level: 1, name: task.title });
+      const panel = screen.getByRole('complementary', { name: 'planning.taskActions' });
+      return { panel, actions: panel.querySelector<HTMLElement>('.ui-header-actions')! };
+    }
+    const discussion = (id: string, title: string) => ({ id, title, project_id: 'project-1', agent: 'ClaudeCode' }) as Discussion;
+
+    it.each(['idea', 'todo'] as const)('starts a task in "%s": Start is the one primary, and Save then keeps the new status', async status => {
+      const { panel, actions } = await openTask(detail(summary({ status })));
+      const start = within(actions).getByRole('button', { name: 'planning.action.start' });
+      expect(start).toHaveAttribute('data-variant', 'primary');
+      expect(panel.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+      expect(within(panel).getByRole('button', { name: 'common.save' })).toHaveAttribute('data-variant', 'neutral');
+
+      fireEvent.click(start);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'in_progress' }));
+      // The status changed: the header moves on to Finish, the form follows.
+      expect(await within(actions).findByRole('button', { name: 'planning.action.finish' })).toBeInTheDocument();
+      fireEvent.click(within(panel).getByRole('button', { name: 'common.save' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', expect.objectContaining({ status: 'in_progress' })));
+    });
+
+    it('finishes a task in progress', async () => {
+      const { actions } = await openTask(detail(summary({ status: 'in_progress' })));
+      const finish = within(actions).getByRole('button', { name: 'planning.action.finish' });
+      expect(finish).toHaveAttribute('data-variant', 'primary');
+      fireEvent.click(finish);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'done' }));
+    });
+
+    it('reopens a done task, as a secondary action, and offers no hand-over', async () => {
+      const { panel, actions } = await openTask(detail(summary({ status: 'done', discussion_ids: ['disc-7'] })));
+      expect(panel.querySelector('.ui-header-actions [data-variant="primary"]')).toBeNull();
+      expect(within(actions).queryByRole('button', { name: 'planning.handToAgent' })).toBeNull();
+      const reopen = within(actions).getByRole('button', { name: 'planning.action.reopen' });
+      expect(reopen).toHaveAttribute('data-variant', 'neutral');
+      fireEvent.click(reopen);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo' }));
+    });
+
+    it('unblocks a blocked task and reopens an archived one, both secondary', async () => {
+      const blocked = detail(summary({ status: 'blocked' }));
+      blocked.blocked_reason = 'Waiting for the vendor.';
+      const first = await openTask(blocked);
+      expect(first.panel.querySelector('.ui-header-actions [data-variant="primary"]')).toBeNull();
+      fireEvent.click(within(first.actions).getByRole('button', { name: 'planning.unblock' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo', blocked_reason: null }));
+      cleanup();
+
+      const second = await openTask(detail(summary({ status: 'archived' })));
+      fireEvent.click(within(second.actions).getByRole('button', { name: 'planning.action.reopen' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', { status: 'todo' }));
+    });
+
+    it('hands the task to an agent through its linked discussion, in the plan panel\'s launch dialog', async () => {
+      const { actions } = await openTask(
+        detail(summary({ discussion_ids: ['disc-7'] })),
+        [discussion('disc-7', 'Runtime upgrade')],
+      );
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
+      const dialog = await screen.findByRole('dialog', { name: 'orch.config.title' });
+      expect(dialog).toHaveTextContent('KT-1');
+      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-7');
+      expect(launchMocks.workspaces).toHaveBeenCalledWith('disc-7');
+    });
+
+    it('asks which discussion when several are linked, listed by title', async () => {
+      const { actions } = await openTask(
+        detail(summary({ discussion_ids: ['disc-7', 'disc-8'] })),
+        [discussion('disc-7', 'Runtime upgrade'), discussion('disc-8', 'Security review')],
+      );
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.map(item => item.textContent)).toEqual(['Runtime upgrade', 'Security review']);
+      fireEvent.click(items[1]);
+      expect(await screen.findByRole('dialog', { name: 'orch.config.title' })).toBeInTheDocument();
+      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-8');
+    });
+
+    it('without a linked discussion, says why it cannot hand over and leads to the link control', async () => {
+      const { panel, actions } = await openTask(detail());
+      const hand = within(actions).getByRole('button', { name: 'planning.handToAgent' });
+      expect(hand).toHaveAttribute('aria-disabled', 'true');
+      expect(hand).not.toBeDisabled();
+      expect(hand).toHaveAccessibleDescription('planning.handToAgentNeedsDiscussion');
+      fireEvent.click(hand);
+      expect(launchMocks.discussionCampaign).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      const header = panel.querySelector<HTMLElement>('.ui-detail-header')!;
+      fireEvent.click(within(header).getByRole('button', { name: 'planning.linkDiscussion' }));
+      expect(within(panel).getByRole('combobox', { name: 'planning.linkDiscussion' })).toHaveFocus();
+    });
+  });
+
+  // KT-1893 — inventory of what a Tasks row and its list offered before the
+  // shell drew them, and where each one is now. A feature that disappears fails here.
+  //
+  //   row "…" menu   copy ID, archive (not on an archived task)
+  //   row star       add to / remove from favourites
+  //   row status     the task status; "awaiting merge" with the branch in the hint (KT-1519)
+  //   row meta       reference · parent task · done/total subtasks (· project, in a shortcut section)
+  //   sections       Favourites, Recent (10), Projects → General + one per project, backend counts
+  //   list bar       task count, ? help, "+" quick create, "…" select several, filter → panel
+  //   truncation     "first N of M" notice, now above the footer → 'says so when the page ceiling…'
+  describe('Tasks list row (KT-1893 inventory)', () => {
+    it('keeps every row action, status, meta, section and list-bar entry', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      mocks.list.mockResolvedValue(listPage([
+        summary({ id: 'fav', reference: 'KT-9', title: 'Favourite task', project_ids: ['alpha'], pinned: true }),
+        summary({
+          id: 'child', reference: 'KT-10', title: 'Child task', status: 'blocked', project_ids: ['alpha'],
+          parent_id: 'p', parent_reference: 'KT-2', parent_title: 'Epic', completed_subtasks: 1, total_subtasks: 3,
+        }),
+        summary({ id: 'old', reference: 'KT-11', title: 'Archived task', status: 'archived' }),
+      ]));
+      render(<PlanningPage projects={[{ id: 'alpha', name: 'Alpha' } as Project]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      const child = await findCanonicalTaskRow('Child task');
+
+      // Sections, with the project groups nested under Projects.
+      const top = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), section => section.getAttribute('data-section-id'));
+      expect(top).toEqual(['favorites', 'recent', 'projects']);
+      const nested = Array.from(document.querySelectorAll('[data-section-id="projects"] .collection-section'), section => section.getAttribute('data-section-id'));
+      expect(nested).toEqual(['general', 'project:alpha']);
+
+      // Row: meta, status, star, menu.
+      expect(child.querySelector('.collection-row-meta')).toHaveTextContent('KT-10 · KT-2 Epic · 1/3');
+      expect(within(child).getByTestId('planning-row-status')).toHaveTextContent('planning.status.blocked');
+      const favRow = document.querySelector('[data-section-id="favorites"] [data-row-id="fav"]') as HTMLElement;
+      expect(favRow.querySelector('.collection-row-meta')).toHaveTextContent('KT-9 · Alpha');
+      mocks.update.mockResolvedValueOnce(detail(summary({ id: 'fav', reference: 'KT-9', title: 'Favourite task', project_ids: ['alpha'] })));
+      fireEvent.click(within(favRow).getByRole('button', { name: /wf\.unpin · Favourite task/ }));
+      expect(mocks.update).toHaveBeenCalledWith('fav', { pinned: false });
+      const childItem = child.closest('.collection-row') as HTMLElement;
+      fireEvent.click(within(childItem).getByRole('button', { name: 'collection.moreActions · Child task' }));
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['disc.copyId', 'disc.archive']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'disc.copyId' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('child'));
+      const archived = (await findCanonicalTaskRow('Archived task')).closest('.collection-row') as HTMLElement;
+      fireEvent.click(within(archived).getByRole('button', { name: 'collection.moreActions · Archived task' }));
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['disc.copyId']);
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+
+      // List bar.
+      expect(document.querySelector('.collection-shell-title')).toHaveTextContent('planning.title · 3');
+      const bar = document.querySelector('.collection-shell-title-actions') as HTMLElement;
+      expect(bar.querySelector('.kr-context-help-trigger')).not.toBeNull();
+      expect(within(bar).getByRole('button', { name: 'planning.quickCreate' })).toHaveAttribute('data-variant', 'neutral');
+      expect(screen.getByRole('button', { name: 'collection.filters' })).toHaveClass('collection-shell-filter-action');
+      fireEvent.click(within(bar).getByRole('button', { name: 'collection.moreActions' }));
+      expect(screen.getByRole('menuitemcheckbox', { name: 'collection.select' })).toBeInTheDocument();
+    });
   });
 });

@@ -5700,6 +5700,7 @@ fn the_evidence_an_integration_stored_follows_the_tick_of_a_worker_item() {
             &conn,
             "t-dod-evidence",
             &crate::models::UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: None,
@@ -7602,6 +7603,7 @@ fn set_task_dod(
     items: Vec<crate::models::CreatePlanningDodItem>,
 ) -> Vec<String> {
     let request = crate::models::UpdatePlanningTaskRequest {
+        pinned: None,
         title: None,
         description: None,
         status: None,

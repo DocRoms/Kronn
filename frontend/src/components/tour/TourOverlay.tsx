@@ -5,6 +5,7 @@ import { useTour } from './TourProvider';
 import { useTourPositioning } from './useTourPositioning';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useT } from '../../lib/I18nContext';
+import { Button } from '../ui/Button';
 import './Tour.css';
 
 export function TourOverlay() {
@@ -230,10 +231,17 @@ export function TourOverlay() {
             </button>
           )}
 
-          <button className="tour-btn-next" onClick={isLast ? finish : next}>
+          {/* While the step waits for a click on the page, that click is the
+              one main action: Next steps back to neutral (KT-1899). */}
+          <Button
+            variant={waitingForClick ? 'neutral' : 'primary'}
+            size="sm"
+            className="tour-btn-next"
+            onClick={isLast ? finish : next}
+          >
             {isLast ? t('tour.finish') : t('tour.next')}
             {!isLast && <ChevronRight size={12} />}
-          </button>
+          </Button>
         </div>
       </div>
     </>,

@@ -13,6 +13,11 @@ import type { ToastFn } from '../hooks/useToast';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import './DiscussionNotesPanel.css';
 
+// KT-1900 — an unsent note outlives its panel (Escape, the cross, another
+// discussion), one per discussion. In memory: nothing to serialise or expire,
+// and a draft is not worth keeping past the page's life.
+const noteDrafts = new Map<string, string>();
+
 export interface DiscussionNotesPanelProps {
   discussionId: string;
   /** Bumped by the page when a note is written from the composer, so the list
@@ -36,7 +41,13 @@ export function DiscussionNotesPanel({
   } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const [draftState, setDraftState] = useState(() => ({ discussionId, text: noteDrafts.get(discussionId) ?? '' }));
+  const draft = draftState.discussionId === discussionId ? draftState.text : (noteDrafts.get(discussionId) ?? '');
+  const setDraft = (text: string) => {
+    if (text) noteDrafts.set(discussionId, text);
+    else noteDrafts.delete(discussionId);
+    setDraftState({ discussionId, text });
+  };
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<{ id: string; content: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);

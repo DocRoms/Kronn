@@ -14,7 +14,7 @@ meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:980-992#DISPATCH_ENV]
 [src: file: backend/src/api/orchestration.rs:927-941#stop_worker_dispatch_processes]
-[src: file: backend/src/api/orchestration.rs:943-949#stop_worker_dispatch_processes_with]
+[src: file: backend/src/api/orchestration.rs:932-938#stop_worker_dispatch_processes_with]
 [src: file: backend/src/core/dispatch_reaper.rs:644-699#reap_dispatch]
 
 What is taken, and what is not:

@@ -83,7 +83,7 @@ function sendButton(): HTMLButtonElement {
   // The send button is `Enter` in the textarea OR a click on the send
   // icon. ChatInput renders the latter with `aria-label="chat.send"`
   // (i18n key passed through the identity translator in tests).
-  return screen.getByLabelText('Send message') as HTMLButtonElement;
+  return screen.getByLabelText('disc.sendMessage') as HTMLButtonElement;
 }
 
 describe('ChatInput — send-race guard (P0-10)', () => {
@@ -95,6 +95,13 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     vi.spyOn(configApi, 'getServerConfig').mockResolvedValue({
       discussion_notes_enabled: true,
     } as never);
+  });
+
+  // KT-1872 — the key hint and the send button's name come from the locale.
+  it('reads the key hint and the send button name from the locale', async () => {
+    await mount(vi.fn());
+    expect(document.querySelector('.disc-composer-hint')).toHaveTextContent('disc.composerKeyHint');
+    expect(sendButton()).toHaveAttribute('aria-label', 'disc.sendMessage');
   });
 
   it('sends an out-of-context note without mention routing', async () => {
@@ -542,7 +549,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     // removes the ternary is caught here too.
     const onSend = vi.fn();
     const { rerender } = await mount(onSend, /* sending */ false);
-    expect(screen.queryByLabelText('Send message')).not.toBeNull();
+    expect(screen.queryByLabelText('disc.sendMessage')).not.toBeNull();
     expect(screen.queryByLabelText('disc.stopThinking')).toBeNull();
 
     // Parent simulates the round-trip: sets sending=true.
@@ -561,7 +568,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     );
 
     // After the prop flip, the send button disappears, stop button appears.
-    expect(screen.queryByLabelText('Send message')).toBeNull();
+    expect(screen.queryByLabelText('disc.sendMessage')).toBeNull();
     expect(screen.queryByLabelText('disc.stopThinking')).not.toBeNull();
     // And no further onSend was triggered by the re-render.
     expect(onSend).not.toHaveBeenCalled();

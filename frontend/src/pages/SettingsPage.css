@@ -3349,7 +3349,6 @@
   background: transparent;
 }
 
-.set-ext-api-section .set-btn-primary,
 .set-ext-api-section .set-btn-secondary {
   display: inline-flex;
   min-height: 30px;
@@ -3378,7 +3377,6 @@
   color: var(--kr-text-primary);
 }
 
-.set-ext-api-section .set-btn-primary:disabled,
 .set-ext-api-section .set-btn-secondary:disabled {
   cursor: not-allowed;
   opacity: 0.5;
@@ -4063,30 +4061,6 @@
   flex-wrap: wrap;
 }
 
-.set-compression-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  border: none;
-  font-size: var(--kr-fs-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: opacity 0.12s;
-}
-
-.set-compression-cta:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.set-compression-cta:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
 .set-compression-uninstall {
   display: inline-flex;
   align-items: center;
@@ -4183,7 +4157,8 @@
   color: var(--kr-success);
 }
 
-.set-agent-rtk-badge[data-state="missing"] {
+.set-agent-rtk-badge[data-state="missing"],
+.set-agent-rtk-badge[data-state="ignored"] {
   background: rgba(var(--kr-warning-rgb), 0.1);
   color: var(--kr-warning);
 }

@@ -77,13 +77,6 @@
   white-space: nowrap;
 }
 
-.project-docker-global-actions button.is-primary,
-.project-docker-service-actions button.is-primary {
-  border-color: color-mix(in srgb, var(--kr-success) 48%, var(--kr-border));
-  background: color-mix(in srgb, var(--kr-success) 12%, var(--kr-bg-surface));
-  color: color-mix(in srgb, var(--kr-success) 75%, var(--kr-text-primary));
-}
-
 .project-docker-refresh:disabled,
 .project-docker-open-config:disabled,
 .project-docker-global-actions button:disabled,

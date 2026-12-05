@@ -10,7 +10,8 @@ import { useT } from '../../lib/I18nContext';
 import { UnsafeStepsPanel } from './UnsafeStepsPanel';
 import { WorkflowAccessChip } from '../WorkflowScope';
 import { AccessPanel } from '../AccessPanel';
-import { SidePanelShell } from '../SidePanelShell';
+import { DetailSidePanel } from '../detailPanels';
+import { useDetailPanel } from '../useDetailPanel';
 import type { ToastFn } from '../../hooks/toastTypes';
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
@@ -47,6 +48,9 @@ import { CopyIdPill } from '../CopyIdPill';
 import { WorkflowWizard, type WorkflowWizardSection } from './WorkflowWizard';
 import { ShadowStatusButton } from './StepShadowsEditor';
 import { StepTokensBadge } from './StepTokens';
+import { DetailHeader } from '../ui/DetailHeader';
+import { Button } from '../ui/Button';
+import { StatusBadge } from '../ui/StatusBadge';
 import '../../pages/WorkflowsPage.css';
 
 
@@ -271,6 +275,12 @@ export interface WorkflowDetailProps {
   /** 0.7.0 UX pass — export the workflow as a JSON file. The handler
    *  is wired in the parent page (it has the api binding + toast). */
   onExport?: () => void;
+  /** KT-1898 — the last item of the header's menu; the page confirms it. */
+  onDelete?: () => void;
+  /** Back to the list, on a narrow screen. */
+  onBack?: () => void;
+  /** Escape leaves the detail. */
+  onClose?: () => void;
   /** Called when the operator approves/rejects/requests-changes on a Gate.
    *  The SSE stream closed when the run paused, so the parent's `liveRun`
    *  is now stale ("Awaiting your decision" stays on screen forever).
@@ -1685,20 +1695,13 @@ function SubWorkflowOverview({
   );
 }
 
-export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
+export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
   const { t } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
-  // KT-2185 — the access sits in a side panel opened from the header chip.
-  const [accessOpen, setAccessOpen] = useState(false);
-  useEffect(() => {
-    if (!accessOpen) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setAccessOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [accessOpen]);
+  // KT-2185 — the access sits in the side panel, opened from Details or the header chip.
+  const sidePanel = useDetailPanel('workflow', 'access', 'wf-details-btn');
+  const accessOpen = sidePanel.active === 'access';
   const panelToast: ToastFn = (message, type) => toast?.(message, type === 'warning' ? 'info' : type);
   const workflowIdResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -1894,6 +1897,18 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
     };
   }, [liveRun, runs, workflow.id, workflow.steps]);
 
+  // Stop the in-flight run: it needs the run id from run_start. Cancelling
+  // cascades to in-flight agents and child batches.
+  const cancelLiveRun = async () => {
+    const runId = effectiveLiveRun?.runId;
+    if (!runId || !confirm(t('wf.cancelRunConfirm'))) return;
+    try {
+      await workflowsApi.cancelRun(workflow.id, runId);
+    } catch (e) {
+      console.warn('cancelRun failed:', e);
+    }
+  };
+
   // Elapsed badges only need a clock while a run is active. Keeping this
   // interval alive on a 500-run history repainted the whole detail tree every
   // second even though no visible value changed.
@@ -1961,12 +1976,11 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
   return (
     <div className="wf-detail-layout">
     <div className="wf-detail-panel">
-      <div className="wf-detail-header collection-detail-header">
-        <div className="wf-detail-heading">
-          <h2 className="text-lg font-bold" style={{ margin: 0 }}>{workflow.name}</h2>
-          {/* Short workflow-id pill — same affordance as the disc-id pill:
-              click copies the full id for pasting into a disc, a CLI or a
-              linked issue (the title alone is ambiguous across variants). */}
+      <DetailHeader
+        icon={<GitBranch />}
+        title={workflow.name}
+        // KT-1530 — the id stays next to the title: people click it to mention the workflow.
+        idChip={(
           <button
             type="button"
             className="wf-id-pill"
@@ -1978,53 +1992,52 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             {isWorkflowIdCopied ? <Check size={8} /> : null}
             #{workflow.id.slice(0, 8)}
           </button>
-        </div>
-        <div className="wf-detail-actions">
-          <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={() => setAccessOpen(open => !open)} />
+        )}
+        status={!workflow.enabled && <StatusBadge tone="neutral">{t('wf.disabledChip')}</StatusBadge>}
+        description={<>
+          <WorkflowAccessChip workflowId={workflow.id} open={accessOpen} onOpen={sidePanel.details.onToggle} />
           <ShadowStatusButton steps={workflow.steps} projects={projects} onOpen={() => onEdit('shadow')} t={t} />
-          <button className="wf-small-btn" onClick={() => onEdit()}>
-            <Settings size={10} /> {t('wf.edit')}
-          </button>
-          {/* 0.7.0 UX pass — export button bundles the workflow + any
-              referenced QPs into a single JSON file for sharing across
-              instances. The download is triggered by the parent page. */}
-          {onExport && (
-            <button className="wf-small-btn" onClick={onExport} title={t('wf.exportHint')}>
-              <Download size={10} /> {t('wf.export')}
-            </button>
-          )}
-          <button className="wf-small-btn" onClick={onRefresh}>
-            <RefreshCw size={10} /> {t('wf.refresh')}
-          </button>
-          <button
-            className="wf-small-btn wf-small-btn-accent"
+        </>}
+        // KT-1683 — on a running execution, Stop takes Launch's place as the one solid action.
+        primaryAction={effectiveLiveRun?.runId ? (
+          <Button variant="primary" icon={<Square />} onClick={() => void cancelLiveRun()} data-testid="wf-stop-run">
+            {t('wf.cancelRun')}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            icon={triggering ? <Loader2 className="spin" /> : <Play />}
             onClick={onTrigger}
             disabled={!workflow.enabled || triggering}
             title={!workflow.enabled ? t('wf.launchDisabledHint') : undefined}
           >
-            {triggering ? <Loader2 size={10} /> : <Play size={10} />}
             {t('wf.launch')}
-          </button>
-          {/* 0.8.11 UX — a disabled workflow used to leave "Lancer" silently
-              inert (clone lands disabled by design → user clicks, nothing
-              happens, no clue why). Make the state VISIBLE and actionable:
-              an explanatory chip + a one-click enable. */}
-          {!workflow.enabled && (
-            <span className="wf-disabled-chip" title={t('wf.launchDisabledHint')}>
-              ⏸ {t('wf.disabledChip')}
-            </span>
-          )}
-          {!workflow.enabled && onToggleEnabled && (
-            <button
-              className="wf-small-btn wf-enable-btn"
-              onClick={() => onToggleEnabled(true)}
-              title={t('wf.launchDisabledHint')}
-            >
+          </Button>
+        )}
+        secondaryActions={[
+          <Button key="edit" icon={<Settings />} onClick={() => onEdit()}>{t('wf.edit')}</Button>,
+          // 0.8.11 UX — a disabled workflow's launch is inert: the way out sits beside it.
+          !workflow.enabled && onToggleEnabled && (
+            <Button key="enable" onClick={() => onToggleEnabled(true)} title={t('wf.launchDisabledHint')}>
               {t('wf.enableNow')}
-            </button>
-          )}
-        </div>
-      </div>
+            </Button>
+          ),
+        ]}
+        details={sidePanel.details}
+        menu={{
+          triggerTestId: 'wf-detail-menu',
+          items: [
+            ...(onExport ? [{ id: 'export', label: t('wf.export'), icon: <Download />, onSelect: onExport }] : []),
+            { id: 'refresh', label: t('wf.refresh'), icon: <RefreshCw />, onSelect: onRefresh },
+          ],
+          destructiveItem: {
+            id: 'delete', label: t('automation.deleteMenuItem'), icon: <Trash2 />, disabled: !onDelete, onSelect: () => onDelete?.(),
+          },
+        }}
+        onBack={onBack}
+        // The open side panel takes Escape first (it is a layer above the page).
+        onClose={onClose}
+      />
 
       <SafetyWarnings request={{
         workflow_id: workflow.id,
@@ -2365,29 +2378,6 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 + (liveRun.currentStepStartedAt ? Date.now() - liveRun.currentStepStartedAt : 0)
               )}
             </span>
-            {/* Stop the in-flight run. Disabled until run_start lands
-                (we need the run_id to call cancelRun). Cancelling
-                cascades to in-flight agents + child batches; the runner
-                short-circuits at the next checkpoint. */}
-            {liveRun.runId && (
-              <button
-                className="wf-run-cancel-btn"
-                style={{ marginLeft: 'auto' }}
-                onClick={async () => {
-                  if (!liveRun.runId) return;
-                  if (!confirm(t('wf.cancelRunConfirm'))) return;
-                  try {
-                    await workflowsApi.cancelRun(workflow.id, liveRun.runId);
-                  } catch (e) {
-                    console.warn('cancelRun failed:', e);
-                  }
-                }}
-                title={t('wf.cancelRun')}
-              >
-                <Square size={10} style={{ fill: 'currentColor' }} />
-                {t('wf.cancelRun')}
-              </button>
-            )}
           </div>
 
           {/* Progress bar */}
@@ -2831,25 +2821,31 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         );
       })()}
     </div>
-    {accessOpen && (
-      <SidePanelShell
-        id="wf-access-panel"
-        testId="wf-access-panel"
-        ariaLabel={t('wf.panel.group')}
-        railLabel={t('wf.panel.group')}
+    {sidePanel.active && (
+      <DetailSidePanel
+        kind="workflow"
         title={workflow.name}
-        items={[{ id: 'access', label: t('access.title'), description: t('access.panel.description'), icon: <ShieldCheck size={18} /> }]}
-        activeId="access"
-        onSelect={() => {}}
-        onClose={() => setAccessOpen(false)}
+        railLabel={t('wf.panel.group')}
+        activeId={sidePanel.active}
+        onSelect={sidePanel.open}
+        onClose={sidePanel.close}
         closeLabel={t('wf.panel.close')}
-      >
-        <AccessPanel
-          subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
-          projects={projects}
-          toast={panelToast}
-        />
-      </SidePanelShell>
+        returnFocusRef={sidePanel.buttonRef}
+        panels={{
+          access: {
+            label: t('access.title'),
+            description: t('access.panel.description'),
+            icon: <ShieldCheck size={18} />,
+            render: () => (
+              <AccessPanel
+                subject={{ kind: 'workflow', workflowId: workflow.id, ownProjectId: workflow.project_id ?? null }}
+                projects={projects}
+                toast={panelToast}
+              />
+            ),
+          },
+        }}
+      />
     )}
     </div>
   );

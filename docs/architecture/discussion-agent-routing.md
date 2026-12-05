@@ -43,7 +43,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:131-147#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5226-5237#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5236-5247#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -86,7 +86,7 @@ time, so any other Kronn call ends that wait; the call's result carries
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1719-1788#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1182-1186#AWARENESS_MAX_MESSAGES]
-[src: file: backend/scripts/disc-introspection-mcp.py:7447-7478#_WAIT_PREEMPTED_NOTICE]
+[src: file: backend/scripts/disc-introspection-mcp.py:7457-7488#_WAIT_PREEMPTED_NOTICE]
 [src: file: backend/scripts/disc-introspection-mcp.py:12499-12506#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
@@ -180,7 +180,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5226-5312#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5236-5322#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:475-495#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
@@ -298,7 +298,7 @@ the model its tier maps to.
   256 characters (`MAX_MODEL_ID_CHARS`), and not starting with `-`, because the CLI
   would read a leading dash as an option. Inner spaces are kept: each id is one argv
   token, not a shell line. A refused id returns an error and writes nothing.
-  [src: file: backend/src/models/setup.rs:1790] [src: file: backend/src/models/setup.rs:1804]
+  [src: file: backend/src/models/setup.rs:2039] [src: file: backend/src/models/setup.rs:2071]
 - **Every stored model id, and the runner as a last check (KT-1998).** The same rule,
   with the same 256-character limit as the manual catalogue, applies wherever a model id
   is saved: Quick Prompt `agent_settings.model` (create, update, JSON import, bundle,

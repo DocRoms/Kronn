@@ -11,7 +11,9 @@ import {
   skills as skillsApi,
 } from '../../lib/api';
 import { WorkflowsPage } from '../WorkflowsPage';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { readAutomationLastVisit } from '../../lib/automationNavigation';
+import { useToast } from '../../hooks/useToast';
 import type { AgentsConfig, QuickApi, QuickExec, QuickPrompt, Skill, Workflow, WorkflowSummary } from '../../types/generated';
 
 const mockWorkflowsApi = vi.hoisted(() => ({
@@ -246,8 +248,36 @@ const wrap = async (ui: React.ReactElement) => {
   return result!;
 };
 
+/** KT-1898 — opens the workflow detail of `workflow` and its header's « … » menu. */
+const openWorkflowMenu = async (workflow: Workflow, summary: WorkflowSummary, toast?: (msg: string, type?: 'success' | 'error' | 'info') => void) => {
+  mockWorkflowsApi.list.mockResolvedValue([summary]);
+  mockWorkflowsApi.get.mockResolvedValue(workflow);
+  await wrap(
+    <WorkflowsPage
+      projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+      selection={{ tab: 'workflows', resourceId: workflow.id, runId: null }} toast={toast}
+    />,
+  );
+  const pane = await screen.findByTestId('workflow-detail-pane');
+  await screen.findByRole('heading', { level: 1, name: workflow.name });
+  await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Plus d’actions' })); });
+  return screen.getAllByRole('menuitem');
+};
+
+const workflowOf = (summary: WorkflowSummary): Workflow => ({
+  id: summary.id, name: summary.name, project_id: null, trigger: { type: 'Manual' },
+  steps: [{ name: 'jeu', agent: 'ClaudeCode', prompt_template: 'x', mode: { type: 'Normal' } }],
+  actions: [], safety: { sandbox: false, max_files: null, max_lines: null, require_approval: false },
+  workspace_config: null, concurrency_limit: null, enabled: true,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+} as unknown as Workflow);
+
+/** The list's + (KT-1897: the empty states offer the same action). */
+const createOrImport = () => within(document.querySelector('.collection-shell-titlebar') as HTMLElement)
+  .getByRole('button', { name: 'Créer ou importer' });
+
 const openAutomationActions = () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Créer ou importer' }));
+  fireEvent.click(createOrImport());
   return screen.getByRole('dialog', { name: 'Créer ou importer' });
 };
 
@@ -256,34 +286,66 @@ const chooseAutomationAction = (name: string) => {
   fireEvent.click(within(dialog).getByRole('button', { name }));
 };
 
-/** The type chip of the sidebar (KT-916): it reads the chosen type
- *  (`data-value`, "Tout" by default) and opens the list of types. */
-const automationTypeChip = () => screen.getByRole('button', { name: /^Type d’automatisation : / });
-
-/** The list of types, opened from the chip on demand. */
-const automationTypeList = () => {
-  if (!screen.queryByRole('listbox', { name: 'Filtre par type d’automatisation' })) {
-    fireEvent.click(automationTypeChip());
-  }
-  return screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
+/** Opens the list's Filter popover (KT-1894) and returns it. */
+const openAutomationFilters = () => {
+  const button = screen.getByRole('button', { name: 'Filtres' });
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+  return screen.getByRole('dialog', { name: 'Filtres' });
 };
 
-/** Picks a type by the label of its row, e.g. `/Quick Prompts \(1\)/`. */
+/** The Type choice of the Filter popover (KT-916, KT-1894): '' is « Tout ». */
+const automationTypeSelect = () => within(openAutomationFilters()).getByRole('combobox', { name: 'Type' }) as HTMLSelectElement;
+
+/** Chooses a "Grouper par" entry of the bar's "…" menu (KT-1893). */
+const chooseAutomationGroupBy = (name: string) => {
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  fireEvent.click(within(screen.getByRole('group', { name: 'Grouper par' })).getByRole('menuitemradio', { name }));
+};
+
+/** The checked "Grouper par" entries, read from the menu then closed again. */
+const checkedAutomationGroupBy = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  const checked = within(screen.getByRole('group', { name: 'Grouper par' })).getAllByRole('menuitemradio')
+    .filter(item => item.getAttribute('aria-checked') === 'true')
+    .map(item => item.textContent);
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  return checked;
+};
+
+/** A section of the list (KT-1893), by its id: `kind:workflows`, `project:p-alpha`. */
+const automationSection = (id: string) => document.querySelector<HTMLElement>(`.collection-shell-sections [data-section-id="${id}"]`)!;
+const automationSectionToggle = (id: string) => automationSection(id).querySelector<HTMLElement>('.collection-section-toggle')!;
+
+/** Picks a type by the label of its option, e.g. `/Quick Prompts \(1\)/`. */
 const chooseAutomationType = async (label: RegExp | string) => {
-  const option = within(automationTypeList()).getByRole('option', { name: label });
-  await act(async () => { fireEvent.click(option); });
+  const select = automationTypeSelect();
+  const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement;
+  await act(async () => { fireEvent.change(select, { target: { value: option.value } }); });
 };
 
 describe('WorkflowsPage', () => {
   it('renders the automation empty state through the real page adapter', async () => {
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    // KT-1897 — nothing yet: the list says so and offers its create action, neutral…
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    const firstUse = within(sidebar).getByText('Rien ici pour l’instant').closest('.ui-empty-state') as HTMLElement;
+    expect(firstUse).toHaveAttribute('data-kind', 'firstUse');
+    expect(firstUse).toHaveTextContent('Les workflows, Quick Prompts, actions rapides et skills que vous créez ou importez sont listés ici.');
+    expect(within(firstUse).getByRole('button', { name: 'Créer ou importer' })).toHaveAttribute('data-variant', 'neutral');
+    // …the viewer has nothing open and holds the one solid create.
+    const viewer = document.querySelector('.automation-viewer') as HTMLElement;
+    const nothing = within(viewer).getByText('Rien d’ouvert').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(expectOnePrimary('Créer ou importer')).toBe(within(nothing).getByRole('button', { name: 'Créer ou importer' }));
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Créer ou importer' }));
+    expect(screen.getByRole('dialog', { name: 'Créer ou importer' })).toBeInTheDocument();
+    expect(screen.queryByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeNull();
   });
 
   it('covers the narrow rail, empty list, selection, and open menu on the real Automations page', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    expect(screen.getByText('Rien ici pour l’instant')).toBeInTheDocument();
 
     const workflow = {
       id: 'wf-narrow', name: 'Narrow report', project_id: null, project_name: null,
@@ -373,7 +435,13 @@ describe('WorkflowsPage', () => {
     expect(screen.getByRole('complementary', { name: 'Automatisation' })).toBeInTheDocument();
   });
 
-  it('groups creation and import paths behind one green sidebar action', async () => {
+  // KT-1899 — with nothing created, "Create or import" is the screen's one solid button.
+  it('shows "Create or import" as the one solid button when nothing is created', async () => {
+    await wrap(<WorkflowsPage projects={[]} onNavigateDiscussion={vi.fn()} />);
+    expectOnePrimary('Créer ou importer');
+  });
+
+  it('groups creation and import paths behind one sidebar action', async () => {
     vi.mocked(mcpsApi.overview).mockResolvedValueOnce({
       servers: [{ id: 'api-server', name: 'Configured API', api_spec: {} }],
       configs: [{ id: 'api-config', server_id: 'api-server' }],
@@ -383,8 +451,9 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} onNavigateDiscussion={vi.fn()} />);
 
-    const primaryAction = screen.getByRole('button', { name: 'Créer ou importer' });
-    expect(primaryAction).toHaveClass('collection-shell-primary-action', 'disc-sidebar-new-btn');
+    const primaryAction = createOrImport();
+    expect(primaryAction).toHaveClass('collection-shell-create');
+    expect(primaryAction).toHaveAttribute('data-tour-id', 'automation-actions');
     expect(screen.queryByRole('button', { name: 'Importer' })).toBeNull();
 
     const dialog = openAutomationActions();
@@ -397,16 +466,19 @@ describe('WorkflowsPage', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Créer ou importer' })).toBeNull();
+    // Dismissed, the chooser gives focus back to the + it came from.
+    expect(primaryAction).toHaveFocus();
 
     openAutomationActions();
     fireEvent.click(document.querySelector('.wf-import-modal-backdrop') as HTMLElement);
     expect(screen.queryByRole('dialog', { name: 'Créer ou importer' })).toBeNull();
+    expect(primaryAction).toHaveFocus();
 
     chooseAutomationAction('Nouveau prompt');
     expect(screen.getByRole('heading', { name: 'Nouveau prompt' })).toBeInTheDocument();
   });
 
-  it('puts the search, "Group by" and the filter chips in the sidebar under the title, and no bar above the list', async () => {
+  it('puts the search and its filter button under the title, the chips in a panel it opens, and no bar above the list', async () => {
     const alpha = {
       id: 'wf-alpha', name: 'Alpha report', project_id: 'p-alpha', project_name: 'Alpha',
       trigger_type: 'manual', step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0,
@@ -428,25 +500,32 @@ describe('WorkflowsPage', () => {
     await wrap(<WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} />);
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    // Top to bottom: title row, search, "Group by" and the chips, then the list.
+    // Top to bottom: title row, search with its filter button, then the list;
+    // the filters wait in a closed popover, so the list keeps its lines (KT-1894).
     const titlebar = sidebar.querySelector('.collection-shell-titlebar') as HTMLElement;
     const header = sidebar.querySelector('.collection-shell-header') as HTMLElement;
-    const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
     expect(titlebar.nextElementSibling).toBe(header);
-    expect(header.nextElementSibling).toBe(controls);
-    expect(controls.nextElementSibling).toBe(sidebar.querySelector('.automation-sidebar-items'));
-    const search = within(header).getByRole('textbox', { name: 'Rechercher une automatisation…' });
+    expect(header.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
+    const search = within(header).getByRole('searchbox', { name: 'Rechercher une automatisation…' });
     expect(search).toHaveAttribute('aria-keyshortcuts', '/');
-    // The search is alone on its row, full width: no Filter / Sort icon beside it.
-    expect(within(header).queryByRole('button', { name: 'Filtrer les automatisations' })).toBeNull();
-    expect(within(header).queryByRole('button', { name: 'Trier les automatisations' })).toBeNull();
-    expect(within(header).queryAllByRole('button')).toHaveLength(0);
+    // One filter button beside the search; the order is in the "…" menu.
+    const filterButton = within(header).getByRole('button', { name: 'Filtres' });
+    expect(within(header).getAllByRole('button')).toEqual([filterButton]);
+    expect(filterButton).toHaveAttribute('data-tour-id', 'automation-filters');
+    expect(filterButton).toHaveAttribute('aria-expanded', 'false');
+    expect(filterButton).not.toHaveAttribute('aria-controls');
 
-    // The panel of three selects (KT-912) and the separate Sort button are gone.
-    expect(sidebar.querySelector('select, #automation-filter-options, #automation-sort-options')).toBeNull();
-    expect(within(sidebar).queryAllByRole('combobox')).toHaveLength(0);
-    expect(within(controls).getByRole('group', { name: 'Grouper par' })).toBeInTheDocument();
-    expect(controls.querySelector('.automation-chips')).toHaveAttribute('data-tour-id', 'automation-filters');
+    fireEvent.click(filterButton);
+    const controls = screen.getByRole('dialog', { name: 'Filtres' });
+    // The popover floats over the list: the list starts right under the field.
+    expect(controls.closest('.collection-shell-header')).toBe(header);
+    expect(header.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
+    expect(filterButton).toHaveAttribute('aria-expanded', 'true');
+    expect(filterButton).toHaveAttribute('aria-controls', controls.id);
+    // Favourites only, Type, Project, State and Recent; "Grouper par" stays in the menu.
+    expect(within(controls).getAllByRole('switch').map(entry => entry.closest('label')?.textContent)).toEqual(['Favoris seulement', 'Récents']);
+    expect(within(controls).getAllByRole('combobox').map(select => select.getAttribute('data-filter-id'))).toEqual(['kind', 'project', 'state']);
+    expect(within(controls).queryByRole('group', { name: 'Grouper par' })).toBeNull();
 
     // Nothing is left above the list: the main column is the viewer only.
     expect(screen.queryByRole('search', { name: 'Filtres des automatisations' })).toBeNull();
@@ -454,7 +533,7 @@ describe('WorkflowsPage', () => {
     expect(document.querySelector('.automation-page')?.children).toHaveLength(2);
     expect(document.querySelector('.automation-page > .automation-viewer')).not.toBeNull();
     // Grouped by type at first.
-    expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toBeInTheDocument();
+    expect(automationSectionToggle('kind:workflows')).toHaveTextContent('Workflows2');
 
     fireEvent.change(search, { target: { value: 'Alpha' } });
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' })).toBeInTheDocument();
@@ -470,20 +549,20 @@ describe('WorkflowsPage', () => {
     expect(search).toHaveFocus();
 
     // The project is a removable chip, cumulating with the search.
-    fireEvent.click(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' }));
-    fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (1)' }));
-    expect(within(controls).getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
-    expect(within(controls).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
+    const project = within(controls).getByRole('combobox', { name: 'Projet' });
+    fireEvent.change(project, { target: { value: (within(project).getByRole('option', { name: 'Alpha (1)' }) as HTMLOptionElement).value } });
+    const chips = () => within(header).queryByRole('group', { name: 'Filtres actifs' });
+    expect(within(chips() as HTMLElement).getByText('Projet : Alpha')).toBeInTheDocument();
+    expect(within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
     fireEvent.click(within(header).getByRole('button', { name: 'Effacer la recherche' }));
     expect(search).toHaveValue('');
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' })).toBeInTheDocument();
     expect(within(sidebar).queryByRole('button', { name: 'Ouvrir Beta report' })).toBeNull();
 
-    fireEvent.click(within(controls).getByRole('button', { name: 'Effacer les filtres' }));
-    expect(within(controls).queryByRole('button', { name: 'Alpha' })).toBeNull();
+    fireEvent.click(within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
+    expect(chips()).toBeNull();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Beta report' })).toBeInTheDocument();
-    expect(within(controls).queryByRole('button', { name: 'Effacer les filtres' })).toBeNull();
 
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' }));
@@ -491,7 +570,7 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-alpha'));
     const detailPane = screen.getByTestId('workflow-detail-pane');
     expect(detailPane).toBeInTheDocument();
-    expect(detailPane.querySelector('.wf-detail-header')).toHaveClass('collection-detail-header');
+    expect(within(detailPane).getByRole('heading', { level: 1, name: 'Alpha report' })).toBeInTheDocument();
     expect(document.querySelector('.automation-page-header')).toBeNull();
 
   });
@@ -535,24 +614,38 @@ describe('WorkflowsPage', () => {
         />,
       );
       const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
+      const controls = openAutomationFilters();
+      // Reopened on each use: opening a row closes the popover.
+      const select = (name: string) => within(openAutomationFilters()).getByRole('combobox', { name }) as HTMLSelectElement;
+      const choose = (name: string, label: string) => {
+        const option = within(select(name)).getByRole('option', { name: label }) as HTMLOptionElement;
+        fireEvent.change(select(name), { target: { value: option.value } });
+      };
+      const chips = () => within(sidebar).queryByRole('group', { name: 'Filtres actifs' });
       return {
         sidebar,
         controls,
-        search: within(sidebar).getByRole('textbox', { name: 'Rechercher une automatisation…' }),
-        toggle: (name: string) => within(controls).getByRole('button', { name }),
+        search: within(sidebar).getByRole('searchbox', { name: 'Rechercher une automatisation…' }),
+        /** « Favoris seulement » and « Récents », two switches of the popover. */
+        toggle: (name: 'Favoris seulement' | 'Récents') => within(openAutomationFilters()).getByRole('switch', { name }),
+        select,
+        choose,
+        chips,
         /** The "Effacer les filtres" of the chips (the empty list has its own). */
-        clear: () => within(controls).queryByRole('button', { name: 'Effacer les filtres' }),
-        groupBy: (name: string) => within(within(controls).getByRole('group', { name: 'Grouper par' })).getByRole('button', { name }),
-        typeOptions: () => within(automationTypeList()).getAllByRole('option').map(option => option.getAttribute('aria-label')),
+        clear: () => (chips() ? within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }) : null),
+        typeOptions: () => Array.from(automationTypeSelect().options, option => option.textContent),
+        projectOptions: () => Array.from(select('Projet').options, option => option.textContent),
       };
     }
     // The open buttons of the list, in the order they are listed.
-    const rows = (sidebar: HTMLElement) => within(sidebar.querySelector('.automation-sidebar-items') as HTMLElement)
+    const rows = (sidebar: HTMLElement) => within(sidebar.querySelector('.collection-shell-sections') as HTMLElement)
       .queryAllByRole('button', { name: /^Ouvrir / })
       .map(button => button.getAttribute('aria-label'));
-    const groupHeaders = (sidebar: HTMLElement) => Array.from(sidebar.querySelectorAll('.automation-group-header'))
-      .map(header => header.getAttribute('aria-label'));
+    // Each section as "label count", in the order they are listed.
+    const groupHeaders = (sidebar: HTMLElement) => Array.from(sidebar.querySelectorAll('.collection-section'), section => [
+      section.querySelector('.collection-section-label')?.textContent,
+      section.querySelector('.collection-section-count')?.textContent,
+    ].filter(Boolean).join(' '));
 
     it('opens a workflow or a Quick Prompt row in a new tab on a Ctrl-click, without selecting it', async () => {
       const open = vi.spyOn(window, 'open').mockImplementation(() => null);
@@ -570,63 +663,59 @@ describe('WorkflowsPage', () => {
       open.mockRestore();
     });
 
-    it('groups by type at first, with a dot and a count per group, then by project, then flat', async () => {
-      const { sidebar, groupBy } = await showLibrary();
-      expect(groupBy('Type')).toHaveAttribute('aria-pressed', 'true');
+    it('groups by type at first, with an icon and a count per group, then by project, then flat', async () => {
+      const { sidebar } = await showLibrary();
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
       expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Quick Execs (CLI) 1']);
-      expect(sidebar.querySelector('.automation-group-dot[data-kind="workflows"]')).not.toBeNull();
-      expect(sidebar.querySelector('.automation-group-dot[data-kind="quickPrompts"]')).not.toBeNull();
+      expect(automationSection('kind:workflows').querySelector('.collection-section-icon svg')).not.toBeNull();
+      expect(automationSection('kind:quickPrompts').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(rows(sidebar)).toEqual([
         'Ouvrir Alpha flow', 'Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Alpha prompt', 'Ouvrir Delta exec',
       ]);
       // A row says the rest of what it is; the group already says its type.
-      expect(within(sidebar.querySelector('[data-group="kind:workflows"]') as HTMLElement).getAllByText(/^Manuel · 1 step$/)).toHaveLength(2);
+      expect(within(automationSection('kind:workflows')).getAllByText(/^Manuel · 1 step$/)).toHaveLength(2);
 
-      fireEvent.click(groupBy('Projet'));
-      expect(groupBy('Projet')).toHaveAttribute('aria-pressed', 'true');
+      chooseAutomationGroupBy('Projet');
+      expect(checkedAutomationGroupBy()).toEqual(['Projet']);
       expect(groupHeaders(sidebar)).toEqual(['Alpha 2', 'Sans projet 3']);
-      const alphaGroup = sidebar.querySelector('[data-group="project:p-alpha"]') as HTMLElement;
+      const alphaGroup = automationSection('project:p-alpha');
       expect(within(alphaGroup).getAllByRole('button', { name: /^Ouvrir / }).map(button => button.getAttribute('aria-label')))
         .toEqual(['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
       // Out of a type group the row names its type.
       expect(within(alphaGroup).getByText('Workflows · Manuel · 1 step')).toBeInTheDocument();
 
-      fireEvent.click(groupBy('Aucun'));
-      expect(sidebar.querySelector('.automation-group-header')).toBeNull();
+      // Flat: one section of every automation, still foldable.
+      chooseAutomationGroupBy('Aucun');
+      expect(groupHeaders(sidebar)).toEqual(['Tout 5']);
       expect(rows(sidebar)).toHaveLength(5);
+      expect(within(automationSection('none:all')).getAllByText('Workflows · Manuel · 1 step')).toHaveLength(2);
     });
 
     it('remembers the grouping between visits, and starts on Type when nothing is remembered', async () => {
-      const { groupBy } = await showLibrary();
+      await showLibrary();
       expect(localStorage.getItem('kronn:automationGroupBy')).toBeNull();
-      fireEvent.click(groupBy('Projet'));
+      chooseAutomationGroupBy('Projet');
       expect(localStorage.getItem('kronn:automationGroupBy')).toBe('project');
       cleanup();
 
       await wrap(<WorkflowsPage projects={[]} />);
-      const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      const segmented = within(sidebar).getByRole('group', { name: 'Grouper par' });
-      expect(within(segmented).getByRole('button', { name: 'Projet' })).toHaveAttribute('aria-pressed', 'true');
-      expect(within(segmented).getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'false');
+      expect(checkedAutomationGroupBy()).toEqual(['Projet']);
       localStorage.removeItem('kronn:automationGroupBy');
       cleanup();
 
       await wrap(<WorkflowsPage projects={[]} />);
-      expect(within(within(screen.getByRole('complementary', { name: 'Automatisation' })).getByRole('group', { name: 'Grouper par' }))
-        .getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'true');
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
     });
 
     it('falls back to Type when the remembered grouping is unreadable', async () => {
       localStorage.setItem('kronn:automationGroupBy', 'folders');
       await wrap(<WorkflowsPage projects={[]} />);
-      const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      expect(within(within(sidebar).getByRole('group', { name: 'Grouper par' })).getByRole('button', { name: 'Type' }))
-        .toHaveAttribute('aria-pressed', 'true');
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
     });
 
     it('folds a group from its header, which a search or a selection lifts', async () => {
       const { sidebar, search } = await showLibrary();
-      const workflows = within(sidebar).getByRole('button', { name: 'Workflows 2' });
+      const workflows = automationSectionToggle('kind:workflows');
       expect(workflows).toHaveAttribute('aria-expanded', 'true');
       fireEvent.click(workflows);
       expect(workflows).toHaveAttribute('aria-expanded', 'false');
@@ -635,10 +724,10 @@ describe('WorkflowsPage', () => {
 
       // A search looks inside every group.
       fireEvent.change(search, { target: { value: 'flow' } });
-      expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toHaveAttribute('aria-expanded', 'true');
+      expect(automationSectionToggle('kind:workflows')).toHaveAttribute('aria-expanded', 'true');
       expect(rows(sidebar)).toEqual(['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
       fireEvent.change(search, { target: { value: '' } });
-      expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toHaveAttribute('aria-expanded', 'false');
+      expect(automationSectionToggle('kind:workflows')).toHaveAttribute('aria-expanded', 'false');
     });
 
     // KT-921 — "Je ne peux pas plier la première catégorie (Workflows)": the
@@ -651,7 +740,7 @@ describe('WorkflowsPage', () => {
         workspace_config: null, concurrency_limit: null, enabled: true, pinned: false,
         created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
       } as Workflow);
-      const { sidebar, groupBy } = await showLibrary();
+      const { sidebar } = await showLibrary();
       await act(async () => {
         fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha flow' }));
       });
@@ -672,36 +761,35 @@ describe('WorkflowsPage', () => {
 
       // By type: the first group is Workflows, and it holds the open workflow.
       expect(groupHeaders(sidebar)[0]).toBe('Workflows 2');
-      foldsAndUnfolds(within(sidebar).getByRole('button', { name: 'Workflows 2' }), ['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
+      foldsAndUnfolds(automationSectionToggle('kind:workflows'), ['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
 
       // By project: the first group is Alpha, which holds it too.
-      fireEvent.click(groupBy('Projet'));
+      chooseAutomationGroupBy('Projet');
       expect(groupHeaders(sidebar)[0]).toBe('Alpha 2');
-      foldsAndUnfolds(within(sidebar).getByRole('button', { name: 'Alpha 2' }), ['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
+      foldsAndUnfolds(automationSectionToggle('project:p-alpha'), ['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
 
-      // Flat: there is no group, hence no header to fold — and no row is lost.
-      fireEvent.click(groupBy('Aucun'));
-      expect(sidebar.querySelector('.automation-group-header')).toBeNull();
+      // Flat: the one section folds too — and no row is lost.
+      chooseAutomationGroupBy('Aucun');
       expect(rows(sidebar)).toHaveLength(5);
+      foldsAndUnfolds(automationSectionToggle('none:all'), ['Ouvrir Alpha flow', 'Ouvrir Delta exec']);
     });
 
     it('counts each type in the type list, "Tout" first, and narrows the list to the chosen one', async () => {
       const { sidebar, typeOptions } = await showLibrary();
-      expect(automationTypeChip()).toHaveTextContent('Tout');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(typeOptions()).toEqual([
         'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)',
       ]);
 
       await chooseAutomationType('Quick Prompts (2)');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts');
-      expect(automationTypeChip()).toHaveTextContent('Quick Prompts');
+      expect(automationTypeSelect()).toHaveValue('quickPrompts');
+      expect(within(sidebar).getByRole('group', { name: 'Filtres actifs' })).toHaveTextContent('Type : Quick Prompts');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Gamma prompt', 'Ouvrir Alpha prompt']));
 
       // "Tout" lifts the filter; the counts did not move with it.
-      expect(within(automationTypeList()).getByRole('option', { name: 'Tout (5)' })).toBeInTheDocument();
+      expect(within(automationTypeSelect()).getByRole('option', { name: 'Tout (5)' })).toBeInTheDocument();
       await chooseAutomationType('Tout (5)');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(rows(sidebar)).toContain('Ouvrir Beta flow');
     });
 
@@ -709,9 +797,9 @@ describe('WorkflowsPage', () => {
       const { sidebar, controls, search, toggle, clear, typeOptions } = await showLibrary();
       expect(clear()).toBeNull();
 
-      // Épinglés: the two pinned ones.
-      fireEvent.click(toggle('Épinglés'));
-      expect(toggle('Épinglés')).toHaveAttribute('aria-pressed', 'true');
+      // Favoris seulement: the two pinned ones.
+      fireEvent.click(toggle('Favoris seulement'));
+      expect(toggle('Favoris seulement')).toBeChecked();
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Gamma prompt']));
       // The type counts now read within the pinned ones only.
       expect(typeOptions()).toEqual([
@@ -725,97 +813,93 @@ describe('WorkflowsPage', () => {
       // + search that matches nothing of it.
       fireEvent.change(search, { target: { value: 'gamma' } });
       expect(rows(sidebar)).toEqual([]);
-      expect(within(sidebar).getByText('Aucune automatisation ne correspond à ces filtres.')).toBeInTheDocument();
+      expect(within(sidebar).getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
       // The empty list offers the way out as well.
-      expect(within(sidebar.querySelector('.disc-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
+      expect(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
       // Clearing the filters leaves the search in force.
       fireEvent.click(clear() as HTMLElement);
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt']);
       expect(search).toHaveValue('gamma');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
-      expect(toggle('Épinglés')).toHaveAttribute('aria-pressed', 'false');
+      expect(automationTypeSelect()).toHaveValue('');
+      expect(within(openAutomationFilters()).getByRole('switch', { name: 'Favoris seulement' })).not.toBeChecked();
       expect(clear()).toBeNull();
-      expect(controls.querySelector('.automation-chip[data-active="true"]')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Filtres' })).not.toHaveAttribute('data-active');
+      expect(controls).toBeInTheDocument();
     });
 
     it('filters by project, without project or one project, and clears from the empty list', async () => {
-      const { sidebar, controls, clear, toggle } = await showLibrary();
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
-      expect(within(within(controls).getByRole('listbox', { name: 'Filtrer les automatisations par projet' }))
-        .getAllByRole('option').map(option => option.getAttribute('aria-label')))
-        .toEqual(['Sans projet (3)', 'Alpha (2)']);
+      const { sidebar, select, choose, clear, projectOptions } = await showLibrary();
+      // Only the projects that hold an automation, each counted.
+      expect(projectOptions()).toEqual(['Tous les projets', 'Sans projet (3)', 'Alpha (2)']);
 
-      fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (2)' }));
+      choose('Projet', 'Alpha (2)');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']));
-      // The chip names the project; its name reopens the list to change it.
-      fireEvent.click(toggle('Alpha'));
-      fireEvent.click(within(controls).getByRole('option', { name: 'Sans projet (3)' }));
+      // The chip names the project; the select changes it.
+      expect(within(sidebar).getByRole('group', { name: 'Filtres actifs' })).toHaveTextContent('Projet : Alpha');
+      choose('Projet', 'Sans projet (3)');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Delta exec']));
 
       // + a type with no automation left in that project: the empty list clears it.
       await chooseAutomationType('Quick APIs (0)');
       expect(rows(sidebar)).toEqual([]);
-      fireEvent.click(within(sidebar.querySelector('.disc-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
-      expect(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' })).toBeInTheDocument();
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      fireEvent.click(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
+      expect(select('Projet')).toHaveValue('');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(rows(sidebar)).toHaveLength(5);
       expect(clear()).toBeNull();
     });
 
-    it('removes the project filter with the cross of its chip', async () => {
-      const { sidebar, controls, toggle } = await showLibrary();
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
-      fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (2)' }));
+    it('removes the project filter with the cross of its chip, the focus going back to Filtres', async () => {
+      const { sidebar, select, choose, chips } = await showLibrary();
+      choose('Projet', 'Alpha (2)');
       expect(rows(sidebar)).toHaveLength(2);
-      fireEvent.click(toggle('Retirer le filtre projet Alpha'));
+      fireEvent.click(within(chips() as HTMLElement).getByRole('button', { name: 'Retirer le filtre « Projet : Alpha »' }));
       expect(rows(sidebar)).toHaveLength(5);
-      expect(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' })).toBeInTheDocument();
+      expect(select('Projet')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Filtres' })).toHaveFocus();
     });
 
     it('keeps only the active workflows with "Actifs", the always-on Quick items staying', async () => {
-      const { sidebar, toggle } = await showLibrary();
-      fireEvent.click(toggle('Actifs'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'true');
+      const { sidebar, select, choose } = await showLibrary();
+      expect(Array.from(select('État').options, option => option.textContent)).toEqual(['Tous les états', 'Actifs', 'Désactivés']);
+      choose('État', 'Actifs');
+      expect(select('État')).toHaveValue('active');
       expect(rows(sidebar)).not.toContain('Ouvrir Beta flow');
       expect(rows(sidebar)).toHaveLength(4);
-      fireEvent.click(toggle('Actifs'));
+      choose('État', 'Tous les états');
       expect(rows(sidebar)).toHaveLength(5);
     });
 
     it('keeps only the disabled workflows with "Désactivés", exclusive with "Actifs" and lifted by "Effacer les filtres"', async () => {
-      const { sidebar, toggle, clear } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'true');
+      const { sidebar, select, choose, clear } = await showLibrary();
+      choose('État', 'Désactivés');
+      expect(select('État')).toHaveValue('disabled');
       // A Quick Prompt, API or Exec has no off switch: none of them is "disabled".
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
 
-      // Choosing "Actifs" lets go of "Désactivés", and the other way round.
-      fireEvent.click(toggle('Actifs'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'true');
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'false');
+      // One choice holds both: choosing "Actifs" lets go of "Désactivés", and the other way round.
+      choose('État', 'Actifs');
+      expect(select('État')).toHaveValue('active');
       expect(rows(sidebar)).not.toContain('Ouvrir Beta flow');
       expect(rows(sidebar)).toHaveLength(4);
-      fireEvent.click(toggle('Désactivés'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'false');
+      choose('État', 'Désactivés');
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
 
-      // It counts as a set chip, and "Effacer les filtres" resets it.
+      // It counts as a set filter, and "Effacer les filtres" resets it.
       fireEvent.click(clear() as HTMLElement);
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'false');
+      expect(within(openAutomationFilters()).getByRole('combobox', { name: 'État' })).toHaveValue('');
       expect(rows(sidebar)).toHaveLength(5);
     });
 
     it('combines "Désactivés" with the project and the search', async () => {
-      const { sidebar, controls, search, toggle } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
+      const { sidebar, search, choose, projectOptions } = await showLibrary();
+      choose('État', 'Désactivés');
       // Beta flow is the disabled one and sits in no project.
-      fireEvent.click(within(controls).getByRole('option', { name: 'Sans projet (1)' }));
+      expect(projectOptions()).toEqual(['Tous les projets', 'Sans projet (1)']);
+      choose('Projet', 'Sans projet (1)');
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
-      fireEvent.click(toggle('Sans projet'));
-      expect(within(controls).queryByRole('option', { name: 'Alpha (0)' })).toBeNull();
-      fireEvent.click(toggle('Retirer le filtre projet Sans projet'));
+      choose('Projet', 'Tous les projets');
 
       fireEvent.change(search, { target: { value: 'gamma' } });
       expect(rows(sidebar)).toEqual([]);
@@ -823,29 +907,51 @@ describe('WorkflowsPage', () => {
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
     });
 
+    it('keeps the state, project, favourites and Récents filters for the next visit, the type following the tab', async () => {
+      const { sidebar, choose, toggle } = await showLibrary();
+      choose('État', 'Désactivés');
+      choose('Projet', 'Sans projet (1)');
+      fireEvent.click(toggle('Favoris seulement'));
+      expect(rows(sidebar)).toEqual([]);
+      expect(JSON.parse(localStorage.getItem('kronn:collection-view:automation') ?? '{}'))
+        .toMatchObject({ favoritesOnly: true, filters: { state: 'disabled', project: '__global__' } });
+      cleanup();
+
+      const next = await showLibrary();
+      expect(next.select('État')).toHaveValue('disabled');
+      expect(next.toggle('Favoris seulement')).toBeChecked();
+      expect(next.chips()).toHaveTextContent('État : Désactivés');
+      fireEvent.click(next.toggle('Favoris seulement'));
+      expect(rows(next.sidebar)).toEqual(['Ouvrir Beta flow']);
+      expect(automationTypeSelect()).toHaveValue('');
+    });
+
     it('deletes, in selection mode, only what the "Désactivés" filter leaves in the list', async () => {
       mockWorkflowsApi.delete.mockClear();
       mockWorkflowsApi.delete.mockResolvedValue(undefined);
       vi.stubGlobal('confirm', vi.fn(() => true));
-      const { sidebar, toggle } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
+      const { sidebar, choose } = await showLibrary();
+      choose('État', 'Désactivés');
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       // Every row still on screen is selectable, and only those.
       const checkboxes = within(sidebar).getAllByRole('checkbox');
       expect(checkboxes).toHaveLength(1);
       for (const checkbox of checkboxes) await act(async () => { fireEvent.click(checkbox); });
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+      // KT-1895 — nothing goes before the ConfirmDialog is answered.
+      expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
       expect(mockWorkflowsApi.delete).toHaveBeenCalledTimes(1);
       expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-beta');
     });
 
     it('sets the order from the ⋯ menu, favorites staying on top', async () => {
-      const { sidebar, groupBy } = await showLibrary();
+      const { sidebar } = await showLibrary();
       // Flat, so the whole order can be read at once.
-      fireEvent.click(groupBy('Aucun'));
+      chooseAutomationGroupBy('Aucun');
       expect(rows(sidebar)).toEqual([
         'Ouvrir Alpha flow', 'Ouvrir Gamma prompt', 'Ouvrir Alpha prompt', 'Ouvrir Beta flow', 'Ouvrir Delta exec',
       ]);
@@ -854,25 +960,34 @@ describe('WorkflowsPage', () => {
 
       fireEvent.click(screen.getByLabelText('Autres actions'));
       const menu = screen.getByRole('menu', { name: 'Autres actions' });
-      expect(within(menu).getAllByRole('menuitemradio').map(item => item.textContent))
+      expect(within(within(menu).getByRole('group', { name: 'Trier par' })).getAllByRole('menuitemradio').map(item => item.textContent))
         .toEqual(['Nom', 'Dernière modification', 'Dernière ouverture']);
       expect(within(menu).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'true');
-      expect(within(menu).getByRole('menuitem', { name: /Sélection multiple/ })).toBeInTheDocument();
-      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Inverser l’ordre' }));
+      expect(within(menu).getByRole('menuitemcheckbox', { name: 'Sélectionner' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' })).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
       expect(screen.queryByRole('menu', { name: 'Autres actions' })).toBeNull();
       expect(rows(sidebar)).toEqual([
         'Ouvrir Gamma prompt', 'Ouvrir Alpha flow', 'Ouvrir Delta exec', 'Ouvrir Beta flow', 'Ouvrir Alpha prompt',
       ]);
+      // The order is kept for the next visit (KT-1894).
+      expect(JSON.parse(localStorage.getItem('kronn:collection-view:automation') ?? '{}')).toMatchObject({ sort: 'name', sortReversed: true });
+      cleanup();
+      await showLibrary();
+      chooseAutomationGroupBy('Aucun');
+      expect(rows(screen.getByRole('complementary', { name: 'Automatisation' }))[0]).toBe('Ouvrir Gamma prompt');
 
       fireEvent.click(screen.getByLabelText('Autres actions'));
-      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Rétablir l’ordre par défaut' }));
-      expect(rows(sidebar)[0]).toBe('Ouvrir Alpha flow');
-      expect(rows(sidebar)[4]).toBe('Ouvrir Delta exec');
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Ordre inversé' })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
+      const restored = rows(screen.getByRole('complementary', { name: 'Automatisation' }));
+      expect(restored[0]).toBe('Ouvrir Alpha flow');
+      expect(restored[4]).toBe('Ouvrir Delta exec');
     });
 
-    it('lists what was opened, latest first, from the Récents chip, and sorts by last opening', async () => {
-      const { sidebar, groupBy, toggle, clear } = await showLibrary();
-      fireEvent.click(groupBy('Aucun'));
+    it('lists what was opened, latest first, from the Récents filter, and sorts by last opening', async () => {
+      const { sidebar, toggle, clear } = await showLibrary();
+      chooseAutomationGroupBy('Aucun');
       expect(localStorage.getItem('kronn:automationLastOpened')).toBeNull();
 
       // Nothing opened yet: Récents shows nothing, and offers the way out.
@@ -887,7 +1002,7 @@ describe('WorkflowsPage', () => {
         .toEqual(['quickExecs:qe-delta', 'quickPrompts:qp-alpha']);
 
       fireEvent.click(toggle('Récents'));
-      expect(toggle('Récents')).toHaveAttribute('aria-pressed', 'true');
+      expect(toggle('Récents')).toBeChecked();
       expect(clear()).not.toBeNull();
       expect(rows(sidebar)).toEqual(['Ouvrir Alpha prompt', 'Ouvrir Delta exec']);
 
@@ -905,16 +1020,16 @@ describe('WorkflowsPage', () => {
       ]);
     });
 
-    it('combines Récents with the other chips and the search', async () => {
-      const { sidebar, search, groupBy, toggle } = await showLibrary();
-      fireEvent.click(groupBy('Aucun'));
+    it('combines Récents with the other filters and the search', async () => {
+      const { sidebar, search, toggle } = await showLibrary();
+      chooseAutomationGroupBy('Aucun');
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Delta exec' })); });
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Gamma prompt' })); });
       fireEvent.click(toggle('Récents'));
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt', 'Ouvrir Delta exec']);
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt']);
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
       fireEvent.change(search, { target: { value: 'delta' } });
       expect(rows(sidebar)).toEqual(['Ouvrir Delta exec']);
     });
@@ -925,41 +1040,167 @@ describe('WorkflowsPage', () => {
       vi.stubGlobal('confirm', vi.fn(() => true));
       const { toggle } = await showLibrary();
       await chooseAutomationType('Workflows (2)');
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       const boxes = screen.getAllByRole('checkbox');
       expect(boxes).toHaveLength(1);
       await act(async () => { fireEvent.click(boxes[0]); });
       await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+      // KT-1895 — nothing goes before the ConfirmDialog is answered.
+      expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
       expect(mockWorkflowsApi.delete).toHaveBeenCalledTimes(1);
       expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-alpha');
     });
 
     it('lists a group in full while selecting several rows, even a folded one', async () => {
       const { sidebar } = await showLibrary();
-      fireEvent.click(within(sidebar).getByRole('button', { name: 'Workflows 2' }));
+      fireEvent.click(automationSectionToggle('kind:workflows'));
       expect(rows(sidebar)).toHaveLength(3);
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
       expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
     });
 
-    it('keeps the drawer at 400 px in one column: full-width "Group by", chips that wrap, no select', async () => {
+    it('keeps the filters inside the drawer at 400 px, and Escape closes the popover before the drawer', async () => {
       vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-      const { sidebar, controls, search } = await showLibrary();
+      const { sidebar, controls, search, choose, chips } = await showLibrary();
 
       expect(sidebar).toHaveAttribute('data-mobile', 'true');
       expect(search).toBeInTheDocument();
-      // Nothing to overflow: no chip row of the shell, no select, one block of controls.
-      expect(sidebar.querySelector('.collection-shell-filter')).toBeNull();
-      expect(sidebar.querySelector('select')).toBeNull();
-      expect(controls.querySelectorAll('.automation-groupby > .automation-segmented > button')).toHaveLength(3);
-      expect(controls.querySelectorAll('.automation-chips > .automation-chip').length).toBeGreaterThanOrEqual(5);
-      // The type list opens inside the drawer, over the width of the controls.
-      fireEvent.click(automationTypeChip());
-      expect(controls.querySelector('.automation-chip-menu')).not.toBeNull();
+      // The popover opens inside the drawer, one filter per line.
+      expect(sidebar).toContainElement(controls);
+      expect(within(controls).getAllByRole('combobox')).toHaveLength(3);
+      choose('État', 'Désactivés');
+      expect(sidebar).toContainElement(chips());
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
+      expect(screen.getByRole('complementary', { name: 'Automatisation' })).toBe(sidebar);
+    });
+
+    // KT-1893 inventory — every feature the Automation rows and groups had
+    // before CollectionShell drew them, for the four kinds of the library:
+    //  - Workflow: icon (⚡ on, ○ off), « Manuel · 1 step » plus the last run,
+    //    the run in progress as « En cours », the disabled state as « Désactivé ».
+    //  - Quick Prompt: icon, the agent; Quick API: icon, method and endpoint;
+    //    Quick Exec: icon, command and output format.
+    //  - Every kind: the star (pinned on the server), Copy ID and a confirmed
+    //    Delete in the row's menu, a box in selection mode; the type prefix of
+    //    the meta outside a type section.
+    //  - Groups: by type (Workflows, Quick Prompts, Quick APIs, Quick Execs,
+    //    Skills), by project, or one flat section, chosen in the menu's
+    //    « Grouper par », remembered; each foldable and counted. The built-in
+    //    and repository skills (no Delete, no box) are in WorkflowsPage.skills.
+    describe('row and group inventory (KT-1893)', () => {
+      const apiOf = (id: string, name: string): QuickApi => ({
+        id, name, icon: '🔌', description: '', project_id: null,
+        api_plugin_slug: 'demo', api_config_id: 'cfg', api_endpoint_path: '/items',
+        variables: [], profile_ids: [], directive_ids: [], pinned: false,
+        created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+      } as QuickApi);
+      const row = (name: string) => screen.getByRole('button', { name: `Ouvrir ${name}` }).closest('.collection-row') as HTMLElement;
+
+      async function showFourKinds() {
+        mockWorkflowsApi.list.mockResolvedValueOnce([
+          summary('wf-run', 'Running flow', { last_run: { id: 'r1', status: 'Running', started_at: '2026-01-01T00:00:00Z', finished_at: null, tokens_used: 0 } } as Partial<WorkflowSummary>),
+          summary('wf-off', 'Off flow', { enabled: false }),
+        ]);
+        vi.mocked(quickPromptsApi.list).mockResolvedValueOnce([promptOf('qp-one', 'One prompt')]);
+        vi.mocked(quickApisApi.list).mockResolvedValueOnce([apiOf('qa-one', 'One api')]);
+        vi.mocked(quickExecsApi.list).mockResolvedValueOnce([execOf('qe-one', 'One exec')]);
+        await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
+        return screen.getByRole('complementary', { name: 'Automatisation' });
+      }
+
+      it('draws each kind with its icon, its meta line and its status, under its type section', async () => {
+        const sidebar = await showFourKinds();
+        expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+          .toEqual(['kind:workflows', 'kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
+        const icon = (name: string) => row(name).querySelector('[data-marker="icon"]');
+        expect(icon('Running flow')).toHaveTextContent('⚡');
+        expect(icon('Off flow')).toHaveTextContent('○');
+        expect(icon('One prompt')).toHaveTextContent('💬');
+        expect(icon('One api')).toHaveTextContent('🔌');
+        expect(icon('One exec')).toHaveTextContent('⌘');
+        expect(within(row('Off flow')).getByText('Manuel · 1 step')).toBeInTheDocument();
+        expect(within(row('One api')).getByText('GET · /items')).toBeInTheDocument();
+        expect(within(row('One exec')).getByText('aws · JSON')).toBeInTheDocument();
+        // The run in progress and the switched-off workflow say so in words.
+        expect(within(row('Running flow')).getByTestId('automation-row-running')).toHaveTextContent('En cours');
+        expect(within(row('Off flow')).getByTestId('automation-row-disabled')).toHaveTextContent('Désactivé');
+        expect(row('One prompt').querySelector('.collection-row-status')).toBeNull();
+      });
+
+      it('stars a row of each kind, on the server', async () => {
+        mockWorkflowsApi.update.mockResolvedValue({});
+        await showFourKinds();
+
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ajouter aux favoris · Off flow' })); });
+        expect(mockWorkflowsApi.update).toHaveBeenCalledWith('wf-off', { pinned: true });
+        for (const [name, api, id] of [
+          ['One prompt', quickPromptsApi, 'qp-one'], ['One api', quickApisApi, 'qa-one'], ['One exec', quickExecsApi, 'qe-one'],
+        ] as const) {
+          await act(async () => { fireEvent.click(screen.getByRole('button', { name: `Ajouter aux favoris · ${name}` })); });
+          await waitFor(() => expect(api.setPinned).toHaveBeenCalledWith(id, true));
+        }
+      });
+
+      it('copies the id of a row and deletes it, confirmed, from its menu', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+        vi.stubGlobal('confirm', vi.fn(() => true));
+        await showFourKinds();
+
+        fireEvent.click(within(row('One exec')).getByRole('button', { name: 'Plus d’actions · One exec' }));
+        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' })); });
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('qe-one'));
+
+        fireEvent.click(within(row('One api')).getByRole('button', { name: 'Plus d’actions · One api' }));
+        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' })); });
+        // KT-1895 — a ConfirmDialog naming the row, never the native confirm.
+        const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer 1 élément ?' });
+        expect(dialog).toHaveAccessibleDescription('« One api »\nCette action est irréversible.');
+        expect(quickApisApi.delete).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 1 élément' })); });
+        expect(quickApisApi.delete).toHaveBeenCalledWith('qa-one');
+      });
+
+      it('names the type of a row outside a type section, and keeps a box per row while selecting', async () => {
+        const sidebar = await showFourKinds();
+        chooseAutomationGroupBy('Aucun');
+        expect(within(row('One prompt')).getByText('Quick Prompts · Claude Code')).toBeInTheDocument();
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Autres actions' })); });
+        await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
+        expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
+        expect(within(sidebar).getByRole('checkbox', { name: 'One api sélectionné' })).toBeInTheDocument();
+      });
+
+      it('offers « Grouper par » as a radio group of the menu, before « Trier par » and the selection, reached with the arrows', async () => {
+        const { sidebar } = await showLibrary();
+        fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+        const menu = screen.getByRole('menu', { name: 'Autres actions' });
+        expect(Array.from(menu.querySelectorAll('[role="group"]'), group => group.getAttribute('aria-label')))
+          .toEqual(['Grouper par', 'Trier par']);
+        const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+        expect(items.slice(0, 3).map(item => [item.getAttribute('role'), item.textContent, item.getAttribute('aria-checked')]))
+          .toEqual([['menuitemradio', 'Type', 'true'], ['menuitemradio', 'Projet', 'false'], ['menuitemradio', 'Aucun', 'false']]);
+        expect(items[items.length - 1]).toHaveTextContent('Sélectionner');
+
+        // The menu opens on its first entry, and the arrows walk it without
+        // moving the list's row focus.
+        expect(items[0]).toHaveFocus();
+        fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+        expect(within(menu).getByRole('menuitemradio', { name: 'Projet' })).toHaveFocus();
+        fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Projet' }));
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+          .toEqual(['project:p-alpha', 'project:__global__']);
+        expect(localStorage.getItem('kronn:automationGroupBy')).toBe('project');
+        expect(checkedAutomationGroupBy()).toEqual(['Projet']);
+      });
     });
   });
 
@@ -996,14 +1237,13 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    fireEvent.click(within(sidebar).getByRole('button', { name: /^Type d’automatisation : / }));
-    expect(within(sidebar).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
+    expect(within(automationTypeSelect()).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir CloudWatch errors' }));
     });
 
-    expect(screen.getByRole('heading', { name: 'CloudWatch errors' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'CloudWatch errors' })).toBeInTheDocument();
     const card = document.querySelector('.automation-viewer .qe-card');
     expect(card).not.toBeNull();
     expect(card).toHaveAttribute('data-detail', 'true');
@@ -1015,8 +1255,9 @@ describe('WorkflowsPage', () => {
       'title',
       expect.stringContaining('filter status >= 500'),
     );
+    // KT-1898 — its run is the header's one primary action.
     expect(within(card as HTMLElement).getByRole('button', { name: 'Tester' }))
-      .toHaveClass('qp-launch-btn');
+      .toHaveAttribute('data-variant', 'primary');
     expect(screen.getByRole('region', { name: 'Éditeur Quick Exec' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('CloudWatch errors')).toBeInTheDocument();
   });
@@ -1056,7 +1297,7 @@ describe('WorkflowsPage', () => {
     fireEvent.click(workflowsGroup);
     expect(workflowsGroup).toHaveAttribute('aria-expanded', 'false');
 
-    const search = screen.getByRole('textbox', { name: 'Rechercher une automatisation…' });
+    const search = screen.getByRole('searchbox', { name: 'Rechercher une automatisation…' });
     fireEvent.change(search, { target: { value: 'Shared' } });
     expect(workflowsGroup).toHaveAttribute('aria-expanded', 'true');
     expect(execsGroup).toHaveAttribute('aria-expanded', 'true');
@@ -1148,7 +1389,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} highlightQuickPromptId="qp-deployed" onHighlightConsumed={onHighlightConsumed} />);
 
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts');
+    expect(automationTypeSelect()).toHaveValue('quickPrompts');
     expect(onHighlightConsumed).toHaveBeenCalledTimes(1);
   });
 
@@ -1156,7 +1397,7 @@ describe('WorkflowsPage', () => {
     // Without agentAccess
     const { unmount: u1 } = await wrap(<WorkflowsPage projects={[]} />);
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
     u1();
 
     // With restricted agentAccess
@@ -1168,7 +1409,7 @@ describe('WorkflowsPage', () => {
       />
     );
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
     u2();
 
     // With full access agentAccess
@@ -1180,7 +1421,7 @@ describe('WorkflowsPage', () => {
       />
     );
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
   });
 
   // ─── Mobile responsive ─────────────────────────────────────────────────
@@ -1202,13 +1443,13 @@ describe('WorkflowsPage', () => {
 
     // Page title and create button should still render on mobile
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
 
     // The layout should use column direction on mobile (flex-direction: column)
     // Just verify no crash and content is accessible: the filters live in the
     // sidebar, whose type chip lists the Workflows.
-    expect(screen.getByRole('textbox', { name: 'Rechercher une automatisation…' })).toBeDefined();
-    expect(within(automationTypeList()).getByRole('option', { name: /^Workflows/ })).toBeDefined();
+    expect(screen.getByRole('searchbox', { name: 'Rechercher une automatisation…' })).toBeDefined();
+    expect(within(automationTypeSelect()).getByRole('option', { name: /^Workflows/ })).toBeDefined();
 
     // Restore default matchMedia
     Object.defineProperty(window, 'matchMedia', {
@@ -1343,12 +1584,13 @@ describe('WorkflowsPage', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     const row = within(sidebar).getByRole('button', { name: 'Ouvrir Pinned detail' });
-    expect(row.closest('.disc-item')).toHaveAttribute('data-active', 'true');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(row.closest('.collection-row')).toHaveAttribute('data-selected', 'true');
     expect(within(sidebar).getByRole('button', { name: 'Retirer des favoris · Pinned detail' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('workflow-detail-pane')).toBeInTheDocument();
   });
 
-  it('lists pinned Quick API, Prompt and Exec resources from the Épinglés chip and toggles them with one API shape', async () => {
+  it('lists pinned Quick API, Prompt and Exec resources from « Favoris seulement » and toggles them with one API shape', async () => {
     const quickPrompt: QuickPrompt = {
       id: 'qp-favorite', name: 'Prompt favori', icon: '✍️', prompt_template: 'Résume',
       variables: [], agent: 'Codex', project_id: null, skill_ids: [], profile_ids: [],
@@ -1376,12 +1618,12 @@ describe('WorkflowsPage', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     // One group per type, each pinned resource starred in its row.
-    expect(Array.from(sidebar.querySelectorAll('.automation-group-header')).map(header => header.getAttribute('aria-label')))
-      .toEqual(['Quick Prompts 1', 'Quick APIs 1', 'Quick Execs (CLI) 1']);
-    const pinned = within(sidebar).getByRole('button', { name: 'Épinglés' });
+    expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+      .toEqual(['kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
+    const pinned = within(openAutomationFilters()).getByRole('switch', { name: 'Favoris seulement' });
     fireEvent.click(pinned);
-    expect(pinned).toHaveAttribute('aria-pressed', 'true');
-    // All three are pinned: the chip keeps them all.
+    expect(pinned).toBeChecked();
+    // All three are pinned: the filter keeps them all.
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir API favorite' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Prompt favori' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Exec favori' })).toBeInTheDocument();
@@ -1422,7 +1664,7 @@ describe('WorkflowsPage', () => {
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Plus d’actions · Regular WF' }));
-    fireEvent.click(within(sidebar).getByRole('menuitem', { name: 'Copier l’ID' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('wf-reg'));
 
     const footer = sidebar.querySelector('.disc-sidebar-footer') as HTMLElement;
@@ -1735,42 +1977,27 @@ describe('WorkflowsPage', () => {
     expect(mockWorkflowsApi.get).not.toHaveBeenCalled();
   });
 
-  it('Delete workflow button arms before calling the API', async () => {
-    // Pre-fix: the red trash button on each workflow card called
-    // `workflowsApi.delete` instantly. A mis-click destroyed the
-    // workflow + every run + every child discussion.
-    //
-    // KT-561 — the gate is no longer a native `confirm()`: some contexts never
-    // show it and answer `false`, so the click did nothing at all and the
-    // deletion looked broken. The button arms itself instead.
+  it('deletes a workflow from the last item of its detail menu, after a confirmation (KT-1898)', async () => {
+    // A mis-click must destroy nothing: the menu item opens a confirmation first.
     const summary: WorkflowSummary = {
-      id: 'wf-del',
-      name: 'DeleteMe',
-      project_id: null,
-      project_name: null,
-      trigger_type: 'manual',
-      step_count: 1,
-      misconfigured_step_count: 0, unsafe_step_count: 0,
-      enabled: true,
-      pinned: false,
-      last_run: null,
-      created_at: '2026-01-01T00:00:00Z',
+      id: 'wf-del', name: 'DeleteMe', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false,
+      last_run: null, created_at: '2026-01-01T00:00:00Z',
     };
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
-    mockWorkflowsApi.delete.mockClear();
     mockWorkflowsApi.delete.mockResolvedValue(undefined);
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+    const items = await openWorkflowMenu(workflowOf(summary), summary);
+    const last = items[items.length - 1];
+    expect(last).toHaveTextContent('Supprimer…');
+    expect(last).toHaveAttribute('data-destructive', 'true');
+    expect(items.map(item => item.textContent)).toEqual(['Exporter', 'Rafraîchir', 'Supprimer…']);
+    // No other Delete on the screen: the card grid and the header carry none.
+    expect(screen.queryByTestId('wf-delete-wf-del')).toBeNull();
 
-    await wrap(
-      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
-    );
-
-    const deleteBtn = screen.getByTestId('wf-delete-wf-del');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    // First click arms and destroys nothing.
+    await act(async () => { fireEvent.click(last); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « DeleteMe » ?' });
     expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
-    expect(deleteBtn).toHaveAttribute('data-armed', 'true');
-
-    await act(async () => { fireEvent.click(deleteBtn); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-del');
   });
 
@@ -1806,6 +2033,9 @@ describe('WorkflowsPage', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('menuitem', { name: /Supprimer/ }));
     });
+    await act(async () => {
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Supprimer 1 élément' }));
+    });
 
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-row');
   });
@@ -1838,7 +2068,7 @@ describe('WorkflowsPage', () => {
 
     // Selection mode is one click away, in the sidebar's own menu.
     await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
-    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' })); });
 
     const checkbox = screen.getAllByRole('checkbox')
       .find(node => node.getAttribute('aria-label')?.includes('BulkOne'));
@@ -1846,41 +2076,27 @@ describe('WorkflowsPage', () => {
     await act(async () => { fireEvent.click(checkbox!); });
 
     await act(async () => { fireEvent.click(screen.getByLabelText('Supprimer la sélection')); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Supprimer 1 élément ?' })).getByRole('button', { name: 'Supprimer 1 élément' })); });
     expect(mockWorkflowsApi.delete).toHaveBeenCalledWith('wf-bulk');
   });
 
   it('keeps a workflow on screen when the server refuses to delete it', async () => {
-    // The old handler swallowed the rejection into a console line, so a
-    // refusal was indistinguishable from a click that did nothing.
     const summary: WorkflowSummary = {
-      id: 'wf-busy',
-      name: 'BusyOne',
-      project_id: null,
-      project_name: null,
-      trigger_type: 'manual',
-      step_count: 1,
-      misconfigured_step_count: 0, unsafe_step_count: 0,
-      enabled: true,
-      pinned: false,
-      last_run: null,
-      created_at: '2026-01-01T00:00:00Z',
+      id: 'wf-busy', name: 'BusyOne', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false,
+      last_run: null, created_at: '2026-01-01T00:00:00Z',
     };
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
-    mockWorkflowsApi.delete.mockClear();
     mockWorkflowsApi.delete.mockRejectedValue(new Error('a run is still in flight'));
+    mockWorkflowsApi.countRuns.mockResolvedValue(0);
+    const toast = vi.fn();
+    const items = await openWorkflowMenu(workflowOf(summary), summary, toast);
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
 
-    await wrap(
-      <WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />
-    );
-
-    const deleteBtn = screen.getByTestId('wf-delete-wf-busy');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    await act(async () => { fireEvent.click(deleteBtn); });
-
-    expect(await screen.findByTestId('wf-delete-wf-busy-error'))
-      .toHaveTextContent('a run is still in flight');
-    // The card is still there: nothing may look deleted that was not.
-    expect(screen.getByTestId('wf-delete-wf-busy')).toBeInTheDocument();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('a run is still in flight', 'error'));
+    // The detail is still there: nothing may look deleted that was not.
+    expect(screen.getByRole('heading', { level: 1, name: 'BusyOne' })).toBeInTheDocument();
   });
 });
 
@@ -2026,16 +2242,13 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     vi.unstubAllGlobals();
   });
 
-  it('deleting the workflow states its runs and the Artifacts made from them before the second click', async () => {
-    mockWorkflowsApi.list.mockResolvedValue([summary]);
+  it('deleting the workflow states its runs and the Artifacts made from them before it is confirmed', async () => {
     mockWorkflowsApi.countRuns.mockResolvedValue(4);
     mockWorkflowsApi.stepArtifactCount.mockResolvedValue({ count: 2 });
-    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
-    const deleteBtn = screen.getByTestId('wf-delete-wf-games');
-    await act(async () => { fireEvent.click(deleteBtn); });
-    await waitFor(() => expect(
-      screen.getByText('4 run(s) et 2 Artifact(s) de la bibliothèque supprimés avec lui ; leurs discussions restent'),
-    ).toBeInTheDocument());
+    const items = await openWorkflowMenu(workflow, summary);
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('4 run(s) et 2 Artifact(s) de la bibliothèque supprimés avec lui ; leurs discussions restent');
     expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
   });
 });
@@ -2101,7 +2314,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-lab'));
     expect(mockWorkflowsApi.getRun).toHaveBeenCalledWith('wf-lab', 'run-from-page');
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'workflows');
+    expect(automationTypeSelect()).toHaveValue('workflows');
     expect(screen.getByText('Éditer')).toBeInTheDocument();
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith(
       { tab: 'workflows', resourceId: 'wf-lab', runId: 'run-from-page' }, 'change',
@@ -2276,7 +2489,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await chooseAutomationType(/Quick APIs/);
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickApis', resourceId: null, runId: null }, 'change'));
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'quickApis');
+    expect(automationTypeSelect()).toHaveValue('quickApis');
 
     await act(async () => {
       page.rerender(
@@ -2286,7 +2499,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       );
     });
 
-    await waitFor(() => expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts'));
+    await waitFor(() => expect(automationTypeSelect()).toHaveValue('quickPrompts'));
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickPrompts', resourceId: null, runId: null }, 'change'));
   });
 
@@ -2372,8 +2585,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       onSelectionChange={onSelectionChange} selection={{ tab, resourceId, runId: null }} />);
     expect(onSelectionChange).toHaveBeenCalledWith({ tab, resourceId, runId: null }, 'restore');
 
-    fireEvent.click(automationTypeChip());
-    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>(`[data-kind-option="${tab}"]`)!); });
+    const typeSelect = automationTypeSelect();
+    await act(async () => { fireEvent.change(typeSelect, { target: { value: tab } }); });
 
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab, resourceId: null, runId: null }, 'change'));
     expect(onSelectionChange.mock.calls.filter(([, reason]) => reason === 'restore')).toHaveLength(1);
@@ -2670,7 +2883,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
 
-    const listPane = document.querySelector<HTMLElement>('.automation-sidebar-items')!;
+    const listPane = document.querySelector<HTMLElement>('.collection-shell-sections')!;
     listPane.scrollTop = 700;
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir PR Review LAB' })); });
@@ -3151,7 +3364,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('dispatches the Pages capability reconciliation after a workflow import', async () => {
-    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ id: 'wf-imported' });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-imported' }, connection_notes: [] });
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-imported', name: 'Imported workflow', project_id: null,
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
@@ -3183,7 +3396,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     });
 
     await waitFor(() => expect(activated).toHaveBeenCalledOnce());
-    expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [] });
+    expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [], connection_choices: [] });
     window.removeEventListener('kronn:pages-activated', activated);
   });
 
@@ -3199,7 +3412,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       ],
       missing_skills: ['custom-gone'],
     });
-    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ id: 'wf-skills' });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-skills' }, connection_notes: [] });
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-skills', name: 'Skilled', project_id: null,
       trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
@@ -3236,15 +3449,153 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
       content, project_id: null,
       skill_choices: [{ source_id: 'custom-review', resolution: 'use_existing' }],
+      connection_choices: [],
     }));
     mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
   });
 
+  // KT-2203 — a connection the file names and this Kronn lacks is bound on import.
+  it('lists the missing connections and imports with the chosen local one', async () => {
+    mockWorkflowsApi.previewImport.mockResolvedValue({
+      skills: [], bindings: [], missing_skills: [],
+      connections: [
+        {
+          kind: 'plugin_connection', id: 'foreign-gh', plugin: 'mcp-github', plugin_name: 'GitHub',
+          usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['List PRs', 'Comment'], trigger: false, prompt_agent: null }],
+          candidates: [{ id: 'cfg-gh', label: 'GitHub perso' }], preselected: 'cfg-gh', local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+        },
+        {
+          kind: 'plugin_connection', id: 'foreign-jira', plugin: 'mcp-atlassian', plugin_name: 'Atlassian',
+          usages: [{ owner_kind: 'workflow', owner_id: 'wf-1', owner: 'Reviews', steps: ['Open ticket'], trigger: false, prompt_agent: null }], candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: [], for_decision_models: [],
+        },
+      ],
+    });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-conn' }, connection_notes: [] });
+    mockWorkflowsApi.get.mockResolvedValueOnce({
+      id: 'wf-conn', name: 'Reviews', project_id: null,
+      trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
+      pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    });
+    const { container } = await wrap(
+      <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
+    );
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Reviews', steps: [] } });
+    const file = new File([content], 'workflow.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+        target: { files: [file] },
+      });
+    });
+    const block = await screen.findByTestId('import-connections');
+    expect(within(block).getByText('Connexions à relier')).toBeInTheDocument();
+    expect(within(block).getByText('1 sur 2 reliée')).toBeInTheDocument();
+    expect(within(block).getByText('2 étapes de « Reviews »')).toBeInTheDocument();
+    expect(within(block).getByText('Seule connexion GitHub ici, choisie d’office')).toBeInTheDocument();
+    expect(within(block).getByRole('link', { name: 'Configurer Atlassian' })).toHaveAttribute('href', '/plugins');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
+    });
+    await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
+      content, project_id: null, skill_choices: [],
+      connection_choices: [
+        { kind: 'plugin_connection', source_id: 'foreign-gh', target_id: 'cfg-gh' },
+        { kind: 'plugin_connection', source_id: 'foreign-jira', target_id: null },
+      ],
+    }));
+    // No note from the server: the drawer closes, as before.
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Importer un workflow' })).not.toBeInTheDocument());
+    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  });
+
+  // KT-2203 round 2 — a Quick Prompt left without its connection says what it
+  // runs on, in the row and once the workflow is imported. Round 4: what the
+  // import left stays in the drawer, on the real toast stack (at most 3
+  // transient toasts): four notes, four rows, none evicted.
+  it('says a Quick Prompt left without its connection runs on the default endpoint', async () => {
+    mockWorkflowsApi.previewImport.mockResolvedValue({
+      skills: [], bindings: [], missing_skills: [],
+      connections: [{
+        kind: 'model_connection', id: 'src-nvidia', plugin: null, plugin_name: null,
+        usages: [{ owner_kind: 'quick_prompt', owner_id: 'qp-1', owner: 'Summarise', steps: [], trigger: false, prompt_agent: 'Nvidia' }],
+        candidates: [], preselected: null, local_label: null, local_misfit: [], for_agents: ['Nvidia'], for_decision_models: [],
+      }],
+    });
+    // What the server stored and left to configure: the prompt, a step on a
+    // connection this Kronn lacks, the Watch trigger's plugin config and a
+    // Decide step whose model is not served. The drawer says all four.
+    const note = {
+      kind: 'model_connection', owner_kind: 'workflow', owner_id: 'wf-qp', owner: 'Reviews',
+      step: null, part: null, shadow_id: null, connection_label: null, plugin_name: null,
+      agent: null, expected_agent: null, decision_model: null, message: 'English sentence',
+    };
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-qp' }, connection_notes: [
+      { ...note, reason: 'prompt_default_endpoint', owner_kind: 'quick_prompt', owner_id: 'qp-new', owner: 'Summarise',
+        connection_id: 'src-nvidia', agent: 'Nvidia' },
+      { ...note, reason: 'missing', step: 'Résumer le diff', connection_id: 'src-litellm' },
+      { ...note, reason: 'missing', kind: 'plugin_connection', part: 'trigger', connection_id: 'src-gh', plugin_name: 'GitHub' },
+      { ...note, reason: 'decision_model', step: 'Trier', part: 'decision', connection_id: 'or-1',
+        connection_label: 'OpenRouter', decision_model: 'm-small' },
+    ] });
+    mockWorkflowsApi.get.mockResolvedValueOnce({
+      id: 'wf-qp', name: 'Reviews', project_id: null,
+      trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
+      pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    });
+    function WithToasts() {
+      const { toast, ToastContainer } = useToast();
+      return <>
+        <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} toast={toast} />
+        <ToastContainer />
+      </>;
+    }
+    const { container } = await wrap(<WithToasts />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Reviews', steps: [] } });
+    const file = new File([content], 'workflow.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+        target: { files: [file] },
+      });
+    });
+    const block = await screen.findByTestId('import-connections');
+    const sentence = 'Sans connexion, « Summarise » utilisera le point d’accès NVIDIA par défaut de ce Kronn.';
+    expect(within(block).getByTestId('import-connection-prompt-default')).toHaveTextContent(sentence);
+    expect(within(block).getByTestId('import-connection-none'))
+      .toHaveTextContent('Aucune connexion compatible (pour NVIDIA) sur ce Kronn.');
+    const modal = screen.getByRole('heading', { name: 'Importer un workflow' }).closest('.wf-import-modal') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer et configurer ensuite' }));
+    });
+    const left = await within(modal).findByTestId('import-connection-followups');
+    expect(left).toHaveTextContent('Importé. Reste à configurer :');
+    const rows = within(left).getAllByRole('listitem').map(row => row.textContent);
+    expect(rows).toEqual([
+      sentence,
+      'Workflow « Reviews », étape « Résumer le diff » : la connexion modèle src-litellm n’est pas sur ce Kronn ; le run la refuse tant qu’aucune n’est choisie.',
+      expect.stringContaining('src-gh'),
+      expect.stringContaining('« OpenRouter » ne sert pas le modèle de décision m-small'),
+    ]);
+    // One toast only, the success one: nothing to evict.
+    expect(screen.getByText(/^Workflow « Reviews » importé, désactivé/)).toBeInTheDocument();
+    // The drawer no longer offers to import, and refreshes nothing on focus.
+    expect(within(modal).queryByTestId('import-connections')).not.toBeInTheDocument();
+    const previews = mockWorkflowsApi.previewImport.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(mockWorkflowsApi.previewImport.mock.calls.length).toBe(previews);
+    await act(async () => { fireEvent.click(within(modal).getByRole('button', { name: 'Fermer' })); });
+    expect(screen.queryByTestId('import-connection-followups')).not.toBeInTheDocument();
+    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  });
+
   it('imports once when Confirm is clicked twice in the same task', async () => {
-    let resolveImport: (v: { id: string }) => void = () => {};
+    let resolveImport: (v: { workflow: { id: string }; connection_notes: [] }) => void = () => {};
     mockWorkflowsApi.importWorkflow.mockClear();
     mockWorkflowsApi.importWorkflow.mockImplementationOnce(
-      () => new Promise<{ id: string }>((resolve) => { resolveImport = resolve; }),
+      () => new Promise<{ workflow: { id: string }; connection_notes: [] }>((resolve) => { resolveImport = resolve; }),
     );
     mockWorkflowsApi.get.mockResolvedValueOnce({
       id: 'wf-once', name: 'Once', project_id: null,
@@ -3270,7 +3621,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       confirm.click();
       confirm.click();
     });
-    await act(async () => { resolveImport({ id: 'wf-once' }); });
+    await act(async () => { resolveImport({ workflow: { id: 'wf-once' }, connection_notes: [] }); });
     expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledTimes(1);
   });
 
@@ -3360,11 +3711,14 @@ describe('WorkflowsPage loading and re-renders', () => {
     let answer: (value: WorkflowSummary[]) => void = () => {};
     mockWorkflowsApi.list.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Chargement...');
-    expect(screen.queryByText('Aucun workflow configuré')).toBeNull();
+    // KT-1897 — the list and the workflows' gallery both wait.
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    expect(within(sidebar).getByRole('status')).toHaveTextContent('Chargement...');
+    expect(screen.queryByText('Rien ici pour l’instant')).toBeNull();
 
     await act(async () => { answer([]); });
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('status')).toBeNull();
+    expect(within(sidebar).getByText('Rien ici pour l’instant')).toBeInTheDocument();
   });
 
   it('does not re-render when its parent re-renders with the same props', async () => {
@@ -3383,5 +3737,155 @@ describe('WorkflowsPage loading and re-renders', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'poll 0' })); });
     expect(screen.getByRole('button', { name: 'poll 1' })).toBeInTheDocument();
     expect(useWebSocketSpy.mock.calls.length).toBe(renders);
+  });
+});
+
+// ── KT-1898 — one detail header on the Quick items ──────────────────────────
+// The title is the page's h1, every action of the old command bar is still
+// reachable, and Delete is the last item of the « … » menu, confirmed first.
+describe('Quick item details share the detail header (KT-1898)', () => {
+  const quickPrompt: QuickPrompt = {
+    id: 'qp-head', name: 'Head prompt', icon: '✍️', description: '', pinned: false,
+    prompt_template: 'Résume {{changes}}', project_id: null, agent: 'Codex', tier: 'default',
+    variables: [{ name: 'changes', label: 'Changements', placeholder: '', description: null, required: true, source: 'user_input', source_ref: null, allow_manual_override: false }],
+    skill_ids: [], profile_ids: [], directive_ids: [],
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  const quickApi: QuickApi = {
+    id: 'qa-head', name: 'Head API', icon: '🔌', description: '', project_id: null,
+    api_plugin_slug: 'demo', api_config_id: 'cfg', api_endpoint_path: '/items',
+    variables: [], profile_ids: [], directive_ids: [], pinned: false,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  const quickExec: QuickExec = {
+    id: 'qe-head', name: 'Head exec', icon: '⌘', description: '', project_id: null,
+    command: 'git', args: ['status'], timeout_secs: 30, output_format: 'text',
+    variables: [], pinned: false,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+
+  const open = async (name: string) => {
+    vi.mocked(quickPromptsApi.list).mockResolvedValue([quickPrompt]);
+    vi.mocked(quickApisApi.list).mockResolvedValue([quickApi]);
+    vi.mocked(quickExecsApi.list).mockResolvedValue([quickExec]);
+    mockWorkflowsApi.list.mockResolvedValue([]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: `Ouvrir ${name}` })); });
+    expect(screen.getByRole('heading', { level: 1, name })).toBeInTheDocument();
+    const card = document.querySelector('.automation-viewer .qp-card[data-detail="true"]') as HTMLElement;
+    expect(card.querySelector('.ui-detail-header')).not.toBeNull();
+    return card;
+  };
+  const menuOf = async (card: HTMLElement) => {
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Plus d’actions' })); });
+    return screen.getAllByRole('menuitem');
+  };
+
+  it('Quick Prompt: Run, Compare, versions in the header; batch, improve, export, then Delete in the menu', async () => {
+    vi.mocked(quickPromptsApi.delete).mockResolvedValue(undefined);
+    const card = await open('Head prompt');
+    expect(within(card).getByRole('button', { name: 'Lancer' })).toHaveAttribute('data-variant', 'primary');
+    expect(within(card).getByRole('button', { name: 'Comparer' })).toBeInTheDocument();
+    // KT-1900 — the versions moved from a header button to the Details side panel.
+    expect(within(card).queryByTestId('qp-history-toggle')).toBeNull();
+    expect(within(card).getByTestId('qp-details-btn')).toHaveAttribute('aria-controls', 'detail-panel-quickPrompt');
+    expect(within(card).getByRole('button', { name: 'Ajouter aux favoris · Head prompt' })).toBeInTheDocument();
+    expect(card.querySelector('.copy-id-pill')).not.toBeNull();
+    expect(card.querySelector('.kr-agent-switch-btn, .qp-card-agent-static')).not.toBeNull();
+    // The trash left the middle of the bar.
+    expect(screen.queryByTestId('qp-delete-qp-head')).toBeNull();
+
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual([
+      'Lancer en batch', 'Améliorer ce QP avec l\'IA', 'Exporter ce Quick Prompt', 'Supprimer…',
+    ]);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    await act(async () => { fireEvent.click(items[items.length - 1]); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « Head prompt » ?' });
+    // The usage count is not mocked here: an unreadable count is said, never read as « nothing ».
+    expect(dialog).toHaveTextContent('Impact inconnu');
+    expect(quickPromptsApi.delete).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
+    expect(quickPromptsApi.delete).toHaveBeenCalledWith('qp-head');
+  });
+
+  it('Quick API: Run in the header; export, then Delete in the menu', async () => {
+    const card = await open('Head API');
+    expect(within(card).getByRole('button', { name: 'Lancer (en direct)' })).toHaveAttribute('data-variant', 'primary');
+    expect(within(card).getByRole('button', { name: 'Ajouter aux favoris · Head API' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('/items');
+    expect(screen.queryByTestId('qa-delete-qa-head')).toBeNull();
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual(['Exporter (JSON)', 'Supprimer…']);
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+  });
+
+  it('Quick Exec: Run in the header; export, then Delete in the menu', async () => {
+    vi.mocked(quickExecsApi.delete).mockResolvedValue(undefined);
+    const card = await open('Head exec');
+    expect(within(card).getByRole('button', { name: 'Tester' })).toHaveAttribute('data-variant', 'primary');
+    expect(screen.queryByTestId('qe-delete-qe-head')).toBeNull();
+    const items = await menuOf(card);
+    expect(items.map(item => item.textContent)).toEqual(['Exporter', 'Supprimer…']);
+    await act(async () => { fireEvent.click(items[1]); });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer « Head exec » ?' });
+    // Cancel keeps it: nothing is deleted.
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' })); });
+    expect(quickExecsApi.delete).not.toHaveBeenCalled();
+  });
+
+  // KT-1900 — Details opens the shared side panel on Versions (the former 560 px drawer).
+  it('Details opens the Versions panel; Escape closes it, back on Details, then leaves the Quick Prompt', async () => {
+    vi.mocked(quickPromptsApi.history).mockResolvedValue([
+      { id: 'v2', qp_id: 'qp-head', version_index: 2, prompt_template: 'Résume {{changes}}', created_at: '2026-01-02T00:00:00Z' },
+      { id: 'v1', qp_id: 'qp-head', version_index: 1, prompt_template: 'Résume', created_at: '2026-01-01T00:00:00Z' },
+    ] as never);
+    const card = await open('Head prompt');
+    const details = within(card).getByTestId('qp-details-btn');
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    await act(async () => { fireEvent.click(details); });
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    const panel = screen.getByTestId('detail-panel-quickPrompt');
+    expect(panel.id).toBe('detail-panel-quickPrompt');
+    expect(panel).not.toHaveAttribute('aria-modal');
+    // Its one view: no rail, the header names it.
+    expect(within(panel).queryByRole('tablist')).toBeNull();
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('Versions');
+    expect(await within(panel).findByTestId('qp-history-version-2')).toBeInTheDocument();
+    expect(within(panel).getByTestId('qp-history-version-1')).toBeInTheDocument();
+    // One header: the Quick Prompt's name, the count in its meta.
+    expect(within(panel).getByRole('heading', { level: 2, name: 'Head prompt' })).toBeInTheDocument();
+    expect(within(panel).getByTestId('qp-history-count')).toHaveTextContent('2');
+
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByTestId('detail-panel-quickPrompt')).toBeNull();
+    expect(details).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Head prompt' })).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Head prompt' })).toBeNull();
+  });
+
+  it('a list card\'s history button opens the Quick Prompt on its Versions panel', async () => {
+    vi.mocked(quickPromptsApi.list).mockResolvedValue([quickPrompt]);
+    vi.mocked(quickApisApi.list).mockResolvedValue([quickApi]);
+    vi.mocked(quickExecsApi.list).mockResolvedValue([quickExec]);
+    mockWorkflowsApi.list.mockResolvedValue([]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Head prompt' })); });
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    const toggle = await screen.findByTestId('qp-history-toggle');
+    await act(async () => { fireEvent.click(toggle); });
+    expect(screen.getByRole('heading', { level: 1, name: 'Head prompt' })).toBeInTheDocument();
+    const panel = screen.getByTestId('detail-panel-quickPrompt');
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('Versions');
+  });
+
+  it('Escape leaves an open Quick item; the detail has no cross', async () => {
+    const card = await open('Head exec');
+    expect(within(card).queryByRole('button', { name: /Fermer/ })).toBeNull();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(screen.queryByRole('heading', { level: 1, name: 'Head exec' })).toBeNull();
   });
 });

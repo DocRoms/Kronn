@@ -25,11 +25,11 @@ test.describe('Kronn smoke', () => {
     const workflows = new WorkflowsPage(page);
     await dashboard.goto();
     await dashboard.clickWorkflows();
-    // Quick Prompts and Quick APIs are reached from the sidebar's type chip.
-    await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
-    await workflows.openKindMenu();
-    await expect(workflows.kindOption('quickPrompts')).toBeVisible();
-    await expect(workflows.kindOption('quickApis')).toBeVisible();
+    // Quick Prompts and Quick APIs are reached from the Type filter of the list.
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toBeVisible({ timeout: 5_000 });
+    await expect(workflows.kindSelect.locator('option[value="quickPrompts"]')).toHaveCount(1);
+    await expect(workflows.kindSelect.locator('option[value="quickApis"]')).toHaveCount(1);
   });
 
   test('Quick APIs tab opens the unified creation chooser', async ({ page }) => {

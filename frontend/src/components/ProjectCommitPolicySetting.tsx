@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
+import { Button } from './ui/Button';
 import {
   commitFields,
   commitSettingsOf,
@@ -194,15 +195,14 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
       </div>
 
       <div className="flex-row gap-3">
-        <button
-          type="button"
-          className="btn btn-primary"
+        {/* KT-1899 — a settings Save is neutral: the overview's solid action is the next audit step. */}
+        <Button
           disabled={formDisabled || half || unchanged}
           onClick={() => void save(fields)}
           data-testid="project-commit-policy-save"
         >
           {t('projects.commitPolicy.save')}
-        </button>
+        </Button>
         <button
           type="button"
           className="btn btn-secondary"

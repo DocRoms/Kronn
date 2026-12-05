@@ -28,6 +28,7 @@ fn request(title: &str) -> CreatePlanningTaskRequest {
 
 fn update_request() -> UpdatePlanningTaskRequest {
     UpdatePlanningTaskRequest {
+        pinned: None,
         title: None,
         description: None,
         status: None,

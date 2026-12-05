@@ -200,6 +200,7 @@ async fn in_memory_db_falls_back_to_the_write_connection() {
 fn sample_project(id: &str, name: &str) -> Project {
     let now = Utc::now();
     Project {
+        pinned: false,
         id: id.into(),
         name: name.into(),
         path: format!("/tmp/{}", name),
@@ -4557,6 +4558,7 @@ fn create_batch_run_persists_each_compare_target_tier() {
         reasoning_effort: None,
         max_tokens: None,
         connection_id: None,
+        owner_browser: None,
     });
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
     let target = |tier: crate::models::ModelTier| crate::db::workflows::BatchAgentOverride {

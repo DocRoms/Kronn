@@ -4924,6 +4924,10 @@ _TASK_ACK_FIELDS = (
     "id", "reference", "title", "status", "priority",
     "parent_reference", "blocker_count", "assignees",
 )
+_KEPT_BOARD_TAGS_NOTE = (
+    "board tag kept: the task leaves the board when it is done, "
+    "or when a human removes the tag"
+)
 
 
 def _task_ack(task, dod_id=None):
@@ -4951,6 +4955,12 @@ def _task_ack(task, dod_id=None):
                     "completed": touched.get("completed"),
                     "sentence": touched.get("sentence"),
                 }
+    # KT-2210 — a board tag the agent left out but the update kept is said,
+    # in the backend's words (`KEPT_BOARD_TAGS_NOTE`).
+    kept = task.get("kept_board_tags")
+    if kept:
+        ack["kept_board_tags"] = kept
+        ack["kept_board_tags_note"] = _KEPT_BOARD_TAGS_NOTE
     # Named explicitly: silence about a dropped field reads as "there was none".
     ack["omitted"] = "description, full definition_of_done, events — call task_get for them"
     return ack
@@ -8735,12 +8745,14 @@ def call_workflow_clone(args):
     The clone always lands DISABLED (draft discipline — clones never
     auto-fire) with a distinct name, so the user never stares at two
     identically-named workflows. The agent enables it via
-    `workflow_set_enabled` when ready to test."""
+    `workflow_set_enabled` when ready to test.
+    KT-2206 — a clone follows no id a script or a prompt pastes, and keeps
+    those ids as they are: its scripts call the originals, as before."""
     wid = args.get("workflow_id") or args.get("id")
     if not wid:
         raise RuntimeError("workflow_clone: missing required 'workflow_id'")
-    envelope = _http_text("GET", f"/api/workflows/{wid}/export")
-    import_body = {"content": envelope}
+    envelope = _http_text("GET", f"/api/workflows/{wid}/export?follow_cited=false")
+    import_body = {"content": envelope, "keep_pasted": True}
     pid = args.get("project_id")
     if pid is None:
         pid = _current_project_id()
@@ -10877,6 +10889,13 @@ TOOL_MANUALS["task_create"] = (
     "`project_ids` names a project the room holds a plan or code grant on (`room_scope`); "
     "a workflow step names another project only when its workflow's scope, set by a "
     "human, opens it in write."
+)
+TOOL_MANUALS["task_update"] = (
+    "`tags` replaces the task's tags, with one exception: a tag of a task board the "
+    "open task is a card of stays, so a board row's tags written back never take it "
+    "off its board. The receipt then names it in `kept_board_tags` with a note. The "
+    "task leaves the board when it is done, or when a human removes the tag. The "
+    "50-tag cap counts the kept tags."
 )
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "

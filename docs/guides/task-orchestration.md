@@ -224,9 +224,9 @@ KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
 [src: file: backend/src/api/orchestration.rs:15540#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:15574-15598#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:15580-15604#parent_milestones]
 [src: file: backend/src/api/orchestration.rs:12667-12691#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:25132-25242#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration_tests_up.rs:25134-25244#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -234,7 +234,7 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1192-1208#agent_handoff_paid_limit]
+[src: file: backend/src/models/setup.rs:1202-1218#agent_handoff_paid_limit]
 [src: file: backend/src/db/discussions.rs:1713-1714#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:1721-1756#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:1931-1971#cli_mention_targets]
@@ -399,7 +399,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:868-895#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/api/agent_workspace_tools.rs:992-1019#git_commit_payload_reanchoring_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:669-681#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be

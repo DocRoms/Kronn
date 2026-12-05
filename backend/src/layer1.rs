@@ -45,6 +45,7 @@ pub mod core {
     pub use kronn_l0::core::*;
     pub mod access;
     pub mod access_launch;
+    pub mod agent_user_config;
     pub mod api_access;
     pub mod artifacts_reach;
     pub mod bridge_token;
@@ -152,6 +153,8 @@ mod uptests {
     mod core__checksums__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__child_env__child_env_test;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod core__docs_write_filter__upstream_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }

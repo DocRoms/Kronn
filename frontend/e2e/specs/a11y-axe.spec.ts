@@ -149,15 +149,24 @@ const ROUTES: PageRoute[] = [
         },
       },
       {
-        // GlobalSearchPanel.tsx — Enter in the sidebar search opens the
-        // message search and its filters (DiscussionSidebar onSearchSubmit).
-        // The sidebar replaces the shell's search field with its own
-        // `.disc-search-input` (DiscussionSidebar renderSearch), present
-        // with no discussion.
+        // GlobalSearchPanel.tsx — Enter in the sidebar search runs the
+        // message search; its results and filters are the list's first
+        // section (KT-1894). The shell's own field, present with no discussion.
         name: 'message search form', kind: ['form'],
         open: async page => {
-          await page.locator('aside.collection-shell-sidebar .disc-search-input').press('Enter');
+          const search = page.locator('aside.collection-shell-sidebar .collection-shell-search input');
+          await search.fill('kronn');
+          await search.press('Enter');
           return opened(page, '[data-testid="global-search-panel"]');
+        },
+      },
+      {
+        // CollectionShell.tsx — the list's Filter popover (KT-1894), the same
+        // on every collection page: favourites, the page's filters, chips.
+        name: 'filter popover', kind: ['dialog'],
+        open: async page => {
+          await page.locator('aside.collection-shell-sidebar .collection-shell-filter-action').click();
+          return opened(page, '.collection-shell-filter-panel[role="dialog"]');
         },
       },
     ],
@@ -170,7 +179,7 @@ const ROUTES: PageRoute[] = [
         // PlanningPage.tsx — the "+" of the sidebar opens the task creation form.
         name: 'new task form', kind: ['form'],
         open: async page => {
-          await page.locator('aside.collection-shell-sidebar .collection-shell-primary-action').click();
+          await page.locator('aside.collection-shell-sidebar .collection-shell-create').click();
           return opened(page, '.planning-create-modal[role="dialog"]');
         },
       },
@@ -180,12 +189,13 @@ const ROUTES: PageRoute[] = [
     name: 'Plugins', navTourId: 'nav-mcps', readySelector: 'aside.collection-shell-sidebar',
     states: [
       {
-        // PluginPortabilityModal.tsx in import mode. Its toolbar button is
-        // always rendered (PluginToolbar.tsx); the export one only once a
-        // plugin is configured, which a fresh backend has not.
+        // PluginPortabilityModal.tsx in import mode. Its entry of the list's
+        // "…" menu is always there; the export one only once a plugin is
+        // configured, which a fresh backend has not.
         name: 'import dialog', kind: ['dialog'],
         open: async page => {
-          await page.locator('.mcp-collection-toolbar-actions').getByRole('button', { name: 'Importer', exact: true }).click();
+          await page.locator('.mcp-page .collection-shell-titlebar').getByRole('button', { name: 'Plus d’actions' }).click();
+          await page.getByRole('menuitem', { name: 'Importer des plugins' }).click();
           await expect(page.getByRole('dialog', { name: 'Importer des plugins' })).toBeVisible();
           return '.mcp-portability-modal[role="dialog"]';
         },
@@ -230,7 +240,8 @@ const ROUTES: PageRoute[] = [
         // form (file, project): with no page, the only form of the route.
         name: 'import dialog and form', kind: ['dialog', 'form'],
         open: async page => {
-          await page.getByRole('button', { name: 'Importer un Artifact' }).click();
+          // KT-1897 — the list's +; the empty states offer the same import.
+          await page.locator('.collection-shell-titlebar').getByRole('button', { name: 'Importer un Artifact' }).click();
           return opened(page, '.artifact-import-dialog[role="dialog"]');
         },
       },

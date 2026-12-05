@@ -5,6 +5,7 @@ import {
 import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react';
 import { placeFocus, registerLayer } from '../../hooks/useDialogFocus';
+import { newTabClickProps } from '../../lib/newTabNavigation';
 import { useAnchoredStyle } from './anchor';
 import { Button, type ButtonSize, type ButtonVariant } from './Button';
 import { IconButton, type NonEmptyLabel } from './IconButton';
@@ -17,6 +18,11 @@ export interface MenuItem {
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  /** Why the item is as it is (a disabled item's reason), shown as its tooltip. */
+  hint?: string;
+  /** An app address: a Ctrl/Cmd/Shift or middle click opens it in a new tab
+   *  instead of choosing the item, as on a link. */
+  newTabPath?: string | null;
 }
 
 export interface MenuProps<L extends string = string> {
@@ -178,6 +184,7 @@ export function Menu<L extends string>({
               <Fragment key={entry.id}>
                 {destructive && items.length > 0 && <div role="separator" className="ui-menu-separator" />}
                 <button
+                  {...newTabClickProps(entry.newTabPath)}
                   ref={el => { itemRefs.current[i] = el; }}
                   type="button"
                   role="menuitem"
@@ -185,6 +192,7 @@ export function Menu<L extends string>({
                   className="ui-menu-item"
                   data-destructive={destructive || undefined}
                   disabled={entry.disabled}
+                  title={entry.hint}
                   onClick={() => choose(entry)}
                 >
                   {entry.icon && <span className="ui-menu-item-icon" aria-hidden="true">{entry.icon}</span>}

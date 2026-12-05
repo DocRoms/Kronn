@@ -232,50 +232,7 @@
   color: var(--kr-error, #ef4444);
 }
 
-/* ── Drawer ──────────────────────────────────────────────── */
-
-.api-call-logs-drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  justify-content: flex-end;
-  z-index: var(--kr-z-drawer);
-}
-
-.api-call-logs-drawer {
-  width: min(640px, 100%);
-  height: 100%;
-  background: var(--kr-bg-surface);
-  border-left: 1px solid var(--kr-border-medium);
-  padding: var(--kr-sp-5);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--kr-sp-4);
-}
-
-.api-call-logs-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.api-call-logs-drawer-header h2 {
-  margin: 0;
-  font-size: var(--kr-fs-lg);
-  font-family: var(--kr-font-mono);
-  color: var(--kr-text-primary);
-}
-
-.api-call-logs-drawer-close {
-  background: none;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-sm);
-  padding: 4px 8px;
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-}
+/* ── Row inspector (the shared Drawer, KT-1900): its content only ── */
 
 .api-call-logs-drawer-meta {
   display: grid;
@@ -302,7 +259,7 @@
 }
 
 .api-call-logs-drawer-section {
-  margin: 0;
+  margin: var(--kr-sp-4) 0 var(--kr-sp-2);
   font-size: var(--kr-fs-sm);
   color: var(--kr-text-secondary);
   text-transform: uppercase;
@@ -338,7 +295,7 @@
 }
 
 .api-call-logs-drawer-redaction-hint {
-  margin: 0;
+  margin: var(--kr-sp-4) 0 0;
   font-size: var(--kr-fs-2xs);
   color: var(--kr-text-faint);
   font-style: italic;

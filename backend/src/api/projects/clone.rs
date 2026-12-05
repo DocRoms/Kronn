@@ -262,6 +262,7 @@ pub async fn clone_project(
     let project_id = Uuid::new_v4().to_string();
     let now = Utc::now();
     let mut project = Project {
+        pinned: false,
         id: project_id.clone(),
         name: repo_name.clone(),
         path: project_path.clone(),

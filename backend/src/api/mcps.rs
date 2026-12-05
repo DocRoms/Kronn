@@ -1616,6 +1616,26 @@ pub async fn update_config(
     Path(config_id): Path<String>,
     Json(req): Json<UpdateMcpConfigRequest>,
 ) -> Json<ApiResponse<McpConfigDisplay>> {
+    if let Some(pinned) = pin_only(&req) {
+        // KT-1896 — a favourite changes nothing an agent or a project reads:
+        // no host sync, no secret needed.
+        let result = state
+            .db
+            .with_conn(move |conn| {
+                if !db::mcps::set_config_pinned(conn, &config_id, pinned)? {
+                    return Ok(None);
+                }
+                Ok(db::mcps::list_configs_display(conn, None)?
+                    .into_iter()
+                    .find(|config| config.id == config_id))
+            })
+            .await;
+        return match result {
+            Ok(Some(display)) => Json(ApiResponse::ok(display)),
+            Ok(None) => Json(ApiResponse::err("Config not found")),
+            Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        };
+    }
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
@@ -1667,6 +1687,9 @@ pub async fn update_config(
                 (None, None, None)
             };
 
+            if let Some(pinned) = req.pinned {
+                db::mcps::set_config_pinned(conn, &config_id, pinned)?;
+            }
             db::mcps::update_config(
                 conn,
                 &config_id,
@@ -1707,6 +1730,28 @@ pub async fn update_config(
         Ok(display) => Json(ApiResponse::ok(display)),
         Err(e) => Json(ApiResponse::err(format!("{}", e))),
     }
+}
+
+/// The pin of a request that changes nothing else.
+fn pin_only(req: &UpdateMcpConfigRequest) -> Option<bool> {
+    let UpdateMcpConfigRequest {
+        label,
+        env,
+        args_override,
+        is_global,
+        include_general,
+        host_sync,
+        preferred_interface,
+        pinned,
+    } = req;
+    let nothing_else = label.is_none()
+        && env.is_none()
+        && args_override.is_none()
+        && is_global.is_none()
+        && include_general.is_none()
+        && host_sync.is_none()
+        && preferred_interface.is_none();
+    pinned.filter(|_| nothing_else)
 }
 
 /// DELETE /api/mcps/configs/:id
@@ -4881,6 +4926,7 @@ mod tests {
 
     fn mk_cfg_display(id: &str, server_id: &str, env_keys: &[&str]) -> McpConfigDisplay {
         McpConfigDisplay {
+            pinned: false,
             id: id.into(),
             server_id: server_id.into(),
             server_name: "Prev".into(),

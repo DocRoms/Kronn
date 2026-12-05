@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:1741-1813#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:1770-1842#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1546-1583#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:143-189#approved_script_child].
 
@@ -313,7 +313,7 @@ reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
 `[src: file: backend/src/workflows/run_pins.rs:777-791#DefaultBranch]`
-`[src: file: backend/src/core/repository_skills.rs:339-372#default_branch_commit]`
+`[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
 `[src: file: backend/src/api/projects/used_skills.rs:25-41#resolve_repository_skills]`
 
 ## Identity
@@ -331,17 +331,17 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:4851-4878#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:5226-5253#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
-  already does [src: file: backend/src/api/artifact_portability/import.rs:378-417#remap_html].
+  already does [src: file: backend/src/api/artifact_portability/import.rs:401-440#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
   `prompt`, `skill`, `plugin`, `artifact`): the run's project first, then the
   global scope; in each scope the identity table, then the slug publication
   would give the resource's name (a page's own slug). `skill:` also finds a
   `SKILL.md` in the project repository (`repository:<project>:<slug>`). Two
   matches in one scope are refused as ambiguous
-  [src: file: backend/src/db/resource_identities.rs:146-200#resolve_symbolic_reference]
-  [src: file: backend/src/db/resource_identities.rs:228-323#match_by_slug].
+  [src: file: backend/src/db/resource_identities.rs:279-333#resolve_symbolic_reference]
+  [src: file: backend/src/db/resource_identities.rs:361-456#match_by_slug].
   - Templated step fields write `{{ref:<kind>:<slug>}}`. The run resolves
     every reference its steps, Quick Prompts and Quick APIs read before the
     first step; an unknown one fails its step before launch, naming it
@@ -468,9 +468,9 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:6-15#readProjectRepositoryResourcesTab]
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:17-23#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns
-  the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx:705-709#projMcps]
-  [src: file: frontend/src/components/ProjectCard.tsx:2332-2347#ProjectLinkedRepos]
-  [src: file: frontend/src/components/ProjectCard.tsx:753-801#handleDeleteProject].
+  the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx:722-726#projMcps]
+  [src: file: frontend/src/components/ProjectCard.tsx:2437-2452#ProjectLinkedRepos]
+  [src: file: frontend/src/components/ProjectCard.tsx:772-820#handleDeleteProject].
 - **Automations and Artifacts pages**: grouped by project; everything not
   linked to a project goes into « Général ».
 - Simple and fast first: the listing reads existing rows and a cheap hash

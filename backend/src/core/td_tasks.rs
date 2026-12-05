@@ -510,6 +510,7 @@ pub fn close_inactive(
             conn,
             &task_id,
             &crate::models::UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: Some(description),
                 status: archive.then_some(PlanningTaskStatus::Archived),

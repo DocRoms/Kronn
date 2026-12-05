@@ -1,9 +1,9 @@
-// KT-1684 — the panel's two tabs, the Notifications tab and the category filters.
+// KT-1684 — the notifications and the category filters; KT-2247 — « Récemment », a section of the side panel.
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../lib/I18nContext';
-import { filterStorageKey } from '../../../lib/activityFilters';
+import { FILTER_STORAGE_KEY } from '../../../lib/activityFilters';
 import {
   confirmOutage,
   getNotifications,
@@ -50,63 +50,45 @@ const titles = () => screen.getAllByTestId('activity-row').map(el => within(el).
 beforeEach(() => { localStorage.clear(); resetNotifications(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe('the tabs and the default tab', () => {
-  it('opens on In progress when nothing is unresolved, with the Notifications tab one click away', () => {
+describe('« Récemment » in view', () => {
+  let scrolled: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled as unknown as Element['scrollIntoView'];
+  });
+  afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const recentScrolled = () => scrolled.mock.contexts.some(node => (node as Element).getAttribute('data-section') === 'recent');
+
+  it('stays at the top when nothing is unresolved', () => {
     renderPanel();
-    expect(screen.getByTestId('activity-tab-progress')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByTestId('progress-tab')).toBeInTheDocument();
-    expect(screen.queryByTestId('activity-tab-unread')).toBeNull();
-    expect(screen.getByTestId('activity-tab-progress')).toHaveTextContent('En cours');
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveTextContent('Notifications');
+    expect(recentScrolled()).toBe(false);
   });
 
-  it('opens on Notifications when an alert is unresolved: the outage, or a pending server error', () => {
+  it('scrolls to « Récemment » when an alert is unresolved: the outage, or a pending server error', () => {
     confirmOutage();
     renderPanel();
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'true');
+    expect(recentScrolled()).toBe(true);
     cleanup();
     resetNotifications();
+    scrolled.mockClear();
 
     fail('/projects');
     renderPanel();
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'true');
+    expect(recentScrolled()).toBe(true);
   });
 
-  it('stays on In progress when only resolved entries are left', () => {
+  it('stays at the top when only resolved entries are left, and scrolls when asked to', () => {
     confirmOutage();
     noteBackendAnswered();
     renderPanel();
-    expect(screen.getByTestId('activity-tab-progress')).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('honours the tab it is asked to open on', () => {
-    renderPanel({ initialTab: 'notifications' });
-    expect(screen.getByTestId('notifications-tab')).toBeInTheDocument();
-  });
-
-  it('counts what is unread on the Notifications tab, and reading the tab clears it', () => {
-    fail('/projects');
-    fail('/workflows');
-    renderPanel({ initialTab: 'progress' });
-    expect(screen.getByTestId('activity-tab-unread')).toHaveTextContent('2');
-
-    fireEvent.click(screen.getByTestId('activity-tab-notifications'));
-    expect(screen.queryByTestId('activity-tab-unread')).toBeNull();
-    // Read is not resolved: both are still listed.
-    expect(screen.getAllByTestId('notif-error')).toHaveLength(2);
-  });
-
-  it('makes a new occurrence unread again while the tab is on the other side', () => {
-    fail('/projects');
-    renderPanel({ initialTab: 'notifications' });
-    fireEvent.click(screen.getByTestId('activity-tab-progress'));
-    act(() => { fail('/projects'); });
-    expect(screen.getByTestId('activity-tab-unread')).toHaveTextContent('1');
+    expect(recentScrolled()).toBe(false);
+    cleanup();
+    renderPanel({ showRecent: true });
+    expect(recentScrolled()).toBe(true);
   });
 });
 
-describe('the Notifications tab', () => {
+describe('« Récemment »', () => {
   it('shows the outage as one red entry with a human duration and a Retry', () => {
     vi.useFakeTimers({ now: 100_000 });
     confirmOutage(100_000 - 42_000);
@@ -117,20 +99,19 @@ describe('the Notifications tab', () => {
     expect(within(outage).getByTestId('notif-outage-retry')).toBeInTheDocument();
   });
 
-  it('counts the pinned outage in All and Kronn, and shows no empty state while it is the only entry', () => {
+  it('counts the outage in All and Kronn, and shows no empty state while it is the only entry', () => {
     confirmOutage();
-    renderPanel();
+    renderPanel({}, []);
     expect(screen.getByTestId('notif-outage')).toBeInTheDocument();
-    expect(screen.queryByText('Rien à signaler')).toBeNull();
-    const chips = screen.getByTestId('notifications-tab');
-    expect(within(chips).getByRole('button', { name: /Tout/ })).toHaveTextContent('1');
-    expect(within(chips).getByRole('button', { name: /Kronn/ })).toHaveTextContent('1');
-    expect(within(chips).getByRole('button', { name: /Discussions/ })).toHaveTextContent('0');
+    expect(screen.queryByTestId('activity-empty')).toBeNull();
+    expect(screen.getByTestId('activity-chip-count-all')).toHaveTextContent('1');
+    expect(screen.getByTestId('activity-chip-count-kronn')).toHaveTextContent('1');
+    expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('0');
 
-    // The pinned entry stays, and still no empty state, under a filter it is not part of.
-    fireEvent.click(within(chips).getByRole('button', { name: /Discussions/ }));
+    // The outage stays, and still no empty state, under a filter it is not part of.
+    fireEvent.click(screen.getByTestId('activity-chip-discussions'));
     expect(screen.getByTestId('notif-outage')).toBeInTheDocument();
-    expect(screen.queryByText('Rien à signaler')).toBeNull();
+    expect(screen.queryByTestId('activity-empty')).toBeNull();
   });
 
   it('turns into "Rétabli après …" in the history when the backend answers again', () => {
@@ -161,7 +142,8 @@ describe('the Notifications tab', () => {
 
     fireEvent.click(screen.getByTestId('notif-clear'));
     expect(screen.queryByTestId('notif-history')).toBeNull();
-    expect(screen.getByText('Rien à signaler.')).toBeInTheDocument();
+    // Empty, the section is gone.
+    expect(screen.queryByTestId('notifications-tab')).toBeNull();
   });
 
   it('copies the details: status, route, count and the redacted message', async () => {
@@ -180,27 +162,24 @@ describe('the Notifications tab', () => {
 });
 
 describe('the category chips', () => {
-  it('count what each category holds under both tabs, All being the total', () => {
+  it('are drawn once and count what each category holds in every section, All being the total', () => {
     fail('/discussions/1/messages');
     fail('/workflows');
     fail('/projects');
     fail('/discussions/2/notes');
-    renderPanel({ initialTab: 'notifications' });
-    expect(screen.getByTestId('activity-chip-count-all')).toHaveTextContent('4');
-    expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('2');
-    expect(screen.getByTestId('activity-chip-count-automations')).toHaveTextContent('1');
-    expect(screen.getByTestId('activity-chip-count-kronn')).toHaveTextContent('1');
-    fireEvent.click(screen.getByTestId('activity-tab-progress'));
-    expect(screen.getByTestId('activity-chip-count-all')).toHaveTextContent('4');
-    expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('2');
-    expect(screen.getByTestId('activity-chip-count-automations')).toHaveTextContent('1');
-    expect(screen.getByTestId('activity-chip-count-kronn')).toHaveTextContent('1');
+    renderPanel();
+    expect(screen.getAllByTestId('activity-chip-all')).toHaveLength(1);
+    // Four rows and four errors.
+    expect(screen.getByTestId('activity-chip-count-all')).toHaveTextContent('8');
+    expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('4');
+    expect(screen.getByTestId('activity-chip-count-automations')).toHaveTextContent('2');
+    expect(screen.getByTestId('activity-chip-count-kronn')).toHaveTextContent('2');
   });
 
-  it('group "Tout" into three titled sections, and a single category into a flat list', () => {
+  it('group « En cours » into three titled groups under "Tout", and a single category into a flat list', () => {
     renderPanel();
-    const sections = Array.from(document.querySelectorAll('[data-section]'));
-    expect(sections.map(s => s.getAttribute('data-section'))).toEqual(['discussions', 'automations', 'kronn']);
+    const groups = Array.from(document.querySelectorAll('.activity-category'));
+    expect(groups.map(group => group.getAttribute('data-category'))).toEqual(['discussions', 'automations', 'kronn']);
     expect(screen.getByRole('heading', { name: /Discussions/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Automatisations/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Kronn/ })).toBeInTheDocument();
@@ -208,43 +187,36 @@ describe('the category chips', () => {
     fireEvent.click(screen.getByTestId('activity-chip-discussions'));
     expect(screen.getByTestId('activity-chip-discussions')).toHaveAttribute('aria-pressed', 'true');
     expect(titles()).toEqual(['Fix the login', 'Write the docs']);
-    expect(document.querySelector('[data-section]')).toBeNull();
+    expect(document.querySelector('.activity-category')).toBeNull();
   });
 
-  it('group the Notifications list the same way', () => {
+  it('filter « Récemment » the same way', () => {
     fail('/discussions/1/messages');
     fail('/workflows');
     fail('/projects');
-    renderPanel({ initialTab: 'notifications' });
-    const sections = Array.from(document.querySelectorAll('[data-section]'));
-    expect(sections.map(s => s.getAttribute('data-section'))).toEqual(['discussions', 'automations', 'kronn']);
+    renderPanel();
+    expect(screen.getAllByTestId('notif-error')).toHaveLength(3);
     fireEvent.click(screen.getByTestId('activity-chip-automations'));
     const errors = screen.getAllByTestId('notif-error');
     expect(errors).toHaveLength(1);
     expect(errors[0]).toHaveAttribute('data-category', 'automations');
   });
 
-  it('remember the last filter per tab, across openings', () => {
-    renderPanel({ initialTab: 'progress' });
+  it('remember the last filter across openings', () => {
+    renderPanel();
     fireEvent.click(screen.getByTestId('activity-chip-automations'));
-    fireEvent.click(screen.getByTestId('activity-tab-notifications'));
-    expect(screen.getByTestId('activity-chip-all')).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByTestId('activity-chip-kronn'));
-    expect(localStorage.getItem(filterStorageKey('progress'))).toBe('automations');
-    expect(localStorage.getItem(filterStorageKey('notifications'))).toBe('kronn');
+    expect(localStorage.getItem(FILTER_STORAGE_KEY)).toBe('automations');
 
     cleanup();
-    renderPanel({ initialTab: 'progress' });
+    renderPanel();
     expect(screen.getByTestId('activity-chip-automations')).toHaveAttribute('aria-pressed', 'true');
     expect(titles()).toEqual(['Nightly review']);
-    fireEvent.click(screen.getByTestId('activity-tab-notifications'));
-    expect(screen.getByTestId('activity-chip-kronn')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('keep the red alert pinned whatever the filter, and counted in All and Kronn', () => {
+  it('keep the red alert whatever the filter, counted in All and Kronn, and say when a category is empty', () => {
     confirmOutage();
     fail('/discussions/1/messages');
-    renderPanel({ initialTab: 'notifications' });
+    renderPanel({}, []);
     for (const chip of ['discussions', 'automations', 'kronn', 'all']) {
       fireEvent.click(screen.getByTestId(`activity-chip-${chip}`));
       expect(screen.getByTestId('notif-outage')).toBeInTheDocument();
@@ -255,7 +227,13 @@ describe('the category chips', () => {
     expect(screen.getByTestId('activity-chip-count-discussions')).toHaveTextContent('1');
     fireEvent.click(screen.getByTestId('activity-chip-automations'));
     expect(screen.queryByTestId('notif-error')).toBeNull();
-    expect(screen.getByText('Rien dans cette catégorie.')).toBeInTheDocument();
+
+    cleanup();
+    resetNotifications();
+    fail('/discussions/1/messages');
+    renderPanel({}, []);
+    fireEvent.click(screen.getByTestId('activity-chip-automations'));
+    expect(screen.getByTestId('activity-empty')).toHaveTextContent('Rien dans cette catégorie.');
   });
 });
 
@@ -266,18 +244,18 @@ describe('during an outage', () => {
       id: 'turn-1', type: 'agent_turn', title: 'Fix the login',
       actions: [{ id: 'stop_dispatch', kind: 'stop', args: { discussion_id: 'd', dispatch_id: 'j' } }],
     })];
-    renderPanel({ initialTab: 'progress', asOf: Date.parse('2026-11-10T11:58:00Z') }, withAction);
+    renderPanel({ asOf: Date.parse('2026-11-10T11:58:00Z') }, withAction);
     expect(screen.getByTestId('progress-tab')).toHaveAttribute('data-stale', 'true');
     expect(screen.getByTestId('activity-stale')).toHaveTextContent(/Dernier état connu, à \d{2}:\d{2}/);
     expect(screen.getByTestId('activity-action-stop_dispatch')).toBeDisabled();
     // It is the outage that explains a stale view, not the generic "may be out of date".
     cleanup();
-    renderPanel({ initialTab: 'progress', failed: true });
+    renderPanel({ failed: true });
     expect(screen.queryByTestId('progress-tab')?.getAttribute('data-stale')).toBeTruthy();
   });
 
   it('is not greyed once the backend is back', () => {
-    renderPanel({ initialTab: 'progress' });
+    renderPanel();
     expect(screen.getByTestId('progress-tab')).not.toHaveAttribute('data-stale');
     expect(screen.queryByTestId('activity-stale')).toBeNull();
   });
@@ -292,11 +270,10 @@ describe('the standing notices (KT-1686)', () => {
     token();
     const onClose = vi.fn();
     renderPanel({ onClose });
-    expect(screen.getByTestId('activity-tab-notifications')).toHaveAttribute('aria-selected', 'true');
     const found = screen.getAllByTestId('notif-notice');
-    // Grouped by category: the token under Automations, the key under Kronn.
-    expect(found.map(el => el.getAttribute('data-kind'))).toEqual(['token_refused', 'key_beside_data']);
-    const notices = [found[1], found[0]];
+    // One list, in the order they came: both are unread.
+    expect(found.map(el => el.getAttribute('data-kind'))).toEqual(['key_beside_data', 'token_refused']);
+    const notices = found;
     // Plain words: no technical term in the notification itself.
     expect(notices[0]).toHaveTextContent('Protégez vos secrets');
     expect(notices[0].textContent).not.toMatch(/config\.toml|KRONN_ENCRYPTION_KEK/);
@@ -353,16 +330,19 @@ describe('the standing notices (KT-1686)', () => {
     expect(getNotifications().notices.map(n => n.kind)).toEqual(['key_locked']);
   });
 
-  it('counts them unread until the tab is read, then no longer takes the panel over', () => {
+  it('keeps a pinned panel open when a notice link is followed', () => {
+    token();
+    const onClose = vi.fn();
+    renderPanel({ onClose, pinned: true });
+    fireEvent.click(within(screen.getByTestId('notif-notice')).getByRole('link'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('counts as read once shown', () => {
     key();
-    renderPanel({ initialTab: 'progress' });
-    expect(screen.getByTestId('activity-tab-unread')).toHaveTextContent('1');
-    fireEvent.click(screen.getByTestId('activity-tab-notifications'));
-    expect(getNotifications().notices[0].seen).toBe(true);
-    cleanup();
+    expect(getNotifications().notices[0].seen).toBe(false);
     renderPanel();
-    expect(screen.getByTestId('activity-tab-progress')).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByTestId('activity-tab-notifications'));
+    expect(getNotifications().notices[0].seen).toBe(true);
     expect(screen.getByTestId('notif-notice')).toBeInTheDocument();
   });
 });

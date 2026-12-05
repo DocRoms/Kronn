@@ -50,53 +50,12 @@
   font-size: var(--kr-fs-lg);
 }
 
-.planning-sidebar-summary {
-  display: flex;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-2) var(--kr-sp-3) 0;
+/* KT-1893 — the list lists a prefix of the backend's set: said under its last row. */
+.planning-truncated {
+  margin: 0;
+  padding: var(--kr-sp-2) var(--kr-sp-3);
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-}
-
-.planning-sidebar-summary span { display: flex; align-items: baseline; gap: 3px; }
-.planning-sidebar-summary strong { color: var(--kr-text-primary); }
-
-.planning-sidebar-row .disc-item-open { min-width: 0; }
-
-.planning-sidebar-row .disc-item > input {
-  flex: 0 0 auto;
-  margin-left: var(--kr-sp-3);
-}
-
-/* KT-1519 — the "integrated into <branch>, awaiting merge" chip sits on its own
-   line under the meta row: it is the longest chip, so sharing a row with the
-   reference, the star and the menu made it overlap them. It shrinks with an
-   ellipsis (the full branch stays on the title tooltip). */
-.planning-sidebar-awaiting {
-  display: block;
-  box-sizing: border-box;
-  max-width: 100%;
-  width: fit-content;
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-sidebar-parent {
-  overflow: hidden;
-  color: var(--kr-text-ghost);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.collection-shell-sidebar .planning-filters select { min-width: 0; flex: 1 1 120px; }
-
-.planning-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
 }
 
 .planning-duplicates {
@@ -126,7 +85,6 @@
   cursor: pointer;
 }
 
-.planning-filters select,
 .planning-detail-row select,
 .planning-detail-form input,
 .planning-detail-form textarea {
@@ -134,10 +92,6 @@
   border-radius: var(--kr-r-sm);
   background: var(--kr-bg-surface);
   color: var(--kr-text-primary);
-}
-
-.planning-filters select {
-  padding: 5px 8px;
 }
 
 .planning-create-modal-backdrop {
@@ -291,32 +245,6 @@
   gap: var(--kr-sp-2);
   padding: 14px 22px;
   border-top: 1px solid var(--kr-border-light);
-}
-
-.planning-create-modal-submit {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-2);
-  padding: 0 var(--kr-sp-4);
-  border: 1px solid transparent;
-  border-radius: var(--kr-r-md);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.planning-create-modal-submit:hover:not(:disabled),
-.planning-create-modal-submit:focus-visible {
-  background: var(--kr-accent);
-}
-
-.planning-create-modal-submit:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .planning-shell {
@@ -474,12 +402,6 @@
   gap: 3px;
 }
 
-.planning-ref {
-  flex: 0 0 auto;
-  font-family: var(--kr-font-mono);
-  white-space: nowrap;
-}
-
 .planning-status {
   white-space: nowrap;
   padding: 1px 5px;
@@ -539,39 +461,6 @@
   border-radius: var(--kr-r-lg);
   background: var(--kr-bg-surface);
   animation: planning-panel-enter 180ms ease-out;
-}
-
-.planning-detail > header {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 56px;
-  padding: var(--kr-sp-5) var(--kr-sp-7);
-  color: var(--kr-accent-ink);
-  font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-detail > header button {
-  border: 0;
-  background: transparent;
-  color: var(--kr-text-muted);
-  cursor: pointer;
-}
-
-.planning-detail > header .planning-detail-close {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--kr-r-md);
-  transition: background 0.15s, color 0.15s;
-}
-
-.planning-detail > header .planning-detail-close:hover {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
 }
 
 .planning-detail-form {
@@ -830,31 +719,41 @@
 }
 
 .planning-detail-events {
+  /* A list, not a grid stretched to the panel's height: each row is as tall as its two lines. */
+  align-content: start;
   gap: var(--kr-sp-4);
+  margin: var(--kr-sp-5);
+  list-style: none;
+  overflow-y: auto;
 }
 
-.planning-detail-events h3 {
+/* In the side panel the list keeps its content's height (the panel's views fill it by default). */
+.side-panel-shell .side-panel-shell-body > .planning-detail-events {
+  flex: 0 1 auto;
+}
+
+.planning-detail-events-empty {
+  margin: var(--kr-sp-5);
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-sm);
+}
+
+.planning-detail-events > li {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+  min-width: 0;
+}
+
+.planning-detail-event-label {
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+  font-weight: 500;
+}
+
+.planning-detail-event-meta {
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-}
-
-.planning-detail-events > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-xs);
-}
-
-.planning-detail-events small {
-  color: var(--kr-text-ghost);
-  text-align: right;
 }
 
 .planning-blocker-create {
