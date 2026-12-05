@@ -85,6 +85,8 @@ right of the list column: no corner on the right is free.
 
 A page has one place for its notices: under its header, above its content.
 Several states at once are stacked there, the most severe first; a page does
-not scatter banners through its sections. A `Notice` is an alert (read at
+not scatter banners through its sections. A discussion's slot above the thread,
+and the one in its composer, show only the most urgent and fold the others
+behind "+N" (`NoticeSlot`, see [ui-components.md](ui-components.md)). A `Notice` is an alert (read at
 once) only in the danger tone; the others are a polite status, so a page that
 opens with an information banner does not interrupt a screen reader.

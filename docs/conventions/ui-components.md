@@ -24,7 +24,7 @@ fails if a component lacks one of the three.
 |---|---|---|
 | `Button` | `variant` primary / neutral / ghost / danger, `size` sm / md / lg, optional `icon`. `type="button"` by default. | native |
 | `IconButton` | An icon only; `label` is required and is its name and its tooltip. | native; tooltip on focus |
-| `Menu` | Menu button. `items`, plus at most one `destructiveItem`, always rendered last after a separator. | Enter / Space / ↓ open on the first item, ↑ on the last; arrows, Home, End, type-ahead; Escape and Tab close and give focus back; Escape on the trigger closes an open menu (one with no enabled item keeps the focus there) |
+| `Menu` | Menu button. `items`, plus at most one `destructiveItem`, always rendered last after a separator. An item with `checked` is a checkbox item (`menuitemcheckbox`); consecutive items with the same `group` form one group under that heading. | Enter / Space / ↓ open on the first item, ↑ on the last; arrows, Home, End, type-ahead; Escape and Tab close and give focus back; Escape on the trigger closes an open menu (one with no enabled item keeps the focus there) |
 | `StatusBadge` | `tone` success / warning / danger / info / neutral (the `--kr-status-*` colours on the dot, border and tint; the label stays `--kr-text-primary` for 4.5:1), the status always written. | — |
 | `Tabs` | `tablist` / `tab` / `tabpanel` roles, `label` names the list; with no `panel` the tabs only report the choice. | ← → move and select, Home / End, a disabled tab is skipped |
 | `SearchField` | `type="search"` with a required `label` (hidden unless `showLabel`) and a clear button. | Escape clears a non-empty field and stops there |
@@ -36,7 +36,7 @@ fails if a component lacks one of the three.
 | `Select` | The native `<select>`, one look: `options` (an entry or a group), `value`, `onChange(value)`, `placeholder`, `size` sm / md. No label of its own: a `Field` names it, or an `aria-label`. | native |
 | `Switch` | An on/off setting that applies at once: a checkbox with `role="switch"`, named by its visible `label` (`hideLabel` keeps it for assistive technology only), `description` under it. | Space; a click on the label |
 | `FormFooter` | The end of a form: `blockers` (what still holds the action), then Cancel (`onCancel`), then the action (`submitLabel`, `tone` primary / danger, `busy`), on the right, `pinned` to the bottom of what scrolls (default). Without `onSubmit` the action submits the form around it. | a held action stays focusable |
-| `Notice` | A message inside the page it concerns (see [feedback-channels.md](feedback-channels.md)): `tone` info / warning / danger / success, optional `title`, one `action` (`{ label, onClick }`), `onDismiss` adds a cross named "Dismiss". Tone on the icon, the inline-start border and the tint; text in `--kr-text-primary`. `role="alert"` for danger only, `status` otherwise. | native |
+| `Notice` | A message inside the page it concerns (see [feedback-channels.md](feedback-channels.md)): `tone` info / warning / danger / success, optional `title`, `action` (`{ label, onClick }`, optional `icon`, `testId`, `buttonProps`), or a list of them when the notice offers a real choice, `onDismiss` adds a cross named "Dismiss", `testId`. Tone on the icon, the inline-start border and the tint; text in `--kr-text-primary`. `role="alert"` for danger only, `status` otherwise. | native |
 | `EmptyState` | `kind` firstUse (its `action`, the primary button, is required), noResult (`onClear`, required, "Clear the filters" unless `clearLabel`), nothingSelected (an optional `action`, KT-1897); an action with `primary: false` is drawn neutral; `title`, `description`, `icon`. The type refuses a case without its way out. | native |
 | `LoadingState` | `size` sm (a ring beside the text, inline) / md (the mark over its sentence, a panel; default) / lg (a whole page); `fullscreen` (the window, lg), `phase`, `onRetry`. md and lg keep the cold-start screen of `index.html` instead of drawing a second one, unless `holdsBootScreen={false}` (a loader shown as content); the hold follows the current props, so a loader that turns sm or stops holding releases that screen and draws itself. Same file: `Skeleton`, `kind` list (`rows`) / detail, one named status (not marked busy, so its label is read), shapes hidden from assistive technology. | — |
 | `CopyButton` | `text` or `getText` (read at the click), required `label`; `form` icon (an `IconButton`) / text (a `Button`). A copy shows a check for 1.5 s and says "Copied" in a polite live region; a refused clipboard turns danger and says "Copy failed". | native |
@@ -44,6 +44,7 @@ fails if a component lacks one of the three.
 | `KeyValueList` | A `dl`; `items` (`label`, `value`, `mono`, `copyable`, `copyText`, `truncate`), `layout` grid / inline. | the copy buttons |
 | `StatTile`, `StatGrid` | `label`, `value` (null: "—" and `unknownReason`), `unit`, `icon`, `hint`, `delta` (`text`, `direction`, `tone`), `loading`, `onClick` (a button) with `selected` (`aria-pressed`), `size` md / lg. `StatGrid` (`label` names the group) wraps its tiles by its own width. | native, when a button |
 | `ProgressBar` | Required `label` (`hideLabel`); `value`, `max`, `valueText`; no value is indeterminate; `tone` accent / success / warning / danger / info; `size` sm / md. Stacked: `segments` (`id`, `label`, `value`, `tone`), `max`, `legend`. | — |
+| `ThreadCard` | The one shell of a card in a discussion thread, see below: `kind`, `icon`, `title`, `state` pending / resolved / refused, `meta`, `summary`, `actions`, `primary`, `footerNote`, `detail`. | Ctrl/Cmd+Enter in a field runs the primary; the folded line is a disclosure button |
 | `AgentIdentity` | An agent named the same way everywhere (KT-1936): `name` in its `color` (`agentTextColor`), `model` (a concrete id or an unknown state, always written), `role` as a neutral `StatusBadge`, optional `tier` icon, `size` full / inline / compact, `truncateModel` (17 characters). See below. | none: inline markup, it sits inside the caller's button |
 | `ListHeader`, `DetailHeader`, `TabHeader`, `SectionHeader`, `DrawerHeader`, `CardHeader` | One header per kind, one heading each at a fixed level (h1 for list and detail; h2 for drawer, card; h3 for tab, section); `DetailHeader` adds the detail slots (`icon`, `favorite`, `idChip`, `primaryAction`, `secondaryActions`, `details`, `menu` with Delete last, `onBack`, `onClose`), slots `leading` / `title` / `meta` / `status` / `description` / `actions`, `compact`; `DrawerHeader` adds `onClose` + `closeLabel` (the last control), `titleId` names a drawer or a card. Which goes where: [header-kinds.md](header-kinds.md). | native |
 
@@ -195,6 +196,46 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
 - **Variants** live in `feedbackKinds.ts` (`NOTICE_TONES`,
   `EMPTY_STATE_KINDS`, `LOADING_SIZES`, `SKELETON_KINDS`), so the component
   files export components only (fast refresh).
+
+## Thread card and notice slot (KT-1903, KT-1904)
+
+- **One card shell in a thread.** `ThreadCard` draws the header (icon, the
+  title as an `h2` that names the card, a state badge), a free body, and a
+  footer with the secondary `actions` then the `primary`, last on the right.
+  `pending` takes the attention colours; `resolved` and `refused` are neutral
+  and fold to one disclosure line holding the answer or the reason; a
+  read-only card has no state (`foldable` folds it all the same). `data-state`
+  holds only those three values; the caller's finer state (`answered`,
+  `declined`, a launch phase…) goes on `data-detail`.
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx:14#ThreadCardState]`
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx:132-136#data-detail]`
+- **Keyboard and focus.** Ctrl/Cmd+Enter in a field of the body runs the
+  primary; when a card resolves under the focus, the focus lands on its folded
+  line. The primary is tinted, not solid: the composer's Send stays the
+  discussion's one solid button.
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx:113-118#onKeyDown]`
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx:193-195#ui-thread-card-primary]`
+- **Its users.** The question card, the agent question form, the action card
+  (Live Pages included), command activation, plan proposal, document preview,
+  data export, injected context, tool calls and execution context. None keeps
+  a shell or buttons of its own.
+- **One notice slot.** The thread has one slot above it (`ThreadNotices`) and
+  the composer one above its text field. A slot shows its most urgent notice;
+  a "+N" button (`aria-expanded`) unfolds the others under it, each with its
+  own action. Severity orders them (error, then attention, then info), then the
+  slot's table in `lib/noticeSlot.ts`; an id missing from the table sorts last.
+  Above the thread: load error, reconnection, agent disabled, pending
+  questions, test mode, readiness, unaudited project, Vibe, audit running,
+  Kiro. In the composer: workspace error, voice countdown, recording, model
+  loading, transcribing; the strips that hold the message being written stay
+  outside the slot. A new notice about a room is a row of the table and an
+  entry in `ThreadNotices`, never a banner of its own.
+  `[src: file: frontend/src/lib/noticeSlot.ts:38#THREAD_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts:54#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
+  `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
+  `[src: file: frontend/src/components/ThreadNotices.tsx:35#ThreadNotices]`
+  `[src: file: frontend/src/components/ChatInput.tsx:1593#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
 
@@ -354,7 +395,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   scroll there; no padding on the containers), with sample data whose
   numbers are written with `Intl.NumberFormat` in the interface's locale;
   the test is `DesignSystemDataComponents.test.tsx`.
-  `[src: file: frontend/src/components/settings/DesignSystemComponents.tsx:807-811#WideAndNarrow]`
+  `[src: file: frontend/src/components/settings/DesignSystemComponents.tsx:808-812#WideAndNarrow]`
 - **A size container needs a width of its own.** Inline-size containment
   ignores the content, so a `Table` or `KeyValueList` placed as a flex item
   with no width or flex-basis collapses to 0 px and vanishes. In the gallery
@@ -421,7 +462,7 @@ the four locales; the gallery test fails if a component of the folder is
 missing. A shared component built on those controls (the agent picker,
 KT-1885) goes in `SHARED_GALLERY_COMPONENTS`, shown after them.
 `[src: file: frontend/src/components/settings/designSystemGallery.ts:19#UI_GALLERY_COMPONENTS]`
-`[src: file: frontend/src/components/settings/designSystemGallery.ts:56-58#SHARED_GALLERY_COMPONENTS]`
+`[src: file: frontend/src/components/settings/designSystemGallery.ts:58-60#SHARED_GALLERY_COMPONENTS]`
 
 ## Settings: five sub-pages, a list and a search (KT-1923)
 
