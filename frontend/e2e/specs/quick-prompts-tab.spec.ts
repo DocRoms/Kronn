@@ -25,6 +25,7 @@ test.describe('Quick Prompts section', () => {
 
     // The shared sidebar exposes the QP category on its type chip; the chip
     // leaving "all" (`data-active`) confirms the list switched to it.
+    await workflows.openFilters();
     await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
     await expect(workflows.kindChip).toHaveAttribute('data-active', 'false');
     await workflows.selectKind('quickPrompts');

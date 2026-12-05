@@ -1,28 +1,20 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Check, ChevronDown, Plus, Star, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { ChevronDown, Plus, Star, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import {
-  AUTOMATION_GROUP_BYS,
   AUTOMATION_KIND_FILTERS,
   AUTOMATION_KIND_LABEL_KEYS,
   AUTOMATION_NO_PROJECT,
   activeAutomationFilterCount,
   type AutomationFilters,
-  type AutomationGroupBy,
   type AutomationKindFilter,
 } from '../lib/automationFilters';
-import type { AutomationSort } from '../lib/automationSort';
 import './AutomationSidebarControls.css';
 
-const GROUP_BY_LABEL_KEYS = {
-  kind: 'automation.groupBy.kind',
-  project: 'automation.groupBy.project',
-  none: 'automation.groupBy.none',
-} as const satisfies Record<AutomationGroupBy, string>;
+/** Id of the panel, named by the filter button's aria-controls. */
+export const AUTOMATION_FILTER_PANEL_ID = 'automation-filter-options';
 
 export interface AutomationControlsState {
-  groupBy: AutomationGroupBy;
-  onGroupByChange: (groupBy: AutomationGroupBy) => void;
   filters: AutomationFilters;
   /** What each type would show given the other filters and the search. */
   kindCounts: Record<AutomationKindFilter, number>;
@@ -41,19 +33,18 @@ export interface AutomationControlsState {
 
 type OpenMenu = 'kind' | 'project' | null;
 
-/** "Group by" segmented control and the filter chips, rendered under the
- *  sidebar search (`CollectionShell`'s `afterSidebarHeader` slot): a type chip
+/** The filter chips, opened by the list's filter button (`CollectionShell`'s
+ *  `filterPanel`, KT-1893; "Group by" is in the "…" menu): a type chip
  *  that reads "All" until a type is picked and a removable chip for the chosen
  *  project on a first line, then the Pinned / Active / Disabled / Recent toggles
  *  on a second one, so six chips never leave one stranded on a line of its own. */
 export function AutomationSidebarControls({ controls }: { controls: AutomationControlsState }) {
   const { t } = useT();
   const {
-    groupBy, onGroupByChange, filters, kindCounts, projectCounts, projects,
+    filters, kindCounts, projectCounts, projects,
     onKindChange, onPinnedChange, onActiveChange, onDisabledChange, onRecentChange, onProjectChange, onClear,
   } = controls;
   const [menu, setMenu] = useState<OpenMenu>(null);
-  const groupByLabelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const kindChipRef = useRef<HTMLButtonElement>(null);
@@ -124,24 +115,8 @@ export function AutomationSidebarControls({ controls }: { controls: AutomationCo
     .filter(id => (projectCounts[id] ?? 0) > 0 || id === filters.projectId);
 
   return (
-    <div className="automation-controls" ref={rootRef}>
-      <div className="automation-groupby">
-        <span className="automation-groupby-label" id={groupByLabelId}>{t('automation.groupBy.label')}</span>
-        <div className="automation-segmented" role="group" aria-labelledby={groupByLabelId}>
-          {AUTOMATION_GROUP_BYS.map(by => (
-            <button
-              key={by}
-              type="button"
-              className="automation-segmented-option"
-              data-active={groupBy === by}
-              aria-pressed={groupBy === by}
-              onClick={() => onGroupByChange(by)}
-            >{t(GROUP_BY_LABEL_KEYS[by])}</button>
-          ))}
-        </div>
-      </div>
-
-      <div className="automation-chips" data-tour-id="automation-filters" role="group" aria-label={t('automation.filters')}>
+    <div className="automation-controls" id={AUTOMATION_FILTER_PANEL_ID} ref={rootRef}>
+      <div className="automation-chips" role="group" aria-label={t('automation.filters')}>
         <button
           ref={kindChipRef}
           type="button"
@@ -269,49 +244,6 @@ export function AutomationSidebarControls({ controls }: { controls: AutomationCo
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-const SORT_OPTIONS = [
-  ['name', 'automation.sort.name'],
-  ['updated', 'automation.sort.updated'],
-  ['opened', 'automation.sort.opened'],
-] as const satisfies ReadonlyArray<readonly [AutomationSort, string]>;
-
-/** The sort choices, rendered in the sidebar's ⋯ menu (`CollectionShell`'s
- *  `moreActionsMenuExtra` slot). The menu closes itself on any click. */
-export function AutomationSortMenuItems({ sort, onSortChange, reversed, onReversedChange }: {
-  sort: AutomationSort;
-  onSortChange: (sort: AutomationSort) => void;
-  reversed: boolean;
-  onReversedChange: (reversed: boolean) => void;
-}) {
-  const { t } = useT();
-  return (
-    <div className="automation-sort-menu" role="group" aria-label={t('automation.sortLabel')}>
-      <span className="automation-sort-menu-title" aria-hidden="true">{t('automation.sort.label')}</span>
-      {SORT_OPTIONS.map(([value, labelKey]) => (
-        <button
-          key={value}
-          type="button"
-          role="menuitemradio"
-          aria-checked={sort === value}
-          onClick={() => onSortChange(value)}
-        >
-          <span className="automation-sort-menu-check" aria-hidden="true">{sort === value && <Check size={12} />}</span>
-          {t(labelKey)}
-        </button>
-      ))}
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={reversed}
-        onClick={() => onReversedChange(!reversed)}
-      >
-        <span className="automation-sort-menu-check" aria-hidden="true">{reversed && <Check size={12} />}</span>
-        {t(reversed ? 'automation.sort.restoreDirection' : 'automation.sort.reverseDirection')}
-      </button>
     </div>
   );
 }

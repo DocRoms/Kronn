@@ -1,8 +1,6 @@
-/* Automation sidebar controls (KT-916, "Group by" layout): the segmented
-   control and the filter chips under the search. Everything shrinks and wraps
-   inside the drawer, so nothing scrolls sideways at 400 px: the chips wrap onto
-   new lines, the segmented control takes the full width, and a menu spans the
-   width of the block it opens from instead of hanging off its chip. */
+/* Automation filter chips (KT-916), the list's filter panel since KT-1893.
+   They wrap inside the drawer, so nothing scrolls sideways at 400 px, and a
+   menu spans the width of the block it opens from instead of its chip. */
 .automation-controls {
   position: relative;
   display: grid;
@@ -12,56 +10,6 @@
   padding: var(--kr-sp-2) var(--kr-sp-3) var(--kr-sp-3);
   border-bottom: 1px solid var(--kr-border-ghost);
   background: var(--kr-bg-surface);
-}
-
-.automation-groupby {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  min-width: 0;
-}
-.automation-groupby-label {
-  flex: 0 0 auto;
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-}
-.automation-segmented {
-  display: grid;
-  flex: 1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  min-width: 0;
-  padding: 2px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-input);
-}
-.automation-segmented-option {
-  min-width: 0;
-  padding: 4px var(--kr-sp-2);
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--kr-r-sm);
-  background: transparent;
-  color: var(--kr-text-muted);
-  font: inherit;
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.automation-segmented-option:hover,
-.automation-segmented-option:focus-visible {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-.automation-segmented-option:focus-visible {
-  outline: 2px solid var(--kr-accent);
-  outline-offset: 1px;
-}
-.automation-segmented-option[data-active='true'] {
-  background: var(--kr-accent-bg-strong);
-  color: var(--kr-text-primary);
 }
 
 .automation-chips {
@@ -119,7 +67,7 @@
   background: transparent;
   color: var(--kr-text-muted);
 }
-.disc-empty .automation-chip-clear {
+.collection-shell-empty .automation-chip-clear {
   display: flex;
   margin: var(--kr-sp-3) auto 0;
 }
@@ -210,29 +158,4 @@
   padding: var(--kr-sp-2);
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-}
-
-/* Sort choices, inside the sidebar's ⋯ menu. */
-.automation-sort-menu {
-  display: grid;
-  margin-bottom: var(--kr-sp-1);
-  padding-bottom: var(--kr-sp-1);
-  border-bottom: 1px solid var(--kr-border-ghost);
-}
-.automation-sort-menu-title {
-  padding: var(--kr-sp-1) var(--kr-sp-2);
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-}
-.automation-sort-menu button {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-}
-.automation-sort-menu-check {
-  display: inline-grid;
-  flex: 0 0 14px;
-  width: 14px;
-  place-items: center;
 }

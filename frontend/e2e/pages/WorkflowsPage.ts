@@ -1,6 +1,6 @@
 import type { Page, Locator } from '@playwright/test';
 
-/** The automation types of the sidebar's type chip, as `data-kind-option` and
+/** The automation types of the list's type chip, as `data-kind-option` and
  *  `data-value` spell them (`AUTOMATION_KIND_FILTERS` in the app). `all` is
  *  the chip's resting value. */
 export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills';
@@ -8,15 +8,19 @@ export type AutomationKindFilter = AutomationKind | 'all';
 
 /**
  * Automation page (= "Workflows" page in the codebase). The resource types are
- * picked on the type chip of the sidebar (`AutomationSidebarControls`, "All"
- * until one is chosen) and creation goes through the shared "Create or
+ * picked on the type chip of the list's filter panel (`AutomationSidebarControls`,
+ * opened by the filter button; "All" until one is chosen) and creation goes through the shared "Create or
  * import" dialog opened by the green + button.
  */
 export class WorkflowsPage {
   constructor(private readonly page: Page) {}
 
   // ─── Type chip ──────────────────────────────────────────────────────
-  /** Type chip under the sidebar search. `data-value` holds the chosen type
+  /** Filter button of the list bar: opens the panel that holds the chips. */
+  get filterButton(): Locator {
+    return this.page.locator('[data-tour-id="automation-filters"]');
+  }
+  /** Type chip of the filter panel. `data-value` holds the chosen type
    *  (`all` by default) and `data-active` is `true` once one is chosen. */
   get kindChip(): Locator {
     return this.page.locator('[data-tour-id="automation-filter-type"]');
@@ -74,7 +78,15 @@ export class WorkflowsPage {
 
   // ─── Actions ────────────────────────────────────────────────────────
   /** Open the type listbox (no-op when it already is). */
+  /** Open the filter panel (no-op when it already is): the chips live there. */
+  async openFilters() {
+    await this.filterButton.waitFor({ state: 'visible' });
+    if (await this.filterButton.getAttribute('aria-expanded') !== 'true') await this.filterButton.click();
+    await this.kindChip.waitFor({ state: 'visible' });
+  }
+
   async openKindMenu() {
+    await this.openFilters();
     if (!(await this.kindMenu.isVisible())) await this.kindChip.click();
     await this.kindMenu.waitFor({ state: 'visible' });
   }

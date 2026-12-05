@@ -255,21 +255,27 @@ function openDemoDiscussion() {
   openButton?.click();
 }
 
-/** The Automation types are one chip in the sidebar (KT-916): it shows the
- *  chosen type (`data-value`) and opens the list of types on a click. Open that
- *  list, then pick the type as a click on its row does; the chip stays in place
- *  as the step's anchor. */
-async function openAutomationKind(kind: string) {
-  const chip = document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]');
-  if (!chip || chip.getAttribute('data-value') === kind) return;
-  if (chip.getAttribute('aria-expanded') !== 'true') chip.click();
-  // React renders the list after the click returns, not during it: wait for
-  // the row (bounded) before picking it.
-  const optionSelector = `[data-kind-option="${kind}"]`;
-  for (let attempt = 0; attempt < 20 && !document.querySelector(optionSelector); attempt += 1) {
+/** Waits (bounded) for an element React renders after a click returns. */
+async function waitForElement(selector: string): Promise<HTMLElement | null> {
+  for (let attempt = 0; attempt < 20 && !document.querySelector(selector); attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  document.querySelector<HTMLElement>(optionSelector)?.click();
+  return document.querySelector<HTMLElement>(selector);
+}
+
+/** The Automation types are one chip in the list's filter panel (KT-916,
+ *  KT-1893): it shows the chosen type (`data-value`) and opens the list of
+ *  types on a click. Open the panel when it is closed, then that list, then
+ *  pick the type as a click on its row does; the chip is the step's anchor. */
+async function openAutomationKind(kind: string) {
+  const chipSelector = '[data-tour-id="automation-filter-type"]';
+  if (!document.querySelector(chipSelector)) {
+    document.querySelector<HTMLElement>('[data-tour-id="automation-filters"][aria-expanded="false"]')?.click();
+  }
+  const chip = await waitForElement(chipSelector);
+  if (!chip || chip.getAttribute('data-value') === kind) return;
+  if (chip.getAttribute('aria-expanded') !== 'true') chip.click();
+  (await waitForElement(`[data-kind-option="${kind}"]`))?.click();
 }
 
 function revealCopyableIds() {

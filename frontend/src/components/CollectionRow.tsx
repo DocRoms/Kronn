@@ -69,6 +69,9 @@ export interface CollectionRowModel<TItem> {
   /** The one destructive entry, last in the "…" menu. */
   destructiveRowAction?: (item: TItem) => MenuItem | null;
   swipe?: { right?: CollectionSwipeAction<TItem>; left?: CollectionSwipeAction<TItem> };
+  /** KT-1893 — false for a row bulk selection cannot take (a built-in skill):
+   *  it shows no box and opens as usual while selecting. */
+  isSelectable?: (item: TItem) => boolean;
 }
 
 /** The model plus the shell-level getters every row reads. */
@@ -116,6 +119,7 @@ function CollectionRowView<TItem>({
   const status = binding.getStatus?.(item) ?? null;
   const swipe = multiSelectMode ? undefined : binding.swipe;
   const canSwipe = Boolean(swipe?.right || swipe?.left);
+  const pickable = multiSelectMode && (binding.isSelectable?.(item) ?? true);
 
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (!canSwipe) return;
@@ -145,7 +149,7 @@ function CollectionRowView<TItem>({
       suppressNextClick.current = false;
       return;
     }
-    if (multiSelectMode) onToggleMulti(id);
+    if (pickable) onToggleMulti(id);
     else onActivate(item);
   };
 
@@ -177,7 +181,7 @@ function CollectionRowView<TItem>({
         className="collection-row-inner"
         style={canSwipe ? { transform: `translateX(${offsetX}px)`, transition: swiping ? 'none' : undefined } : undefined}
       >
-        {multiSelectMode && (
+        {pickable && (
           <input
             type="checkbox"
             className="collection-row-check"

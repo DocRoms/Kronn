@@ -27,7 +27,8 @@ test.describe('Dashboard — every nav tab loads', () => {
     await dashboard.openWorkflows();
     // Stable capability hook; counts and translated labels may change. The
     // type chip is how the page reaches every automation type, and it rests
-    // on "all" until one is picked.
+    // on "all" until one is picked. It lives behind the list's Filter button.
+    await workflows.openFilters();
     await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
     await expect(workflows.kindChip).toHaveAttribute('data-value', 'all');
   });

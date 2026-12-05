@@ -260,7 +260,7 @@ describe('the baseline of the guards (eslint-suppressions.json)', () => {
         && readFileSync(join(FRONTEND, file), 'utf8').includes('DiscussionsPage.css')
         && !file.endsWith('pages/DiscussionsPage.tsx')) imports.push(file);
     }
-    expect(imports).toHaveLength(11);
+    expect(imports).toHaveLength(10);
     for (const rule of RULES) expect(Object.values(BASELINE).some(r => r[rule]), rule).toBe(true);
   });
 

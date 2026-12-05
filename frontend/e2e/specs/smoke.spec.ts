@@ -26,6 +26,7 @@ test.describe('Kronn smoke', () => {
     await dashboard.goto();
     await dashboard.clickWorkflows();
     // Quick Prompts and Quick APIs are reached from the sidebar's type chip.
+    await workflows.openFilters();
     await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
     await workflows.openKindMenu();
     await expect(workflows.kindOption('quickPrompts')).toBeVisible();

@@ -153,4 +153,29 @@ describe('tour anchors exist in the app', () => {
     expect(picked).toEqual(kinds);
     document.body.innerHTML = '';
   });
+
+  it('opens the closed filter panel before picking a type (KT-1893)', async () => {
+    // The chip lives in the list's filter panel, closed at first: the step
+    // presses the filter button, then finds the chip React drew after it.
+    const picked: string[] = [];
+    document.body.innerHTML = '<button data-tour-id="automation-filters" aria-expanded="false"></button>';
+    const filters = document.querySelector<HTMLElement>('[data-tour-id="automation-filters"]')!;
+    filters.addEventListener('click', () => {
+      filters.setAttribute('aria-expanded', 'true');
+      setTimeout(() => {
+        document.body.insertAdjacentHTML('beforeend', '<button data-tour-id="automation-filter-type" data-value="all" aria-expanded="false"></button>');
+        const chip = document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]')!;
+        chip.addEventListener('click', () => setTimeout(() => {
+          document.body.insertAdjacentHTML('beforeend', '<button data-kind-option="quickApis"></button>');
+          document.querySelector<HTMLElement>('[data-kind-option="quickApis"]')!
+            .addEventListener('click', () => picked.push('quickApis'));
+        }, 0));
+      }, 0);
+    });
+
+    await TOUR_STEPS.find(step => step.id === 'automation-quick-api')?.beforeStep?.();
+    expect(filters).toHaveAttribute('aria-expanded', 'true');
+    expect(picked).toEqual(['quickApis']);
+    document.body.innerHTML = '';
+  });
 });

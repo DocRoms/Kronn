@@ -22,6 +22,7 @@ test.describe('Quick APIs section', () => {
     await dashboard.clickWorkflows();
 
     // The type chip rests on "all"; choosing Quick APIs flips it to active.
+    await workflows.openFilters();
     await expect(workflows.kindChip).toBeVisible({ timeout: 5_000 });
     await expect(workflows.kindChip).toHaveAttribute('data-active', 'false');
     await workflows.selectKind('quickApis');
