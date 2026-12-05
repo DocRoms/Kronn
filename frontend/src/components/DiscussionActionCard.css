@@ -1,102 +1,20 @@
-.discussion-action-card {
+/* KT-1903 — the shell is ThreadCard's; only its width is the action card's. */
+.ui-thread-card.discussion-action-card {
   width: min(100%, 720px);
-  margin-top: 10px;
-  border: 1px solid color-mix(in srgb, var(--kr-accent) 24%, var(--kr-border));
-  border-radius: var(--kr-r-lg);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--kr-accent) 7%, var(--kr-bg-surface)), var(--kr-bg-surface));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  overflow: visible;
   /* Its layout follows its own width: a Page can open it in a narrow column. */
   container-type: inline-size;
 }
 
-.discussion-action-card__toggle {
-  width: 100%;
-  padding: 0;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.discussion-action-card__header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px 10px;
-}
-
-.discussion-action-card[data-expanded='true'] .discussion-action-card__header {
-  border-bottom: 1px solid var(--kr-border-subtle);
-}
-
-.discussion-action-card__heading {
-  min-width: 0;
-  flex: 1;
-}
-
-.discussion-action-card__eyebrow {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--kr-accent);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.discussion-action-card__title-row,
-.discussion-action-card__actions,
-.discussion-action-card__state,
 .discussion-action-card__diagnostic,
 .discussion-action-card__reset {
   display: flex;
   align-items: center;
 }
 
-.discussion-action-card__title-row {
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.discussion-action-card__title-row strong {
-  margin: 0;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  font-weight: 650;
-}
-
-.discussion-action-card__chevron {
-  flex: none;
-  color: var(--kr-text-dim);
-  transition: transform 140ms ease;
-}
-
-.discussion-action-card[data-expanded='true'] .discussion-action-card__chevron {
-  transform: rotate(180deg);
-}
-
-.discussion-action-card__state {
-  flex: none;
-  gap: 5px;
-  padding: 3px 8px;
-  border: 1px solid var(--kr-border);
-  border-radius: 999px;
-  color: var(--kr-text-dim);
-  background: var(--kr-bg-raised);
-  font-size: var(--kr-fs-2xs);
-}
-
-.discussion-action-card__state[data-state='succeeded'] { color: var(--kr-success); }
-.discussion-action-card__state[data-state='failed'],
-.discussion-action-card__state[data-state='preflight_failed'] { color: var(--kr-danger); }
 
 .discussion-action-card__fields {
   display: grid;
   gap: 10px;
-  padding: 12px 14px;
 }
 
 .discussion-action-card__field {
@@ -172,65 +90,11 @@
 
 .discussion-action-card__diagnostic {
   gap: 6px;
-  margin: 10px 14px 0;
   padding: 8px 10px;
   border-radius: var(--kr-radius-md);
   color: var(--kr-danger);
   background: color-mix(in srgb, var(--kr-danger) 8%, transparent);
   font-size: var(--kr-fs-xs);
-}
-
-.discussion-action-card > .run-status-card {
-  margin: 12px 14px 0;
-}
-
-.discussion-action-card__actions {
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 14px;
-}
-
-.discussion-action-card__actions button {
-  min-height: 32px;
-  padding: 6px 12px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-radius-md);
-  font: inherit;
-  font-size: var(--kr-fs-xs);
-  cursor: pointer;
-}
-
-.discussion-action-card__actions button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.discussion-action-card__cancel {
-  color: var(--kr-text-dim);
-  background: var(--kr-bg-raised);
-}
-
-/* KT-1899 — tinted, not solid: it stands out from Cancel without competing
-   with Send, the discussion's one solid button. */
-.discussion-action-card__launch,
-.discussion-action-card__open {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--kr-accent-ink);
-  background: var(--kr-accent-bg);
-  border-color: var(--kr-accent-border) !important;
-}
-
-.discussion-action-card__launch:hover:not(:disabled),
-.discussion-action-card__open:hover:not(:disabled) {
-  background: var(--kr-accent-bg-hover);
-}
-
-@media (max-width: 640px) {
-  .discussion-action-card__title-row { align-items: flex-start; flex-direction: column; }
-  .discussion-action-card__actions { align-items: stretch; flex-direction: column-reverse; }
-  .discussion-action-card__actions button { justify-content: center; width: 100%; }
 }
 
 /* KT-582 — where this card will run. Quiet, because it is context rather than
@@ -260,7 +124,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px 14px 0;
   color: var(--kr-text-secondary);
   font-size: var(--kr-fs-xs);
 }
@@ -315,13 +178,9 @@
   font-size: var(--kr-fs-2xs);
 }
 
-/* Narrow card (a Page column): title on its own line, state below, the row
-   chip wraps instead of cutting its text. Last, so it overrides the base rules. */
+/* Narrow card (a Page column): the row chip wraps instead of cutting its
+   text. Last, so it overrides the base rules. */
 @container (max-width: 420px) {
-  .discussion-action-card__header { flex-wrap: wrap; row-gap: 6px; }
-  .discussion-action-card__heading { flex-basis: 100%; }
-  .discussion-action-card__chevron { margin-inline-start: auto; }
-  .discussion-action-card__title-row { align-items: flex-start; flex-direction: column; gap: 4px; }
   .discussion-action-card__row {
     max-width: 100%;
     border-radius: var(--kr-r-sm);
@@ -329,6 +188,4 @@
     white-space: normal;
   }
   .discussion-action-card__row-part { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-  .discussion-action-card__actions { align-items: stretch; flex-direction: column-reverse; }
-  .discussion-action-card__actions button { justify-content: center; width: 100%; }
 }

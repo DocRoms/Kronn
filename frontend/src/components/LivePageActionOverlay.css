@@ -72,7 +72,7 @@
 }
 
 /* Keep the header's state chip clear of the close button. */
-.live-page-action-overlay .discussion-action-card__header { padding-right: 38px; }
+.live-page-action-overlay .discussion-action-card .ui-thread-card-head { padding-inline-end: 38px; }
 
 /* The row's finished launch stays one click away from the fresh offer. */
 .live-page-action-overlay__previous {

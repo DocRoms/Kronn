@@ -328,15 +328,15 @@ test.describe('a11y — no contrast violation in the dark themes', () => {
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       const card = page.locator(`[data-testid="discussion-action-${action.id}"]`);
       await expect(card).toBeVisible({ timeout: 15_000 });
-      const launch = card.locator('.discussion-action-card__launch');
-      if (!(await launch.isVisible())) await card.locator('.discussion-action-card__toggle').click();
+      // KT-1903 — a proposed card is a pending ThreadCard: open, Launch its primary.
+      const launch = card.getByTestId('action-card-launch');
       await expect(launch).toBeVisible();
       await card.scrollIntoViewIfNeeded();
 
       await expect(launch).toBeEnabled();
       // The launch button is tinted (KT-1899): its background is translucent,
       // so the label is measured against the layers composited behind it.
-      const [label] = await remeasure(page, [`[data-testid="discussion-action-${action.id}"] .discussion-action-card__launch`]);
+      const [label] = await remeasure(page, [`[data-testid="discussion-action-${action.id}"] [data-testid="action-card-launch"]`]);
       expect(label, `${theme} launch label not measured`).toBeDefined();
       const ratio = contrast(label.fg, label.bg);
       const expected = label.large ? 3 : 4.5;

@@ -1,7 +1,7 @@
 // KT-1955 — « Refuser » with the field left empty closes a card and does
 // nothing else (the server turns it into `cancelled`); with a message it is
 // the refusal the agent receives. One button, two outcomes.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { questionsMock, declineMock, answerMock } = vi.hoisted(() => ({
@@ -118,7 +118,7 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
     fireEvent.click(screen.getByTestId('disc-question-decline'));
 
     const card = await screen.findByTestId('disc-question-q-1');
-    await waitFor(() => expect(card).toHaveAttribute('data-state', 'cancelled'));
+    await waitFor(() => expect(card).toHaveAttribute('data-detail', 'cancelled'));
     expect(declineMock).toHaveBeenCalledTimes(1);
     expect(declineMock).toHaveBeenCalledWith('d-1', 'q-1', expect.objectContaining({ reason: null }));
     expect(answerMock).not.toHaveBeenCalled();
@@ -143,7 +143,7 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
     fireEvent.click(screen.getByTestId('disc-question-decline'));
 
     const card = screen.getByTestId('disc-question-q-1');
-    await waitFor(() => expect(card).toHaveAttribute('data-state', 'declined'));
+    await waitFor(() => expect(card).toHaveAttribute('data-detail', 'declined'));
     expect(declineMock).toHaveBeenCalledWith(
       'd-1',
       'q-1',
@@ -179,7 +179,7 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
   it.each([
     ['without a message', closedSilently, 'cancelled', ''],
     ['with a message', declinedWithReason, 'declined', 'Hors périmètre.'],
-  ])('moves the focus to the closed card after « Refuser » %s', async (_, result, state, typed) => {
+  ])('moves the focus to the closed card\'s folded line after « Refuser » %s', async (_, result, state, typed) => {
     declineMock.mockResolvedValue(result());
     renderCard();
     if (typed) {
@@ -192,9 +192,12 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
     fireEvent.click(decline);
 
     const card = screen.getByTestId('disc-question-q-1');
-    await waitFor(() => expect(card).toHaveAttribute('data-state', state));
-    await waitFor(() => expect(document.activeElement).toBe(card));
-    expect(card).toHaveAttribute('tabindex', '-1');
+    await waitFor(() => expect(card).toHaveAttribute('data-detail', state));
+    // KT-1903 — the folded line that reopens the card, inside it.
+    const line = within(card).getByTestId('thread-card-disclosure');
+    await waitFor(() => expect(document.activeElement).toBe(line));
+    expect(card).toContainElement(line);
+    expect(line).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('keeps the focus on « Refuser » when the refusal fails', async () => {

@@ -408,7 +408,11 @@ describe('PagesPage', () => {
     const pageAction: LivePageAction = {
       id: 'page-action:page-1:refresh', live_page_id: 'page-1', live_page_revision_id: 'rev-2',
       action_ref: 'refresh', kind: 'workflow', target_id: 'wf-1', target_name: 'Refresh report',
-      project_id: null, project_name: null, state: 'proposed', values: [], shared_run_id: null,
+      project_id: null, project_name: null, state: 'proposed', shared_run_id: null,
+      values: [{
+        name: 'scope', label: 'Scope', placeholder: 'weekly', description: null, required: false,
+        allow_manual_override: false, provenance: 'user_input',
+      }],
       result_discussion_id: null, deep_link: null, diagnostic: null, launched_at: null,
       finished_at: null, created_at: page.created_at, updated_at: page.updated_at, stale_source: false, binding_key: null,
     };
@@ -416,28 +420,36 @@ describe('PagesPage', () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
 
-    act(() => actionRelay.onAction?.({
-      actionRef: 'refresh', bindings: {},
-      anchor: { left: 24, top: 40, width: 120, height: 32 },
-    }));
-
-    expect(await screen.findByTestId(`live-page-action-${pageAction.id}`)).toBeInTheDocument();
-    const toggle = screen.getByRole('button', { name: /Refresh report/ });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-    // A second click on the same CTA closes its card; the next one is a new
-    // intention and remounts a fresh form, so the collapsed instance cannot
-    // leak into it.
     const click = () => act(() => actionRelay.onAction?.({
       actionRef: 'refresh', bindings: {},
       anchor: { left: 24, top: 40, width: 120, height: 32 },
     }));
+    // KT-1903 — the shared ThreadCard, pending and therefore always open: no fold toggle.
+    const expectOpenCard = () => {
+      const card = screen.getByTestId(`live-page-action-${pageAction.id}`);
+      expect(card).toHaveAttribute('data-kind', 'action');
+      expect(card).toHaveAttribute('data-state', 'pending');
+      expect(card).toHaveAttribute('data-detail', 'proposed');
+      expect(within(card).getByRole('heading', { name: /Refresh report/ })).toBeInTheDocument();
+      expect(within(card).queryByTestId('thread-card-disclosure')).not.toBeInTheDocument();
+      expect(within(card).getByTestId('action-card-launch')).toBeVisible();
+      expect(within(card).getByTestId('action-card-cancel')).toBeVisible();
+      return card;
+    };
+
+    click();
+    await screen.findByTestId(`live-page-action-${pageAction.id}`);
+    const card = expectOpenCard();
+    fireEvent.change(within(card).getByPlaceholderText('disc.action.placeholderExample:weekly'), {
+      target: { value: 'monthly' },
+    });
+
+    // A second click on the same CTA closes its card; the next one is a new
+    // intention and remounts a fresh form, so what was typed cannot leak into it.
     click();
     expect(screen.queryByTestId(`live-page-action-${pageAction.id}`)).not.toBeInTheDocument();
     click();
-    expect(screen.getByRole('button', { name: /Refresh report/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(expectOpenCard()).getByPlaceholderText('disc.action.placeholderExample:weekly')).toHaveValue('');
   });
 
   it('keeps an open card and what was typed in it across two auto-refreshes', async () => {

@@ -415,6 +415,12 @@
   outline-offset: var(--kr-space-1);
 }
 
+.ds-demo-radio {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
 .ds-demo-copy-line {
   display: flex;
   align-items: center;

@@ -99,6 +99,23 @@ describe('the room activation card', () => {
     expect(await screen.findByText('qeActivation.done:Purge CDN')).toBeDefined();
   });
 
+  // KT-1903 — a ThreadCard: pending while it waits, Activer the primary on the
+  // right; activated it is resolved and folds to « X est active ».
+  it('is a pending thread card that resolves, folded, once activated', async () => {
+    render(<QuickExecActivationCard card={card} />);
+    await screen.findByText('qeActivation.title:Purge CDN/fastly');
+    const shell = screen.getByTestId('qe-activation-card');
+    expect(shell).toHaveAttribute('data-state', 'pending');
+    const buttons = [...shell.querySelectorAll('.ui-thread-card-footer button')].map(b => b.textContent);
+    expect(buttons).toEqual(['qeActivation.refuse', 'qeActivation.activate']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'qeActivation.activate' }));
+    await waitFor(() => expect(shell).toHaveAttribute('data-state', 'resolved'));
+    expect(mocks.activate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveTextContent('qeActivation.done:Purge CDN');
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('records the refusal server-side, naming the line read, and keeps the Quick Exec inactive', async () => {
     render(<QuickExecActivationCard card={card} />);
     fireEvent.click(await screen.findByText('qeActivation.refuse'));

@@ -12,7 +12,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 43
+        "Quick Execs?": 42
       },
       "repository": {
         "repos?": 29
@@ -50,7 +50,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 43
+        "Quick Execs?": 42
       },
       "repository": {
         "repos?": 10
@@ -90,7 +90,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 43
+        "Quick Execs?": 42
       },
       "repository": {
         "repos?": 19
@@ -137,7 +137,7 @@
       },
       "quick-action": {
         "Quick APIs?": 24,
-        "Quick Execs?": 37
+        "Quick Execs?": 36
       },
       "settings": {
         "配置": 185
@@ -388,7 +388,6 @@
       "qe.runFailed": ["2dbb8b3c","term:run:executions?"],
       "qeActivateAll.confirm": ["8cff6aef","term:quick-action:Quick Execs?"],
       "qeActivateAll.title": ["e8544322","term:quick-action:Quick Execs?"],
-      "qeActivation.aria": ["4183e322","term:quick-action:Quick Execs?"],
       "qeActivation.hint": ["106d959d","term:quick-action:Quick Execs?"],
       "qeActivation.missing": ["4639af11","term:quick-action:Quick Execs?"],
       "qp.batch.worktreeNoProject": ["6c605272","term:repository:repos?"],
@@ -856,7 +855,6 @@
       "qe.runFailed": ["6f7faa68","term:run:exécutions?"],
       "qeActivateAll.confirm": ["0c457eac","term:quick-action:Quick Execs?"],
       "qeActivateAll.title": ["e7da2608","term:quick-action:Quick Execs?"],
-      "qeActivation.aria": ["1550086f","term:quick-action:Quick Execs?"],
       "qeActivation.hint": ["c4aebe4c","term:quick-action:Quick Execs?"],
       "qeActivation.missing": ["2a97101d","term:quick-action:Quick Execs?"],
       "qp.batch.failed": ["20123c11","term:run:lancements?"],
@@ -1478,7 +1476,6 @@
       "qe.pendingHint": ["f1ca1f33","term:quick-action:Quick Execs?"],
       "qeActivateAll.confirm": ["c2189a38","term:quick-action:Quick Execs?"],
       "qeActivateAll.title": ["4d0ab1ac","term:quick-action:Quick Execs?"],
-      "qeActivation.aria": ["b6405c52","term:quick-action:Quick Execs?"],
       "qeActivation.hint": ["39e9dcbb","term:quick-action:Quick Execs?"],
       "qeActivation.missing": ["84e5beb2","term:quick-action:Quick Execs?"],
       "qp.batch.worktreeNoProject": ["b7939657","term:repository:repos?"],
@@ -2160,7 +2157,6 @@
       "qe.pendingHint": ["7cb70725","term:quick-action:Quick Execs?"],
       "qeActivateAll.confirm": ["31a76a3c","term:quick-action:Quick Execs?"],
       "qeActivateAll.title": ["33946524","term:quick-action:Quick Execs?"],
-      "qeActivation.aria": ["e8057851","term:quick-action:Quick Execs?"],
       "qeActivation.hint": ["0bb71322","term:agent:智能体","term:quick-action:Quick Execs?"],
       "qeActivation.missing": ["3df80eb9","term:quick-action:Quick Execs?"],
       "qp.bindingsLabel": ["ba71ab6d","term:settings:配置"],

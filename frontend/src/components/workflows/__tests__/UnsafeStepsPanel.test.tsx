@@ -438,6 +438,6 @@ describe('UnsafeStepsPanel', () => {
     // like the room card's.
     const block = rule('.wf-unsafe-fix .qe-command');
     expect(block).toContain('margin: var(--kr-sp-3) 0');
-    expect(rule('.qe-activation-card,\n.qe-pending-activation')).toContain('gap: var(--kr-sp-3)');
+    expect(rule('.qe-pending-activation')).toContain('gap: var(--kr-sp-3)');
   });
 });

@@ -6,6 +6,7 @@ import { userError } from '../lib/userError';
 import type { PlanningProposal as ParsedPlanningProposal } from '../lib/planningProposal';
 import type { PlanningProposal } from '../types/generated';
 import { PlanningProposalReview } from './PlanningProposalReview';
+import { ThreadCard } from './ui/ThreadCard';
 
 interface Props {
   proposal: ParsedPlanningProposal;
@@ -33,8 +34,9 @@ export function PlanningActionCard({
   const error = result.proposalId === proposalId ? result.error : '';
   const loading = Boolean(proposalId && result.proposalId !== proposalId);
 
+  // What the proposal does; the task it names is the item below, said once.
   const title = proposal.action === 'create'
-    ? proposal.title
+    ? t('planning.proposalCreateOne')
     : proposal.action === 'create_many'
       ? t('planning.proposalCreateMany', proposal.tasks.length)
       : proposal.action === 'open'
@@ -77,41 +79,43 @@ export function PlanningActionCard({
     }));
   };
 
+  const aggregate = durable?.aggregate_state;
   return (
-    <div
+    <ThreadCard
+      kind="plan-proposal"
       className="planning-proposal"
-      data-state={durable?.aggregate_state ?? (error ? 'error' : 'pending')}
+      detail={aggregate ?? (error ? 'error' : proposal.action === 'open' ? 'open' : 'loading')}
+      icon={proposal.action === 'open' ? <Target /> : <ListPlus />}
+      title={title}
+      state={aggregate === 'applied' ? 'resolved'
+        : aggregate === 'dismissed' ? 'refused'
+        : aggregate ? 'pending'
+        : undefined}
+      stateLabel={aggregate && t(`planning.proposalState.${aggregate}`)}
+      meta={durable?.project_name && (
+        <span className="planning-proposal-project">{t('planning.proposalProject', durable.project_name)}</span>
+      )}
+      summary={durable && (aggregate === 'applied' || aggregate === 'dismissed')
+        ? t('planning.proposalDecided',
+          durable.items.filter(item => item.state === 'accepted').length,
+          durable.items.filter(item => item.state === 'rejected').length)
+        : undefined}
+      primary={proposal.action === 'open' ? { label: t('planning.proposalOpen'), onClick: open } : undefined}
     >
-      <div className="planning-proposal-icon">
-        {proposal.action === 'open' ? <Target size={16} /> : <ListPlus size={16} />}
-      </div>
-      <div className="planning-proposal-main">
-        <span>{t('planning.agentProposal')}</span>
-        <strong>{title}</strong>
-        {durable?.project_name && (
-          <small className="planning-proposal-project">
-            {t('planning.proposalProject', durable.project_name)}
-          </small>
-        )}
-        {proposal.action === 'open' ? (
-          <button type="button" className="planning-proposal-open" onClick={open}>
-            {t('planning.proposalOpen')}
-          </button>
-        ) : loading ? (
-          <span className="planning-proposal-loading">
-            <Loader2 size={12} className="spin" /> {t('common.loading')}
-          </span>
-        ) : durable ? (
-          <PlanningProposalReview
-            proposal={durable}
-            discussionId={discussionId}
-            compact
-            onChanged={next => setResult({ proposalId: next.id, durable: next, error: '' })}
-          />
-        ) : (
-          <small>{error || t('planning.proposalUnavailable')}</small>
-        )}
-      </div>
-    </div>
+      {proposal.action === 'open' ? null : loading ? (
+        <span className="planning-proposal-loading">
+          <Loader2 size={12} className="spin" /> {t('common.loading')}
+        </span>
+      ) : durable ? (
+        <PlanningProposalReview
+          proposal={durable}
+          discussionId={discussionId}
+          compact
+          onChanged={next => setResult({ proposalId: next.id, durable: next, error: '' })}
+        />
+      ) : (
+        <small className="planning-proposal-error">{error || t('planning.proposalUnavailable')}</small>
+      )}
+    </ThreadCard>
   );
 }

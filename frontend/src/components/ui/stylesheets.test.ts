@@ -68,7 +68,7 @@ describe('components/ui stylesheets', () => {
       'DiffViewer.css', 'Drawer.css', 'DrawerHeader.css', 'EmptyState.css', 'Field.css', 'FormFooter.css', 'IconButton.css',
       'KeyValueList.css', 'ListHeader.css', 'LoadingState.css', 'LogViewer.css', 'Menu.css', 'Notice.css', 'ProgressBar.css',
       'SearchField.css', 'SectionHeader.css', 'Select.css', 'StatTile.css', 'StatusBadge.css', 'Switch.css',
-      'TabHeader.css', 'Table.css', 'Tabs.css', 'Tooltip.css', 'headerFrame.css', 'overlay.css',
+      'TabHeader.css', 'Table.css', 'Tabs.css', 'ThreadCard.css', 'Tooltip.css', 'headerFrame.css', 'overlay.css',
       'visuallyHidden.css',
     ]);
   });
@@ -187,7 +187,7 @@ describe('components/ui stylesheets', () => {
       'DiffViewer.tsx', 'Drawer.tsx', 'DrawerHeader.tsx', 'EmptyState.tsx', 'Field.tsx', 'FormFooter.tsx', 'IconButton.tsx',
       'KeyValueList.tsx', 'ListHeader.tsx', 'LoadingState.tsx', 'LogViewer.tsx', 'Menu.tsx', 'Notice.tsx', 'ProgressBar.tsx',
       'SearchField.tsx', 'SectionHeader.tsx', 'Select.tsx', 'StatTile.tsx', 'StatusBadge.tsx', 'Switch.tsx',
-      'TabHeader.tsx', 'Table.tsx', 'Tabs.tsx', 'Tooltip.tsx',
+      'TabHeader.tsx', 'Table.tsx', 'Tabs.tsx', 'ThreadCard.tsx', 'Tooltip.tsx',
     ]);
     for (const component of components) {
       const name = component.replace(/\.tsx$/, '');

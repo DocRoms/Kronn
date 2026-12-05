@@ -103,9 +103,7 @@
       "radius": 1
     },
     "components/DiscussionActionCard.css": {
-      "radius": 1,
-      "colour": 1,
-      "breakpoint": 2
+      "breakpoint": 1
     },
     "components/DiscussionPlanPanel.css": {
       "font-size": 14,
@@ -282,7 +280,7 @@
       "breakpoint": 5
     },
     "pages/DiscussionsPage.css": {
-      "font-size": 76,
+      "font-size": 72,
       "radius": 28,
       "colour": 12,
       "breakpoint": 6

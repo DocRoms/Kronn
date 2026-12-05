@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react';
-import { FileDown, FileSpreadsheet, Presentation, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
+import { FileDown, FileSpreadsheet, Presentation, ExternalLink, AlertTriangle } from 'lucide-react';
 import { docs as docsApi } from '../lib/api';
+import { useT } from '../lib/I18nContext';
+import { ThreadCard } from './ui/ThreadCard';
 
 /** Structured-data export — XLSX / CSV / PPTX.
  *
@@ -38,6 +40,7 @@ interface DocDataExportProps {
 }
 
 export function DocDataExport({ payload, format, discussionId }: DocDataExportProps) {
+  const { t } = useT();
   const [state, setState] = useState<
     | { kind: 'idle' }
     | { kind: 'loading' }
@@ -82,30 +85,23 @@ export function DocDataExport({ payload, format, discussionId }: DocDataExportPr
     }
   };
 
-  const icon = format === 'pptx' ? <Presentation size={12} /> : <FileSpreadsheet size={12} />;
   const label = format.toUpperCase();
 
   return (
-    <div className="doc-data-export">
-      <div className="doc-data-export-header">
-        {icon}
-        <span className="doc-data-export-label">{label}</span>
-        <span className="doc-data-export-summary">{summary}</span>
-      </div>
-      <div className="doc-data-export-actions">
-        <button
-          type="button"
-          className="doc-preview-btn"
-          onClick={run}
-          disabled={state.kind === 'loading'}
-        >
-          {state.kind === 'loading' ? (
-            <><Loader2 size={11} className="doc-preview-spinner" /> Generating…</>
-          ) : (
-            <><FileDown size={11} /> Export {label}</>
-          )}
-        </button>
-      </div>
+    <ThreadCard
+      kind="doc-data"
+      className="doc-data-export"
+      icon={format === 'pptx' ? <Presentation /> : <FileSpreadsheet />}
+      title={label}
+      meta={<span className="doc-data-export-summary">{summary}</span>}
+      primary={{
+        label: t('disc.docExport.export', label),
+        icon: <FileDown />,
+        onClick: () => { void run(); },
+        busy: state.kind === 'loading',
+      }}
+      footerNote={state.kind === 'loading' ? t('disc.docExport.generating') : undefined}
+    >
       {state.kind === 'ready' && (
         <a
           className="doc-preview-download"
@@ -121,11 +117,11 @@ export function DocDataExport({ payload, format, discussionId }: DocDataExportPr
       )}
       {state.kind === 'error' && (
         <div className="doc-preview-error">
-          <AlertTriangle size={11} style={{ marginRight: 6 }} />
+          <AlertTriangle size={11} aria-hidden="true" />
           {state.message}
         </div>
       )}
-    </div>
+    </ThreadCard>
   );
 }
 

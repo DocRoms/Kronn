@@ -1,67 +1,20 @@
-/* KT-1867 — a waiting decision takes the attention colour, not red: nothing
-   failed. Red is kept for a card that could not be recorded. */
-.disc-question-card {
+.disc-question-loading {
   display: flex;
-  flex-direction: column;
-  gap: var(--kr-sp-3);
-  margin: var(--kr-sp-3) 0;
-  padding: var(--kr-sp-4);
-  border: 1px solid var(--kr-warning);
-  border-left-width: 3px;
-  border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-warning-rgb), 0.06);
-}
-
-.disc-question-card[data-state='answered'] {
-  border-color: var(--kr-border);
-  border-left-color: var(--kr-success);
-  background: var(--kr-bg-subtle);
-}
-
-.disc-question-card[data-state='loading'] {
-  flex-direction: row;
   align-items: center;
   gap: var(--kr-sp-2);
-  border-color: var(--kr-border-ghost);
-  border-left-color: var(--kr-border);
-  background: var(--kr-bg-subtle);
+  margin: var(--kr-sp-3) 0;
   color: var(--kr-text-tertiary);
   font-size: var(--kr-fs-xs);
-}
-
-.disc-question-head {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  color: var(--kr-warning);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.disc-question-card[data-state='answered'] .disc-question-head {
-  color: var(--kr-text-tertiary);
 }
 
 /* Which lot is held up. Without it the reader has to guess whether answering
    now matters or can wait. */
 .disc-question-task {
-  margin-left: auto;
   padding: 1px 7px;
   border-radius: var(--kr-r-pill);
   background: var(--kr-bg-raised);
   color: var(--kr-text-secondary);
   font-weight: 500;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.disc-question-text {
-  margin: 0;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  font-weight: 600;
 }
 
 .disc-question-context {
@@ -181,34 +134,6 @@
   resize: vertical;
 }
 
-.disc-question-send {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-2);
-  align-self: flex-start;
-  padding: 5px 14px;
-  /* KT-1899 — tinted, not solid: Send is the discussion's one solid button. */
-  border: 1px solid var(--kr-accent-border);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-ink);
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.disc-question-send:hover:not(:disabled) {
-  background: var(--kr-accent-bg-hover);
-}
-
-.disc-question-send:disabled {
-  border-color: var(--kr-border);
-  background: var(--kr-bg-raised);
-  color: var(--kr-text-ghost);
-  cursor: default;
-}
-
 .disc-question-error {
   margin: 0;
   color: var(--kr-error);
@@ -253,74 +178,11 @@
 
 /* KT-607 — the notation was refused, so there is nothing to decide here: the
    one failed state, hence the only red one (KT-1867). */
-.disc-question-card[data-state='invalid'] {
+.ui-thread-card.disc-question-invalid {
   border-color: var(--kr-error);
-  border-left-color: var(--kr-error);
-  background: var(--kr-bg-subtle);
+  border-inline-start-color: var(--kr-error);
 }
 
-.disc-question-card[data-state='invalid'] .disc-question-head {
+.disc-question-invalid .ui-thread-card-icon {
   color: var(--kr-error);
-}
-
-/* Two actions now sit side by side: answering and refusing. Refusing is
-   deliberately quieter — it is the secondary path, not the discouraged one. */
-.disc-question-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  flex-wrap: wrap;
-}
-
-.disc-question-decline {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px 12px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-md);
-  background: transparent;
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-}
-
-.disc-question-decline:hover:not(:disabled) {
-  border-color: var(--kr-text-secondary);
-  color: var(--kr-text-primary);
-}
-
-.disc-question-decline:disabled {
-  color: var(--kr-text-ghost);
-  cursor: default;
-}
-
-/* A refused question is resolved, not failed: same calm as an answered one. */
-.disc-question-card[data-state='declined'] {
-  opacity: 0.85;
-}
-
-/* KT-1955 — refused without a message: closed, nobody told. Neutral, not red
-   (nobody is waiting on it any more) and not green (nothing was decided). */
-.disc-question-card[data-state='cancelled'] {
-  border-color: var(--kr-border);
-  border-left-color: var(--kr-text-ghost);
-  background: var(--kr-bg-subtle);
-}
-
-/* The card takes the focus once refused, so the keyboard continues from it. */
-.disc-question-card:focus {
-  outline: none;
-}
-
-.disc-question-card:focus-visible {
-  outline: 2px solid var(--kr-accent);
-  outline-offset: 2px;
-}
-
-.disc-question-card[data-state='cancelled'] .disc-question-head {
-  color: var(--kr-text-tertiary);
-}
-
-.disc-question-card[data-state='cancelled'] .disc-question-text {
-  color: var(--kr-text-secondary);
 }

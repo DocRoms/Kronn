@@ -11,6 +11,7 @@ import { workflowPath } from '../lib/routes';
 import type { ActivationCardPayload } from '../lib/activationCard';
 import { commandLine } from '../lib/commandLine';
 import type { QuickExec } from '../types/generated';
+import { ThreadCard } from './ui/ThreadCard';
 import './QuickExecActivation.css';
 
 /** Activates the line read, then reports it. */
@@ -83,53 +84,28 @@ export function QuickExecActivationCard({ card }: CardProps) {
     }
   };
 
+  const waiting = phase === 'waiting' && exec !== null;
+  const line = exec && <pre className="qe-command qe-activation-card__line">{commandLine(exec.command, exec.args)}</pre>;
   return (
-    <section
-      className="qe-activation-card"
-      data-testid="qe-activation-card"
-      data-phase={phase}
-      aria-label={t('qeActivation.aria', card.name)}
+    <ThreadCard
+      kind="activation"
+      testId="qe-activation-card"
+      detail={phase}
+      icon={phase === 'activated' ? <CheckCircle2 /> : <AlertTriangle />}
+      title={t('qeActivation.title', card.name, card.program)}
+      state={phase === 'waiting' ? 'pending' : phase === 'activated' ? 'resolved' : phase === 'refused' ? 'refused' : undefined}
+      summary={phase === 'activated' ? t('qeActivation.done', card.name)
+        : phase === 'refused' ? t('qeActivation.refused', card.name)
+        : undefined}
+      footerNote={error && <p role="alert" className="qe-activation-card__error">{error}</p>}
+      actions={waiting ? [{ label: t('qeActivation.refuse'), onClick: () => { void onRefuse(); }, disabled: busy }] : []}
+      primary={waiting ? { label: t('qeActivation.activate'), onClick: () => { void onActivate(); }, busy } : undefined}
     >
       {phase === 'loading' && <Loader2 size={12} className="spin" aria-hidden="true" />}
-      {phase === 'waiting' && exec && (
-        <>
-          <p className="qe-activation-card__title">
-            <AlertTriangle size={12} aria-hidden="true" />
-            <strong>{t('qeActivation.title', card.name, card.program)}</strong>
-          </p>
-          <pre className="qe-command qe-activation-card__line">{commandLine(exec.command, exec.args)}</pre>
-          <p className="qe-activation-card__hint">{t('qeActivation.hint', card.program)}</p>
-          <div className="qe-activation-card__actions">
-            <button
-              type="button"
-              className="qe-activation-btn"
-              data-kind="primary"
-              disabled={busy}
-              onClick={() => { void onActivate(); }}
-            >
-              {t('qeActivation.activate')}
-            </button>
-            <button
-              type="button"
-              className="qe-activation-btn"
-              data-kind="secondary"
-              disabled={busy}
-              onClick={() => { void onRefuse(); }}
-            >
-              {t('qeActivation.refuse')}
-            </button>
-          </div>
-          {error && <p role="alert" className="qe-activation-card__error">{error}</p>}
-        </>
-      )}
-      {phase === 'activated' && (
-        <p className="qe-activation-card__title">
-          <CheckCircle2 size={12} aria-hidden="true" /> {t('qeActivation.done', card.name)}
-        </p>
-      )}
-      {phase === 'refused' && <p className="qe-activation-card__title">{t('qeActivation.refused', card.name)}</p>}
-      {phase === 'missing' && <p className="qe-activation-card__title">{t('qeActivation.missing', card.name)}</p>}
-    </section>
+      {phase === 'missing' && <p className="qe-activation-card__hint">{t('qeActivation.missing', card.name)}</p>}
+      {line}
+      {waiting && <p className="qe-activation-card__hint">{t('qeActivation.hint', card.program)}</p>}
+    </ThreadCard>
   );
 }
 

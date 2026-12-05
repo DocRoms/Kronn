@@ -7,6 +7,7 @@
 // the work up later reads the decision rather than asking again.
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlertOctagon, CheckCircle2, Loader2, MinusCircle } from 'lucide-react';
+import { ThreadCard } from './ui/ThreadCard';
 import { discussions as discussionsApi } from '../lib/api';
 import {
   applyAnsweredQuestion,
@@ -70,7 +71,7 @@ function QuestionPlaceholder({ loading, source }: { loading: boolean; source?: s
   const { t } = useT();
   if (loading) {
     return (
-      <div className="disc-question-card" data-state="loading" data-testid="disc-question-loading">
+      <div className="disc-question-loading" data-testid="disc-question-loading">
         <Loader2 size={13} className="spin" />
         <span>{t('disc.question.loading')}</span>
       </div>
@@ -83,25 +84,24 @@ function QuestionPlaceholder({ loading, source }: { loading: boolean; source?: s
   const problem = findFenceProblem(source);
   if (!problem) {
     return (
-      <div className="disc-question-card" data-state="loading" data-testid="disc-question-loading">
+      <div className="disc-question-loading" data-testid="disc-question-loading">
         <AlertOctagon size={13} />
         <span>{t('disc.question.missing')}</span>
       </div>
     );
   }
   return (
-    <section
-      className="disc-question-card"
-      data-state="invalid"
-      data-testid="disc-question-invalid"
+    <ThreadCard
+      kind="question"
+      className="disc-question-invalid"
+      detail="invalid"
+      testId="disc-question-invalid"
+      icon={<AlertOctagon />}
+      title={t('disc.question.invalidTitle')}
     >
-      <header className="disc-question-head">
-        <AlertOctagon size={13} />
-        <span className="disc-question-kind">{t('disc.question.invalidTitle')}</span>
-      </header>
-      <p className="disc-question-text">{t(problem.key)}</p>
+      <p className="disc-question-answer-text">{t(problem.key)}</p>
       <p className="disc-question-context">{t('disc.question.invalidHint')}</p>
-    </section>
+    </ThreadCard>
   );
 }
 
@@ -134,13 +134,11 @@ function QuestionBody({
   /// twice because a mouse bounced.
   const inFlight = useRef(false);
   const declineHintId = useId();
-  // KT-1955 — where the keyboard lands once a refusal settles. Success
-  // unmounts the button, which would drop the focus to <body> and send a
-  // keyboard user refusing several stale cards back to the top of the page;
-  // failure re-enables it after Chromium's focus fixup has already blurred it.
-  const sectionRef = useRef<HTMLElement>(null);
+  // KT-1955 — a failed refusal re-enables its button after Chromium's focus
+  // fixup has already blurred it: the keyboard goes back to it. A success is
+  // the card's (ThreadCard keeps the focus on its folded line).
   const declineButtonRef = useRef<HTMLButtonElement>(null);
-  const [declineFocus, setDeclineFocus] = useState<'card' | 'button' | null>(null);
+  const [refocusDecline, setRefocusDecline] = useState(false);
 
   const answered = question.state === 'answered' && question.answer !== null;
   // A refusal resolves the question too: the card must stop offering to decide.
@@ -150,16 +148,11 @@ function QuestionBody({
   const items = question.items ?? [];
 
   useEffect(() => {
-    if (declineFocus === null || sending) return;
-    if (declineFocus === 'card') {
-      if (!declined && !cancelled) return;
-      sectionRef.current?.focus();
-    } else {
-      // The read-back may show the card was settled meanwhile: no button then.
-      (declineButtonRef.current ?? sectionRef.current)?.focus();
-    }
-    setDeclineFocus(null);
-  }, [declineFocus, sending, declined, cancelled]);
+    if (!refocusDecline || sending) return;
+    // The read-back may show the card was settled meanwhile: no button then.
+    declineButtonRef.current?.focus();
+    setRefocusDecline(false);
+  }, [refocusDecline, sending]);
   const hasItems = items.length > 0;
   const canSend = hasItems
     ? items.every(item => itemSelections[item.id] !== undefined)
@@ -225,11 +218,10 @@ function QuestionBody({
         reason: text.trim() || null,
         idempotency_key: idempotencyKey.current,
       });
-      setDeclineFocus('card');
       applyAnsweredQuestion(discussionId, updated);
     } catch (cause) {
       setError(userError(cause));
-      setDeclineFocus('button');
+      setRefocusDecline(true);
       refreshDiscussionQuestions(discussionId);
     } finally {
       inFlight.current = false;
@@ -270,33 +262,63 @@ function QuestionBody({
     }
   };
 
+  const detail = answered ? 'answered' : declined ? 'declined' : cancelled ? 'cancelled' : 'pending';
+  const settled = cancelled || Boolean(question.answer);
   return (
-    <section
-      ref={sectionRef}
-      // Focusable by script only, so a refusal can land the keyboard on its result.
-      tabIndex={-1}
-      className="disc-question-card"
-      data-state={answered ? 'answered' : declined ? 'declined' : cancelled ? 'cancelled' : 'pending'}
-      data-testid={`disc-question-${question.id}`}
-    >
-      <header className="disc-question-head">
-        {answered ? <CheckCircle2 size={13} />
-          : declined || cancelled ? <MinusCircle size={13} />
-          : <AlertOctagon size={13} />}
-        <span className="disc-question-kind">
-          {t(answered ? 'disc.question.answeredTitle'
-            // Refused without a message reads as a refusal: same title.
-            : declined || cancelled ? 'disc.question.declinedTitle'
-            : 'disc.question.pendingTitle')}
+    <ThreadCard
+      kind="question"
+      testId={`disc-question-${question.id}`}
+      detail={detail}
+      icon={answered ? <CheckCircle2 /> : declined || cancelled ? <MinusCircle /> : <AlertOctagon />}
+      title={question.question}
+      state={answered ? 'resolved' : declined || cancelled ? 'refused' : 'pending'}
+      stateLabel={t(answered ? 'disc.question.answeredTitle'
+        // Refused without a message reads as a refusal: same title.
+        : declined || cancelled ? 'disc.question.declinedTitle'
+        : 'disc.question.pendingTitle')}
+      meta={question.task_ref && (
+        <span className="disc-question-task" data-testid="disc-question-task">
+          {t('disc.question.blocks', question.task_ref)}
         </span>
-        {question.task_ref && (
-          <span className="disc-question-task" data-testid="disc-question-task">
-            {t('disc.question.blocks', question.task_ref)}
-          </span>
-        )}
-      </header>
-
-      <p className="disc-question-text">{question.question}</p>
+      )}
+      summary={settled ? questionSummary(question, t) : undefined}
+      footerNote={settled ? undefined : (
+        <>
+          {error && <p className="disc-question-error" data-testid="disc-question-error">{error}</p>}
+          {commented && (
+            <p className="disc-question-context" data-testid="disc-question-commented">
+              {t('disc.question.commentSent')}
+            </p>
+          )}
+        </>
+      )}
+      actions={settled ? [] : [
+        {
+          label: t('disc.question.comment'),
+          onClick: () => void comment(),
+          disabled: !text.trim() || sending,
+          testId: 'disc-question-comment',
+          buttonProps: { title: t('disc.question.commentHint') },
+        },
+        // Refusing needs no selection: not deciding IS the decision. KT-1955 —
+        // its description says both outcomes: with a message the agent
+        // receives it; without one the card only closes.
+        {
+          label: t('disc.question.decline'),
+          onClick: () => void decline(),
+          disabled: sending,
+          testId: 'disc-question-decline',
+          buttonProps: { ref: declineButtonRef, title: t('disc.question.declineHint'), 'aria-describedby': declineHintId },
+        },
+      ]}
+      primary={settled ? undefined : {
+        label: t('disc.question.send'),
+        onClick: () => void send(),
+        disabled: !canSend,
+        busy: sending,
+        testId: 'disc-question-send',
+      }}
+    >
       {question.context && <p className="disc-question-context">{question.context}</p>}
       {isElevationCard(question) && (
         <p className="disc-question-context disc-question-trust-hint" data-testid="disc-question-trust-hint">
@@ -421,59 +443,37 @@ function QuestionBody({
             data-testid="disc-question-text"
             rows={2}
           />
-
-          {error && <p className="disc-question-error" data-testid="disc-question-error">{error}</p>}
-          {commented && (
-            <p className="disc-question-context" data-testid="disc-question-commented">
-              {t('disc.question.commentSent')}
-            </p>
-          )}
-
-          <div className="disc-question-actions">
-            <button
-              type="button"
-              className="disc-question-send"
-              onClick={() => void send()}
-              disabled={!canSend || sending}
-              data-testid="disc-question-send"
-            >
-              {sending ? <Loader2 size={12} className="spin" /> : null}
-              {t('disc.question.send')}
-            </button>
-            <button
-              type="button"
-              className="disc-question-decline"
-              onClick={() => void comment()}
-              disabled={!text.trim() || sending}
-              title={t('disc.question.commentHint')}
-              data-testid="disc-question-comment"
-            >
-              {t('disc.question.comment')}
-            </button>
-            {/* Refusing needs no selection: not deciding IS the decision, and
-                until now the only way to clear a question was to answer it.
-                KT-1955 — its description says both outcomes: with a message
-                the agent receives it; without one the card only closes. */}
-            <button
-              type="button"
-              className="disc-question-decline"
-              ref={declineButtonRef}
-              onClick={() => void decline()}
-              disabled={sending}
-              title={t('disc.question.declineHint')}
-              aria-describedby={declineHintId}
-              data-testid="disc-question-decline"
-            >
-              {t('disc.question.decline')}
-            </button>
-            <span id={declineHintId} className="ui-visually-hidden">
-              {t('disc.question.declineHint')}
-            </span>
-          </div>
+          <span id={declineHintId} className="ui-visually-hidden">
+            {t('disc.question.declineHint')}
+          </span>
         </>
       )}
-    </section>
+    </ThreadCard>
   );
+}
+
+/** The folded line of a settled card: what was chosen or why it was refused,
+ *  and who settled it. */
+function questionSummary(
+  question: DiscussionQuestion,
+  t: (key: string, ...args: (string | number)[]) => string,
+): string {
+  if (question.state === 'cancelled') {
+    const by = question.cancellation?.author_pseudo;
+    const what = t(question.cancellation?.relayed_answers ? 'disc.question.declinedSilentlyRelayed' : 'disc.question.declinedSilently');
+    return by ? `${what} — ${by}` : what;
+  }
+  const answer = question.answer;
+  if (!answer) return '';
+  const chosen = question.options.filter(option => answer.selected_option_ids.includes(option.id)).map(option => option.label);
+  const items = (answer.item_answers ?? []).flatMap(itemAnswer => {
+    const item = (question.items ?? []).find(candidate => candidate.id === itemAnswer.item_id);
+    const option = question.options.find(candidate => candidate.id === itemAnswer.selected_option_id);
+    return item && option ? [`${item.label}: ${option.label}`] : [];
+  });
+  const parts = [...chosen, ...items, ...(answer.text ? [answer.text] : [])];
+  if (parts.length === 0 && question.state === 'declined') parts.push(t('disc.question.declinedNoReason'));
+  return `${parts.join(' · ')} — ${answer.author_pseudo}`;
 }
 
 /** A card refused without a message (KT-1955): that the agent was not told and

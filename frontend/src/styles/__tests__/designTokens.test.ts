@@ -196,10 +196,11 @@ describe('global focus ring (KT-1878)', () => {
 });
 
 describe('wrong fallbacks fixed by KT-1878', () => {
-  it('reads the injected-context toggle size from --kr-fs-xs without a contradicting fallback', () => {
-    const source = CSS.find(s => s.file === join('pages', 'DiscussionsPage.css'))!;
-    const rule = cssRules(source.text).find(r => r.selector === '.disc-injected-context-toggle');
+  it('reads the injected-context toggle size from a token without a contradicting fallback', () => {
+    // KT-1903 — the toggle is now ThreadCard's disclosure line.
+    const source = CSS.find(s => s.file === join('components', 'ui', 'ThreadCard.css'))!;
+    const rule = cssRules(source.text).find(r => r.selector === '.ui-thread-card-disclosure');
     expect(rule).toBeTruthy();
-    expect(new Map(declarations(rule!.body)).get('font-size')).toBe('var(--kr-fs-xs)');
+    expect(new Map(declarations(rule!.body)).get('font-size')).toBe('var(--kr-type-sm)');
   });
 });

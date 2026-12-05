@@ -1,6 +1,7 @@
 // KT-1867 — a waiting decision is not a failure: pending takes the attention
 // tokens, a resolved card the neutral ones, and only a refused fence is red.
-// jsdom does not apply stylesheets, so the rules are read from the file.
+// KT-1903 — the card is a ThreadCard, whose stylesheet draws the states.
+// jsdom does not apply stylesheets, so the rules are read from the files.
 import { cleanup, render, screen } from '@testing-library/react';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import { ThreadNotices } from '../ThreadNotices';
 import { resetDiscussionQuestions } from '../../lib/discussionQuestions';
 
 const CARD_CSS = cssText(join(__dirname, '..', 'DiscussionQuestionCard.css'));
+const THREAD_CSS = cssText(join(__dirname, '..', 'ui', 'ThreadCard.css'));
 
 const rule = (source: string, selector: string): string => {
   const start = source.indexOf(`${selector} {`);
@@ -62,11 +64,12 @@ describe('question card tone', () => {
     // KT-1904 — the banner is the thread slot's attention notice, not its danger one.
     expect(screen.getByTestId('disc-question-banner')).toHaveAttribute('data-tone', 'warning');
 
-    const card = rule(CARD_CSS, '.disc-question-card');
-    expect(card).toMatch(/border: 1px solid var\(--kr-warning\)/);
-    expect(card).toMatch(/background: rgba\(var\(--kr-warning-rgb\)/);
-    expect(rule(CARD_CSS, '.disc-question-head')).toMatch(/color: var\(--kr-warning\)/);
-    expect(rule(CARD_CSS, '.disc-question-send')).not.toMatch(/--kr-error/);
+    expect(screen.getByTestId('disc-question-q-1')).toHaveClass('ui-thread-card');
+    const card = rule(THREAD_CSS, '.ui-thread-card[data-state="pending"]');
+    expect(card).toMatch(/--ui-thread-card-edge: var\(--kr-status-warning\)/);
+    expect(card).toMatch(/background-color: rgba\(var\(--kr-warning-rgb\)/);
+    expect(THREAD_CSS).not.toMatch(/--kr-(status-)?(error|danger)/);
+    expect(CARD_CSS).not.toMatch(/\.disc-question-send/);
   });
 
   it('draws a resolved card with the neutral style', async () => {
@@ -84,14 +87,15 @@ describe('question card tone', () => {
       pending_count: 0,
     });
     render(<DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />);
-    expect(await screen.findByTestId('disc-question-q-1')).toHaveAttribute('data-state', 'answered');
+    const card = await screen.findByTestId('disc-question-q-1');
+    expect(card).toHaveAttribute('data-detail', 'answered');
+    expect(card).toHaveAttribute('data-state', 'resolved');
 
-    const answered = rule(CARD_CSS, ".disc-question-card[data-state='answered']");
-    expect(answered).toMatch(/border-color: var\(--kr-border\)/);
-    expect(answered).toMatch(/background: var\(--kr-bg-subtle\)/);
-    expect(answered).not.toMatch(/--kr-error|--kr-warning/);
-    expect(rule(CARD_CSS, ".disc-question-card[data-state='answered'] .disc-question-head"))
-      .toMatch(/color: var\(--kr-text-tertiary\)/);
+    // The base rule is the neutral one; only pending is tinted.
+    const base = rule(THREAD_CSS, '.ui-thread-card');
+    expect(base).toMatch(/background-color: var\(--kr-bg-surface\)/);
+    expect(base).not.toMatch(/--kr-error|--kr-warning/);
+    expect(THREAD_CSS).not.toMatch(/data-state="resolved"/);
   });
 
   it('keeps the error tokens for a fence that could not be recorded', async () => {
@@ -104,11 +108,10 @@ describe('question card tone', () => {
         source={JSON.stringify({ version: '1', key: 'k', question: 'Which one?' })}
       />,
     );
-    expect(await screen.findByTestId('disc-question-invalid')).toHaveAttribute('data-state', 'invalid');
+    expect(await screen.findByTestId('disc-question-invalid')).toHaveAttribute('data-detail', 'invalid');
 
-    const invalid = rule(CARD_CSS, ".disc-question-card[data-state='invalid']");
+    const invalid = rule(CARD_CSS, '.ui-thread-card.disc-question-invalid');
     expect(invalid).toMatch(/border-color: var\(--kr-error\)/);
-    expect(rule(CARD_CSS, ".disc-question-card[data-state='invalid'] .disc-question-head"))
-      .toMatch(/color: var\(--kr-error\)/);
+    expect(rule(CARD_CSS, '.disc-question-invalid .ui-thread-card-icon')).toMatch(/color: var\(--kr-error\)/);
   });
 });

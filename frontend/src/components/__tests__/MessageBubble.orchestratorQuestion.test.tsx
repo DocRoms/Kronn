@@ -13,13 +13,13 @@ const EXEC_ID = '0b9e6f4c-2d71-4a3e-9c58-7f1a2b3c4d5e';
 const MESSAGE_ID = `orch-elevation:docker:${EXEC_ID}:0`;
 const ELEVATION_KEY = `kronn-elevation-docker.${EXEC_ID}`;
 
-const { questionsMock } = vi.hoisted(() => ({ questionsMock: vi.fn() }));
+const { questionsMock, answerMock } = vi.hoisted(() => ({ questionsMock: vi.fn(), answerMock: vi.fn() }));
 vi.mock('../../lib/api', async () => {
   const real = await vi.importActual<Record<string, object>>('../../lib/api');
   return {
     ...real,
     config: { getUiLanguage: vi.fn().mockResolvedValue('fr') },
-    discussions: { ...real.discussions, questions: questionsMock, answerQuestion: vi.fn() },
+    discussions: { ...real.discussions, questions: questionsMock, answerQuestion: answerMock },
   };
 });
 vi.mock('../../lib/importantMessages', async () => {
@@ -148,6 +148,27 @@ describe('orchestrator decision cards (KT-1433)', () => {
     rerender(<I18nProvider><MessageBubble {...noopProps} msg={orchestratorMessage(fence(plain.key), 'agent-msg-2')} /></I18nProvider>);
     await screen.findByTestId(`disc-question-${plain.id}`);
     expect(screen.queryByTestId('disc-question-trust-hint')).toBeNull();
+  });
+
+  // KT-1903 — the elevation card is a ThreadCard: pending, Answer last on the
+  // right, and the same choice sends the same answer as before.
+  it('answers the elevation card from its primary with the same payload', async () => {
+    questionsMock.mockResolvedValue({ questions: [question], pending_count: 1 });
+    answerMock.mockResolvedValue({ ...question, state: 'answered' });
+    const content = ['```kronn-question', JSON.stringify({ version: 1, key: ELEVATION_KEY, question: question.question, options: question.options }), '```'].join('\n');
+    render(<I18nProvider><MessageBubble {...noopProps} msg={orchestratorMessage(content)} /></I18nProvider>);
+
+    const card = await screen.findByTestId(`disc-question-${question.id}`);
+    expect(card).toHaveClass('ui-thread-card');
+    expect(card).toHaveAttribute('data-state', 'pending');
+    fireEvent.click(screen.getByLabelText('Autoriser pour cette discussion'));
+    const send = screen.getByTestId('disc-question-send');
+    expect(send).toHaveAttribute('data-primary', 'true');
+    fireEvent.click(send);
+    await vi.waitFor(() => expect(answerMock).toHaveBeenCalledTimes(1));
+    expect(answerMock).toHaveBeenCalledWith('disc-test', question.id, expect.objectContaining({
+      selected_option_ids: ['discussion'], item_answers: [], text: null,
+    }));
   });
 
   it('keeps an ordinary orchestrator notice folded behind its details', () => {

@@ -56,12 +56,12 @@ test.describe('Live Page inline action — each row is its own launch', () => {
       await frame.locator(`button:has-text("Framer ${ticket}")`).click();
       await expect(card).toBeVisible();
       await expect(card, `${ticket} must open on the offer, not on an earlier launch`)
-        .toHaveAttribute('data-state', 'proposed');
+        .toHaveAttribute('data-detail', 'proposed');
       const launched = page.waitForResponse(response =>
         /\/api\/live-page-actions\/[^/]+\/launch$/.test(new URL(response.url()).pathname));
-      await card.locator('.discussion-action-card__launch').click();
+      await card.getByTestId('action-card-launch').click();
       const body = (await (await launched).json()) as { data: { id: string } };
-      await expect(card).toHaveAttribute('data-state', 'succeeded', { timeout: 10_000 });
+      await expect(card).toHaveAttribute('data-detail', 'succeeded', { timeout: 10_000 });
       // The run received this row's value, not the first row's.
       await expect(output).toContainText(ticket);
       const settled = await page.request.get(`/api/live-page-actions/${body.data.id}`);
@@ -85,11 +85,11 @@ test.describe('Live Page inline action — each row is its own launch', () => {
     // A row that has run opens a fresh offer, since relaunching is the usual
     // intent, with its own last run one click away.
     await frame.locator('button:has-text("Framer EW-7706")').click();
-    await expect(card).toHaveAttribute('data-state', 'proposed');
+    await expect(card).toHaveAttribute('data-detail', 'proposed');
     await page.getByTestId('page-action-overlay-previous').click();
-    await expect(card).toHaveAttribute('data-state', 'succeeded');
+    await expect(card).toHaveAttribute('data-detail', 'succeeded');
     await expect(output).toContainText('EW-7706');
     await page.getByTestId('action-card-relaunch').click();
-    await expect(card).toHaveAttribute('data-state', 'proposed');
+    await expect(card).toHaveAttribute('data-detail', 'proposed');
   });
 });

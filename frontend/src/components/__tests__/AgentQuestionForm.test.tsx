@@ -112,6 +112,34 @@ describe('AgentQuestionForm', () => {
     expect(newInput.value).toBe('');
   });
 
+  // KT-1903 — a ThreadCard: the same reply from its primary, last on the
+  // right, and from Ctrl/Cmd+Enter in a field once every field is filled.
+  it('is a pending thread card whose primary and Ctrl/Cmd+Enter send the same reply', () => {
+    const onSubmit = vi.fn();
+    render(
+      <AgentQuestionForm
+        questions={[{ var: 'priority', question: 'Priorité ?' }, { var: 'scope', question: 'Scope ?' }]}
+        discussionId="d-1"
+        onSubmit={onSubmit}
+        t={t}
+      />,
+    );
+    const card = screen.getByRole('region', { name: 'agentQuestions.title' });
+    expect(card).toHaveAttribute('data-state', 'pending');
+    const submit = screen.getByRole('button', { name: /agentQuestions.submit/ });
+    expect(submit).toHaveAttribute('data-primary', 'true');
+
+    const priority = screen.getByRole('textbox', { name: 'Priorité ?' });
+    fireEvent.change(priority, { target: { value: 'high' } });
+    fireEvent.keyDown(priority, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Scope ?' }), { target: { value: 'front' } });
+    fireEvent.keyDown(priority, { key: 'Enter', metaKey: true });
+    fireEvent.click(submit);
+    expect(onSubmit.mock.calls).toEqual([['priority: high\nscope: front'], ['priority: high\nscope: front']]);
+  });
+
   // KT-1905 — the submit hint names Cmd on macOS and Ctrl elsewhere.
   describe('shortcut hint', () => {
     afterEach(() => { delete (navigator as unknown as Record<string, unknown>).platform; });

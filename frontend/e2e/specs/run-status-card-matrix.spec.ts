@@ -143,8 +143,9 @@ test.describe('RunStatusCard matrix — Discussions surfaces all four inline run
     for (const [index, action] of ACTIONS.entries()) {
       const sourceMessage = attached.locator(`[data-message-id="${action.source_message_id}"]`);
       const card = sourceMessage.getByTestId(`discussion-action-${action.id}`);
-      await expect(card).toHaveAttribute('data-state', action.state);
-      await card.locator('.discussion-action-card__toggle').click();
+      await expect(card).toHaveAttribute('data-detail', action.state);
+      // KT-1903 — a launched card folds to one line: its disclosure opens it.
+      await card.getByTestId('thread-card-disclosure').click();
       const runCard = card.getByTestId('run-status-card');
       await expect(runCard).toHaveCount(1);
       // Cards deliberately suspend hydration outside the viewport. Read each

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RotateCcw, X } from 'lucide-react';
 import { planning } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { Button } from './ui/Button';
 import { userError } from '../lib/userError';
 import type {
   PlanningProposal,
@@ -124,16 +125,18 @@ export function PlanningProposalReview({
               {errors[item.id] && (
                 <small className="planning-review-error">
                   {errors[item.id]}
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<RotateCcw />}
                     onClick={() => void decide(
                       item,
                       isRejecting ? 'reject' : 'accept',
                       isRejecting ? rejectReason : undefined,
                     )}
                   >
-                    <RotateCcw size={10} /> {t('planning.retry')}
-                  </button>
+                    {t('planning.retry')}
+                  </Button>
                 </small>
               )}
               {isRejecting && (
@@ -153,39 +156,40 @@ export function PlanningProposalReview({
                     placeholder={t('planning.proposalRejectReason')}
                     maxLength={500}
                   />
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    icon={isSaving ? <Loader2 className="spin" /> : <Check />}
                     onClick={() => void decide(item, 'reject', rejectReason)}
                     disabled={isSaving}
-                    aria-label={t('planning.rejectProposal')}
                   >
-                    {isSaving ? <Loader2 size={11} className="spin" /> : <Check size={11} />}
-                  </button>
+                    {t('planning.rejectProposal')}
+                  </Button>
                 </div>
               )}
             </div>
             {item.state === 'pending' && !isRejecting && (
               <div className="planning-review-actions">
-                <button
-                  type="button"
+                <Button
+                  size="sm"
                   data-action="reject"
+                  icon={<X />}
                   onClick={() => {
                     setRejectingItemId(item.id);
                     setRejectReason('');
                   }}
                   disabled={Boolean(savingItemId)}
                 >
-                  <X size={11} /> {t('planning.rejectProposal')}
-                </button>
-                <button
-                  type="button"
+                  {t('planning.rejectProposal')}
+                </Button>
+                <Button
+                  size="sm"
                   data-action="accept"
+                  icon={isSaving ? <Loader2 className="spin" /> : <Check />}
                   onClick={() => void decide(item, 'accept')}
                   disabled={Boolean(savingItemId)}
                 >
-                  {isSaving ? <Loader2 size={11} className="spin" /> : <Check size={11} />}
                   {t('planning.acceptProposal')}
-                </button>
+                </Button>
               </div>
             )}
           </div>

@@ -86,16 +86,6 @@
       "count": 2
     }
   },
-  "src/components/DocDataExport.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
-    }
-  },
-  "src/components/DocPreview.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
-    }
-  },
   "src/components/DocReconfirm.tsx": {
     "ui-guards/no-adhoc-dialog": {
       "count": 1
@@ -298,7 +288,7 @@
   },
   "src/components/ToolCallsGroup.tsx": {
     "ui-guards/no-off-scale-style": {
-      "count": 6
+      "count": 4
     }
   },
   "src/components/TrustLevel.tsx": {

@@ -98,7 +98,11 @@ function action(overrides: Partial<DiscussionAction> = {}): DiscussionAction {
 describe('DiscussionActionCard', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  const expand = () => fireEvent.click(screen.getByRole('button', { name: /Translate issue/ }));
+  // KT-1903 — a proposed card is open; a launched one folds to its disclosure line.
+  const expand = () => {
+    const line = screen.queryByTestId('thread-card-disclosure');
+    if (line?.getAttribute('aria-expanded') === 'false') fireEvent.click(line);
+  };
 
   it('keeps launch human-gated and synchronously prevents a double click', async () => {
     let resolveLaunch!: (value: DiscussionAction) => void;
@@ -119,6 +123,42 @@ describe('DiscussionActionCard', () => {
 
     resolveLaunch(action({ state: 'launching', values: [variable({ value: 'fr' })] }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  // KT-1903 — the same launch through the ThreadCard shell: Cancel then
+  // Launch on the right, and Ctrl/Cmd+Enter in a field launches.
+  it('launches with the same request from Ctrl/Cmd+Enter in a field, Launch last in the footer', async () => {
+    mocks.launch.mockResolvedValue(action({ state: 'launching', values: [variable({ value: 'fr' })] }));
+    const onChanged = vi.fn();
+    render(<DiscussionActionCard action={action()} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    const card = screen.getByTestId('discussion-action-action:msg-1:0');
+    expect(card).toHaveAttribute('data-state', 'pending');
+    expect(card).toHaveAttribute('data-detail', 'proposed');
+    expect(screen.getByRole('region', { name: /Translate issue/ })).toBe(card);
+    const footer = [...card.querySelectorAll('.ui-thread-card-footer button')].map(b => b.getAttribute('data-testid'));
+    expect(footer).toEqual(['action-card-cancel', 'action-card-launch']);
+
+    const field = screen.getByRole('textbox', { name: 'Language' });
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+    expect(mocks.launch).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'fr' } });
+    fireEvent.keyDown(field, { key: 'Enter', metaKey: true });
+    expect(mocks.launch).toHaveBeenCalledTimes(1);
+    expect(mocks.launch).toHaveBeenCalledWith('action:msg-1:0', { variables: { language: 'fr' } });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ state: 'launching' })));
+  });
+
+  it('folds a cancelled card as refused and a finished one as resolved', () => {
+    const { rerender } = render(
+      <DiscussionActionCard action={action({ state: 'cancelled' })} onChanged={vi.fn()} onOpenDiscussion={vi.fn()} />,
+    );
+    const card = screen.getByTestId('discussion-action-action:msg-1:0');
+    expect(card).toHaveAttribute('data-state', 'refused');
+    expect(card).toHaveTextContent('disc.action.state.cancelled');
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveAttribute('aria-expanded', 'false');
+    rerender(<DiscussionActionCard action={action({ state: 'failed', diagnostic: 'boom' })} onChanged={vi.fn()} onOpenDiscussion={vi.fn()} />);
+    expect(card).toHaveAttribute('data-state', 'resolved');
+    expect(card).toHaveTextContent('disc.action.state.failed');
   });
 
   it('shows agent suggestions as editable and can restore the original value', () => {
@@ -269,6 +309,8 @@ describe('DiscussionActionCard', () => {
         onOpenDiscussion={onOpenDiscussion}
       />,
     );
+    // Resolved: folded to its line until it is opened.
+    expand();
     fireEvent.click(await screen.findByRole('button', { name: /disc\.action\.openDiscussion/ }));
     expect(onOpenDiscussion).toHaveBeenCalledWith('disc-result');
     // A fence is one intention: a discussion card is never relaunched.
@@ -338,7 +380,7 @@ describe('DiscussionActionCard — where it runs', () => {
     expect(screen.queryByTestId('action-card-project')).toBeNull();
     // The card itself survives: losing it would lose the trace of what was
     // proposed, which is the opposite of the point.
-    expect(document.querySelector('.discussion-action-card__title-row')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: /Translate issue/ })).toBeInTheDocument();
   });
 });
 
@@ -367,7 +409,11 @@ describe('DiscussionActionCard — step agents', () => {
   });
 
   const workflowAction = () => action({ kind: 'workflow', target_id: 'wf-1', values: [] });
-  const expand = () => fireEvent.click(screen.getByRole('button', { name: /Translate issue/ }));
+  // KT-1903 — a proposed card is open; a launched one folds to its disclosure line.
+  const expand = () => {
+    const line = screen.queryByTestId('thread-card-disclosure');
+    if (line?.getAttribute('aria-expanded') === 'false') fireEvent.click(line);
+  };
   const launch = () => fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
 
   it('lists only the Agent steps with their planned agent, folded, and launches unchanged without a change', async () => {

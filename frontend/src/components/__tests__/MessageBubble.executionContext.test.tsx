@@ -52,6 +52,8 @@ describe('MessageBubble execution context', () => {
   it('reveals only on demand and remasks immediately', async () => {
     render(<I18nProvider><MessageBubble {...props} msg={message} /></I18nProvider>);
     expect(screen.queryByText('temporary-secret')).toBeNull();
+    // KT-1903 — a read-only ThreadCard, named by its title.
+    expect(document.querySelector('.ui-thread-card.disc-execution-context')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reveal token temporarily' }));
     await waitFor(() => expect(screen.getByText('temporary-secret')).toBeTruthy());
     expect(reveal).toHaveBeenCalledWith('workflow', 'run-1', 'token');

@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { Activity, Archive, Coins, Copy, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Activity, Archive, CircleHelp, Coins, Copy, FileSpreadsheet, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { Button, type ButtonSize, type ButtonVariant } from '../ui/Button';
 import { CardHeader } from '../ui/CardHeader';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -34,6 +34,7 @@ import { StatusBadge } from '../ui/StatusBadge';
 import { Switch } from '../ui/Switch';
 import { Tabs } from '../ui/Tabs';
 import { Tooltip } from '../ui/Tooltip';
+import { ThreadCard } from '../ui/ThreadCard';
 import { STATUS_TONES } from '../ui/statusTones';
 import type { OverlaySize } from '../ui/overlay';
 import { OVERLAY_WIDTHS } from '../../styles/designTokens';
@@ -1245,6 +1246,83 @@ function DiffViewerDemo({ t }: { t: T }) {
   );
 }
 
+/** KT-1903 — a ThreadCard in its three states and read-only: the pending one
+ *  answers with its primary action or Ctrl/Cmd+Enter in its note. */
+function ThreadCardDemo({ t }: { t: T }) {
+  const [choice, setChoice] = useState('');
+  const [answered, setAnswered] = useState<string | null>(null);
+  const options = [t('designSystem.demo.thread.optionA'), t('designSystem.demo.thread.optionB')];
+  const name = useId();
+  return (
+    <>
+      <Row label={t('designSystem.demo.thread.pending')}>
+        <div className="ds-demo-container" data-form="wide">
+          <ThreadCard
+            kind="question"
+            icon={<CircleHelp />}
+            title={t('designSystem.demo.thread.title')}
+            state="pending"
+            testId="ds-thread-card-pending"
+            actions={[{ label: t('designSystem.demo.thread.decline'), onClick: () => setAnswered(null) }]}
+            primary={{ label: t('designSystem.demo.thread.answer'), disabled: choice === '', onClick: () => setAnswered(choice) }}
+          >
+            {options.map(option => (
+              <label key={option} className="ds-demo-radio">
+                <input type="radio" name={name} checked={choice === option} onChange={() => setChoice(option)} />
+                {option}
+              </label>
+            ))}
+            <Field label={t('designSystem.demo.thread.note')} optional>
+              <textarea rows={2} />
+            </Field>
+          </ThreadCard>
+        </div>
+      </Row>
+      <p className="ds-demo-note" aria-live="polite" data-testid="ds-thread-answered">
+        {answered ? t('designSystem.demo.thread.answered', answered) : t('designSystem.demo.thread.answerNone')}
+      </p>
+      <Row label={t('designSystem.demo.thread.resolved')}>
+        <div className="ds-demo-container" data-form="wide">
+          <ThreadCard
+            kind="question"
+            icon={<CircleHelp />}
+            title={t('designSystem.demo.thread.title')}
+            state="resolved"
+            summary={t('designSystem.demo.thread.resolvedSummary')}
+          >
+            {options.join(' · ')}
+          </ThreadCard>
+        </div>
+      </Row>
+      <Row label={t('designSystem.demo.thread.refused')}>
+        <div className="ds-demo-container" data-form="wide">
+          <ThreadCard
+            kind="question"
+            icon={<CircleHelp />}
+            title={t('designSystem.demo.thread.title')}
+            state="refused"
+            summary={t('designSystem.demo.thread.refusedSummary')}
+          >
+            {options.join(' · ')}
+          </ThreadCard>
+        </div>
+      </Row>
+      <Row label={t('designSystem.demo.thread.readOnly')}>
+        <div className="ds-demo-container" data-form="wide">
+          <ThreadCard
+            kind="export"
+            icon={<FileSpreadsheet />}
+            title={t('designSystem.demo.thread.exportTitle')}
+            primary={{ label: t('designSystem.demo.thread.download'), onClick: () => {} }}
+          >
+            {t('designSystem.demo.thread.exportBody')}
+          </ThreadCard>
+        </div>
+      </Row>
+    </>
+  );
+}
+
 const DEMOS: Record<string, (props: { t: T }) => ReactNode> = {
   button: ButtonDemo,
   iconButton: IconButtonDemo,
@@ -1269,6 +1347,7 @@ const DEMOS: Record<string, (props: { t: T }) => ReactNode> = {
   sectionHeader: SectionHeaderDemo,
   drawerHeader: DrawerHeaderDemo,
   cardHeader: CardHeaderDemo,
+  threadCard: ThreadCardDemo,
   copyButton: CopyButtonDemo,
   table: TableDemo,
   keyValueList: KeyValueListDemo,

@@ -61,8 +61,8 @@ test.describe('Live Page inline action — launch and secure discussion deep lin
 
     const card = page.locator('[data-testid^="live-page-action-"]');
     await expect(card).toBeVisible();
-    await card.locator('.discussion-action-card__launch').click();
-    await expect(card).toHaveAttribute('data-state', /^(succeeded|failed)$/, { timeout: 10_000 });
+    await card.getByTestId('action-card-launch').click();
+    await expect(card).toHaveAttribute('data-detail', /^(succeeded|failed)$/, { timeout: 10_000 });
 
     const popupPromise = page.waitForEvent('popup');
     // The result discussion is reached from the card's outcome, which names it.

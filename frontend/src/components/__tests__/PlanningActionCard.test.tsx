@@ -95,6 +95,84 @@ describe('PlanningActionCard', () => {
     expect(await screen.findByText('planning.proposalItem.accepted')).toBeInTheDocument();
   });
 
+  // KT-1903 — a ThreadCard: pending while it waits, resolved and folded once applied.
+  it('draws a waiting proposal pending and an applied one resolved, folded to its decisions', async () => {
+    const base = {
+      id: 'proposal:message-1:0', discussion_id: 'disc-1', source_message_id: 'message-1', fence_index: 0,
+      project_id: 'p1', project_name: 'Kronn', created_at: '2026-07-26T00:00:00Z', updated_at: '2026-07-26T00:00:00Z',
+    };
+    const item = (state: string) => ({
+      id: 'proposal:message-1:0:item:0', item_index: 0, action: 'create',
+      payload: { title: 'Upgrade PHP', priority: 'high', is_primary: true }, state,
+    });
+    mocks.proposal.mockResolvedValue({ ...base, aggregate_state: 'pending', items: [item('pending')] });
+    const props = { discussionId: 'disc-1', sourceMessageId: 'message-1', fenceIndex: 0,
+      proposal: { action: 'create' as const, title: 'Upgrade PHP', priority: 'high' as const, is_primary: true } };
+    const { unmount } = render(<PlanningActionCard {...props} />);
+    const card = screen.getByRole('region', { name: 'planning.proposalCreateOne' });
+    await waitFor(() => expect(card).toHaveAttribute('data-state', 'pending'));
+    expect(card).toHaveTextContent('planning.proposalState.pending');
+    unmount();
+
+    mocks.proposal.mockResolvedValue({ ...base, aggregate_state: 'applied', items: [item('accepted')] });
+    render(<PlanningActionCard {...props} />);
+    const applied = screen.getByRole('region', { name: 'planning.proposalCreateOne' });
+    await waitFor(() => expect(applied).toHaveAttribute('data-state', 'resolved'));
+    expect(applied).toHaveAttribute('data-detail', 'applied');
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveTextContent('planning.proposalDecided:1/0');
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  // The card says what the proposal does, the item which task: the title once,
+  // and each decision a labelled design-system button.
+  it('names a one-task proposal once and decides its item from labelled buttons', async () => {
+    mocks.proposal.mockResolvedValue({
+      id: 'proposal:message-1:0', discussion_id: 'disc-1', source_message_id: 'message-1', fence_index: 0,
+      aggregate_state: 'pending',
+      items: [{ id: 'proposal:message-1:0:item:0', item_index: 0, action: 'create', payload: { title: 'Upgrade PHP' }, state: 'pending' }],
+      created_at: '2026-07-26T00:00:00Z', updated_at: '2026-07-26T00:00:00Z',
+    });
+    mocks.decideProposalItem.mockResolvedValue({
+      item: { id: 'proposal:message-1:0:item:0', item_index: 0, action: 'create', payload: { title: 'Upgrade PHP' }, state: 'rejected' },
+      aggregate_state: 'dismissed',
+    });
+    render(
+      <PlanningActionCard discussionId="disc-1" sourceMessageId="message-1" fenceIndex={0}
+        proposal={{ action: 'create', title: 'Upgrade PHP' }} />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'planning.proposalCreateOne' })).toBeInTheDocument();
+    expect(await screen.findAllByText('Upgrade PHP')).toHaveLength(1);
+    const accept = screen.getByRole('button', { name: 'planning.acceptProposal' });
+    const reject = screen.getByRole('button', { name: 'planning.rejectProposal' });
+    for (const button of [accept, reject]) {
+      expect(button).toHaveClass('ui-button');
+      expect(button.querySelector('.ui-button-icon svg')).not.toBeNull();
+    }
+
+    fireEvent.click(reject);
+    fireEvent.change(screen.getByPlaceholderText('planning.proposalRejectReason'), { target: { value: 'later' } });
+    fireEvent.click(screen.getByRole('button', { name: 'planning.rejectProposal' }));
+    await waitFor(() => expect(mocks.decideProposalItem).toHaveBeenCalledWith(
+      'proposal:message-1:0',
+      'proposal:message-1:0:item:0',
+      expect.objectContaining({ decision: 'reject', reason: 'later' }),
+    ));
+  });
+
+  it('opens the discussion plan from the primary of an « open » card', () => {
+    const opened = vi.fn();
+    window.addEventListener('kronn:open-discussion-plan', opened);
+    render(<PlanningActionCard discussionId="disc-1" proposal={{ action: 'open' }} />);
+    const card = screen.getByRole('region', { name: 'planning.proposalOpen' });
+    expect(card).not.toHaveAttribute('data-state');
+    fireEvent.click(screen.getByRole('button', { name: 'planning.proposalOpen' }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ discussionId: 'disc-1' });
+    window.removeEventListener('kronn:open-discussion-plan', opened);
+    expect(mocks.proposal).not.toHaveBeenCalled();
+  });
+
   it('previews every durable item title before applying a multi-task proposal', async () => {
     mocks.proposal.mockResolvedValue({
       id: 'proposal:message-1:0',
