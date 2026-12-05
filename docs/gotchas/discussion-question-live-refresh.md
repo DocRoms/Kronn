@@ -10,7 +10,7 @@ locally recorded answer cannot overwrite it.
 
 [src: file: frontend/src/lib/discussionQuestions.ts:33-143]
 [src: file: frontend/src/components/ThreadNotices.tsx:40-43#refreshDiscussionQuestions]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4409-4412#messageRevision]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4444-4447#messageRevision]
 
 Nothing floats over the conversation any more (KT-1344): the panel rail lives
 in the side panel's own column and the in-conversation search was removed, so

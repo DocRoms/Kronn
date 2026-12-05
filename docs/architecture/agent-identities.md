@@ -163,4 +163,4 @@ identities first (discussion agent, then joined CLIs, then punctual agents
 already in the room), and never present two identities under one
 undifferentiated label. The menu is a disambiguation device, not a shortcut:
 picking an entry always yields exactly the identity it names.
-[src: file: frontend/src/components/ChatInput.tsx:703-734#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]
+[src: file: frontend/src/components/ChatInput.tsx:737-768#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]

@@ -18,9 +18,9 @@ component when that table changed. The arbitration card was below this
 component, so changing its identity remounted the form instead of updating props.
 The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:861-876#reloadDiscussion]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:828-829#reconcileLoadedDiscussion]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1204-1214#sources]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:867-882#reloadDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:834-835#reconcileLoadedDiscussion]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1217-1227#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 
 ## Deterministic local evidence
@@ -51,10 +51,10 @@ stable, and supplies fresh values through a per-message React context. Polling
 is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
-`[src: file: frontend/src/components/MessageBubble.tsx:2089-2105#MarkdownRenderContext]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2115-2187#MarkdownPre]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2191-2196#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2235-2237#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2102-2118#MarkdownRenderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2128-2200#MarkdownPre]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2204-2209#discussionMdComponents]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2247-2249#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

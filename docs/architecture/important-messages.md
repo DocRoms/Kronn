@@ -114,7 +114,7 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2167-2174#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2177-2184#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
 [src: file: frontend/src/components/MessageBubble.tsx:1151-1161#serverEventOnly]
 
@@ -136,7 +136,7 @@ and opens that exact task; a removed link or unavailable plan is explained
 instead of selecting an unrelated task.
 [src: file: frontend/src/pages/DiscussionsPage.tsx:5191-5215#ImportantMessageForm]
 [src: file: frontend/src/components/ImportantMessageForm.tsx:90-104#taskRef]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:1233-1263#openPlan]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:1248-1278#openPlan]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:93-98#initialTaskId]
 
 The publication-key field appears only inside the open form. It uses the

@@ -7,9 +7,9 @@ opening, searching, or a failed catalogue read leaves the stored value alone.
 An override absent from the saved catalogue stays in the list as a disabled
 "not in the catalogue" entry, so it can be preserved rather than silently
 replaced.
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:180-186#selectAgent]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:188-194#selectAgent]
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:258-275#AgentSwitchPicker]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:400-406#selectReassignAgent]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:406-412#selectReassignAgent]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1192-1207#AgentSwitchPicker]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:24-32#configured]
 

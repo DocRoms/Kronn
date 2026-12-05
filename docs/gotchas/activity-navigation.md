@@ -20,7 +20,7 @@ in the page, so a run could not be followed while working. It is now lot 3's
 shared side panel (`SidePanelShell`), the slot « Détails » uses: the shell that
 opens closes the one already there, so the two never stack, and the newer one
 keeps the page's docked column.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:204#SidePanelShell]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:208#SidePanelShell]
 [src: file: frontend/src/components/SidePanelShell.tsx:134-143#SIDE_PANEL_OPENED_EVENT]
 
 Unpinned, the panel is a non-modal dialog: Escape, the cross or a press outside
@@ -28,7 +28,7 @@ closes it, and Escape returns the focus to what opened it. Pinned (from 640 px,
 where the shell sits beside the page), it is a labelled complementary region that
 stays open through clicks and navigation. The pin is kept in a UI preference.
 Below 640 px the panel is full screen and has no pin.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:109#keptOpen]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:110#keptOpen]
 [src: file: frontend/src/components/activity/ActivityPanel.tsx:159-166#onPointerDown]
 [src: file: frontend/src/components/SidePanelShell.tsx:68#landmark]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:25#ACTIVITY_PINNED_KEY]
@@ -38,7 +38,7 @@ Actions use a synchronous per-action ref guard as well as the disabled UI.
 Failures show a localized alert on the row, permit an explicit retry and refresh
 the parent's snapshot after settlement; they never navigate from the action button.
 Coarse-pointer controls keep a 44px minimum target.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:116#perform]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:120#perform]
 [src: file: frontend/src/components/activity/ActivityPanel.css:321#coarse]
 
 ## Regression evidence
@@ -52,7 +52,7 @@ tabs.
 [src: file: frontend/src/components/activity/__tests__/ActivityBell.test.tsx:280-313#pinned]
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:183#double]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:371-372#inventory]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:386-387#inventory]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:100-152#bell]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:215-240#navigates]
 

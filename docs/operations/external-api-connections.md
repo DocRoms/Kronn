@@ -46,7 +46,7 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:254#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:255#modelsUnlocked]
    [src: file: frontend/src/components/settings/ExternalApiSection.tsx:685-691#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
@@ -149,7 +149,7 @@ the shared selector, and creation persists the connection-qualified initial
 target rather than only the generic `Custom` wire type.
 [src: file: frontend/src/components/NewDiscussionForm.tsx:227-238#launchTargets]
 [src: file: frontend/src/lib/externalAgentIdentity.ts:63-79#externalAgentTargets]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:663-670#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:670-677#initialTargets]
 
 Discussion headers, messages and comparison views recover the provider name
 from that durable `MessageTarget.connection_id`; editable titles are not the
@@ -249,7 +249,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2334-2336#check_token]
+  [src: file: backend/src/lib.rs:2337-2339#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -260,7 +260,7 @@ those tokens ahead of the call.
   the heuristic redaction of stored run output, 240 characters at most) and the
   date of its last good probe or good call. The card shows them
   (`McpConfigDisplay.token_check`).
-  [src: file: backend/src/db/mcps.rs:670-690#record_token_check]
+  [src: file: backend/src/db/mcps.rs:686-706#record_token_check]
 - **A refused probe is a refused call.** The probe runs `track_outcome`, so a 401,
   a 403 that blames the credential or a refused OAuth refresh flags the
   connection exactly as in KT-1524 (`mcp_auth_failures`, the "token refused"
