@@ -167,8 +167,8 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
 [src: file: backend/src/api/artifact_portability/import.rs:476-479#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:971-974#identical]
-[src: file: frontend/src/components/ExportCitedDialog.tsx:27-35#ExportCitedDialog]
-[src: file: frontend/src/pages/PagesPage.tsx:283-287#artifactRebuild]
+[src: file: frontend/src/components/ExportCitedDialog.tsx:28-36#ExportCitedDialog]
+[src: file: frontend/src/pages/PagesPage.tsx:299-303#artifactRebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8741-8756#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:734-736#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1086-1088#digest]
@@ -250,7 +250,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:934-935#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1112-1113#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -348,8 +348,8 @@ sidebar: the chevron opens it (it opens by itself while it holds the Artifact
 shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
-[src: file: frontend/src/components/ArtifactRunFolders.tsx:29-49#ArtifactRunFolders]
-[src: file: frontend/src/components/ArtifactRunFolders.tsx:141#disc-group-count]
+[src: file: frontend/src/pages/PagesPage.tsx:1031-1059#runSections]
+[src: file: frontend/src/pages/PagesPage.tsx:1024#visibleRunFolders]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -481,7 +481,7 @@ normalization per observation and retain `observed_at` plus
 `workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:767-791#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:763-787#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -640,7 +640,7 @@ longer shows any Artifact. In the Artifacts view a publication is followed only 
 the Artifact is shown, and a reload asked for an Artifact the user has since left is
 not made: the first load of the selected Artifact brings it with its panels.
 Whenever the Artifact shown changes, the title and HTML editors close.
-`[src: file: frontend/src/pages/PagesPage.tsx:392-417#loadDetail]`
+`[src: file: frontend/src/pages/PagesPage.tsx:407-432#loadDetail]`
 
 The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
@@ -665,9 +665,9 @@ the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
 `[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:695-705#toggleHtmlEditor]`
-`[src: file: frontend/src/pages/PagesPage.tsx:664-691#persistHtml]`
-`[src: file: frontend/src/pages/PagesPage.tsx:643-660#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:691-701#toggleHtmlEditor]`
+`[src: file: frontend/src/pages/PagesPage.tsx:660-687#persistHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:639-656#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -835,8 +835,8 @@ Where a board acts (KT-2210):
   then.
 
 `[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
-`[src: file: backend/src/workflows/task_board_step.rs:517#board_project]`
-`[src: file: backend/src/workflows/task_board_step.rs:542#board_projects]`
+`[src: file: backend/src/workflows/task_board_step.rs:510-518#board_project]`
+`[src: file: backend/src/workflows/task_board_step.rs:539-543#board_projects]`
 `[src: file: backend/src/db/planning.rs:499#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
@@ -1076,10 +1076,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1230-1253#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:18265-18454#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:19681-19723#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:19918-19960#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:19959-20029#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:18823-19012#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:20239-20281#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:20476-20518#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:20517-20587#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
