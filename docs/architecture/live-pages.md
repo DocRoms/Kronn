@@ -348,8 +348,8 @@ sidebar: the chevron opens it (it opens by itself while it holds the Artifact
 shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
-[src: file: frontend/src/components/ArtifactRunFolders.tsx:29-49#ArtifactRunFolders]
-[src: file: frontend/src/components/ArtifactRunFolders.tsx:141#disc-group-count]
+[src: file: frontend/src/pages/PagesPage.tsx:1031-1059#runSections]
+[src: file: frontend/src/pages/PagesPage.tsx:1024#visibleRunFolders]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
