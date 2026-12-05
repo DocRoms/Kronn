@@ -12,10 +12,10 @@ vi.mock('../../lib/api', () => ({ discussions: { questions: questionsMock } }));
 vi.mock('../../lib/I18nContext', () => ({ useT: () => ({ t: (key: string) => key }) }));
 
 import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
+import { ThreadNotices } from '../ThreadNotices';
 import { resetDiscussionQuestions } from '../../lib/discussionQuestions';
 
 const CARD_CSS = cssText(join(__dirname, '..', 'DiscussionQuestionCard.css'));
-const BANNER_CSS = cssText(join(__dirname, '..', 'DiscussionQuestionBanner.css'));
 
 const rule = (source: string, selector: string): string => {
   const start = source.indexOf(`${selector} {`);
@@ -54,15 +54,19 @@ afterEach(() => cleanup());
 describe('question card tone', () => {
   it('draws a pending card and its banner with the attention tokens, never the error ones', async () => {
     questionsMock.mockResolvedValue({ questions: [question()], pending_count: 1 });
-    render(<DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />);
+    render(<>
+      <ThreadNotices discussionId="d-1" messageRevision="m-1" />
+      <DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />
+    </>);
     expect(await screen.findByTestId('disc-question-q-1')).toHaveAttribute('data-state', 'pending');
+    // KT-1904 — the banner is the thread slot's attention notice, not its danger one.
+    expect(screen.getByTestId('disc-question-banner')).toHaveAttribute('data-tone', 'warning');
 
     const card = rule(CARD_CSS, '.disc-question-card');
     expect(card).toMatch(/border: 1px solid var\(--kr-warning\)/);
     expect(card).toMatch(/background: rgba\(var\(--kr-warning-rgb\)/);
     expect(rule(CARD_CSS, '.disc-question-head')).toMatch(/color: var\(--kr-warning\)/);
     expect(rule(CARD_CSS, '.disc-question-send')).not.toMatch(/--kr-error/);
-    expect(BANNER_CSS).not.toMatch(/--kr-error/);
   });
 
   it('draws a resolved card with the neutral style', async () => {

@@ -133,7 +133,7 @@ export interface ImportantMessagesBarProps {
   discussionId?: string;
   /** Id of the newest durable message. Changing it means the transcript grew,
    *  which is the only moment a new card can have appeared. Same idiom as
-   *  `DiscussionQuestionBanner`, and one fetch per arrival — not per bubble. */
+   *  the pending questions of `ThreadNotices`, and one fetch per arrival — not per bubble. */
   messageRevision?: string;
   /** The transcript's own navigation. Reused rather than reimplemented so a
    *  jump releases stick-to-bottom and highlights the target the way every

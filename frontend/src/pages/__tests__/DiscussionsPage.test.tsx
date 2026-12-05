@@ -312,6 +312,9 @@ beforeEach(() => {
     pending_proposal_count: 0,
     pending_item_count: 0,
   });
+  // KT-1904 — a pending question left by an earlier spec would take the thread slot.
+  vi.mocked(discussionsApi.questions).mockResolvedValue({ questions: [], pending_count: 0 } as never);
+  resetDiscussionQuestions();
 });
 
 afterEach(() => {
@@ -559,7 +562,7 @@ describe('DiscussionsPage', () => {
     await renderWithoutNativeProvider();
     const textarea = document.querySelector('.disc-composer-textarea')!;
     await waitFor(() => expect(textarea).toBeEnabled());
-    expect(document.querySelector('.disc-agent-disabled-banner')).toBeNull();
+    expect(screen.queryByTestId('disc-agent-disabled-notice')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Message important' }));
     fireEvent.change(screen.getByLabelText('Clé de publication'), { target: { value: 'human-no-native-grant' } });
     fireEvent.change(textarea, { target: { value: importantQueuedContent } });
@@ -574,7 +577,7 @@ describe('DiscussionsPage', () => {
     vi.mocked(discussionsApi.update).mockResolvedValue(undefined);
     fireEvent.click(screen.getByTestId('disc-native-agent-disabled'));
     await waitFor(() => expect(textarea).toBeDisabled());
-    expect(document.querySelector('.disc-agent-disabled-banner')).not.toBeNull();
+    expect(screen.getByTestId('disc-agent-disabled-notice')).toBeInTheDocument();
   });
 
   it.each(['required', 'unknown'] as const)('keeps an unavailable native blocked when its mode is %s', async mode => {
@@ -583,7 +586,8 @@ describe('DiscussionsPage', () => {
     expect(document.querySelector('.disc-composer-textarea')).toBeDisabled();
   });
 
-  it('links the disabled-agent banner to /config, opening it in this tab only on a plain click', async () => {
+  it('links the disabled-agent notice to /config, opening it in this tab only on a plain click', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     vi.mocked(discussionsApi.nativeAgentMode).mockResolvedValue({ disabled: false });
     const discussion = makeListDiscussion('d-agent-disabled-link', 0);
     vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
@@ -596,20 +600,17 @@ describe('DiscussionsPage', () => {
         toast={toastFn} initialActiveDiscussionId={discussion.id} {...liftedProps()}
       />,
     );
-    const link = await waitFor(() => {
-      const found = document.querySelector('.disc-agent-disabled-banner a');
-      expect(found).not.toBeNull();
-      return found as HTMLAnchorElement;
-    });
-    expect(link).toHaveAttribute('href', '/config');
+    const notice = await screen.findByTestId('disc-agent-disabled-notice');
+    expect(notice).toHaveAttribute('data-tone', 'danger');
+    const action = within(notice).getByRole('button', { name: 'Gérer les agents' });
 
-    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
-    link.dispatchEvent(modified);
-    expect(modified.defaultPrevented).toBe(false);
+    fireEvent.click(action, { ctrlKey: true });
+    expect(open).toHaveBeenCalledWith(`${window.location.origin}/config`, '_blank', 'noopener,noreferrer');
     expect(onNavigate).not.toHaveBeenCalled();
 
-    fireEvent.click(link);
+    fireEvent.click(action);
     expect(onNavigate).toHaveBeenCalledWith('settings');
+    open.mockRestore();
   });
 
   it('does not carry no_agent permission into another room before its mode has loaded', async () => {
@@ -2543,7 +2544,7 @@ describe('DiscussionsPage', () => {
     // #220 — a reconnect that clears within seconds never shows the banner.
     expect(screen.queryByText(/reconnexion en cours/i)).toBeNull();
     const banner = await screen.findByText(/reconnexion en cours/i, {}, { timeout: 5000 });
-    expect(banner.closest('[role="status"]')).toHaveTextContent(/brouillons sont conservés/i);
+    expect(banner.closest('[role="alert"]')).toHaveTextContent(/brouillons sont conservés/i);
 
     vi.mocked(useWebSocket).mockImplementation(() => ({
       connected: false,
@@ -3093,8 +3094,8 @@ describe('DiscussionsPage', () => {
     );
 
     const body = document.body.textContent!;
-    expect(body).toContain('Mode API');
-    expect(body).toContain('MCP');
+    expect(body).toContain('Mode API directe');
+    expect(body).toContain('les plugins ne sont pas disponibles');
   });
 
   it('persists sidebar collapse state to localStorage', async () => {
@@ -5541,7 +5542,7 @@ describe('DiscussionsPage', () => {
     const disc = makeProjectDisc('d-cta-new-tab', 'p-1');
     const onNav = vi.fn();
     await renderWithDisc(proj, disc, onNav);
-    const btn = Array.from(document.body.querySelectorAll('button.disc-cta-btn'))
+    const btn = Array.from(document.body.querySelectorAll('button'))
       .find(b => b.textContent?.includes('Faire le briefing'));
     expect(btn).toBeTruthy();
     fireEvent.click(btn!, { ctrlKey: true });

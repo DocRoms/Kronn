@@ -95,6 +95,23 @@ describe('Notice', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it('offers a choice of actions, each with its own test id and state (KT-1904)', async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    const send = vi.fn();
+    render(
+      <Notice tone="info" action={[
+        { label: 'Cancel', onClick: cancel, testId: 'cancel' },
+        { label: 'Send', onClick: send, buttonProps: { disabled: true, title: 'Busy' } },
+      ]}>Recording</Notice>,
+    );
+    await user.click(screen.getByTestId('cancel'));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+    expect(sendButton).toBeDisabled();
+    expect(sendButton).toHaveAttribute('title', 'Busy');
+  });
+
   it('is dismissed by a cross named by its label', async () => {
     const user = userEvent.setup();
     const onDismiss = vi.fn();

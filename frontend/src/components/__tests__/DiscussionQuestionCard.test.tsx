@@ -19,7 +19,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
-import { DiscussionQuestionBanner } from '../DiscussionQuestionBanner';
+import { ThreadNotices } from '../ThreadNotices';
 import { refreshDiscussionQuestions, resetDiscussionQuestions } from '../../lib/discussionQuestions';
 
 function question(over: Partial<Record<string, unknown>> = {}) {
@@ -83,12 +83,12 @@ describe('DiscussionQuestionCard', () => {
 
   it('refreshes an initially empty room when its first question message arrives', async () => {
     questionsMock.mockResolvedValueOnce({ questions: [], pending_count: 0 });
-    const view = render(<DiscussionQuestionBanner discussionId="d-1" messageRevision="m-0" onNavigate={() => {}} />);
+    const view = render(<ThreadNotices discussionId="d-1" messageRevision="m-0" onRevealMessage={() => {}} />);
     await act(async () => {});
     expect(questionsMock).toHaveBeenCalledTimes(1);
 
     view.rerender(<>
-      <DiscussionQuestionBanner discussionId="d-1" messageRevision="m-1" onNavigate={() => {}} />
+      <ThreadNotices discussionId="d-1" messageRevision="m-1" onRevealMessage={() => {}} />
       <DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />
     </>);
 
@@ -99,7 +99,7 @@ describe('DiscussionQuestionCard', () => {
 
   it('hands the pending question to the page navigation on one click', async () => {
     const onNavigate = vi.fn();
-    render(<DiscussionQuestionBanner discussionId="d-1" messageRevision="m-1" onNavigate={onNavigate} />);
+    render(<ThreadNotices discussionId="d-1" messageRevision="m-1" onRevealMessage={onNavigate} />);
     fireEvent.click(await screen.findByTestId('disc-question-banner-go'));
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('m-1', '[data-testid="disc-question-q-1"]');

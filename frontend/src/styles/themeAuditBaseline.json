@@ -282,8 +282,8 @@
       "breakpoint": 5
     },
     "pages/DiscussionsPage.css": {
-      "font-size": 78,
-      "radius": 29,
+      "font-size": 76,
+      "radius": 28,
       "colour": 12,
       "breakpoint": 6
     },

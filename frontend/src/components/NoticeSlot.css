@@ -1,0 +1,53 @@
+/* KT-1904 — the first notice, a full-width toggle under it, then the others,
+   scrolled within a short box so an unfolded list never hides the thread. */
+.notice-slot {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+}
+
+.notice-slot-toggle {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.notice-slot-toggle .ui-button-icon svg {
+  transition: transform var(--kr-duration-fast) ease-out;
+}
+
+.notice-slot-toggle[aria-expanded="true"] .ui-button-icon svg {
+  transform: rotate(180deg);
+}
+
+@property --notice-slot-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* While more lies below, the bottom edge fades out (a scroll-driven
+   animation: no fade when nothing overflows or at the end). */
+.notice-slot-rest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  max-height: min(30vh, 20rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(to bottom, var(--kr-text-primary) calc(100% - var(--notice-slot-fade)), transparent);
+  animation: notice-slot-fade linear both;
+  animation-timeline: scroll(self);
+}
+
+@keyframes notice-slot-fade {
+  from, 90% { --notice-slot-fade: var(--kr-space-7); }
+  to { --notice-slot-fade: 0px; }
+}
+
+/* A narrow screen gives the thread less height: a shorter box keeps it readable. */
+@media (max-width: 639px) {
+  .notice-slot-rest {
+    max-height: 20vh;
+  }
+}
