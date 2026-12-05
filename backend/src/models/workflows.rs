@@ -2085,6 +2085,11 @@ pub struct StepConditionRule {
 #[serde(tag = "type")]
 pub enum ConditionAction {
     Stop,
+    /// Deliberate stop by a gate the workflow declares (« not mergeable
+    /// yet », « ticket not in To Deploy »): the run ends `StoppedByGuard`,
+    /// never `Failed`, even when the step itself failed (an Exec `exit 2`).
+    /// The step output is the recorded reason; no `on_failure` rollback.
+    Guard,
     Skip,
     /// Jump back (or forward) to `step_name`. Optional `max_iterations`
     /// scopes the loop: after the same Goto fires that many times,
@@ -2099,6 +2104,19 @@ pub enum ConditionAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_iterations: Option<u32>,
     },
+}
+
+impl ConditionAction {
+    /// The `StepResult.condition_result` label: `Stop`, `Guard`, `Skip`
+    /// or `Goto:<step>`.
+    pub fn result_label(&self) -> String {
+        match self {
+            ConditionAction::Stop => "Stop".to_string(),
+            ConditionAction::Guard => "Guard".to_string(),
+            ConditionAction::Skip => "Skip".to_string(),
+            ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -2336,7 +2354,8 @@ pub enum RunStatus {
     Cancelled,
     WaitingApproval,
     /// 0.7.0 — terminal state distinct from `Failed`: the run hit a
-    /// `WorkflowGuards` limit (timeout, max LLM calls, loop detection).
+    /// `WorkflowGuards` limit (timeout, max LLM calls, loop detection) or
+    /// an `on_result` Guard rule (a gate the workflow declares refused).
     /// UX surfaces this with a shield icon (orange, not red) so users
     /// can tell a self-protected stop from a real failure.
     StoppedByGuard,

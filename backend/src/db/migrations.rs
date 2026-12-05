@@ -1162,6 +1162,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "313_task_board_tasks_join_their_project",
         include_str!("sql/313_task_board_tasks_join_their_project.sql"),
     ),
+    (
+        "314_shared_run_stopped_by_guard",
+        include_str!("sql/314_shared_run_stopped_by_guard.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
@@ -4434,5 +4438,46 @@ mod tests {
         std::fs::write(&db, b"").unwrap();
         backup_before_migration(&db, |_| Ok(u64::MAX)).unwrap();
         assert!(!db.with_extension("db.backup").exists());
+    }
+
+    /// 314 rebuilds `shared_runs` inside the migration transaction, where
+    /// foreign keys stay on: the rows that point at a shared run keep it.
+    #[test]
+    fn migration_314_accepts_stopped_by_guard_and_keeps_the_links_to_shared_runs() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        run_through(&conn, "313_task_board_tasks_join_their_project").unwrap();
+        conn.execute_batch(
+            "INSERT INTO discussions (id, title, agent, created_at, updated_at)
+             VALUES ('d', 'Room', 'ClaudeCode', '2026-12-01T09:00:00Z', '2026-12-01T09:00:00Z');
+             INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order, received_at)
+             VALUES ('m', 'd', 'Agent', 'run it', '2026-12-01T09:00:00Z', 1, '2026-12-01T09:00:00Z');
+             INSERT INTO shared_runs (id, kind, source_id, status, created_at, updated_at, exec_details_json)
+             VALUES ('r', 'workflow', 'wf', 'timeout', '2026-12-01T09:00:00Z', '2026-12-01T09:01:00Z', '{}');
+             INSERT INTO discussion_actions (id, discussion_id, source_message_id, fence_index, kind,
+                 target_id, target_name, state, shared_run_id, created_at, updated_at)
+             VALUES ('a', 'd', 'm', 0, 'workflow', 'wf', 'mep', 'failed', 'r',
+                     '2026-12-01T09:00:00Z', '2026-12-01T09:01:00Z');",
+        )
+        .unwrap();
+
+        run(&conn).unwrap();
+
+        let link: Option<String> = conn
+            .query_row("SELECT shared_run_id FROM discussion_actions WHERE id = 'a'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(link.as_deref(), Some("r"));
+        let kept: (String, Option<String>) = conn
+            .query_row("SELECT status, exec_details_json FROM shared_runs WHERE id = 'r'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kept, ("timeout".to_string(), Some("{}".to_string())));
+        conn.execute("UPDATE shared_runs SET status = 'stopped_by_guard' WHERE id = 'r'", [])
+            .unwrap();
+        let foreign_key_errors: i64 = conn
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(foreign_key_errors, 0);
     }
 }

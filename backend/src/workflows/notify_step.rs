@@ -363,11 +363,7 @@ fn redact_notify_url(url: &reqwest::Url) -> String {
 /// executor (`Stop` / `Skip` / `Goto:<target>`).
 fn condition_label(a: &crate::models::ConditionAction) -> String {
     use crate::models::ConditionAction;
-    match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    }
+    a.result_label()
 }
 
 fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutcome {

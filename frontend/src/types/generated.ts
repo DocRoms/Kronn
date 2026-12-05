@@ -2932,7 +2932,7 @@ export type CompareImprovementAvailability = "available" | "different_prompts" |
 
 export type ComparePromptCompatibility = "identical" | "different" | "missing";
 
-export type ConditionAction = { "type": "Stop" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
+export type ConditionAction = { "type": "Stop" } | { "type": "Guard" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
 
 export type ConfirmDocsRequest = {
 /**
@@ -11492,7 +11492,7 @@ export type SharedRun = { id: string, kind: SharedRunKind, source_id: string, pr
 
 export type SharedRunKind = "quick_prompt" | "quick_api" | "quick_exec" | "workflow" | "media";
 
-export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout";
+export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout" | "stopped_by_guard";
 
 /**
  * One gone path the stale block listed, in its doc's section.

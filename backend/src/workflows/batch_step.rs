@@ -972,11 +972,7 @@ async fn execute_batch_quick_prompt_step_with_budget(
 /// Human label for a fired condition (same convention as ApiCall/Notify).
 fn condition_label(a: &crate::models::ConditionAction) -> String {
     use crate::models::ConditionAction;
-    match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    }
+    a.result_label()
 }
 
 /// Produce a `StepOutcome` in the failed state with the given error text.

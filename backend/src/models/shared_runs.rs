@@ -27,6 +27,9 @@ pub enum SharedRunStatus {
     Failed,
     Cancelled,
     Timeout,
+    /// A workflow run stopped on purpose (`RunStatus::StoppedByGuard`): an
+    /// `on_result` Guard rule or a run guard. Not a failure.
+    StoppedByGuard,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
