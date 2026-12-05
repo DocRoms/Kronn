@@ -201,7 +201,7 @@ pub fn silent_prompt_message(agent: &AgentType, limit: Duration, language: &str)
                 format!("{secs} s")
             };
             format!(
-                "{label} n'a rien renvoyé pendant {delay} après avoir reçu le message, pas même un premier mot. Kronn a arrêté {label} et ce tour a échoué. Le fournisseur du modèle est peut-être saturé ou lent à démarrer : réessayez, choisissez un autre modèle, ou augmentez le délai d'inactivité des agents (Config › Serveur)."
+                "{label} n'a rien renvoyé pendant {delay} après avoir reçu le message, pas même un premier mot. Kronn a arrêté {label} et ce tour a échoué. Le fournisseur du modèle est peut-être saturé ou lent à démarrer : réessayez, choisissez un autre modèle, ou augmentez le délai d'inactivité des agents (Réglages › Agents et modèles)."
             )
         }
         "es" => {
@@ -211,7 +211,7 @@ pub fn silent_prompt_message(agent: &AgentType, limit: Duration, language: &str)
                 format!("{secs} s")
             };
             format!(
-                "{label} no devolvió nada durante {delay} tras recibir el mensaje, ni siquiera una primera palabra. Kronn detuvo {label} y este turno falló. Puede que el proveedor del modelo esté saturado o tarde en arrancar: vuelve a intentarlo, elige otro modelo o aumenta el tiempo de inactividad de los agentes (Configuración › Servidor)."
+                "{label} no devolvió nada durante {delay} tras recibir el mensaje, ni siquiera una primera palabra. Kronn detuvo {label} y este turno falló. Puede que el proveedor del modelo esté saturado o tarde en arrancar: vuelve a intentarlo, elige otro modelo o aumenta el tiempo de inactividad de los agentes (Ajustes › Agentes y modelos)."
             )
         }
         "zh" => {
@@ -221,7 +221,7 @@ pub fn silent_prompt_message(agent: &AgentType, limit: Duration, language: &str)
                 format!("{secs} 秒")
             };
             format!(
-                "{label} 收到消息后 {delay} 内没有返回任何内容，连第一个词都没有。Kronn 已停止 {label}，本轮失败。模型提供方可能过载或启动缓慢：请重试、选择其他模型，或调高智能体空闲超时（配置 › 服务器）。"
+                "{label} 收到消息后 {delay} 内没有返回任何内容，连第一个词都没有。Kronn 已停止 {label}，本轮失败。模型提供方可能过载或启动缓慢：请重试、选择其他模型，或调高智能体空闲超时（设置 › 代理与模型）。"
             )
         }
         _ => {
@@ -231,7 +231,7 @@ pub fn silent_prompt_message(agent: &AgentType, limit: Duration, language: &str)
                 format!("{secs} s")
             };
             format!(
-                "{label} returned nothing for {delay} after receiving the message, not even a first word. Kronn stopped {label} and this turn failed. The model provider may be overloaded or slow to start: retry, pick another model, or raise the agent inactivity timeout (Config › Server)."
+                "{label} returned nothing for {delay} after receiving the message, not even a first word. Kronn stopped {label} and this turn failed. The model provider may be overloaded or slow to start: retry, pick another model, or raise the agent inactivity timeout (Settings › Agents and models)."
             )
         }
     }

@@ -1731,7 +1731,7 @@ async fn execute_run_body(
                 let mut reasons = Vec::new();
                 if !missing.is_empty() {
                     reasons.push(format!(
-                        "agent(s) not installed/enabled: {}. Install or enable them in Config before running this workflow.",
+                        "agent(s) not installed/enabled: {}. Install or enable them in Settings › Agents and models before running this workflow.",
                         missing.join(", ")
                     ));
                 }

@@ -406,7 +406,7 @@ fn a_native_agent_that_is_not_enabled_blocks_the_run() {
     );
     assert!(blocker
         .action
-        .contains("enable GitHub Copilot in Config › Agents"));
+        .contains("enable GitHub Copilot in Settings › Agents and models"));
     assert!(blocker.action.contains("another agent"));
 
     let _on = crate::core::config::test_native_enabled::set(&AgentType::CopilotCli, true);
@@ -531,14 +531,19 @@ fn a_decide_step_without_a_decision_model_blocks_the_workflow() {
         .expect("blocked");
     assert!(blocker.human_only);
     assert!(
-        blocker.action.contains("Config › Agents › Ollama"),
+        blocker
+            .action
+            .contains("Settings › Agents and models › Ollama"),
         "{}",
         blocker.action
     );
 
     let mut tiers = crate::models::ModelTiersConfig::default();
     let refusal = crate::workflows::decide_step::launch_refusal(&wf, &tiers).expect("refused");
-    assert!(refusal.contains("Config › Agents › Ollama"), "{refusal}");
+    assert!(
+        refusal.contains("Settings › Agents and models › Ollama"),
+        "{refusal}"
+    );
 
     let _saved = crate::core::config::test_saved_decision::set(true);
     let readiness = assess(&wf, &HashMap::new());

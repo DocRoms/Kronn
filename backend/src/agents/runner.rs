@@ -4079,7 +4079,7 @@ pub fn requires_explicit_full_access(agent: &AgentType) -> bool {
     crate::acp::resolve_acp_route(agent) == crate::acp::AcpProductionRoute::NativeAcp
 }
 
-/// The agent's name as Config › Agents shows it.
+/// The agent's name as Settings › Agents and models shows it.
 pub fn agent_settings_label(agent: &AgentType) -> &'static str {
     match agent {
         AgentType::ClaudeCode => "Claude Code",
@@ -4100,7 +4100,7 @@ pub fn agent_settings_label(agent: &AgentType) -> &'static str {
 pub fn native_full_access_refusal(agent: &AgentType) -> String {
     let label = agent_settings_label(agent);
     format!(
-        "{NATIVE_FULL_ACCESS_REQUIRED}: {label} runs only once enabled (native_not_enabled). Enable it in Config › Agents › {label}, or choose another agent."
+        "{NATIVE_FULL_ACCESS_REQUIRED}: {label} runs only once enabled (native_not_enabled). Enable it in Settings › Agents and models › {label}, or choose another agent."
     )
 }
 
@@ -4110,16 +4110,16 @@ pub fn native_full_access_refusal_in(agent: &AgentType, language: &str) -> Strin
     let label = agent_settings_label(agent);
     match language {
         "fr" => format!(
-            "{label} ne fonctionne qu'une fois activé (native_not_enabled). Activez-le dans Config › Agents › {label}, ou choisissez un autre agent."
+            "{label} ne fonctionne qu'une fois activé (native_not_enabled). Activez-le dans Réglages › Agents et modèles › {label}, ou choisissez un autre agent."
         ),
         "es" => format!(
-            "{label} solo funciona una vez activado (native_not_enabled). Actívalo en Config › Agentes › {label}, o elige otro agente."
+            "{label} solo funciona una vez activado (native_not_enabled). Actívalo en Ajustes › Agentes y modelos › {label}, o elige otro agente."
         ),
         "zh" => format!(
-            "{label} 只有启用后才能运行 (native_not_enabled)。请在 配置 › 智能体 › {label} 中启用，或选择其他智能体。"
+            "{label} 只有启用后才能运行 (native_not_enabled)。请在 设置 › 代理与模型 › {label} 中启用，或选择其他智能体。"
         ),
         _ => format!(
-            "{label} runs only once enabled (native_not_enabled). Enable it in Config › Agents › {label}, or choose another agent."
+            "{label} runs only once enabled (native_not_enabled). Enable it in Settings › Agents and models › {label}, or choose another agent."
         ),
     }
 }
@@ -14382,7 +14382,7 @@ pub fn copilot_task_worker_preflight_error(status: CopilotTaskWorkerPreflight) -
             "the bounded `copilot -p /user show` preflight did not finish before its deadline"
         }
         CopilotTaskWorkerPreflight::FullAccessOff => {
-            "Copilot runs only with full access (Config › Agents › GitHub Copilot › Full access)"
+            "Copilot runs only with full access (Settings › Agents and models › GitHub Copilot › Full access)"
         }
         CopilotTaskWorkerPreflight::Usable => unreachable!("usable Copilot preflight has no error"),
     };

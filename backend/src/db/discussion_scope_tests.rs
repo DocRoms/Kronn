@@ -1406,7 +1406,7 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
     if !codex_edits {
         assert!(
             line.contains("Codex cannot edit it yet")
-                && line.contains("Config › Agents › Codex › Full access"),
+                && line.contains("Settings › Agents and models › Codex › Full access"),
             "{line}"
         );
     }
@@ -1535,7 +1535,7 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
     let codex_line = if codex == CodeEdit::Opened {
         "Codex yes".to_owned()
     } else {
-        "Codex no, its full access is off; enable Config › Agents › Codex › Full access".to_owned()
+        "Codex no, its full access is off; enable Settings › Agents and models › Codex › Full access".to_owned()
     };
     assert!(
         line.contains(&format!(

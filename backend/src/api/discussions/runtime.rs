@@ -225,14 +225,14 @@ pub(super) fn interrupt_undelivered_with_notice(
                     if stop.kind == crate::api::worker_time_limit::StopKind::Inactivity =>
                 {
                     format!(
-                        "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Config > Serveur, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annulez-la (`task_exec_cancel`).",
+                        "**Worker arrêté faute de sortie, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {limit} min sans sortie, au bout de {elapsed} min (Réglages › Agents et modèles, « Timeout d'inactivité agent »). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) en lui indiquant quelle commande est restée muette. Sinon annulez-la (`task_exec_cancel`).",
                         elapsed = stop.elapsed.as_secs() / 60,
                         limit = stop.limit.as_secs() / 60,
                         kept = stop.kept(true),
                     )
                 }
                 (UndeliveredCause::TimedOut, Some(stop)) => format!(
-                    "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Config > Serveur). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indiquez-lui quelle commande longue ne pas relancer. Sinon annulez-la (`task_exec_cancel`).",
+                    "**Worker arrêté par la limite de temps, sans livraison**\n\nKronn a arrêté le dispatch `{job_id}` de la tâche `{task_id}` après {elapsed} min : il a atteint la durée maximale d'une exécution agent ({limit} min, Réglages › Agents et modèles). Le worker n'a déclaré aucun échec et n'avait pas encore livré. L'exécution `{execution_id}` est maintenant `Interrupted`. {kept}{refused}{refusal} Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`, dont le champ `reason` est lu par le worker) : le worker repart avec la limite de son agent ({limit} min s'il reste le même), donc indiquez-lui quelle commande longue ne pas relancer. Sinon annulez-la (`task_exec_cancel`).",
                     elapsed = stop.elapsed.as_secs() / 60,
                     limit = stop.limit.as_secs() / 60,
                     kept = stop.kept(true),

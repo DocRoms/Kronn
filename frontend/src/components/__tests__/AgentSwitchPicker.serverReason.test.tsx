@@ -16,7 +16,7 @@ import { I18nProvider } from '../../lib/I18nContext';
 import { loadLocale, setUILocale } from '../../lib/i18n';
 import fr from '../../lib/i18n/locales/fr';
 
-const ENGLISH = 'GitHub Copilot runs only with full access. Enable it in Config › Agents › GitHub Copilot › Full access, or choose another agent.';
+const ENGLISH = 'GitHub Copilot runs only with full access. Enable it in Settings › Agents and models › GitHub Copilot › Full access, or choose another agent.';
 const FULL_ACCESS: CatalogReasonCode = { code: 'native_full_access_required', agent: 'GitHub Copilot' };
 
 function model(runtime: string, id: string, agent: CatalogModelEntry['agent_type']): CatalogModelEntry {
@@ -67,7 +67,7 @@ describe('the reason under an unavailable agent, in French (KT-2003)', () => {
   it('writes the enable refusal from the French locale, with the interface’s own menu path', async () => {
     list.mockResolvedValue(catalog(refused({ detail: ENGLISH, detail_code: FULL_ACCESS })));
     await openInFrench();
-    const path = [fr['nav.config'], fr['config.agents'], 'GitHub Copilot', fr['config.fullAccessName']].join(' › ');
+    const path = [fr['nav.config'], fr['settings.pages.agents.title'], 'GitHub Copilot', fr['config.fullAccessName']].join(' › ');
     const reason = reasonOf('GitHub Copilot');
     expect(reason).toHaveTextContent(
       `GitHub Copilot ne fonctionne qu'une fois activé. Activez-le dans ${path}, ou choisissez un autre agent.`,

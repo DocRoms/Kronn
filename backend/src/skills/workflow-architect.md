@@ -389,7 +389,7 @@ never nest an iframe: the Artifact sandbox blocks it. Size a placeholder with CS
 and give it the full embed URL:
 `<div data-kronn-embed="https://suno.com/embed/<track uuid>"></div>`. Kronn
 draws it over the placeholder when that site (scheme, host and port, exactly)
-is in the destination Kronn's allowed sites (Configuration → Artifacts →
+is in the destination Kronn's allowed sites (Settings › Work › Artifacts ›
 External content); otherwise it shows a warning with a link to allow the site.
 At most 8 are drawn per Artifact. Tell the user which site to allow; some sites
 refuse to be framed at all.
@@ -526,7 +526,7 @@ Reads or changes the planning tasks sharing one `tag` as a board with three colu
 
 ### 16. `Decide` — a decision model answers typed questions (0 agent tokens)
 
-Asks the decision model the user set in Config › Agents › Ollama (row « Décision ») one or more typed questions about a rendered `state` (usually `{{steps.<name>.output}}`), in one local call of under a second once the model is loaded. Question kinds: `noul` (yes/no), `choice` (2-26 options, ids in lowercase/digits/`_`), `score` (2-10 levels, lowest first). Each answer becomes a signal for `on_result`: `<id>_yes` / `<id>_no`, `<id>_<option>`, `<id>_<level number from 1>`. An answer below `min_confidence` (defaults per kind, measured: noul 0.85, choice 0.35, score 0.30) emits `<id>_unsure` and `low_confidence` instead: route `low_confidence` to a stronger `Agent` step or a `Gate`, never ignore it. Rules match any signal the step emits, in rule order. Use it instead of an Agent for "continue or not?", "which tier?", "what did the review say?". Unavailable (greyed out, refused at launch) while no decision model is configured; local Ollama only.
+Asks the decision model the user set in Settings › Agents and models › Ollama (row « Décision ») one or more typed questions about a rendered `state` (usually `{{steps.<name>.output}}`), in one local call of under a second once the model is loaded. Question kinds: `noul` (yes/no), `choice` (2-26 options, ids in lowercase/digits/`_`), `score` (2-10 levels, lowest first). Each answer becomes a signal for `on_result`: `<id>_yes` / `<id>_no`, `<id>_<option>`, `<id>_<level number from 1>`. An answer below `min_confidence` (defaults per kind, measured: noul 0.85, choice 0.35, score 0.30) emits `<id>_unsure` and `low_confidence` instead: route `low_confidence` to a stronger `Agent` step or a `Gate`, never ignore it. Rules match any signal the step emits, in rule order. Use it instead of an Agent for "continue or not?", "which tier?", "what did the review say?". Unavailable (greyed out, refused at launch) while no decision model is configured; local Ollama only.
 
 ```json
 {

@@ -266,7 +266,7 @@ pub fn stall_reason(what: &str, limit: Duration, progress: &str) -> String {
     format!(
         "{STALL_PREFIX} {}s): {what} sent no data for {} {progress}. Kronn cancelled the \
          generation so the model is free for the next request. If this model is only slow to \
-         start, raise the agent inactivity timeout (Config > Server, or the step's \
+         start, raise the agent inactivity timeout (Settings › Agents and models, or the step's \
          `stall_timeout_secs`).",
         limit.as_secs(),
         spoken(limit),
@@ -296,7 +296,7 @@ pub fn tool_stall_reason(agent: &str, tool: &str, limit: Duration) -> String {
         "{STALL_PREFIX} {}s): {agent}'s \"{tool}\" tool call ran past its {} bound without \
          reaching a result. Kronn cancelled the generation so the model is free for the next \
          request. If \"{tool}\" legitimately takes longer, raise the agent inactivity timeout \
-         (Config > Server, or the step's `stall_timeout_secs`): this bound scales from it.",
+         (Settings › Agents and models, or the step's `stall_timeout_secs`): this bound scales from it.",
         limit.as_secs(),
         spoken(limit),
     )

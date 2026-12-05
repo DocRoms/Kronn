@@ -21,8 +21,8 @@
         "executions?": 35
       },
       "settings": {
-        "configs?": 56,
-        "configurations?": 50
+        "configs?": 55,
+        "configurations?": 48
       },
       "task": {
         "planning": 13
@@ -60,8 +60,8 @@
         "lancements?": 49
       },
       "settings": {
-        "configs?": 55,
-        "configurations?": 57
+        "configs?": 54,
+        "configurations?": 55
       },
       "step": {
         "steps?": 124
@@ -100,8 +100,8 @@
         "runs?": 58
       },
       "settings": {
-        "configs?": 41,
-        "configuraci(?:ón|ones)": 75
+        "configs?": 40,
+        "configuraci(?:ón|ones)": 72
       },
       "step": {
         "steps?": 76
@@ -140,7 +140,7 @@
         "Quick Execs?": 37
       },
       "settings": {
-        "配置": 187
+        "配置": 185
       },
       "step": {
         "steps?": 1
@@ -185,7 +185,6 @@
       "config.mcpGroup": ["89127e12","term:plugin:MCPs?"],
       "config.mcpGroupHint": ["6ec920ce","term:plugin:MCPs?"],
       "config.reset": ["1317cbd2","term:settings:configurations?"],
-      "config.resetConfirm": ["9d73dc00","term:settings:configs?","term:settings:configurations?"],
       "config.resetHint": ["cbb6b102","term:settings:configurations?"],
       "config.rtk.deactivateHint": ["d6bf6a76","term:settings:configs?"],
       "config.scanDepthHint": ["66f4654e","term:repository:repos?"],
@@ -334,7 +333,6 @@
       "orch.stopConfirm": ["470f5c77","term:run:executions?"],
       "pages.import.configureLater": ["de3e3563","term:workflow:automations?"],
       "pages.import.embeds.alreadyAllowed": ["4a20213b","term:settings:configurations?"],
-      "pages.import.embeds.notAllowedHint": ["cff42764","term:settings:configurations?"],
       "pages.import.execApprovalRequired": ["380bf561","term:quick-action:Quick Execs?"],
       "pages.import.hint": ["bef4c931","term:workflow:automations?"],
       "pages.import.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
@@ -599,7 +597,6 @@
       "config.mcpGroupHint": ["815c9ef7","term:plugin:MCPs?"],
       "config.outputLanguageInfoNewDiscussions": ["37cdeb10","term:run:exécutions?","term:step:steps?"],
       "config.reset": ["1317cbd2","term:settings:configurations?"],
-      "config.resetConfirm": ["d8d1ec3c","term:settings:configs?","term:settings:configurations?"],
       "config.resetHint": ["11b0b316","term:settings:configurations?"],
       "config.rtk.deactivateHint": ["a3884be9","term:settings:configs?"],
       "config.summary": ["94ec4e76","term:settings:configurations?"],
@@ -803,7 +800,6 @@
       "pages.action.previousLaunch": ["adb7ab83","term:run:lancements?"],
       "pages.import.configureLater": ["4fd22738","term:workflow:automatisations?"],
       "pages.import.embeds.alreadyAllowed": ["a1aa8f1e","term:settings:configurations?"],
-      "pages.import.embeds.notAllowedHint": ["60f56ec7","term:settings:configurations?"],
       "pages.import.execApprovalRequired": ["83f478e4","term:quick-action:Quick Execs?"],
       "pages.import.hint": ["22e84759","term:workflow:automatisations?"],
       "pages.import.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
@@ -1214,7 +1210,6 @@
       "config.mcpGroupHint": ["5982f826","term:plugin:MCPs?"],
       "config.outputLanguageInfoNewDiscussions": ["ccf17c92","term:settings:configuraci(?:ón|ones)"],
       "config.reset": ["cea1782e","term:settings:configuraci(?:ón|ones)"],
-      "config.resetConfirm": ["4f3502c4","term:settings:configs?","term:settings:configuraci(?:ón|ones)"],
       "config.resetHint": ["131e0512","term:settings:configuraci(?:ón|ones)"],
       "config.rtk.deactivateHint": ["0d7e0f03","term:settings:configuraci(?:ón|ones)"],
       "config.subtitle": ["5ca4c7a3","term:settings:configuraci(?:ón|ones)"],
@@ -1415,7 +1410,6 @@
       "pages.action.previousLaunch": ["298579fb","term:run:lanzamientos?"],
       "pages.import.configureLater": ["8b298b8e","term:workflow:automatizaci(?:ón|ones)"],
       "pages.import.embeds.alreadyAllowed": ["6fbe0e67","term:settings:configuraci(?:ón|ones)"],
-      "pages.import.embeds.notAllowedHint": ["b8ba2557","term:settings:configuraci(?:ón|ones)"],
       "pages.import.execApprovalRequired": ["3f39e162","term:quick-action:Quick Execs?"],
       "pages.import.hint": ["1dc1c1af","term:workflow:automatizaci(?:ón|ones)"],
       "pages.import.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
@@ -1491,7 +1485,6 @@
       "qp.compareAgents.tooltip": ["95e76690","term:discussion:conversaci(?:ón|ones)"],
       "qp.createWithAIHint": ["fe7a4198","term:plugin:MCPs?"],
       "qp.metrics.chipTooltip": ["97f7e0f1","term:run:lanzamientos?"],
-      "readiness.reason.full_access_required": ["27ef6189","term:settings:configuraci(?:ón|ones)"],
       "readiness.servers": ["970426e7","term:plugin:MCPs?"],
       "run.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
       "run.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
@@ -1838,7 +1831,6 @@
       "config.outputLanguageInfoNewDiscussions": ["3a3a732f","term:agent:智能体"],
       "config.preferencesHint": ["9c89298a","term:agent:智能体"],
       "config.reset": ["6a791d89","term:settings:配置"],
-      "config.resetConfirm": ["2cb3ae26","term:settings:配置"],
       "config.resetHint": ["79f988a8","term:settings:配置"],
       "config.restrictedStep": ["02acc350","term:agent:智能体"],
       "config.rtk.activateAll": ["053a638c","term:agent:智能体"],
@@ -2086,7 +2078,6 @@
       "pages.import.configureLater": ["f77a4434","term:settings:配置"],
       "pages.import.confirmWithSetup": ["823fa0e8","term:settings:配置"],
       "pages.import.embeds.alreadyAllowed": ["02a8d8d1","term:settings:配置"],
-      "pages.import.embeds.notAllowedHint": ["2aedf9b3","term:settings:配置"],
       "pages.import.execApprovalRequired": ["1499bdf4","term:quick-action:Quick Execs?"],
       "pages.import.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
       "pages.import.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],

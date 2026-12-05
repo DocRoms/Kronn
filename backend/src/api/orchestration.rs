@@ -19860,7 +19860,7 @@ pub async fn target_aware_task_worker_catalogue_for_discussion(
     Ok(catalogue)
 }
 
-/// Browser-only quota signal for Config > Agents. This route is not exposed by
+/// Browser-only quota signal for Settings › Agents and models. This route is not exposed by
 /// the MCP worker surface, so an agent cannot re-arm a provider autonomously.
 pub async fn provider_quota_states(
     State(state): State<AppState>,

@@ -368,7 +368,7 @@ impl Walk<'_, '_> {
                 reason: Some(crate::agents::runner::NATIVE_FULL_ACCESS_REQUIRED.into()),
                 message: crate::agents::runner::native_full_access_refusal_in(agent, "en"),
                 action: format!(
-                    "Ask the user to enable {label} in Config › Agents, or pick \
+                    "Ask the user to enable {label} in Settings › Agents and models, or pick \
                      another agent for this step (workflow_update)."
                 ),
                 human_only: false,
@@ -454,9 +454,10 @@ impl Walk<'_, '_> {
             phase: None,
             reason: Some("decision_model_missing".into()),
             message: "This Decide step needs a decision model, and none is configured.".into(),
-            action: "Ask the user to choose a decision model in Config › Agents › Ollama \
+            action:
+                "Ask the user to choose a decision model in Settings › Agents and models › Ollama \
                      (row « Décision »)."
-                .into(),
+                    .into(),
             human_only: true,
             quick_exec: None,
         });

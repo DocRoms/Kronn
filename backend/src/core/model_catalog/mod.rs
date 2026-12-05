@@ -1725,7 +1725,7 @@ fn codex_model_refusal_message_with(
         (None, None) => "Kronn did not detect the Codex CLI version".to_string(),
     };
     Some(format!(
-        "Codex refused model `{model}`: the provider says it requires a newer version of Codex. {versions}. Check in Settings › Agents which Codex binary Kronn launches and update it if needed, or choose a model listed for Codex in Settings › Models."
+        "Codex refused model `{model}`: the provider says it requires a newer version of Codex. {versions}. Check in Settings › Agents and models which Codex binary Kronn launches and update it if needed, or choose a model listed for Codex in Settings › Agents and models."
     ))
 }
 

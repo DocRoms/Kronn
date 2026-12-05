@@ -208,7 +208,7 @@ pub fn check_available(
         return Ok(());
     }
     Err(format!(
-        "`step_agents`: agent(s) not installed or not enabled: {}. Install or enable them in Config, or pick another agent.",
+        "`step_agents`: agent(s) not installed or not enabled: {}. Install or enable them in Settings › Agents and models, or pick another agent.",
         missing.join(", ")
     ))
 }

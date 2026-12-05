@@ -19,10 +19,10 @@ export interface ServerReason {
 }
 
 /**
- * The Settings tab and its Agents section, in the interface's own words: the
+ * The Settings tab and its Agents and models page, in the interface’s own words: the
  * labels are the navigation's own keys, so a rename follows.
  */
-export const agentsSettingsPath = (t: Translate) => [t('nav.config'), t('config.agents')].join(' › ');
+export const agentsSettingsPath = (t: Translate) => [t('nav.config'), t('settings.pages.agents.title')].join(' › ');
 
 /** Where an agent's full access is turned on: the Agents section, the agent, the switch. */
 export const fullAccessSettingsPath = (t: Translate, agent: string) =>
