@@ -3233,7 +3233,7 @@ async fn prepare_and_launch_refuse_a_validation_quick_exec_can_never_run() {
     // The forms the refusal recommends are accepted by the same preflight.
     let runnable = serde_json::json!([
         {"command": "pnpm --dir frontend exec tsc -b --pretty false"},
-        {"command": "cargo test --manifest-path backend/Cargo.toml --target-dir /tmp/kronn-target"},
+        {"command": "cargo test --manifest-path backend/Cargo.toml"},
     ]);
     let prepared = exec.execute(&call("task_exec_prepare", runnable)).await;
     assert!(prepared.ok);
@@ -3634,7 +3634,7 @@ async fn cli_principal_preflight_refuses_unrunnable_validations_over_http() {
         State(state),
         None,
         Json(request(serde_json::json!([
-            {"command": "cargo test --manifest-path backend/Cargo.toml --target-dir /tmp/t"}
+            {"command": "cargo test --manifest-path backend/Cargo.toml"}
         ]))),
     )
     .await;
@@ -38431,6 +38431,15 @@ fn escaping_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
             "{refusal:?}"
         );
         assert!(refusal.detail.contains("drop"), "{refusal:?}");
+        if command.starts_with("CARGO_TARGET_DIR=") {
+            // The KT-828 refusal stays first: it gives the form that runs.
+            let kt_828 = refusal
+                .detail
+                .find("can never run")
+                .expect("the KT-828 refusal");
+            let escape = refusal.detail.find("outside the lane's").unwrap();
+            assert!(kt_828 < escape, "{refusal:?}");
+        }
     }
     assert!(validations_refusal(&[ValidationSpec {
         command: "cargo test --target-dir target/custom".into(),

@@ -427,8 +427,8 @@ pub fn check_command_line_with(command: &str, extra: &[String]) -> Result<(), Re
              redirection, `$(…)` or `VAR=value` prefix, and no quoting (words are split on \
              whitespace). Target a subdirectory with the tool's own option — \
              `pnpm --dir frontend exec tsc -b --pretty false` instead of \
-             `cd frontend && npx tsc -b`, `cargo test --manifest-path backend/Cargo.toml \
-             --target-dir <dir>` instead of `cd backend && CARGO_TARGET_DIR=<dir> cargo test`",
+             `cd frontend && npx tsc -b`, `cargo test --manifest-path backend/Cargo.toml` \
+             instead of `cd backend && CARGO_TARGET_DIR=<dir> cargo test`",
             ALLOWED_BINARIES.join(", ")
         ))
     };

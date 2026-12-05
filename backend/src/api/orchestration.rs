@@ -162,21 +162,36 @@ pub fn validate_new_validation_specs_under(
     // against the project it runs in (that check is the authoritative one).
     let listed = crate::core::task_worker_lane_settings::all_validation_executables();
     for spec in validations {
-        if let Some(path) = cargo_target_dir_override(&spec.command) {
-            if cargo_target_dir_escapes_lane(path) {
+        // KT-2224: the KT-828 refusal comes first — it gives the form that runs —
+        // and the escaping target is added to it, so following one reason never
+        // leads into the other.
+        let escape = cargo_target_dir_override(&spec.command)
+            .filter(|path| cargo_target_dir_escapes_lane(path))
+            .map(|path| {
+                format!(
+                    "it selects Cargo target directory `{path}` outside the lane's write roots; the gate already builds in the lane's target, so drop `--target-dir` or the `CARGO_TARGET_DIR=` override"
+                )
+            });
+        match (
+            crate::core::quick_exec::check_command_line_with(&spec.command, &listed),
+            escape,
+        ) {
+            (Ok(()), None) => {}
+            (Err(rejection), None) => {
                 return Err(format!(
-                    "validation `{}` selects Cargo target directory `{path}` outside the lane's write roots; the gate already builds in the lane's target, so drop `--target-dir` or the `CARGO_TARGET_DIR=` override",
+                    "validation `{}` can never run: {rejection}",
                     spec.command
                 ));
             }
-        }
-        if let Err(rejection) =
-            crate::core::quick_exec::check_command_line_with(&spec.command, &listed)
-        {
-            return Err(format!(
-                "validation `{}` can never run: {rejection}",
-                spec.command
-            ));
+            (Err(rejection), Some(escape)) => {
+                return Err(format!(
+                    "validation `{}` can never run: {rejection}. Also, {escape}",
+                    spec.command
+                ));
+            }
+            (Ok(()), Some(escape)) => {
+                return Err(format!("validation `{}`: {escape}", spec.command));
+            }
         }
     }
     Ok(())
