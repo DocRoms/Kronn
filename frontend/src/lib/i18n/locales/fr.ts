@@ -8423,6 +8423,9 @@ Terminez par [SIGNAL: OK].`,
   'wf.guards.stoppedBy.timeout': 'Durée max atteinte ({0} s)',
   'wf.guards.stoppedBy.maxLlmCalls': 'Trop d\'appels IA ({0} sur {1})',
   'wf.guards.stoppedBy.loopDetection': 'Boucle détectée sur le step « {0} » ({1} fois)',
+  'wf.guards.stoppedBy.step': 'L’étape « {0} » a arrêté le run exprès : une de ses règles on_result est une garde.',
+  'wf.guards.stoppedBy.moreLines.one': '… {0} ligne de plus dans la sortie de l’étape',
+  'wf.guards.stoppedBy.moreLines.other': '… {0} lignes de plus dans la sortie de l’étape',
 
   // ── Stale-stream watchdog (TD-20260504) ──
   'discussions.streamRecovered': 'Flux interrompu — l\'agent continue côté serveur, sa réponse apparaîtra ici',

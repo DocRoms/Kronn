@@ -15,6 +15,7 @@ import { stepTokensUnknown } from './stepTokenStatus';
 import { parseForeachEnvelope, isZeroTokenItem } from '../../lib/foreach-envelope';
 import { collectSourceWeights, isHeavyOutput, stepOutputBytes } from '../../lib/heavyOutput';
 import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
+import { runGuardStop } from '../../lib/guardStop';
 import { formatBytes } from '../../lib/live-page-weight';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
@@ -1023,6 +1024,29 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           this static `run.step_results` snapshot which would only update
           on page reload. Splitting the responsibility avoids two parallel
           step lists fighting for the user's attention. */}
+      {/* A run stopped on purpose says which guard stopped it and why,
+          instead of leaving it to the step list. */}
+      {(() => {
+        const stop = runGuardStop(run);
+        if (!stop) return null;
+        return (
+          <div className="wf-guard-stop" role="note" data-testid="wf-guard-stop">
+            <strong><Shield size={13} /> {t('wf.guards.stoppedBy.title')}</strong>
+            {stop.kind === 'timeout' && <p>{t('wf.guards.stoppedBy.timeout', stop.limitSecs)}</p>}
+            {stop.kind === 'maxLlmCalls' && <p>{t('wf.guards.stoppedBy.maxLlmCalls', stop.calls, stop.limit)}</p>}
+            {stop.kind === 'loopDetection' && <p>{t('wf.guards.stoppedBy.loopDetection', stop.stepName, stop.visits)}</p>}
+            {stop.kind === 'engine' && <p>{stop.message}</p>}
+            {stop.kind === 'step' && (
+              <>
+                <p>{t('wf.guards.stoppedBy.step', stop.stepName)}</p>
+                {stop.lines.length > 0 && <pre>{stop.lines.join('\n')}</pre>}
+                {stop.moreLines > 0 && <small>{tp('wf.guards.stoppedBy.moreLines', stop.moreLines)}</small>}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* KT-1524 — run level: which connection refuses its token, in plain
           words, instead of leaving it to the raw output of the failed step. */}
       {run.status !== 'Running' && (() => {
