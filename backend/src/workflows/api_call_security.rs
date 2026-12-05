@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn redact_url_query_masks_apikey_preserves_rest() {
         let url = Url::parse(
-            "https://api.chartbeat.com/live/toppages/v4?apikey=supersecret&host=euronews.com&limit=5",
+            "https://api.chartbeat.com/live/toppages/v4?apikey=supersecret&host=news.example&limit=5",
         ).unwrap();
         let redacted = redact_url_query(&url);
         assert!(
@@ -487,7 +487,7 @@ mod tests {
             "apikey leaked: {redacted}"
         );
         assert!(redacted.contains("apikey=***"));
-        assert!(redacted.contains("host=euronews.com"));
+        assert!(redacted.contains("host=news.example"));
         assert!(redacted.contains("limit=5"));
     }
 

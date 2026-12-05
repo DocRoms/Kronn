@@ -25,7 +25,7 @@ teardown() {
 
 @test "doctor reports a visible read-only project and missing secrets together" {
     local primary="$TEST_TMPDIR/repos"
-    local outside="$TEST_TMPDIR/Euronews_Front"
+    local outside="$TEST_TMPDIR/Acme_Front"
     mkdir -p "$primary" "$outside"
     printf '{"token":"${GITHUB_PERSONAL_ACCESS_TOKEN}"}\n' > "$outside/.mcp.json.example"
     export KRONN_REPOS_DIR="$primary"

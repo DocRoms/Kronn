@@ -169,8 +169,8 @@ describe('IdentitySection — save-on-change', () => {
   it('typing in bio fires setServerConfig with bio only', async () => {
     await mountIdentity();
     const ta = screen.getByPlaceholderText('settings.bioPlaceholder') as HTMLTextAreaElement;
-    fireEvent.change(ta, { target: { value: 'Eng @ Euronews' } });
-    expect(config.setServerConfig).toHaveBeenCalledWith({ bio: 'Eng @ Euronews' });
+    fireEvent.change(ta, { target: { value: 'Eng @ Acme' } });
+    expect(config.setServerConfig).toHaveBeenCalledWith({ bio: 'Eng @ Acme' });
   });
 
   it('surfaces an identity save failure without discarding the typed value', async () => {

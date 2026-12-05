@@ -9,7 +9,7 @@
 
 - **Eval set: 255 pairs.** 173 base + 82 hard-adversarial.
   - *Base (173)*: mined from **32 real Kronn conversations** across 3 projects
-    (front_euronews, DOCROMS_WEB, Kronn). Premise = the **real content** of the
+    (front_site, DOCROMS_WEB, Kronn). Premise = the **real content** of the
     cited file slice; hypothesis = the agent's claim. Labeled by **3 independent
     LLM judges + majority vote** (87% keep-decision unanimity, 84% label
     unanimity → trustworthy ground truth). Junk (pointers, process-notes) filtered.

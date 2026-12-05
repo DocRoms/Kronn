@@ -2363,7 +2363,7 @@ of the free tier. Confirm before going deep.
 
 | Param | What | Example |
 |-------|------|---------|
-| `q` | Query (required) | `q=euronews+mid-article+video` |
+| `q` | Query (required) | `q=news+mid-article+video` |
 | `num` | Results per call (1-10) | `num=10` |
 | `start` | 1-based offset for pagination | `start=11` (page 2) |
 | `lr` | Language restrict | `lr=lang_fr` |
@@ -2407,7 +2407,7 @@ URL yourself.
 
 ```bash
 curl -s "https://www.googleapis.com/customsearch/v1\
-?key=<KEY>&cx=<CX>&q=euronews+vertical+video&num=10&gl=fr" \
+?key=<KEY>&cx=<CX>&q=news+vertical+video&num=10&gl=fr" \
 | jq '.items[] | {rank: .cacheId, link, title}'
 ```
 

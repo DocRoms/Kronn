@@ -6,7 +6,7 @@ import { skillBody } from '../../../lib/automationSkills';
 import type { Project, Skill } from '../../../types/generated';
 
 const PROJECTS = [
-  { id: 'p-front', name: 'front_euronews' },
+  { id: 'p-front', name: 'front_site' },
   { id: 'p-api', name: 'api' },
 ] as unknown as Project[];
 

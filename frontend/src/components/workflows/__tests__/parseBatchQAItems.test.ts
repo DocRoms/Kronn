@@ -11,9 +11,9 @@ describe('parseBatchQAItems — 1-variable QA (newline mode)', () => {
   it('splits one host per line', () => {
     const out = parseBatchQAItems(
       { varCount: 1 },
-      'fr.euronews.com\neuronews.com\nde.euronews.com',
+      'fr.news.example\nnews.example\nde.news.example',
     );
-    expect(out).toEqual({ items: ['fr.euronews.com', 'euronews.com', 'de.euronews.com'] });
+    expect(out).toEqual({ items: ['fr.news.example', 'news.example', 'de.news.example'] });
   });
 
   it('splits on commas and semicolons too (paste from spreadsheet, ad-hoc lists)', () => {
@@ -22,8 +22,8 @@ describe('parseBatchQAItems — 1-variable QA (newline mode)', () => {
   });
 
   it('trims whitespace around each value', () => {
-    const out = parseBatchQAItems({ varCount: 1 }, '  fr.euronews.com  \n  de.euronews.com\n');
-    expect(out).toEqual({ items: ['fr.euronews.com', 'de.euronews.com'] });
+    const out = parseBatchQAItems({ varCount: 1 }, '  fr.news.example  \n  de.news.example\n');
+    expect(out).toEqual({ items: ['fr.news.example', 'de.news.example'] });
   });
 
   it('dedupes while preserving first-seen order (paste with duplicates is common)', () => {
@@ -39,18 +39,18 @@ describe('parseBatchQAItems — 1-variable QA (newline mode)', () => {
 
 describe('parseBatchQAItems — multi-variable QA (JSON mode)', () => {
   it('accepts a JSON array of objects', () => {
-    const json = '[{"host":"fr.euronews.com","limit":"5"},{"host":"de.euronews.com","limit":"10"}]';
+    const json = '[{"host":"fr.news.example","limit":"5"},{"host":"de.news.example","limit":"10"}]';
     const out = parseBatchQAItems({ varCount: 2 }, json);
     expect(out).toEqual({
       items: [
-        { host: 'fr.euronews.com', limit: '5' },
-        { host: 'de.euronews.com', limit: '10' },
+        { host: 'fr.news.example', limit: '5' },
+        { host: 'de.news.example', limit: '10' },
       ],
     });
   });
 
   it('rejects non-array JSON with errorJsonArray', () => {
-    const out = parseBatchQAItems({ varCount: 2 }, '{"host":"fr.euronews.com"}');
+    const out = parseBatchQAItems({ varCount: 2 }, '{"host":"fr.news.example"}');
     expect(out).toEqual({ errorKey: 'qa.batch.errorJsonArray' });
   });
 
@@ -69,7 +69,7 @@ describe('parseBatchQAItems — multi-variable QA (JSON mode)', () => {
     // Pasting newline-separated values when 2 vars is a user error — we
     // surface the JSON parse error instead of silently trying to be
     // helpful (which would produce wrong objects).
-    const out = parseBatchQAItems({ varCount: 2 }, 'fr.euronews.com\nde.euronews.com');
+    const out = parseBatchQAItems({ varCount: 2 }, 'fr.news.example\nde.news.example');
     expect(out).toMatchObject({ errorKey: 'qa.batch.errorJsonParse' });
   });
 });

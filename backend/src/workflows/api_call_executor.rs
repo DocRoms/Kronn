@@ -3607,7 +3607,7 @@ mod tests {
         let mut auth = HashMap::new();
         auth.insert("apikey".into(), "cb-123".into());
         let mut step_q = HashMap::new();
-        step_q.insert("host".into(), "euronews.com".into());
+        step_q.insert("host".into(), "news.example".into());
         let url = build_url(
             "https://api.chartbeat.com/",
             "/live/toppages/v4",
@@ -3617,7 +3617,7 @@ mod tests {
         .unwrap();
         let q = url.query().unwrap();
         assert!(q.contains("apikey=cb-123"));
-        assert!(q.contains("host=euronews.com"));
+        assert!(q.contains("host=news.example"));
     }
 
     #[test]
@@ -5868,7 +5868,7 @@ mod tests {
     #[test]
     fn substitute_env_in_map_resolves_all_values() {
         let mut env = HashMap::new();
-        env.insert("ORG_ID".into(), "euronews".into());
+        env.insert("ORG_ID".into(), "acme".into());
         env.insert("KEY".into(), "k123".into());
         let mut input = HashMap::new();
         input.insert("organization_id".to_string(), "${ENV.ORG_ID}".to_string());
@@ -5876,7 +5876,7 @@ mod tests {
         input.insert("static".to_string(), "literal".to_string());
 
         let out = substitute_env_in_map(input, &env).unwrap();
-        assert_eq!(out.get("organization_id"), Some(&"euronews".to_string()));
+        assert_eq!(out.get("organization_id"), Some(&"acme".to_string()));
         assert_eq!(out.get("token"), Some(&"k123".to_string()));
         assert_eq!(out.get("static"), Some(&"literal".to_string()));
     }
@@ -7403,7 +7403,7 @@ mod tests {
             plugin.api_spec.as_ref().unwrap(),
             false,
             "BASE_URL",
-            "https://euronews.atlassian.net"
+            "https://acme.atlassian.net"
         ));
     }
 
@@ -7544,7 +7544,7 @@ mod tests {
         for value in [
             "jira.acme.example",
             "workspace-42",
-            "https://euronews.atlassian.net",
+            "https://acme.atlassian.net",
             "https://acme.example/jira",
             "http://127.0.0.1:8080",
             // By design: a secret subdomain is public as a plugin's base URL

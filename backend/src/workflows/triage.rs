@@ -1,6 +1,6 @@
 //! Feasibility-Gated Implementation — triage step contract.
 //!
-//! Designed 0.8.3 against EW-7247 (Acme News→Euronews multi-brand
+//! Designed 0.8.3 against EW-7247 (Acme News→Globex multi-brand
 //! migration) — see `project_feasibility_gated_implementation` memory.
 //!
 //! The triage step forces an agent into "feasibility audit" mode: read

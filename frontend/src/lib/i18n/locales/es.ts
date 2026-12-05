@@ -5774,7 +5774,7 @@ const es: TranslationDict = {
   'qa.batch.cancel': 'Cancelar',
   'qa.batch.go': 'Lanzar el batch',
   'qa.batch.inputLabel': 'Un valor de `{0}` por línea (o separados por , o ;)',
-  'qa.batch.inputPlaceholder': 'www.euronews.com\nde.euronews.com\nfr.euronews.com',
+  'qa.batch.inputPlaceholder': 'www.example.com\nde.example.com\nfr.example.com',
   'qa.batch.jsonInputLabel': 'Array JSON de objetos — uno por llamada',
   'qa.batch.jsonInputHint': 'Variables esperadas: {0}. Ejemplo: `[{"host":"de.example.com","limit":"5"}, ...]`',
   'qa.batch.jsonInputPlaceholder': '[\n  {"host":"www.example.com","limit":"5"},\n  {"host":"de.example.com","limit":"5"}\n]',

@@ -3841,7 +3841,7 @@ mod tests {
     }
 
     /// A Page action card submitted `depot = ""` for an optional variable it
-    /// did not bind; the step's `{{depot ?? "front_euronews"}}` must fall back
+    /// did not bind; the step's `{{depot ?? "front_site"}}` must fall back
     /// exactly as when the key is omitted (both reach the snapshot as `""`).
     #[test]
     fn a_blank_optional_launch_variable_falls_back_like_an_absent_one() {
@@ -3849,7 +3849,7 @@ mod tests {
             launch_input("pr_number", true),
             launch_input("depot", false),
         ];
-        let template = r#"repos/acme/{{depot ?? "front_euronews"}}/pulls/{{pr_number}}"#;
+        let template = r#"repos/acme/{{depot ?? "front_site"}}/pulls/{{pr_number}}"#;
         for supplied in [
             HashMap::from([("pr_number".to_string(), "2088".to_string())]),
             HashMap::from([
@@ -3875,12 +3875,12 @@ mod tests {
             ctx.set_launch_variables(&declarations, resolved.values);
             assert_eq!(
                 ctx.render_strict(template).unwrap(),
-                "repos/acme/front_euronews/pulls/2088",
+                "repos/acme/front_site/pulls/2088",
                 "{supplied:?}"
             );
             assert_eq!(
-                ctx.resolve_value(r#"depot ?? "front_euronews""#),
-                Some(serde_json::Value::String("front_euronews".into()))
+                ctx.resolve_value(r#"depot ?? "front_site""#),
+                Some(serde_json::Value::String("front_site".into()))
             );
             // Still a known name (#213): without a fallback it renders verbatim.
             let blank = resolved_depot.unwrap_or_default();
@@ -4201,11 +4201,11 @@ mod tests {
                 serde_json::json!({
                     "key": "EW-7247",
                     "fields": {
-                        "summary": "Acme News → Euronews migration",
+                        "summary": "Acme News → Globex migration",
                         "description": { "content": [], "type": "doc" },
                     },
                     "renderedFields": {
-                        "description": "<p>Port Acme News onto Euronews…</p>",
+                        "description": "<p>Port Acme News onto Globex…</p>",
                     },
                 }),
                 "OK",
@@ -4229,13 +4229,13 @@ mod tests {
             assert_eq!(
                 ctx.render("{{steps.fetch_issue.data.fields.summary}}")
                     .unwrap(),
-                "Acme News → Euronews migration",
+                "Acme News → Globex migration",
             );
             // `data.renderedFields.description` (Jira HTML body).
             assert_eq!(
                 ctx.render("{{steps.fetch_issue.data.renderedFields.description}}")
                     .unwrap(),
-                "<p>Port Acme News onto Euronews…</p>",
+                "<p>Port Acme News onto Globex…</p>",
             );
             // Bare `.data` returns compact JSON (downstream agent can navigate).
             let bare = ctx.render("{{steps.fetch_issue.data}}").unwrap();

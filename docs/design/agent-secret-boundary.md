@@ -970,7 +970,7 @@ secret: Slack, Discord, Teams, Telegram webhook URLs):
    even without a `/`);
 2. the value is the plugin's base URL (`{KEY}` in `base_url`) and a bare
    origin: http(s) scheme, host and optional port, an empty or `/` path, none
-   of the credential markers below (`https://euronews.atlassian.net`). A
+   of the credential markers below (`https://acme.atlassian.net`). A
    webhook base URL (`{SLACK_WEBHOOK_URL}`) has a path, so it is masked.
 
 The URL check (`is_credential_free_url`) decides on the RAW text, never on a

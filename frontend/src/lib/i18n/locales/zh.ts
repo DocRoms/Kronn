@@ -5725,7 +5725,7 @@ const zh: TranslationDict = {
   "qa.batch.cancel": "取消",
   "qa.batch.go": "启动批量",
   "qa.batch.inputLabel": "每行一个 `{0}` 值（或逗号/分号分隔）",
-  "qa.batch.inputPlaceholder": "www.euronews.com\nde.euronews.com\nfr.euronews.com",
+  "qa.batch.inputPlaceholder": "www.example.com\nde.example.com\nfr.example.com",
   "qa.batch.jsonInputLabel": "JSON 对象数组 — 每个对象对应一次调用",
   "qa.batch.jsonInputHint": "预期变量：{0}。示例：`[{\"host\":\"de.example.com\",\"limit\":\"5\"}, ...]`",
   "qa.batch.jsonInputPlaceholder": "[\n  {\"host\":\"www.example.com\",\"limit\":\"5\"},\n  {\"host\":\"de.example.com\",\"limit\":\"5\"}\n]",

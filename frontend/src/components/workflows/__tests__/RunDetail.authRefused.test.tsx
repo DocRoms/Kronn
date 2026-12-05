@@ -17,7 +17,7 @@ vi.mock('../../../lib/I18nContext', () => ({
   useT: () => ({ t }),
 }));
 
-const SENTENCE = 'Connection "GitHub Euronews" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs. (15 of 22 sources)';
+const SENTENCE = 'Connection "GitHub Acme" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs. (15 of 22 sources)';
 const RAW = Array.from({ length: 200 }, (_, i) => `HTTP 401 on GET https://api.github.com/repos/r${i} — {}`).join('\n');
 
 const mkResult = (over: Partial<StepResult>): StepResult => ({

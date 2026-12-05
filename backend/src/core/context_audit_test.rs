@@ -626,7 +626,7 @@ fn a_redirect_target_is_stored_resolved_so_cycles_are_found_across_directories()
 
 // ── what an agent really loads ───────────────────────────────────────
 //
-// Found on front_euronews, the repository in heaviest real use, and it is the
+// Found on front_site, the repository in heaviest real use, and it is the
 // pattern Kronn itself installs: nine ~200-byte root files each saying "read
 // docs/AGENTS.md first", pointing at a 15 152 B tiered index. Counting only the
 // entry points reported 421 B for Claude Code against a real 15 573 B —
@@ -634,7 +634,7 @@ fn a_redirect_target_is_stored_resolved_so_cycles_are_found_across_directories()
 // before this section all passed with the bug in place, because none of them had a
 // redirect that led anywhere.
 
-/// The front_euronews shape, minimised: a small entry point pointing at a big
+/// The front_site shape, minimised: a small entry point pointing at a big
 /// index.
 fn redirect_shape() -> ContextAudit {
     analyse(
@@ -825,7 +825,7 @@ fn an_unreadable_redirect_target_makes_the_total_unknown() {
 #[test]
 fn a_backticked_path_in_prose_counts_as_a_redirect() {
     // The dominant real form, and the reason the first fix still reported 421 B for
-    // front_euronews: its CLAUDE.md says "Read `docs/AGENTS.md` first" — a
+    // front_site: its CLAUDE.md says "Read `docs/AGENTS.md` first" — a
     // backticked path, not a markdown link. Detecting only `](target)` found the
     // redirect in docroms-web, which uses links, and missed the two repositories
     // that matter most.
@@ -895,7 +895,7 @@ fn a_backticked_instruction_file_that_does_not_exist_is_not_charged() {
 
 #[test]
 fn a_redirect_target_is_never_reported_as_unused() {
-    // The drift report called the single most-loaded file in front_euronews a pack
+    // The drift report called the single most-loaded file in front_site a pack
     // nobody loads. That is the worst kind of wrong: it invites deleting it.
     let audit = redirect_shape();
     let drift = drift(&analyse(Vec::new(), &existing(&[])), &audit);

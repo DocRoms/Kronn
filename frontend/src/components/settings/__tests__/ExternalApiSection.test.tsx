@@ -1004,9 +1004,9 @@ describe('ExternalApiSection', () => {
       ],
     };
     const saved = conn({
-      id: 'euronews',
-      display_name: 'Euronews proxy',
-      endpoint: 'http://litellm.stg.euronews.internal',
+      id: 'acme',
+      display_name: 'Acme proxy',
+      endpoint: 'http://litellm.example.test',
       origin_preset: 'lite_llm',
       has_credential: true,
       economy_model: 'gemini-3.6-flash',
@@ -1018,7 +1018,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
 
       // First test: the catalogue only — the saved choices must not be called
       // against a connection that has not been validated yet.
@@ -1032,7 +1032,7 @@ describe('ExternalApiSection', () => {
       await waitFor(() => expect(testMock).toHaveBeenCalledTimes(2));
       expect(testMock).toHaveBeenLastCalledWith(expect.objectContaining({
         origin_preset: 'lite_llm',
-        connection_id: 'euronews',
+        connection_id: 'acme',
         tier_models: [
           { tier: 'economy', model: 'gemini-3.6-flash' },
           { tier: 'default', model: 'vertex_ai/claude-sonnet-5' },
@@ -1056,7 +1056,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-tier-status-default')).toHaveAttribute('data-tier-check', 'not_found'));
 
@@ -1072,19 +1072,19 @@ describe('ExternalApiSection', () => {
       testMock.mockResolvedValue(verified);
       renderSection();
 
-      fireEvent.click(await screen.findByTestId('ext-api-test-saved-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-test-saved-acme'));
       await waitFor(() => expect(testMock).toHaveBeenCalledWith(expect.objectContaining({
-        connection_id: 'euronews',
+        connection_id: 'acme',
         tier_models: [
           { tier: 'economy', model: 'gemini-3.6-flash' },
           { tier: 'default', model: 'vertex_ai/claude-sonnet-5' },
           { tier: 'reasoning', model: 'vertex_ai/claude-fable-5' },
         ],
       })));
-      expect(await screen.findByTestId('ext-api-saved-tier-status-default-euronews')).toHaveAttribute('data-tier-check', 'not_found');
-      expect(screen.getByTestId('ext-api-saved-tier-status-economy-euronews')).toHaveAttribute('data-tier-check', 'ok');
-      expect(screen.getByTestId('ext-api-saved-tier-status-reasoning-euronews')).toHaveTextContent('config.extApi.tierCheck.access_denied:401');
-      expect(screen.getByTestId('ext-api-saved-test-result-euronews')).toHaveAttribute('data-status', 'model_error');
+      expect(await screen.findByTestId('ext-api-saved-tier-status-default-acme')).toHaveAttribute('data-tier-check', 'not_found');
+      expect(screen.getByTestId('ext-api-saved-tier-status-economy-acme')).toHaveAttribute('data-tier-check', 'ok');
+      expect(screen.getByTestId('ext-api-saved-tier-status-reasoning-acme')).toHaveTextContent('config.extApi.tierCheck.access_denied:401');
+      expect(screen.getByTestId('ext-api-saved-test-result-acme')).toHaveAttribute('data-status', 'model_error');
     });
 
     it('keeps the earlier payload for every other preset', async () => {
@@ -1108,7 +1108,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-tier-status-default')).toHaveAttribute('data-tier-check', 'not_found'));
 
@@ -1137,7 +1137,7 @@ describe('ExternalApiSection', () => {
         ],
       });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-test'));
 
       await waitFor(() => expect(screen.getByTestId('ext-api-model-sweep')).toHaveAttribute('data-refused', '3'));
@@ -1156,7 +1156,7 @@ describe('ExternalApiSection', () => {
       testMock.mockReturnValue(new Promise(resolve => { finish = resolve; }));
       testProgressMock.mockResolvedValue({ done: 3, total: 96 });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-test'));
 
       expect(screen.getByTestId('ext-api-testing-all-models')).toHaveTextContent('config.extApi.testingAllModels');
@@ -1186,7 +1186,7 @@ describe('ExternalApiSection', () => {
         ],
       });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-media-image')).not.toBeDisabled());
 
@@ -1208,7 +1208,7 @@ describe('ExternalApiSection', () => {
       const confirmSpy = vi.fn(() => confirmed);
       vi.stubGlobal('confirm', confirmSpy);
       const { toast } = renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-save'));
 
       await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
@@ -1233,7 +1233,7 @@ describe('ExternalApiSection', () => {
       const confirmSpy = vi.fn(() => true);
       vi.stubGlobal('confirm', confirmSpy);
       const { toast } = renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-euronews'));
+      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
       fireEvent.click(screen.getByTestId('ext-api-save'));
       await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('common.actionFailed'), 'error'));
       expect(confirmSpy).not.toHaveBeenCalled();

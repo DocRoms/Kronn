@@ -5425,7 +5425,7 @@ async fn save_briefing_form_records_the_closed_project_cards() {
         "tracker": "jira",
         "tracker_key": "ew",
         "forge": "github",
-        "forge_repo": "euronews/front",
+        "forge_repo": "acme/front",
         "default_branch": "develop",
         "commit_convention": "ticket_prefixed",
         "signoff_required": "no",
@@ -5448,7 +5448,7 @@ async fn save_briefing_form_records_the_closed_project_cards() {
     let answers =
         crate::api::audit::project_doc::parse_answers(&written).expect("the answers are recorded");
     assert_eq!(answers.tracker_key, "EW");
-    assert_eq!(answers.forge_repo, "euronews/front");
+    assert_eq!(answers.forge_repo, "acme/front");
     assert_eq!(answers.people[0].contact, "#devops");
 
     // A choice outside the card's options is refused, not stored as prose.
@@ -5860,7 +5860,7 @@ async fn theme_unlock_batman_bundle_unlocks_profile_and_theme() {
 /// theme (no bundle) via the committed hash — no config.toml needed,
 /// so it works on every self-hosted instance after update.
 #[tokio::test]
-async fn theme_unlock_euronews_built_in_unlocks_theme() {
+async fn theme_unlock_built_in_code_unlocks_a_single_theme() {
     let state = test_state();
     // Intentionally leave secret_themes empty — this must match a
     // BUILT_IN_UNLOCK_HASHES entry, not a local plaintext override.

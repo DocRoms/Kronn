@@ -319,10 +319,10 @@ mod tests {
     #[test]
     fn the_plain_sentence_names_the_connection_the_status_and_the_action() {
         let refusal = classify(&http(401, r#"{"message":"Bad credentials"}"#)).unwrap();
-        let sentence = plain_words("GitHub Euronews", "GitHub", &refusal);
+        let sentence = plain_words("GitHub Acme", "GitHub", &refusal);
         assert_eq!(
             sentence,
-            "Connection \"GitHub Euronews\" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs."
+            "Connection \"GitHub Acme\" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs."
         );
         let refresh = AuthRefusal {
             kind: McpAuthFailureKind::RefreshFailed,
@@ -373,7 +373,7 @@ mod tests {
             stored.provider_message
         );
         assert!(stored.provider_message.contains("***"));
-        let sentence = plain_words("GitHub Euronews", "GitHub", &stored);
+        let sentence = plain_words("GitHub Acme", "GitHub", &stored);
         assert!(sentence.contains("***") && !sentence.contains(TOKEN));
     }
 
@@ -466,7 +466,7 @@ mod tests {
                     &McpConfig {
                         id: "cfg-gh".into(),
                         server_id: "custom-github".into(),
-                        label: "GitHub Euronews".into(),
+                        label: "GitHub Acme".into(),
                         env_keys: vec!["GITHUB_TOKEN".into()],
                         env_encrypted: encrypted,
                         args_override: None,
@@ -535,7 +535,7 @@ mod tests {
         let first_line = result.output.lines().next().unwrap();
         assert_eq!(
             first_line,
-            "Connection \"GitHub Euronews\" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs."
+            "Connection \"GitHub Acme\" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs."
         );
         assert!(result.output.contains("HTTP 401 on GET"), "raw output kept");
         assert!(result.output.trim_end().ends_with(AUTH_REFUSED_SIGNAL));
