@@ -15,7 +15,7 @@ itself is stopped.
 - A validation that fails because of its environment (Docker unreachable or
   closed, a launch the sandbox refused) is not sent back to the worker: the
   execution is held with a card naming the fix, and its approval stays.
-  [src: file: backend/src/api/orchestration.rs:8678-8738#environment_cause]
+  [src: file: backend/src/api/orchestration.rs:8699-8759#environment_cause]
 - When the sandbox kept Docker closed, Kronn also posts an elevation card:
   refuse, allow for this discussion, or allow for the project. An answer that
   allows records the grant and resumes the integration on its own. Only a
@@ -31,7 +31,7 @@ itself is stopped.
   Kronn process itself was started with. What exists only because the sandbox
   refuses something (the offline switch, caches moved out of the home) is
   left out of a validation that runs without it.
-  [src: file: backend/src/api/orchestration.rs:8966-8989#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:9114-9137#launch_for_reach]
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.

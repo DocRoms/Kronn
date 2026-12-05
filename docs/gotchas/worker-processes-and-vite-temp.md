@@ -102,4 +102,4 @@ lane's first build (KT-1255): the deny-default profile, never the backend's own
 rights. If vitest cannot load its config under that profile the frontend reads
 as unavailable, with the command's output as the reason.
 [src: file: backend/src/core/task_worker_env.rs:1663-1723#check_frontend]
-[src: file: backend/src/api/orchestration.rs:3744-3764#worker_probe_runner]
+[src: file: backend/src/api/orchestration.rs:3800-3820#worker_probe_runner]
