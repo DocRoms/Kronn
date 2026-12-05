@@ -38,7 +38,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 - **An empty slot is no slot.** `null`, `undefined`, `false` and `''` (and
   `true`) draw no wrapper and no gap, so `status={shared && <StatusBadge … />}`
   is fine; one helper decides it for every slot
-  `[src: file: frontend/src/components/ui/headerKinds.ts:31#hasSlot]`.
+  `[src: file: frontend/src/components/ui/headerKinds.ts:32#hasSlot]`.
 - **Plain content.** A header is never fixed, sticky or above the page; where
   it sits is its container's layout. The stylesheets hold no `position` and no
   `z-index`, which the shared test reads. A gallery demo is plain content.
@@ -65,7 +65,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 ## The side panel (KT-1884, KT-1900)
 
 « Details » always opens the same side panel, `SidePanelShell`, built on
-`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:63#SidePanelShell]`.
+`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:66#SidePanelShell]`.
 
 - **What goes in it.** The panel holds what describes the object: its
   properties, its history, its links. What the user works on stays in the

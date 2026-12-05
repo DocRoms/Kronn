@@ -66,7 +66,7 @@ a scrim, then a panel with `role`, `aria-modal="true"`, `aria-labelledby` on
 its heading, `aria-describedby` on its description, and one cross (an
 `IconButton` named "Close") at the top end, at the same size and place on
 every dialog and drawer
-`[src: file: frontend/src/components/ui/overlay.tsx:47#OverlayFrame]`.
+`[src: file: frontend/src/components/ui/overlay.tsx:61#OverlayFrame]`.
 Focus, Tab trap, Escape and focus return come from `useDialogFocus`: one
 Escape closes one layer, the innermost first; when the focus is lost to
 `body` (its control was removed) the top layer of the stack answers, modal or
@@ -797,7 +797,7 @@ replies of the previous connection read as the new one's.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1131#renderRecent]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1665#isMain]`
 `[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
-`[src: file: frontend/src/components/ChatHeader.tsx:143#droppedExact]`
+`[src: file: frontend/src/components/ChatHeader.tsx:159#droppedExact]`
 `[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 
