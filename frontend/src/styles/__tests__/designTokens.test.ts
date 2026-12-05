@@ -23,7 +23,7 @@ const resolved = (theme: string, name: string) => resolveValue(THEMES.get(theme)
 describe('design scales (KT-1878)', () => {
   it('lists every scale the page shows, in order', () => {
     expect(DESIGN_TOKEN_GROUPS.map(g => g.scale)).toEqual([
-      'text', 'spacing', 'radius', 'breakpoint', 'duration', 'weight', 'controlHeight', 'overlayWidth', 'textRole', 'semanticColour',
+      'text', 'spacing', 'radius', 'breakpoint', 'duration', 'weight', 'controlHeight', 'overlayWidth', 'collectionListWidth', 'textRole', 'semanticColour',
     ]);
     for (const group of DESIGN_TOKEN_GROUPS) expect(group.tokens.length, group.scale).toBeGreaterThan(0);
     expect(new Set(DESIGN_TOKENS.map(t => t.name)).size).toBe(DESIGN_TOKENS.length);

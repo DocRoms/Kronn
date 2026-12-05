@@ -669,3 +669,22 @@ describe('CollectionShell — empty states (KT-1897)', () => {
     expect(document.querySelector('.ui-empty-state')).toBeNull();
   });
 });
+
+// Owner feedback 2026-12-05: Automation's list was 20 px narrower than the
+// others, each page having its own width. The shell now owns the one width.
+describe('CollectionShell — one list width on every collection page', () => {
+  const pageCss = (name: string) => readFileSync(resolve(process.cwd(), `src/pages/${name}`), 'utf8');
+
+  it('sets the list width once, in the shell', () => {
+    expect(collectionShellCss).toMatch(/\.collection-shell-sidebar \{ width: var\(--kr-collection-list-w\); min-width: var\(--kr-collection-list-w-min\); max-width: var\(--kr-collection-list-w-max\);/);
+  });
+
+  it('lets no collection page set its own list width', () => {
+    const sidebarRule = /(?:disc-sidebar|automation-sidebar|live-pages-list)\s*\{[^}]*\bwidth:\s*\d+px/;
+    for (const file of ['DiscussionsPage.css', 'WorkflowsPage.css', 'PagesPage.css']) {
+      // The phone drawer is the one exception: it takes the full width.
+      const desktop = pageCss(file).split('@media')[0];
+      expect(desktop, file).not.toMatch(sidebarRule);
+    }
+  });
+});

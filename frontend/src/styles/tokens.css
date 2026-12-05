@@ -188,6 +188,12 @@
   --kr-overlay-w-md: 640px;  /* a form, a detail */
   --kr-overlay-w-lg: 960px;  /* a table, a comparison, a preview */
 
+  /* Collection list width: the list column of Projects, Discussions,
+     Automation, Artifacts and Plugins; min and max bound its resize. */
+  --kr-collection-list-w: 360px;
+  --kr-collection-list-w-min: 320px;
+  --kr-collection-list-w-max: 460px;
+
   /* ── Spacing scale (legacy names) ─────────────────────────────────────── */
   --kr-sp-1: 2px;
   --kr-sp-2: var(--kr-space-1);

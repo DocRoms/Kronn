@@ -12,12 +12,6 @@
   background: var(--kr-bg-base);
 }
 
-.automation-page > .automation-sidebar {
-  width: 340px;
-  min-width: 290px;
-  max-width: 430px;
-}
-
 .automation-viewer {
   min-width: 0;
   min-height: 0;

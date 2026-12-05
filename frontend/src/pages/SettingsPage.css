@@ -24,10 +24,9 @@
 
 .set-page-header {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--kr-sp-8);
-  margin-bottom: var(--kr-sp-8);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kr-sp-5);
 }
 
 .set-page-eyebrow {
@@ -60,7 +59,6 @@
 .set-page-summary {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--kr-sp-3);
   flex-wrap: wrap;
 }
@@ -85,11 +83,18 @@
 .set-layout {
   display: grid;
   grid-template-columns: var(--set-nav-width) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   align-items: start;
-  gap: var(--kr-sp-8);
+  gap: var(--kr-sp-6) var(--kr-sp-8);
 }
 
+/* The title above the list, the content beside both: no empty band over it. */
+.set-page-header { grid-column: 1; grid-row: 1; }
+.set-nav { grid-column: 1; grid-row: 2; }
+
 .set-content {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   min-width: 0;
 }
 
@@ -6468,6 +6473,10 @@
     display: block;
   }
 
+  .set-page-header {
+    margin-bottom: var(--kr-sp-6);
+  }
+
   .set-nav {
     top: 52px;
     flex-direction: row;
@@ -6538,16 +6547,6 @@
 }
 
 @media (max-width: 700px) {
-  .set-page-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: var(--kr-sp-5);
-  }
-
-  .set-page-summary {
-    justify-content: flex-start;
-  }
-
   .set-nav {
     margin-right: calc(-1 * var(--kr-sp-4));
     margin-left: calc(-1 * var(--kr-sp-4));

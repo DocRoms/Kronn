@@ -3,9 +3,10 @@
   border-bottom: 1px solid var(--kr-border-light);
   background: linear-gradient(135deg, color-mix(in srgb, var(--kr-accent) 7%, var(--kr-bg-card)), var(--kr-bg-card));
 }
-.collection-shell-sidebar { width: min(360px, 38%); min-width: 260px; display: flex; flex-direction: column; border-right: 1px solid var(--kr-border); background: var(--kr-bg-raised); }
+/* One width for every collection list (Projects, Discussions, Automation, Artifacts, Plugins). */
+.collection-shell-sidebar { width: var(--kr-collection-list-w); min-width: var(--kr-collection-list-w-min); max-width: var(--kr-collection-list-w-max); flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--kr-border); background: var(--kr-bg-raised); }
 /* KT-1888 — the mobile list is a drawer: a dialog one of its actions opens must show above it. */
-.collection-shell[data-mobile="true"] .collection-shell-sidebar { position: absolute; inset: 0; z-index: var(--kr-z-drawer); width: 100%; min-width: 0; }
+.collection-shell[data-mobile="true"] .collection-shell-sidebar { position: absolute; inset: 0; z-index: var(--kr-z-drawer); width: 100%; min-width: 0; max-width: none; }
 .collection-shell-titlebar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 12px 10px; border-bottom: 1px solid var(--kr-border-light); background: var(--kr-bg-surface); }
 .collection-shell-title { min-width: 0; flex: 1; overflow: hidden; display: flex; align-items: center; gap: var(--kr-sp-1); color: var(--kr-text-primary); font-size: var(--kr-fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .collection-shell-title-count { color: var(--kr-text-tertiary); font-size: inherit; font-weight: 500; }
