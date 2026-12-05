@@ -9,7 +9,10 @@ use crate::api::discussions::agent_fallback::{
 use crate::core::agent_fallback as fallback;
 use crate::models::AgentFallback;
 
-const CLAUDE_LIMIT: &str = "You've hit your limit · resets 11:59pm (UTC)";
+/// A Claude session limit whose reset is hours away from this run's clock (KT-2218).
+fn claude_limit() -> String {
+    fallback::claude_limit_from(chrono::Utc::now())
+}
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {
@@ -284,7 +287,7 @@ async fn walk_the_chain(
             )
             .await
         }
-        "after quota" => worker_after_quota_among(state, job, CLAUDE_LIMIT, Some(usable))
+        "after quota" => worker_after_quota_among(state, job, &claude_limit(), Some(usable))
             .await
             .unwrap(),
         "after launch refusal" => worker_after_launch_refusal_among(
@@ -434,7 +437,7 @@ async fn a_quota_refused_worker_continues_on_the_fallback_in_its_own_room_with_t
     let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
 
     assert!(
-        worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable()))
+        worker_after_quota_among(&state, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );
@@ -1008,14 +1011,14 @@ async fn a_worker_whose_agent_has_no_fallback_or_whose_fallback_is_unusable_stay
     let (_repo, db, was, job) = the_economy_worker().await;
     let none = state_with_chain(&db, None);
     assert!(
-        !worker_after_quota_among(&none, &job, CLAUDE_LIMIT, Some(usable()))
+        !worker_after_quota_among(&none, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );
     // A fallback that is not installed is skipped, and the room is told why.
     let missing = state_with_chain(&db, Some(link(AgentType::LiteLlm)));
     assert!(
-        !worker_after_quota_among(&missing, &job, CLAUDE_LIMIT, Some(usable()))
+        !worker_after_quota_among(&missing, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );

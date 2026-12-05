@@ -25,16 +25,16 @@
 - **Code where code is enough:** workflows run the mechanical steps without tokens and give each agent a small, bounded prompt. See [the Kronn way](docs/guides/the-kronn-way.md).
 - **Your machine, your rules:** agents run in an OS sandbox that hides Kronn's vault, at the trust level you choose; with Ollama, nothing leaves your laptop.
 
-> **Status: 0.15.3 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
+> **Status: 0.15.4 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
 > **License: AGPL-3.0.** Using Kronn locally to build *your own* product is fine; the copyleft only kicks in if you distribute a modified Kronn to others. See [License notes](#license-notes-agpl-30).
 
-## What's new in 0.15.3
+## What's new in 0.15.4
 
-- **Workflows that decide and compare:** a Decide step with its own decision model, shadows per step with an optional merged result, and one "Models and fallbacks" chain per mode on every agent card.
-- **Workers that fit your project:** lanes follow the project's own toolchains (Cargo, Node, Composer, Xcode, Make), a worker stopped by the time limit keeps its work, and an integration never touches your checkout.
-- **Safer by default, easier to share:** git on a worker's worktree runs nothing the worker wrote, a possible secret in a document is reported, and an export says what it names but does not carry.
+- **Workers that run unattended:** one warm build per integration branch, a worker parked and resumed when its provider is down, a short rate limit waited out on the same agent, and an integration held, not forced, while a worker process may still run.
+- **A database that stops growing:** stored run outputs are bounded, backups stay within a disk budget, and Settings shows what takes the space.
+- **A clearer interface, one access setting:** one access level (Standard, Confiance or Accès complet) set once and overridable per room and workflow, Settings in five pages with a search, six lists searched, filtered and selected the same way, one agent picker with exact models, a step's HTML renders opened as Artifacts side by side, and agent access hardened on every path.
 
-Full list of changes in the [CHANGELOG](CHANGELOG.md#0153---2026-11-19).
+Full list of changes in the [CHANGELOG](CHANGELOG.md#0154---2026-12-04).
 
 ## One workflow, any engine
 
@@ -51,7 +51,7 @@ Import a lane: [cloud](docs/examples/design-system-first-visual.cloud.json), [10
 
 ## Contents
 
-- [What's new in 0.15.3](#whats-new-in-0153)
+- [What's new in 0.15.4](#whats-new-in-0154)
 - [One workflow, any engine](#one-workflow-any-engine)
 - [Key capabilities](#key-capabilities)
 - [The Kronn way](#the-kronn-way-engineering-not-incantation)
@@ -135,7 +135,7 @@ Download the installer for your OS from [Releases](https://github.com/DocRoms/Kr
 ### Docker: published images
 
 ```bash
-git clone --branch 0.15.3 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
+git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
 cd Kronn
 ./kronn start        # guided setup & launch (Docker) → http://localhost:3140
 ```

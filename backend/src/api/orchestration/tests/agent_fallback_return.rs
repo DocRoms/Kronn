@@ -8,7 +8,10 @@ use crate::api::discussions::agent_fallback::worker_after_quota_among;
 use crate::core::agent_fallback as fallback;
 use crate::models::AgentFallback;
 
-const CLAUDE_LIMIT: &str = "You've hit your limit · resets 11:59pm (UTC)";
+/// A Claude session limit whose reset is hours away from this run's clock (KT-2218).
+fn claude_limit() -> String {
+    fallback::claude_limit_from(chrono::Utc::now())
+}
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {
@@ -105,7 +108,7 @@ async fn codex_is_refused_as_a_task_worker_fallback_and_the_room_says_why() {
     let state = state_with_chain(&db, link(AgentType::Codex));
 
     assert!(
-        !worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable()))
+        !worker_after_quota_among(&state, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap(),
         "Codex cannot write the linked worktree's git dir, so it never takes a task worker"
@@ -137,7 +140,7 @@ async fn a_resume_after_the_fallback_window_goes_back_to_the_declared_worker_and
     let (_repo, db, was, job) = the_prelocalised_economy_worker().await;
     let state = state_with_chain(&db, link(AgentType::Ollama));
     assert!(
-        worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable()))
+        worker_after_quota_among(&state, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );
@@ -198,7 +201,7 @@ async fn a_resume_while_the_fallback_window_is_open_stays_on_the_fallback() {
     let (_repo, db, was, job) = the_prelocalised_economy_worker().await;
     let state = state_with_chain(&db, link(AgentType::Ollama));
     assert!(
-        worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable()))
+        worker_after_quota_among(&state, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );
@@ -248,7 +251,7 @@ async fn a_native_acp_agent_is_never_picked_for_a_worker_and_both_rooms_say_why(
         usable.push(refused.clone());
 
         assert!(
-            !worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable))
+            !worker_after_quota_among(&state, &job, &claude_limit(), Some(usable))
                 .await
                 .unwrap(),
             "{refused:?}"
@@ -296,7 +299,7 @@ async fn the_walk_goes_past_a_refused_agent_to_an_http_link_built_as_a_discussio
         crate::DEFAULT_MAX_CONCURRENT_AGENTS,
     );
     assert!(
-        worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable()))
+        worker_after_quota_among(&state, &job, &claude_limit(), Some(usable()))
             .await
             .unwrap()
     );
@@ -443,7 +446,7 @@ async fn the_stop_reason_is_in_the_language_of_the_principal_room() {
         let mut usable = usable();
         usable.push(AgentType::GeminiCli);
         assert!(
-            !worker_after_quota_among(&state, &job, CLAUDE_LIMIT, Some(usable))
+            !worker_after_quota_among(&state, &job, &claude_limit(), Some(usable))
                 .await
                 .unwrap()
         );
