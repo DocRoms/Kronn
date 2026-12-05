@@ -584,6 +584,8 @@ export interface DiscussionsIntent {
   focusBatch?: { id: string; mode: 'batch' | 'compare' };
   /** Open the Git panel of the discussion the address names, on this workspace. */
   gitWorkspaceId?: string;
+  /** Open the Plan panel of the discussion the address names, on this task and its execution card. */
+  planTaskId?: string;
 }
 
 /**

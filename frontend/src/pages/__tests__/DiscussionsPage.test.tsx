@@ -189,6 +189,8 @@ vi.mock('../../lib/api', () => ({
   },
   orchestration: {
     discussionLinks: vi.fn().mockResolvedValue([]),
+    // KT-1683 — a review request reads its execution for its controls.
+    execution: vi.fn().mockResolvedValue(null),
   },
   // KT-243 — DiscussionAttachedRuns polls attached SharedRuns per discussion.
   runsApi: {
@@ -228,6 +230,13 @@ vi.mock('../../lib/api', () => ({
 vi.mock('../../components/GitPanel', () => ({
   GitPanel: ({ initialWorkspaceId }: { initialWorkspaceId?: string }) => (
     <div data-testid="git-panel" data-workspace={initialWorkspaceId ?? ''} />
+  ),
+}));
+
+// KT-1683 — what the Plan panel is opened on is what these tests read.
+vi.mock('../../components/DiscussionPlanPanel', () => ({
+  DiscussionPlanPanel: ({ initialTaskId, initialExecutionAction }: { initialTaskId?: string; initialExecutionAction?: string }) => (
+    <div data-testid="plan-panel" data-task={initialTaskId ?? ''} data-action={initialExecutionAction ?? ''} />
   ),
 }));
 
@@ -6217,5 +6226,58 @@ describe('DiscussionsPage — Git workspace arrival', () => {
 
     await waitFor(() => expect(screen.getByTestId('git-panel')).toHaveAttribute('data-workspace', 'ws-1'));
     expect(onGitWorkspaceConsumed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DiscussionsPage — execution card arrivals (KT-1683)', () => {
+  const page = (extra: Record<string, unknown> = {}) => (
+    <I18nProvider>
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[makeListDiscussion('disc-a', 1)]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={vi.fn()}
+        refetchProjects={vi.fn()}
+        onNavigate={vi.fn()}
+        toast={vi.fn()}
+        {...liftedProps()}
+        initialActiveDiscussionId="disc-a"
+        {...extra}
+      />
+    </I18nProvider>
+  );
+
+  it('opens the Plan panel on the task an arrival from Planning names, and acknowledges it', async () => {
+    vi.mocked(discussionsApi.get).mockImplementation(async (id: string) => makeListDiscussion(id, 1));
+    const onPlanTaskConsumed = vi.fn();
+    render(page({ planTaskRequest: { discussionId: 'disc-a', taskId: 'task-9' }, onPlanTaskConsumed }));
+    await waitFor(() => expect(screen.getByTestId('plan-panel')).toHaveAttribute('data-task', 'task-9'));
+    expect(onPlanTaskConsumed).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the decision a review notice asks for on the task of the room plan', async () => {
+    vi.mocked(discussionsApi.get).mockImplementation(async (id: string) => makeListDiscussion(id, 1));
+    const defaultPlan = vi.mocked(planningApi.discussionPlan).getMockImplementation();
+    vi.mocked(planningApi.discussionPlan).mockResolvedValue({
+      discussion_id: 'disc-a', primary_objective: { id: 'task-7', reference: 'KT-7' }, active: [], later: [],
+      completed_active: 0, total_active: 0,
+      stats: { ready: 0, blocked: 0, in_progress: 0, awaiting_merge: 0, ideas: 0, done: 0, later: 0 },
+    } as never);
+    try {
+      render(page());
+      await waitFor(() => expect(planningApi.discussionPlan).toHaveBeenCalledWith('disc-a'));
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent('kronn:open-discussion-plan', {
+          detail: { discussionId: 'disc-a', taskReference: 'KT-7', executionAction: 'approve' },
+        }));
+      });
+      const panel = await screen.findByTestId('plan-panel');
+      expect(panel).toHaveAttribute('data-task', 'task-7');
+      expect(panel).toHaveAttribute('data-action', 'approve');
+    } finally {
+      if (defaultPlan) vi.mocked(planningApi.discussionPlan).mockImplementation(defaultPlan);
+    }
   });
 });

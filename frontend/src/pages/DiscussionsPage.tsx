@@ -40,6 +40,7 @@ import { useRoomAccess } from '../hooks/useRoomAccess';
 import { GitPanel } from '../components/GitPanel';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { DiscussionPlanPanel } from '../components/DiscussionPlanPanel';
+import type { ExecutionDecision } from '../components/ExecutionDecisionBar';
 import { DiscussionSettingsPanel } from '../components/DiscussionSettingsPanel';
 import { DiscussionNotesPanel } from '../components/DiscussionNotesPanel';
 import { DiscussionAssetsPanel } from '../components/DiscussionAssetsPanel';
@@ -201,6 +202,10 @@ export interface DiscussionsPageProps {
    *  arrival from Planning). Ack via `onGitWorkspaceConsumed`. */
   gitWorkspaceTarget?: { discussionId: string; workspaceId: string } | null;
   onGitWorkspaceConsumed?: () => void;
+  /** KT-1683 — open the Plan panel of the addressed discussion on this task and
+   *  its execution card (an arrival from Planning). Ack via `onPlanTaskConsumed`. */
+  planTaskRequest?: { discussionId: string; taskId: string } | null;
+  onPlanTaskConsumed?: () => void;
   onOpenDiscConsumed?: () => void;
   /** When clicking "📋 N conversations" on a workflow run, the parent passes
    *  the batch run id here. We auto-uncollapse the matching project + batch
@@ -317,6 +322,8 @@ export function DiscussionsPage({
   onCompareChange,
   gitWorkspaceTarget = null,
   onGitWorkspaceConsumed,
+  planTaskRequest = null,
+  onPlanTaskConsumed,
   onOpenDiscConsumed,
   focusBatchId,
   focusBatchMode = 'batch',
@@ -376,7 +383,7 @@ export function DiscussionsPage({
   const [initialGitWorkspaceId, setInitialGitWorkspaceId] = useState<string | undefined>();
   const [listFoldedByPanel, showListOverPanel] = useListFoldedByWidePanel();
   const [showPlanPanel, setShowPlanPanel] = useState(false);
-  const [planTaskTarget, setPlanTaskTarget] = useState<{ discussionId: string; taskId: string; sequence: number }>();
+  const [planTaskTarget, setPlanTaskTarget] = useState<{ discussionId: string; taskId: string; sequence: number; executionAction?: ExecutionDecision }>();
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   // KT-2185 — the room's access (level, agents, projects, requests) is its own view.
   const [showAccessPanel, setShowAccessPanel] = useState(false);
@@ -578,6 +585,25 @@ export function DiscussionsPage({
     setShowTerminalPanel(false);
     setShowGitPanel(true);
   }, [activeDiscussionId, pendingGitWorkspace]);
+
+  // KT-1683 — the same for a task's execution card in the Plan panel, asked from Planning.
+  const [pendingPlanTask, setPendingPlanTask] = useState(planTaskRequest);
+  const [takenPlanTaskRequest, setTakenPlanTaskRequest] = useState(planTaskRequest);
+  if (planTaskRequest !== takenPlanTaskRequest) {
+    setTakenPlanTaskRequest(planTaskRequest);
+    if (planTaskRequest) setPendingPlanTask(planTaskRequest);
+  }
+  useEffect(() => {
+    if (planTaskRequest) onPlanTaskConsumed?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planTaskRequest]);
+  useEffect(() => {
+    if (!activeDiscussionId || pendingPlanTask?.discussionId !== activeDiscussionId) return;
+    const { taskId } = pendingPlanTask;
+    setPendingPlanTask(null);
+    setPlanTaskTarget(previous => ({ discussionId: activeDiscussionId, taskId, sequence: (previous?.sequence ?? 0) + 1 }));
+    openOnlyPanel('plan');
+  }, [activeDiscussionId, pendingPlanTask, openOnlyPanel]);
 
   // 0.8.3 (#280) — flag set when an audit is running on the same
   // project as the active discussion. Drives the banner that warns
@@ -1237,7 +1263,7 @@ export function DiscussionsPage({
         .catch(() => { /* panel will surface a fetch error when opened */ });
     };
     const openPlan = (event: Event) => {
-      const detail = (event as CustomEvent<{ discussionId?: string; taskReference?: string }>).detail;
+      const detail = (event as CustomEvent<{ discussionId?: string; taskReference?: string; executionAction?: ExecutionDecision }>).detail;
       const discussionId = detail?.discussionId;
       if (!discussionId || discussionId !== activeDiscussionId) return;
       const show = () => {
@@ -1259,7 +1285,7 @@ export function DiscussionsPage({
           ...plan.later.map(relation => relation.task),
         ].find(candidate => candidate?.reference === detail.taskReference) : undefined;
         if (!task) { toast(t('disc.important.taskUnavailable'), 'error'); return; }
-        setPlanTaskTarget(previous => ({ discussionId, taskId: task.id, sequence: (previous?.sequence ?? 0) + 1 }));
+        setPlanTaskTarget(previous => ({ discussionId, taskId: task.id, sequence: (previous?.sequence ?? 0) + 1, executionAction: detail.executionAction }));
         show();
       }).catch(() => {
         if (activeDiscussionIdRef.current === discussionId) toast(t('disc.important.taskOpenFailed'), 'error');
@@ -5323,6 +5349,7 @@ export function DiscussionsPage({
                       key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
                       discussionId={activeDiscussion.id}
                       initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
+                      initialExecutionAction={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.executionAction : undefined}
                       onChanged={setDiscussionPlan}
                       onNavigateDiscussion={(targetDiscussionId, options) => {
                         if (options?.gitWorkspaceId) {

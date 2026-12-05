@@ -18,7 +18,7 @@
         "repos?": 29
       },
       "run": {
-        "executions?": 35
+        "executions?": 34
       },
       "settings": {
         "configs?": 55,
@@ -56,7 +56,7 @@
         "repos?": 10
       },
       "run": {
-        "exécutions?": 70,
+        "exécutions?": 69,
         "lancements?": 49
       },
       "settings": {
@@ -330,7 +330,6 @@
       "orch.extend.hint": ["71a7140f","term:run:executions?"],
       "orch.resolution.restore_workspace": ["539e66c9","term:worktree:workspaces?"],
       "orch.resolution.retry": ["9b9cf428","term:run:executions?"],
-      "orch.stopConfirm": ["470f5c77","term:run:executions?"],
       "pages.import.configureLater": ["de3e3563","term:workflow:automations?"],
       "pages.import.embeds.alreadyAllowed": ["4a20213b","term:settings:configurations?"],
       "pages.import.execApprovalRequired": ["380bf561","term:quick-action:Quick Execs?"],
@@ -795,7 +794,6 @@
       "orch.extend.hint": ["759d0ce5","term:run:exécutions?"],
       "orch.launching": ["f07806aa","term:run:lancements?"],
       "orch.resolution.retry": ["f1d3dbaf","term:settings:configurations?","term:run:exécutions?"],
-      "orch.stopConfirm": ["241fac12","term:run:exécutions?"],
       "pages.action.previousLaunch": ["adb7ab83","term:run:lancements?"],
       "pages.import.configureLater": ["4fd22738","term:workflow:automatisations?"],
       "pages.import.embeds.alreadyAllowed": ["a1aa8f1e","term:settings:configurations?"],

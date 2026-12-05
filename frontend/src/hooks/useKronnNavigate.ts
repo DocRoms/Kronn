@@ -47,11 +47,12 @@ export interface KronnNavigate {
   toLivePage: (pageId: string, options?: KronnNavigateOptions) => void;
 }
 
-function intentState({ autoRun, focusBatch, gitWorkspaceId }: DiscussionsIntent): DiscussionsIntent | null {
+function intentState({ autoRun, focusBatch, gitWorkspaceId, planTaskId }: DiscussionsIntent): DiscussionsIntent | null {
   const intent: DiscussionsIntent = {};
   if (autoRun) intent.autoRun = true;
   if (focusBatch) intent.focusBatch = focusBatch;
   if (gitWorkspaceId) intent.gitWorkspaceId = gitWorkspaceId;
+  if (planTaskId) intent.planTaskId = planTaskId;
   return Object.keys(intent).length > 0 ? intent : null;
 }
 

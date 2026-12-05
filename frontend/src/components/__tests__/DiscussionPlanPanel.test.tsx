@@ -495,6 +495,62 @@ describe('DiscussionPlanPanel', () => {
     }));
   });
 
+  describe('the execution card (KT-1683)', () => {
+    const execution = (status: string) => ({
+      lineage: {
+        execution: { id: 'exec-1', status, attempt_no: 1, interrupted_from_status: null },
+        task_reference: 'KT-1', task_title: 'Build the panel',
+        parent_discussion_id: 'disc-1', sub_discussion_id: 'child-room', workspace_canonical_path: '/tmp/worker',
+      },
+      target_branch: 'main', definition_of_done: [], attempts: [], validation_runs: [], recovery: null,
+      usage: {
+        duration_ms: 1000, in_app_tokens: 0, in_app_messages: 0, in_app_breakdown: null, in_app_cost_unknown_reasons: [],
+        in_app_cost_usd: null, in_app_cost_is_partial: false, cli_traffic_tokens: null, cli_billable_tokens: null,
+        cli_sessions: 0, cli_sessions_measured: 0, cli_sessions_unmeasured: 0,
+      },
+    });
+    const withExecution = (status: string) => {
+      mocks.discussionLinks.mockResolvedValue([{
+        execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1', task_title: 'Build the panel',
+        parent_discussion_id: 'disc-1', sub_discussion_id: 'child-room', status,
+      }]);
+      mocks.execution.mockResolvedValue(execution(status));
+    };
+
+    it('opens the decision asked from a review notice on arrival', async () => {
+      withExecution('AwaitingReview');
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" initialExecutionAction="request_changes" toast={vi.fn()} />);
+      expect(await screen.findByRole('dialog', { name: 'orch.exec.requestChanges' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'orch.exec.approve' })).toBeNull();
+    });
+
+    it('does not open a decision the execution no longer allows', async () => {
+      withExecution('Working');
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" initialExecutionAction="approve" toast={vi.fn()} />);
+      expect(await screen.findByTestId('orch-exec-stop')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'orch.exec.approve' })).toBeNull();
+    });
+
+    it('stops through a confirmation that says what is kept', async () => {
+      withExecution('AwaitingReview');
+      mocks.cancelExecution.mockResolvedValue({});
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" toast={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('orch-exec-stop'));
+      const dialog = screen.getByRole('alertdialog', { name: 'orch.stopTitle:KT-1' });
+      expect(dialog).toHaveTextContent('orch.stopConfirm');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.stopAction' }));
+      await waitFor(() => expect(mocks.cancelExecution).toHaveBeenCalledWith('exec-1', expect.any(String)));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('offers to launch the task again once its execution was stopped', async () => {
+      withExecution('Cancelled');
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" toast={vi.fn()} />);
+      expect(await screen.findByRole('button', { name: 'orch.launch' })).toBeInTheDocument();
+      expect(screen.getByTestId('orch-exec-card')).toBeInTheDocument();
+    });
+  });
+
   it('refreshes an open plan in the background', async () => {
     vi.useFakeTimers();
     try {

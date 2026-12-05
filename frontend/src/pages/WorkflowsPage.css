@@ -8246,6 +8246,8 @@
 .wf-shadow-cmp-more > summary { cursor: pointer; color: var(--kr-text-secondary); }
 .wf-shadow-cmp-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 6px 8px; border-radius: var(--kr-r-sm); background: var(--kr-bg-code); font-size: var(--kr-fs-xs); }
 /* KT-1459 — shadow lanes: editor, per-lane metrics, N-way comparison */
+/* KT-1710 — the settings heading reads as a wizard label, not a section title. */
+.wf-shadow-card > .wf-retention-toggle { font-size: var(--kr-fs-sm); color: var(--kr-text-tertiary); }
 .wf-shadow-item { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--kr-border-subtle); border-radius: var(--kr-r-md); background: var(--kr-bg-surface); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .wf-shadow-item-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
 .wf-shadow-item-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--kr-fs-xs); min-width: 0; }

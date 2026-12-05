@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 const launchMocks = vi.hoisted(() => ({
   discussionCampaign: vi.fn(),
   workspaces: vi.fn(),
+  discussionLinks: vi.fn().mockResolvedValue([]),
 }));
 
 // The defaults cover the launch dialog the task header opens (KT-1901).
@@ -25,7 +26,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     discussionPlan: vi.fn(),
     changes: vi.fn(),
   } as never,
-  orchestration: { discussionCampaign: launchMocks.discussionCampaign as never },
+  orchestration: { discussionCampaign: launchMocks.discussionCampaign as never, discussionLinks: launchMocks.discussionLinks as never },
   discussions: { workspaces: launchMocks.workspaces as never },
 }));
 
@@ -1287,6 +1288,22 @@ describe('PlanningPage', () => {
 
     expect(onNavigateDiscussion).toHaveBeenCalledWith('disc-2', { gitWorkspaceId: 'workspace-2' });
     expect(sessionStorage.getItem('kronn:discussion-workspace-target')).toBeNull();
+  });
+
+  // KT-1683 — the task view links to the card of its live execution.
+  it('opens the execution card of a task that runs, in the room that runs it', async () => {
+    mocks.get.mockResolvedValue(detail());
+    launchMocks.discussionLinks.mockResolvedValueOnce([{
+      execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: detail().id, task_reference: 'KT-140', task_title: 'Upgrade PHP',
+      parent_discussion_id: 'room-1', sub_discussion_id: 'child-1', status: 'AwaitingReview',
+    }]);
+    const onNavigateDiscussion = vi.fn();
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={onNavigateDiscussion} />);
+
+    fireEvent.click(await findCanonicalTaskRow('Upgrade PHP'));
+    fireEvent.click(await screen.findByTestId('planning-live-execution'));
+
+    expect(onNavigateDiscussion).toHaveBeenCalledWith('room-1', { planTaskId: detail().id });
   });
 
   it('creates a subtask from the detail panel with inherited priority and project links', async () => {

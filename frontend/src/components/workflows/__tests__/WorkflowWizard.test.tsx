@@ -1532,14 +1532,28 @@ afterEach(() => cleanup());
 describe('WorkflowWizard — step shadows settings', () => {
   const shadowed = (extra: Partial<WorkflowStep> = {}) => mkStep({ shadows: [{ id: 'twin', label: '', enabled: true }], ...extra });
 
-  it('offers the shadows of the one step in the simple Task step', () => {
+  // KT-1710 — one shadow surface: the rows by the agent picker; no second empty « Shadows · none » block.
+  it('offers the shadows of the one step by its agent picker in the simple Task step, and nothing else', () => {
     renderWizard();
     fireEvent.change(screen.getByLabelText('wiz.name'), { target: { value: 'Named' } });
     fireEvent.click(screen.getByText('wiz.next'));
-    expect(screen.getByTestId('wf-step-shadows-simple')).toBeInTheDocument();
-    // Collapsed while the step has none: nothing to review yet.
-    expect(screen.queryByTestId('wf-step-shadows-simple-add')).toBeNull();
+    expect(screen.getByTestId('wf-wiz-shadow-rows-simple-add')).toBeInTheDocument();
+    expect(screen.queryByTestId('wf-step-shadows-simple')).toBeNull();
+    expect(screen.queryByText('wf.shadow.summaryNone')).toBeNull();
     expect(screen.queryByTestId('wiz-external-effect-simple')).toBeNull();
+  });
+
+  it('folds the settings of the simple step shadows, and opens them from the rows', async () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [shadowed()] }) });
+    fireEvent.click(screen.getByText('wiz.next'));
+    const section = screen.getByTestId('wf-step-shadows-simple');
+    const toggle = within(section).getByRole('button', { name: /wf.shadow.title/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('wf-step-shadows-simple-add')).toBeNull();
+    fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-simple-settings'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(toggle).toHaveFocus());
+    expect(screen.getByTestId('wf-shadow-twin')).toBeInTheDocument();
   });
 
   it('opens a simple workflow on the shadows of its step, expanded, with the step flag beside them', async () => {
@@ -1557,30 +1571,29 @@ describe('WorkflowWizard — step shadows settings', () => {
       fireEvent.click(screen.getByTestId('wiz-external-effect-simple'));
       expect(screen.getByTestId('wiz-external-effect-simple')).toBeChecked();
       expect(screen.getByTestId('wf-step-shadows-simple-ineligible')).toHaveTextContent('wf.shadow.outsideKronn');
-      expect(screen.getByTestId('wf-step-shadows-simple-add')).toBeDisabled();
     } finally {
       Element.prototype.scrollIntoView = original;
     }
   });
 
-  it('adds and removes a shadow on the step from the simple Task step', () => {
+  it('adds a shadow from the rows and removes one from the settings in the simple Task step', async () => {
     renderWizard({ editWorkflow: mkWorkflow({ steps: [shadowed()] }), initialSection: 'shadow' });
-    fireEvent.click(screen.getByTestId('wf-step-shadows-simple-add'));
+    fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-simple-add'));
+    fireEvent.click(await screen.findByTestId('wf-wiz-shadow-rows-simple-add-same'));
     expect(screen.getByTestId('wf-shadow-shadow-2')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('wf-shadow-twin-remove'));
     expect(screen.queryByTestId('wf-shadow-twin')).toBeNull();
     expect(screen.getByTestId('wf-shadow-shadow-2')).toBeInTheDocument();
   });
 
-  it('opens an advanced workflow on its steps, with the shadows of the first step expanded', () => {
+  it('opens an advanced workflow without shadows on the + Shadow of its first step', async () => {
     renderWizard({
       editWorkflow: mkWorkflow({ steps: [mkStep(), mkStep({ id: '22222222-2222-4222-8222-222222222222', name: 'second' })] }),
       initialSection: 'shadow',
     });
-    const section = screen.getByTestId('wf-step-shadows-0');
-    expect(within(section).getByRole('button', { expanded: true })).toBeInTheDocument();
-    expect(screen.getByTestId('wf-step-shadows-0-add')).toBeInTheDocument();
-    // The other step keeps its settings closed.
+    await waitFor(() => expect(screen.getByTestId('wf-wiz-shadow-rows-0-add')).toHaveFocus());
+    // No settings block for a step without shadows, in either step.
+    expect(screen.queryByTestId('wf-step-shadows-0')).toBeNull();
     expect(screen.queryByTestId('wf-step-shadows-1')).toBeNull();
     expect(screen.queryByTestId('wiz-external-effect-simple')).toBeNull();
   });
@@ -1590,7 +1603,20 @@ describe('WorkflowWizard — step shadows settings', () => {
       editWorkflow: mkWorkflow({ steps: [mkStep(), shadowed({ id: '22222222-2222-4222-8222-222222222222', name: 'second' })] }),
       initialSection: 'shadow',
     });
-    expect(screen.getByTestId('wf-step-shadows-1-add')).toBeInTheDocument();
+    expect(within(screen.getByTestId('wf-step-shadows-1')).getByRole('button', { name: /wf.shadow.title/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('wf-shadow-twin')).toBeInTheDocument();
+  });
+
+  it('opens the advanced settings of a step from its rows', async () => {
+    renderWizard({
+      editWorkflow: mkWorkflow({ steps: [mkStep(), shadowed({ id: '22222222-2222-4222-8222-222222222222', name: 'second' })] }),
+    });
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
+    expect(screen.queryByTestId('wf-step-shadows-1')).toBeNull();
+    fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-1-settings'));
+    const toggle = within(screen.getByTestId('wf-step-shadows-1')).getByRole('button', { name: /wf.shadow.title/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(toggle).toHaveFocus());
   });
 });

@@ -448,8 +448,6 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     if (initialSection === 'shadow' && isEdit) return needsAdvanced ? 2 : 1;
     return 0;
   });
-  // Scroll to the step shadows once, on arrival; coming back to its step later does not.
-  const [shadowFocus, setShadowFocus] = useState(initialSection === 'shadow' && isEdit);
   // The step the shadow settings open on: the first one that carries shadows, else the first Agent step.
   const shadowTarget = (() => {
     const steps = editWorkflow?.steps ?? [];
@@ -457,6 +455,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     if (carrying >= 0) return carrying;
     return Math.max(0, steps.findIndex(step => (!step.step_type || step.step_type.type === 'Agent') && !step.external_effect));
   })();
+  const shadowTargetCarries = (editWorkflow?.steps[shadowTarget]?.shadows ?? []).length > 0;
+  // The step whose shadows to bring into view: once on arrival, then on each « Settings » of its rows.
+  const [shadowFocusStep, setShadowFocusStep] = useState<number | null>(initialSection === 'shadow' && isEdit ? shadowTarget : null);
   const [expandedStepTypePicker, setExpandedStepTypePicker] = useState<number | null>(null);
   const [name, setName] = useState(editWorkflow?.name ?? '');
   const [projectId, setProjectId] = useState<string>(editWorkflow?.project_id ?? '');
@@ -481,7 +482,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const [trackerLabels, setTrackerLabels] = useState(initTracker?.labels?.join(', ') ?? '');
   const [trackerInterval, setTrackerInterval] = useState(initTracker?.interval ?? '*/5 * * * *');
   const [showVarHelp, setShowVarHelp] = useState(false);
-  const [expandedStepAdvanced, setExpandedStepAdvanced] = useState<number | null>(initialSection === 'shadow' && isEdit ? shadowTarget : null);
+  const [expandedStepAdvanced, setExpandedStepAdvanced] = useState<number | null>(initialSection === 'shadow' && isEdit && shadowTargetCarries ? shadowTarget : null);
 
   // Safety state
   const [safety, setSafety] = useState<WorkflowSafety>(editWorkflow?.safety ?? {
@@ -1050,6 +1051,11 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   /** KT-1696 — a change from the shadow sub-rows: the step's shadows, and its merge when the change moves it. */
   const applyShadowEdit = (idx: number, edit: ShadowEdit) =>
     updateStep(idx, edit.merge === undefined ? { shadows: edit.shadows } : { shadows: edit.shadows, shadow_merge: edit.merge ?? undefined });
+  /** KT-1710 — the rows' « Settings »: the step's detailed shadow settings, opened and in view. */
+  const openShadowSettings = (idx: number) => {
+    setExpandedStepAdvanced(idx);
+    setShadowFocusStep(idx);
+  };
 
   const createStarterPage = async (idx: number) => {
     const title = (pageDraftTitles[idx] ?? '').trim();
@@ -1731,6 +1737,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 mainPicker={hasShadowBlock(steps[0]) ? renderAgentTierPicker(steps[0], patch => updateStep(0, patch)) : undefined}
                 onEdit={edit => applyShadowEdit(0, edit)}
                 addWhenEmpty
+                onOpenSettings={() => openShadowSettings(0)}
+                focusAdd={shadowFocusStep !== null && (steps[0].shadows ?? []).length === 0}
+                onFocused={() => setShadowFocusStep(null)}
                 t={t}
                 testId="wf-wiz-shadow-rows-simple"
               />
@@ -1920,8 +1929,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             <TimezoneField id="wf-cron-timezone-simple" value={cronTimezone} onChange={setCronTimezone} schedule={buildCronExpr()} />
           )}
 
-          {/* KT-1459 — shadows live on the step; simple mode has one, so they sit here. */}
-          {steps[0] && (!steps[0].step_type || steps[0].step_type.type === 'Agent') && (
+          {/* KT-1459 — shadows live on the step; simple mode has one, so they sit here.
+              KT-1710 — only their settings: the rows by the agent add them. */}
+          {steps[0] && (!steps[0].step_type || steps[0].step_type.type === 'Agent') && (steps[0].shadows ?? []).length > 0 && (
             <StepShadowsEditor
               testId="wf-step-shadows-simple"
               step={steps[0]}
@@ -1932,8 +1942,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               agentChoices={agentChoices}
               modelTiers={agentAccess?.model_tiers}
               t={t}
-              focusOnOpen={shadowFocus}
-              onFocused={() => setShadowFocus(false)}
+              defaultExpanded={false}
+              focusOnOpen={shadowFocusStep !== null}
+              onFocused={() => setShadowFocusStep(null)}
             />
           )}
           {/* Simple mode has no step « Advanced » section: the one step's flag lives here. */}
@@ -2475,6 +2486,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       mainPicker={hasShadowBlock(step) ? renderAgentTierPicker(step, patch => updateStep(i, patch)) : undefined}
                       onEdit={edit => applyShadowEdit(i, edit)}
                       addWhenEmpty
+                      onOpenSettings={() => openShadowSettings(i)}
+                      focusAdd={shadowFocusStep === i && (step.shadows ?? []).length === 0}
+                      onFocused={() => setShadowFocusStep(null)}
                       t={t}
                       testId={`wf-wiz-shadow-rows-${i}`}
                     />
@@ -4925,8 +4939,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         />
                       )}
 
-                      {/* KT-1459 — what this step re-runs beside its main execution. */}
-                      {(!step.step_type || step.step_type.type === 'Agent') && (
+                      {/* KT-1459 — what this step re-runs beside its main execution; KT-1710 — once it has some. */}
+                      {(!step.step_type || step.step_type.type === 'Agent') && (step.shadows ?? []).length > 0 && (
                         <StepShadowsEditor
                           testId={`wf-step-shadows-${i}`}
                           step={step}
@@ -4937,8 +4951,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           agentChoices={agentChoices}
                           modelTiers={agentAccess?.model_tiers}
                           t={t}
-                          focusOnOpen={shadowFocus && i === shadowTarget}
-                          onFocused={() => setShadowFocus(false)}
+                          defaultExpanded={false}
+                          focusOnOpen={shadowFocusStep === i}
+                          onFocused={() => setShadowFocusStep(null)}
                         />
                       )}
 

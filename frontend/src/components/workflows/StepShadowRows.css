@@ -118,6 +118,7 @@
 /* « = principal »: the shadow has no agent of its own, the one shown is the principal's. */
 .wf-shadow-picker-hint { flex: none; color: var(--kr-text-muted); font-size: var(--kr-fs-2xs); font-style: normal; }
 .wf-shadow-add { margin-left: 12px; }
+.wf-shadow-settings { align-self: flex-start; margin-left: 12px; }
 .wf-shadow-add .wf-shadow-picker-btn {
   align-self: flex-start;
   border-style: dashed;

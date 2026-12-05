@@ -1,5 +1,16 @@
 import type { TaskExecutionStatus } from '../types/generated';
 
+/** A finished execution: nothing left to stop, decide or reassign. */
+export function isTerminalExecution(status: TaskExecutionStatus): boolean {
+  return status === 'Done' || status === 'Failed' || status === 'Cancelled';
+}
+
+/** The execution an orchestrator notice asks a human to decide on:
+ *  `orch-review-request:<exec>:<attempt>` and `orch-recovery-review:<exec>:<attempt>`. */
+export function decisionExecutionId(messageId: string): string | null {
+  return /^orch-(?:review-request|recovery-review):(.+):\d+$/.exec(messageId)?.[1] ?? null;
+}
+
 /** Which controls a state actually allows. Kept as data rather than scattered
  *  conditions: an action offered in the wrong state is a promise the backend
  *  will refuse, and the user only finds out after clicking. */
@@ -14,7 +25,7 @@ export function allowedActions(
   /** Raise the review-round limit (KT-1345): any live execution. */
   extendRounds: boolean;
 } {
-  const terminal = status === 'Done' || status === 'Failed' || status === 'Cancelled';
+  const terminal = isTerminalExecution(status);
   const reviewable = status === 'AwaitingReview';
   return {
     approve: reviewable,
