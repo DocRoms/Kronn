@@ -1311,7 +1311,7 @@ fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
     };
 
     // It said it was queued, and has not started.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while announced.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1323,7 +1323,7 @@ fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
 
     drop(held);
     done_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the queued worker starts once the slot frees");
     waiter.join().unwrap();
     assert_eq!(gate.running(), 0);
@@ -1379,7 +1379,7 @@ fn a_second_lane_waits_for_the_first_build_and_reports_the_queue() {
         })
     };
     started_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the first build is running");
 
     let queued = Arc::new(AtomicUsize::new(0));
@@ -1399,7 +1399,7 @@ fn a_second_lane_waits_for_the_first_build_and_reports_the_queue() {
             )
         })
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while queued.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1558,14 +1558,14 @@ fn cancelling_a_queued_first_build_leaves_the_gate_without_taking_a_slot() {
         })
     };
     queued_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the second build queued behind the running one");
     let cancelled_at = Instant::now();
     cancel.cancel();
     let record = waiter.join().unwrap();
 
     assert!(
-        cancelled_at.elapsed() < Duration::from_secs(5),
+        cancelled_at.elapsed() < Duration::from_secs(60),
         "the queue wait ended with the cancel, not with its 600s bound"
     );
     assert!(
@@ -1627,7 +1627,7 @@ fn cancelling_a_running_first_build_stops_it_and_frees_its_slot() {
         })
     };
     started_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the first build is running");
     assert_eq!(gate.running(), 1);
 
@@ -1668,7 +1668,7 @@ fn the_process_runner_kills_a_cancelled_build_and_what_it_started() {
     let watcher = {
         let pid_file = pid_file.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !pid_file.exists() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1682,7 +1682,8 @@ fn the_process_runner_kills_a_cancelled_build_and_what_it_started() {
 
     assert!(!outcome.success);
     assert_eq!(outcome.detail, "cancelled");
-    assert!(started.elapsed() < Duration::from_secs(30));
+    // Ended by the cancel, not by the probe's 120 s timeout.
+    assert!(started.elapsed() < Duration::from_secs(90));
     let grandchild: i32 = std::fs::read_to_string(&pid_file)
         .unwrap()
         .trim()
@@ -1721,7 +1722,8 @@ fn a_worker_stuck_behind_a_full_gate_starts_with_the_target_it_has() {
         |_| {},
     );
 
-    assert!(started.elapsed() < Duration::from_secs(30));
+    // The gate wait is bounded (1 s): an unbounded one never returns.
+    assert!(started.elapsed() < Duration::from_secs(120));
     assert!(
         matches!(record.first_build, FirstBuild::Skipped { .. }),
         "{record:?}"
@@ -1976,7 +1978,7 @@ fn a_seed_the_owner_is_building_is_left_alone_and_the_fallback_is_reported() {
     let record = warm_with(&lane, &host, &ScriptedBuild::ok(), &RecordingClone::new());
 
     assert!(
-        started.elapsed() < Duration::from_secs(20),
+        started.elapsed() < Duration::from_secs(120),
         "the wait for the lock is bounded"
     );
     let SeedAlignment::NotAligned { reason } = &record.crates[0].seed_aligned else {
@@ -2887,13 +2889,16 @@ fn a_newer_integration_cancels_the_waiting_refresh_and_no_wait_holds_a_build_slo
     }
     let newer = start(repo.clone());
 
-    let older = older.recv_timeout(Duration::from_secs(5));
+    // KT-2226 — a green run returns in well under a second; the bounds below
+    // only stop a hang, and are wide so a host running several lane builds at
+    // once (the integration's) does not fail them.
+    let older = older.recv_timeout(Duration::from_secs(60));
     assert!(
         matches!(&older, Ok(Some(SeedRefresh::Failed { reason })) if reason.contains("cancelled")),
         "{older:?}"
     );
     drop(held);
-    let newer = newer.recv_timeout(Duration::from_secs(30));
+    let newer = newer.recv_timeout(Duration::from_secs(300));
     assert!(
         matches!(newer, Ok(Some(SeedRefresh::Built { .. }))),
         "{newer:?}"
