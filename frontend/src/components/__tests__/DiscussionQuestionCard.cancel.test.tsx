@@ -26,7 +26,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
-import { DiscussionQuestionBanner } from '../DiscussionQuestionBanner';
+import { ThreadNotices } from '../ThreadNotices';
 import { resetDiscussionQuestions } from '../../lib/discussionQuestions';
 
 function question(over: Partial<Record<string, unknown>> = {}) {
@@ -107,7 +107,7 @@ describe('DiscussionQuestionCard — « Refuser » with or without a message (KT
     declineMock.mockResolvedValue(closedSilently());
     render(
       <>
-        <DiscussionQuestionBanner discussionId="d-1" messageRevision="m-1" onNavigate={vi.fn()} />
+        <ThreadNotices discussionId="d-1" messageRevision="m-1" onRevealMessage={vi.fn()} />
         <DiscussionQuestionCard discussionId="d-1" sourceMessageId="m-1" fenceIndex={0} />
       </>,
     );

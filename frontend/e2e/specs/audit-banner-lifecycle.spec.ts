@@ -25,6 +25,7 @@
 import { test, expect } from '../fixtures/kronn-fixture';
 import type { Page, Route } from '@playwright/test';
 import { DashboardPage } from '../pages/DashboardPage';
+import { stubDiscussionPoll } from '../fixtures/discussion-poll';
 
 interface AuditProgress {
   project_id: string;
@@ -106,45 +107,63 @@ function mockProjectsList(page: Page, projectId: string) {
   });
 }
 
-/** Discussions list endpoint that returns one project-bound
- *  discussion. The DiscussionsPage opens it and starts polling
- *  audit-status as a result. */
-function mockDiscussionsList(page: Page, discId: string, projectId: string) {
-  page.route('**/api/discussions', async (route: Route) => {
-    if (route.request().method() !== 'GET') {
-      await route.continue();
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        success: true,
-        data: [{
-          id: discId,
-          project_id: projectId,
-          title: 'Question about the project',
-          agent: 'ClaudeCode',
-          language: 'fr',
-          participants: ['ClaudeCode'],
-          messages: [],
-          message_count: 1,
-          archived: false,
-          pinned: false,
-          workspace_mode: 'Direct',
-          created_at: '2026-01-01T00:00:00Z',
-          updated_at: '2026-01-01T00:00:00Z',
-        }],
-        error: null,
-      }),
-    });
+/** One project-bound discussion, as the list and its detail GET return it.
+ *  The DiscussionsPage opens it and starts polling audit-status as a result;
+ *  a detail that fails to load would put its error notice above the audit
+ *  one in the thread's notice slot (KT-1904). */
+async function mockDiscussion(page: Page, discId: string, projectId: string) {
+  const discussion = {
+    id: discId,
+    project_id: projectId,
+    title: 'Question about the project',
+    agent: 'ClaudeCode',
+    language: 'fr',
+    participants: ['ClaudeCode'],
+    messages: [],
+    message_count: 1,
+    archived: false,
+    pinned: false,
+    workspace_mode: 'Direct',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+  const ok = (route: Route, data: unknown) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ success: true, data, error: null }),
   });
+  await page.route('**/api/discussions', async (route: Route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return ok(route, [discussion]);
+  });
+  await page.route(`**/api/discussions/${discId}`, async (route: Route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return ok(route, discussion);
+  });
+  await stubDiscussionPoll(page, discId, () => discussion);
+  await page.route(`**/api/discussions/${discId}/participants`, route => ok(route, []));
+  await page.route(`**/api/discussions/${discId}/native-agent`, route => ok(route, { disabled: false }));
 }
 
 /** Locale for stable selector text. Banner copy is i18n'd; we ship
  *  with FR as the default in dev. Switching to EN if the test envs
  *  diverge later is a one-line tweak. */
 const BANNER_TEXT_RE = /Audit IA en cours sur ce projet/i;
+
+/** The audit notice is info, the lowest severity of the thread's notice slot
+ *  (KT-1904): a more urgent one (the sandbox has no Claude Code, so "agent
+ *  disabled") may hold the slot and count it behind "+N". Reveal the rest
+ *  when the audit notice is not the one showing. */
+async function expectAuditNoticeInSlot(page: Page) {
+  const slot = page.getByTestId('thread-notices');
+  const banner = slot.getByText(BANNER_TEXT_RE);
+  const more = slot.getByRole('button', { name: /^Afficher \d+ autres? avis$/ });
+  await expect(banner.or(more).first()).toBeVisible({ timeout: 10_000 });
+  if (!(await banner.isVisible()) && (await more.getAttribute('aria-expanded')) === 'false') {
+    await more.click();
+  }
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+}
 
 test.describe('Audit running → MCP filter banner lifecycle (0.8.3 #282)', () => {
   test('banner appears when audit starts and disappears when it ends', async ({ page }) => {
@@ -154,7 +173,7 @@ test.describe('Audit running → MCP filter banner lifecycle (0.8.3 #282)', () =
     // Layer the route handlers BEFORE goto so the very first
     // requests fired by Dashboard mount are caught.
     mockProjectsList(page, projectId);
-    mockDiscussionsList(page, discId, projectId);
+    await mockDiscussion(page, discId, projectId);
     const audit = mockAuditStatus(page, projectId);
 
     const dashboard = new DashboardPage(page);
@@ -169,10 +188,10 @@ test.describe('Audit running → MCP filter banner lifecycle (0.8.3 #282)', () =
     // Phase 2: flip audit-status to "running". The next poll (8s
     // interval) picks it up. We extend the test timeout to 10s.
     audit.setRunning();
-    await expect(page.getByText(BANNER_TEXT_RE)).toBeVisible({ timeout: 10_000 });
+    await expectAuditNoticeInSlot(page);
 
     // Phase 3: audit finishes → flip back to null. Banner must
-    // disappear by the next poll cycle.
+    // disappear by the next poll cycle, from the slot's revealed rest too.
     audit.setIdle();
     await expect(page.getByText(BANNER_TEXT_RE)).toHaveCount(0, { timeout: 10_000 });
   });
@@ -187,7 +206,7 @@ test.describe('Audit running → MCP filter banner lifecycle (0.8.3 #282)', () =
     const discId = 'pw-no-banner-disc';
 
     mockProjectsList(page, projectId);
-    mockDiscussionsList(page, discId, projectId);
+    await mockDiscussion(page, discId, projectId);
     mockAuditStatus(page, projectId);  // Stays null forever.
 
     const dashboard = new DashboardPage(page);

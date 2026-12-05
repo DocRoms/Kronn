@@ -2,7 +2,6 @@ import type { AgentReadiness, AgentType } from '../types/generated';
 import { AGENT_LABELS } from '../lib/constants';
 import { blockingAgents, readinessFixPath, readinessIcon, readinessMessage } from '../lib/agentReadiness';
 import { newTabClickProps } from '../lib/newTabNavigation';
-import { X } from 'lucide-react';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -96,25 +95,17 @@ export function AgentReadinessPanel({
   );
 }
 
-/** The same state, compact, at the top of the room it was checked for. */
-export function AgentReadinessNotice({
-  results, onDismiss, t,
-}: { results: AgentReadiness[]; onDismiss: () => void; t: Translate }) {
-  if (results.length === 0) return null;
+/** The same state, compact: the text of the room's readiness notice. */
+export function AgentReadinessSummary({ results, t }: { results: AgentReadiness[]; t: Translate }) {
   const blocked = blockingAgents(results).length > 0;
   return (
-    <div className="agent-readiness-notice" data-state={blocked ? 'blocked' : 'ok'} data-testid="agent-readiness-notice" role="status">
-      <span className="agent-readiness-notice-title">
-        {blocked ? t('readiness.noticeLaunchedAnyway') : t('readiness.notice')}
-      </span>
+    <span className="agent-readiness-summary">
+      <span>{blocked ? t('readiness.noticeLaunchedAnyway') : t('readiness.notice')}</span>
       {results.map(result => (
         <span key={result.agent_type} className="agent-readiness-chip" title={readinessMessage(result, t)}>
           {readinessIcon(result)} {AGENT_LABELS[result.agent_type] ?? result.agent_type}
         </span>
       ))}
-      <button type="button" className="disc-icon-btn" onClick={onDismiss} aria-label={t('common.close')}>
-        <X size={12} />
-      </button>
-    </div>
+    </span>
   );
 }

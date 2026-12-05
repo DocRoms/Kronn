@@ -1,0 +1,29 @@
+/* KT-1904 — the room's notice slot, between its header and its thread. */
+.thread-notices {
+  margin: var(--kr-space-2) var(--kr-space-4) 0;
+}
+
+/* The question, two lines at most: more would push the thread down on every render. */
+.thread-notice-question {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.thread-notice-test-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-1);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
+}
+
+.thread-notice-test-mode code {
+  padding: 0 var(--kr-space-1);
+  border-radius: var(--kr-radius-sm);
+  background: var(--kr-bg-scrim);
+  font-family: var(--kr-font-mono);
+}

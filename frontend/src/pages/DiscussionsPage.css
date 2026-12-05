@@ -1514,32 +1514,6 @@ button.disc-contact-open {
   color: var(--kr-text-muted);
 }
 
-/* ── Agent notice banners (Vibe, Kiro) ────────────────── */
-.disc-agent-notice {
-  padding: 6px 16px;
-  font-size: var(--kr-fs-xs);
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-.disc-agent-notice[data-agent="Vibe"] {
-  color: rgba(var(--kr-warning-amber-rgb), 0.8);
-  background: rgba(var(--kr-warning-amber-rgb), 0.06);
-  border-bottom: 1px solid rgba(var(--kr-warning-amber-rgb), 0.12);
-}
-
-.disc-agent-notice[data-agent="Kiro"] {
-  color: rgba(var(--kr-purple-rgb), 0.6);
-  background: rgba(var(--kr-purple-rgb), 0.04);
-  border-bottom: 1px solid rgba(var(--kr-purple-rgb), 0.08);
-}
-
-.disc-agent-notice a {
-  color: rgba(var(--kr-purple-rgb), 0.8);
-  text-decoration: underline;
-}
-
 /* ── Messages area ────────────────────────────────────── */
 /* Positioned so the visually hidden labels it scrolls stay inside it. */
 .disc-messages {
@@ -1694,25 +1668,6 @@ button.disc-contact-open {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.disc-realtime-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 7px 12px;
-  border-bottom: 1px solid rgba(var(--kr-warning-rgb), 0.28);
-  background: rgba(var(--kr-warning-rgb), 0.09);
-  color: var(--kr-warning);
-  font-size: var(--kr-fs-xs);
-  font-family: var(--kr-font-mono);
-  text-align: center;
-}
-
-.disc-realtime-status-spinner {
-  flex: 0 0 auto;
-  animation: spin 1s linear infinite;
 }
 
 .disc-attached-runs {
@@ -2593,92 +2548,9 @@ button.disc-contact-open {
   margin-top: var(--kr-sp-3);
 }
 
-/* ── CTA banners (briefing, validation, bootstrap) ────── */
-.disc-cta-banner {
-  margin: 12px 16px;
-  padding: 12px 16px;
-  border-radius: var(--kr-r-xl);
-}
-
-.disc-cta-banner[data-variant="accent"] {
-  background: rgba(var(--kr-accent-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.15);
-}
-
-.disc-cta-banner[data-variant="warning"] {
-  background: rgba(var(--kr-warning-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-warning-rgb), 0.15);
-}
-
-.disc-cta-banner[data-variant="info"] {
-  background: rgba(var(--kr-info-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-info-rgb), 0.15);
-}
-
-.disc-cta-text {
-  font-size: var(--kr-fs-base);
-  margin: 0 0 8px;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-.disc-cta-text[data-variant="accent"] {
-  color: rgba(var(--kr-accent-rgb), 0.8);
-}
-
-.disc-cta-text[data-variant="warning"] {
-  color: rgba(var(--kr-warning-rgb), 0.8);
-}
-
-.disc-cta-text[data-variant="info"] {
-  color: rgba(var(--kr-info-rgb), 0.8);
-}
-
-.disc-cta-btn {
-  padding: 8px 16px;
-  border-radius: var(--kr-r-lg);
-  border: none;
-  font-weight: 700;
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-/* KT-1899 — a banner's action is tinted in the banner's tone, like the
-   warning one: Send stays the discussion's one solid button. */
-.disc-cta-btn[data-variant="accent"] {
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-ink);
-}
-
-.disc-cta-btn[data-variant="warning"] {
-  background: rgba(var(--kr-warning-rgb), 0.2);
-  color: var(--kr-warning-amber);
-}
-
-.disc-cta-btn[data-variant="info"] {
-  background: rgba(var(--kr-info-rgb), 0.15);
-  color: var(--kr-info);
-}
-
-/* ── Disabled agent banner ────────────────────────────── */
-.disc-agent-disabled-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-4);
-  padding: 8px 20px;
-  background: rgba(var(--kr-warning-rgb), 0.04);
-  border-top: 1px solid rgba(var(--kr-warning-rgb), 0.1);
-}
-
-.disc-agent-disabled-text {
-  font-size: var(--kr-fs-sm);
-  color: rgba(var(--kr-warning-rgb), 0.7);
-  line-height: 1.4;
+/* ── Next-step calls to action at the end of the thread (briefing, validation, bootstrap) ── */
+.disc-cta-notice {
+  margin: var(--kr-space-3) var(--kr-space-4);
 }
 
 /* ── Structured agent questions form (0.3.5) ─────────── */
@@ -2772,6 +2644,10 @@ button.disc-contact-open {
   border-top: 1px solid var(--kr-border);
   background: var(--kr-bg-surface);
   flex-shrink: 0;
+}
+
+.disc-composer-notices {
+  margin-bottom: var(--kr-space-2);
 }
 
 .disc-composer-wrap[data-disabled="true"] {
@@ -4154,22 +4030,7 @@ button.disc-contact-open {
   flex-shrink: 0;
 }
 
-/* ── Worktree error banner ────────────────────────────── */
-.disc-worktree-error {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-4);
-  padding: 8px 12px;
-  margin: 4px 8px 0;
-  background: rgba(var(--kr-error-rgb), 0.1);
-  border: 1px solid rgba(var(--kr-error-rgb), 0.3);
-  border-radius: var(--kr-r-lg);
-  font-size: var(--kr-fs-sm);
-  color: var(--kr-error-soft);
-}
-
-/* Same shape as the worktree banner, warning tone: recovery is transient, not an
-   error, and the message is safe. */
+/* Warning tone: recovery is transient, not an error, and the message is safe. */
 .disc-partial-pending {
   display: flex;
   align-items: center;
@@ -4254,115 +4115,6 @@ button.disc-contact-open {
 .disc-draft-restored-dismiss:hover {
   color: var(--kr-text-primary);
   background: rgba(var(--kr-border-strong), 0.15);
-}
-
-/* ── Voice / recording banners ────────────────────────── */
-.disc-voice-countdown {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  margin-bottom: 8px;
-  border-radius: var(--kr-r-lg);
-  background: rgba(var(--kr-accent-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.15);
-}
-
-.disc-voice-countdown-number {
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--kr-accent);
-  font-variant-numeric: tabular-nums;
-  min-width: 24px;
-  text-align: center;
-}
-
-.disc-voice-countdown-text {
-  font-size: var(--kr-fs-base);
-  color: rgba(var(--kr-accent-rgb), 0.6);
-  flex: 1;
-}
-
-.disc-recording-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-4);
-  padding: 6px 12px;
-  margin-bottom: 8px;
-  border-radius: var(--kr-r-lg);
-  background: rgba(var(--kr-error-rgb), 0.08);
-  border: 1px solid rgba(var(--kr-error-rgb), 0.2);
-}
-
-.disc-recording-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--kr-error);
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-.disc-recording-text {
-  font-size: var(--kr-fs-base);
-  color: var(--kr-error-soft);
-  flex: 1;
-}
-
-.disc-recording-cancel-btn {
-  background: var(--kr-bg-hover-strong);
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-md);
-  padding: 4px 10px;
-  cursor: pointer;
-  color: var(--kr-text-tertiary);
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.disc-recording-stop-btn {
-  background: rgba(var(--kr-error-rgb), 0.15);
-  border: 1px solid rgba(var(--kr-error-rgb), 0.3);
-  border-radius: var(--kr-r-md);
-  padding: 4px 10px;
-  cursor: pointer;
-  color: var(--kr-error);
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.disc-transcribing-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-4);
-  padding: 6px 12px;
-  margin-bottom: 8px;
-  border-radius: var(--kr-r-lg);
-  background: rgba(var(--kr-accent-rgb), 0.04);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.1);
-}
-
-.disc-transcribing-text {
-  font-size: var(--kr-fs-base);
-  color: rgba(var(--kr-accent-rgb), 0.7);
-}
-
-.disc-voice-cancel-btn {
-  background: var(--kr-bg-hover-strong);
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-md);
-  padding: 3px 10px;
-  cursor: pointer;
-  color: var(--kr-text-tertiary);
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
 }
 
 /* ── New discussion overlay ───────────────────────────── */
@@ -5420,76 +5172,6 @@ button.disc-contact-open {
   display: inline-flex;
   align-items: center;
   opacity: 0.6;
-}
-
-/* Global banner pinned at the top of the chat area when ANY discussion is
-   in test mode. Dual vocabulary: big user-friendly headline + a technical
-   subline (branch, restore, worktree) for devs. */
-.test-mode-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-3) var(--kr-sp-4);
-  margin: var(--kr-sp-2) var(--kr-sp-3) 0;
-  background: rgba(var(--kr-accent-rgb), 0.10);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.35);
-  border-radius: var(--kr-r-md);
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-}
-.test-mode-banner-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: rgba(var(--kr-accent-rgb), 0.20);
-  color: var(--kr-accent);
-}
-.test-mode-banner-body { flex: 1; min-width: 0; }
-.test-mode-banner-headline {
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-.test-mode-banner-subline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--kr-fs-2xs);
-  color: var(--kr-text-tertiary);
-  flex-wrap: wrap;
-}
-.test-mode-banner-subline code {
-  background: var(--kr-bg-scrim);
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 11px;
-}
-.test-mode-banner-sep { opacity: 0.45; }
-.test-mode-banner-disc {
-  font-style: italic;
-  opacity: 0.75;
-}
-.test-mode-banner-exit {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 12px;
-  background: var(--kr-bg-elevated);
-  color: var(--kr-text-primary);
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-sm);
-  font-weight: 600;
-  font-size: var(--kr-fs-2xs);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.test-mode-banner-exit:hover:not(:disabled) { background: var(--kr-bg-hover); }
-.test-mode-banner-exit:disabled {
-  opacity: 0.6;
-  cursor: wait;
 }
 
 /* ── Preflight modal (blocker + remediation choices) ───────── */
@@ -6997,22 +6679,11 @@ button.disc-contact-open {
   margin-top: var(--kr-sp-3);
 }
 
-.agent-readiness-notice {
+.agent-readiness-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--kr-sp-2);
-  margin: var(--kr-sp-2) var(--kr-sp-4);
-  padding: var(--kr-sp-2) var(--kr-sp-3);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-raised);
-  border: 1px solid var(--kr-border-subtle);
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-text-secondary);
-}
-
-.agent-readiness-notice[data-state="blocked"] {
-  border-color: rgba(var(--kr-warning-rgb), 0.28);
 }
 
 .agent-readiness-chip {

@@ -69,6 +69,8 @@ import {
 } from 'lucide-react';
 import { IconButton } from './ui/IconButton';
 import { Button } from './ui/Button';
+import { NoticeSlot } from './NoticeSlot';
+import { COMPOSER_NOTICES, type SlotNotice } from '../lib/noticeSlot';
 import { Menu, type MenuItem } from './ui/Menu';
 import { MarkdownEditor, type MarkdownEditorControls } from './MarkdownComposerTools';
 import { shortcutLabel } from '../lib/platformKeys';
@@ -79,6 +81,7 @@ import {
 } from '../lib/messageTargets';
 import { detectDelegation, type DelegationProposal } from '../lib/agentDelegation';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { useStableCallback } from '../hooks/useStableCallback';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
 import { externalAgentTargets } from '../lib/externalAgentIdentity';
 import { SkillVariablesBadge } from './SkillVariablesBadge';
@@ -1260,6 +1263,21 @@ export function ChatInput({
     }
   }, [sttState, discussionLanguage, voiceMode, updateChatInput, toast, t]);
 
+  // Stable callbacks: the notice slot takes its actions as data, not as JSX handlers.
+  const cancelVoiceCountdown = useStableCallback(() => {
+    if (voiceCountdownRef.current) { clearInterval(voiceCountdownRef.current); voiceCountdownRef.current = null; }
+    setVoiceCountdown(null);
+    setVoiceMode(false);
+  });
+
+  const cancelRecording = useStableCallback(() => {
+    sttCancelledRef.current = true;
+    mediaRecorderRef.current?.stop();
+    if (voiceMode) { setVoiceMode(false); }
+  });
+
+  const stopRecording = useStableCallback(() => { void handleMicToggle(); });
+
   // ─── Voice mode effects ──────────────────────────────────────────────────
 
   // Voice mode: auto-send after STT transcription fills chatInput
@@ -1536,58 +1554,43 @@ export function ChatInput({
     </div>
   );
 
+  const composerNotices: SlotNotice[] = [];
+  if (worktreeError) {
+    composerNotices.push({
+      id: 'workspaceError',
+      content: worktreeError,
+      action: { label: t('disc.loadRetry'), icon: <RotateCcw />, onClick: onWorktreeRetry },
+      onDismiss: onWorktreeErrorDismiss,
+    });
+  }
+  if (voiceCountdown !== null) {
+    composerNotices.push({
+      id: 'voiceCountdown',
+      content: `${t('disc.resumeListening')} ${voiceCountdown}`,
+      action: {
+        label: t('disc.cancelVoice'),
+        onClick: cancelVoiceCountdown,
+      },
+    });
+  }
+  if (sttState === 'recording') {
+    composerNotices.push({
+      id: 'recording',
+      content: t('disc.recording'),
+      action: [
+        { label: t('disc.cancelVoice'), icon: <X />, onClick: cancelRecording },
+        { label: voiceMode ? t('disc.sendVoice') : t('disc.stopRecording'), icon: <StopCircle />, onClick: stopRecording },
+      ],
+    });
+  }
+  if (sttState === 'loading') composerNotices.push({ id: 'sttLoading', content: t('disc.sttModelLoading') });
+  if (sttState === 'transcribing') composerNotices.push({ id: 'transcribing', content: t('disc.transcribing') });
+
   // ─── Render ──────────────────────────────────────────────────────────────
   return (
     <div className="disc-composer-wrap" data-disabled={disabled}>
-      {/* Voice mode countdown banner */}
-      {voiceCountdown !== null && (
-        <div className="disc-voice-countdown">
-          <span className="disc-voice-countdown-number">{voiceCountdown}</span>
-          <span className="disc-voice-countdown-text">{t('disc.resumeListening')}</span>
-          <button
-            className="disc-voice-cancel-btn"
-            onClick={() => {
-              if (voiceCountdownRef.current) { clearInterval(voiceCountdownRef.current); voiceCountdownRef.current = null; }
-              setVoiceCountdown(null);
-              setVoiceMode(false);
-            }}
-          >
-            {t('disc.cancelVoice')}
-          </button>
-        </div>
-      )}
-      {/* Recording indicator banner */}
-      {sttState === 'recording' && (
-        <div className="disc-recording-banner">
-          <span className="disc-recording-dot" />
-          <span className="disc-recording-text">{t('disc.recording')}</span>
-          <button
-            className="disc-recording-cancel-btn"
-            onClick={() => {
-              sttCancelledRef.current = true;
-              mediaRecorderRef.current?.stop();
-              if (voiceMode) { setVoiceMode(false); }
-            }}
-          >
-            <X size={10} /> {t('disc.cancelVoice')}
-          </button>
-          <button className="disc-recording-stop-btn" onClick={handleMicToggle}>
-            <StopCircle size={10} /> {voiceMode ? t('disc.sendVoice') : t('disc.stopRecording')}
-          </button>
-        </div>
-      )}
-      {sttState === 'loading' && (
-        <div className="disc-transcribing-banner">
-          <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} className="text-accent" />
-          <span className="disc-transcribing-text">{t('disc.sttModelLoading')}</span>
-        </div>
-      )}
-      {sttState === 'transcribing' && (
-        <div className="disc-transcribing-banner">
-          <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} className="text-accent" />
-          <span className="disc-transcribing-text">{t('disc.transcribing')}</span>
-        </div>
-      )}
+      {/* KT-1904 — the transient strips share one slot; what is being written stays below. */}
+      <NoticeSlot notices={composerNotices} sources={COMPOSER_NOTICES} className="disc-composer-notices" testId="composer-notices" />
 
       {/* Composer container — drag & drop + clipboard paste */}
       <div
@@ -1754,23 +1757,6 @@ export function ChatInput({
                 <X size={12} />
               </button>
             )}
-          </div>
-        )}
-
-        {/* Worktree error banner */}
-        {worktreeError && (
-          <div className="disc-worktree-error">
-            <AlertTriangle size={14} className="text-error flex-shrink-0" />
-            <span className="flex-1">{worktreeError}</span>
-            <button
-              className="disc-worktree-retry-btn"
-              onClick={onWorktreeRetry}
-            >
-              <RotateCcw size={10} /> Retry
-            </button>
-            <button className="disc-worktree-dismiss-btn" onClick={onWorktreeErrorDismiss}>
-              <X size={12} />
-            </button>
           </div>
         )}
 

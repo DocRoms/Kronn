@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { AgentReadinessNotice, AgentReadinessPanel } from '../AgentReadinessPanel';
+import { AgentReadinessPanel, AgentReadinessSummary } from '../AgentReadinessPanel';
 import { readinessFixPath, readinessMessage } from '../../lib/agentReadiness';
 import type { AgentReadiness } from '../../types/generated';
 
@@ -109,25 +109,29 @@ describe('AgentReadinessPanel', () => {
   });
 });
 
-describe('AgentReadinessNotice', () => {
-  it('shows the compact state of a room launched anyway, and can be dismissed', () => {
-    const onDismiss = vi.fn();
-    render(
-      <AgentReadinessNotice
+describe('AgentReadinessSummary', () => {
+  // KT-1904 — the text of the room's readiness notice; the thread slot dismisses it.
+  it('shows the compact state of a room launched anyway', () => {
+    const { container } = render(
+      <AgentReadinessSummary
         results={[
           result({ agent_type: 'Codex', status: 'ready', reason: 'ready', message_key: 'readiness.reason.ready' }),
           result({ secs: 90 }),
         ]}
-        onDismiss={onDismiss}
         t={t}
       />,
     );
-    const notice = screen.getByTestId('agent-readiness-notice');
-    expect(notice).toHaveAttribute('data-state', 'blocked');
-    expect(notice).toHaveTextContent('readiness.noticeLaunchedAnyway');
-    expect(notice).toHaveTextContent('✅ Codex');
-    expect(notice).toHaveTextContent('❌ OpenCode');
-    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
-    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(container).toHaveTextContent('readiness.noticeLaunchedAnyway');
+    expect(container).toHaveTextContent('✅ Codex');
+    expect(container).toHaveTextContent('❌ OpenCode');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('says the agents were checked when none blocks', () => {
+    const { container } = render(
+      <AgentReadinessSummary results={[result({ agent_type: 'Codex', status: 'ready', reason: 'ready', message_key: 'readiness.reason.ready' })]} t={t} />,
+    );
+    expect(container).toHaveTextContent('readiness.notice');
+    expect(container).not.toHaveTextContent('readiness.noticeLaunchedAnyway');
   });
 });

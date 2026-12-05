@@ -1,7 +1,6 @@
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
 import { workflowExecLines } from '../lib/agentExecLines';
-import { PAGE_PATHS, projectPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
-import { AppLink } from '../components/AppLink';
+import { projectPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import './DiscussionsPage.css';
 import { MessageBubble } from '../components/MessageBubble';
@@ -15,7 +14,8 @@ import {
 } from '../components/MessageVariants';
 import { BREAKPOINTS } from '../styles/designTokens';
 import { DiscussionNote } from '../components/DiscussionNote';
-import { DiscussionQuestionBanner } from '../components/DiscussionQuestionBanner';
+import { ThreadNotices } from '../components/ThreadNotices';
+import { Notice } from '../components/ui/Notice';
 import { WorkflowStepActivityBubble } from '../components/WorkflowStepActivityBubble';
 import { ImportantMessagesBar } from '../components/ImportantMessageCard';
 import { ImportantMessageForm } from '../components/ImportantMessageForm';
@@ -45,7 +45,6 @@ import { DiscussionNotesPanel } from '../components/DiscussionNotesPanel';
 import { DiscussionAssetsPanel } from '../components/DiscussionAssetsPanel';
 import { InlineMediaJob } from '../components/InlineMediaJob';
 import { BatchComparePanel } from '../components/BatchComparePanel';
-import { TestModeBanner } from '../components/TestModeBanner';
 import { TestModeModal } from '../components/TestModeModal';
 import type { TestModeBlocker } from '../types/extensions';
 import { DetailSidePanel } from '../components/detailPanels';
@@ -57,7 +56,6 @@ import { CollectionSidebarRail } from '../components/CollectionShell';
 import { NewDiscussionForm } from '../components/NewDiscussionForm';
 import type { NewDiscConfig } from '../components/NewDiscussionForm';
 import { AgentQuestionForm } from '../components/AgentQuestionForm';
-import { AgentReadinessNotice } from '../components/AgentReadinessPanel';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
 import { userError } from '../lib/userError';
 import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
@@ -88,8 +86,8 @@ import type { ToastFn } from '../hooks/useToast';
 import {
   Loader2,
   MessageSquare, AlertTriangle,
-  ShieldCheck, Check, Rocket, Play, Zap,
-  Menu, X, ExternalLink, WifiOff,
+  ShieldCheck, Check, Rocket, Play,
+  Menu, X, ExternalLink,
   Images,
   NotebookPen,
   GitBranch,
@@ -281,6 +279,23 @@ function getTtsWorker(): Worker {
 const EMPTY_ACTIONS: DiscussionAction[] = [];
 const EMPTY_TARGETS: MessageTarget[] = [];
 
+
+/** Briefing, bootstrap and validation rooms drive their own flow with their own calls to action. */
+function isSystemDisc(title: string): boolean {
+  return isBriefingDisc(title) || isBootstrapDisc(title) || isValidationDisc(title);
+}
+
+/** The room's project when it has no audit yet (its context is not loaded into the agent). */
+function unauditedProject(discussion: Discussion, projects: Project[]): { projectId: string; hasBriefing: boolean } | null {
+  if (!discussion.project_id || isSystemDisc(discussion.title)) return null;
+  const project = projects.find(p => p.id === discussion.project_id);
+  if (!project) return null;
+  const unaudited = project.audit_status === 'NoTemplate'
+    || project.audit_status === 'TemplateInstalled'
+    || project.audit_status === 'Bootstrapped';
+  if (!unaudited) return null;
+  return { projectId: project.id, hasBriefing: (project.briefing_notes ?? '').trim().length > 0 };
+}
 
 export function DiscussionsPage({
   projects,
@@ -3472,6 +3487,9 @@ export function DiscussionsPage({
   // the `exit` call will clear its fields and `refetchDiscussions` will
   // surface the next one if any.
   const discussionInTestMode = allDiscussions.find(d => !!d.test_mode_restore_branch);
+  const testModeNotice = discussionInTestMode
+    ? { discussion: discussionInTestMode, busy: testModeBusy, onExit: () => { void handleExitTestMode(discussionInTestMode.id); } }
+    : null;
 
   const handleContactAdd = useCallback(async (code: string) => {
     const result = await contactsApi.add(code);
@@ -4214,16 +4232,10 @@ export function DiscussionsPage({
 
       {/* Main area */}
       <div className="disc-chat-area">
-        {/* Global test-mode banner — pinned at the top of the chat area
-            regardless of which discussion is active, so switching discs
-            doesn't hide the "your main repo is on branch X" state. */}
-        {discussionInTestMode && (
-          <TestModeBanner
-            discussion={discussionInTestMode}
-            busy={testModeBusy}
-            onExit={() => { void handleExitTestMode(discussionInTestMode.id); }}
-            t={t}
-          />
+        {/* The test mode concerns the main repo, not one room: outside a room
+            its notice stays at the top; inside one it joins the room's slot. */}
+        {testModeNotice && !(activeDiscussion && !showNewDiscussion && !batchCompare) && (
+          <ThreadNotices testMode={testModeNotice} />
         )}
         {/* Preflight modal — opens when `test-mode/enter` responds with a
             blocker. Shows the offending files + lets the user pick the
@@ -4396,128 +4408,35 @@ export function DiscussionsPage({
             {/* Messages + one shared utility panel side by side */}
             <div className="disc-messages-git-row">
             <div className="disc-messages-col" data-replying={!!replyTarget}>
-            {realtimeReconnecting && (
-              <div className="disc-realtime-status" role="status" aria-live="polite">
-                <WifiOff size={14} aria-hidden="true" />
-                <span>{t('disc.realtimeReconnecting')}</span>
-                <Loader2 size={13} className="disc-realtime-status-spinner" aria-hidden="true" />
-              </div>
-            )}
-
-
-            {/* 0.8.3 (#280) — Audit-running warning. When an audit
-                is in progress on the same project, Kronn has filtered
-                `.mcp.json` down to the audit allowlist (~5 servers)
-                for perf. Discussions opened during this window see
-                the filtered subset; this banner explains why so the
-                user doesn't think their MCPs vanished. Auto-hides
-                when the audit finishes (8 s poll). Skipped for
-                system-managed discs (briefing/bootstrap/validation)
-                whose own CTAs already drive the flow. */}
-            {auditRunningOnActiveProject && activeDiscussion.project_id &&
-              !isBriefingDisc(activeDiscussion.title) &&
-              !isBootstrapDisc(activeDiscussion.title) &&
-              !isValidationDisc(activeDiscussion.title) && (
-              <div className="disc-cta-banner" data-variant="info">
-                <p className="disc-cta-text" data-variant="info">
-                  <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
-                  {t('audit.runningMcpFilterBanner')}
-                </p>
-              </div>
-            )}
-
-            {/* 0.8.3 (#276) — Unaudited-project warning banner.
-                Persistent banner shown at the top of any discussion on
-                a project whose audit hasn't been completed and validated.
-                New users discovering Kronn typically don't know there's
-                an AI audit step that pre-fills the agent's context — so
-                they spend tokens re-explaining their project on every
-                turn. This banner guides them through the right flow
-                (briefing → audit → validation) BEFORE they burn budget
-                on a context-less conversation.
-
-                Hidden for system-managed discussions (briefing /
-                bootstrap / validation), which have their own dedicated
-                CTAs further down and already drive the user toward the
-                next step. Also hidden once the project is `Audited` or
-                `Validated` — at that point the context is loaded into
-                the agent and the warning is just noise. */}
-            {(() => {
-              if (!activeDiscussion.project_id) return null;
-              if (
-                isBriefingDisc(activeDiscussion.title) ||
-                isBootstrapDisc(activeDiscussion.title) ||
-                isValidationDisc(activeDiscussion.title)
-              ) return null;
-              const proj = projects.find(p => p.id === activeDiscussion.project_id);
-              if (!proj) return null;
-              // Only fire on pre-audit states. Once `Audited` or
-              // `Validated`, the docs/ tree is loaded into context and
-              // the warning is obsolete.
-              const unaudited = proj.audit_status === 'NoTemplate'
-                || proj.audit_status === 'TemplateInstalled'
-                || proj.audit_status === 'Bootstrapped';
-              if (!unaudited) return null;
-
-              // Adaptive CTA based on briefing_notes presence.
-              // Empty briefing → push toward briefing first (multiplies
-              // audit quality by giving the agent business context).
-              // Briefing present → user already gave context, can jump
-              // straight to launching the audit from the project page.
-              const hasBriefing = (proj.briefing_notes ?? '').trim().length > 0;
-              const projectId = activeDiscussion.project_id;
-              return (
-                <div className="disc-cta-banner" data-variant="warning">
-                  <p className="disc-cta-text" data-variant="warning">
-                    <AlertTriangle size={14} />
-                    {hasBriefing
-                      ? t('audit.unauditedWarningWithBriefing')
-                      : t('audit.unauditedWarning')}
-                  </p>
-                  {/* Primary CTA adapts. With briefing → invite to
-                      launch the audit; without → invite to do the
-                      briefing first (which is a 10 min interactive
-                      flow that significantly improves audit quality). */}
-                  <button
-                    className="disc-cta-btn"
-                    data-variant="warning"
-                    {...newTabClickProps(projectPath(projectId))}
-                    onClick={() => onNavigate('projects', { projectId })}
-                  >
-                    {hasBriefing ? (
-                      <><Play size={12} /> {t('audit.unauditedCtaLaunch')}</>
-                    ) : (
-                      <><MessageSquare size={12} /> {t('audit.unauditedCtaBriefing')}</>
-                    )}
-                  </button>
-                </div>
-              );
-            })()}
-
-            {/* Vibe API mode notice */}
-            {activeDiscussion.agent === 'Vibe' && (
-              <div className="disc-agent-notice" data-agent="Vibe">
-                <span>⚠</span>
-                <span>Mode API directe — les outils MCP ne sont pas disponibles. Vibe répond en chat uniquement.</span>
-              </div>
-            )}
-
-            {/* Kiro output notice */}
-            {activeDiscussion.agent === 'Kiro' && (
-              <div className="disc-agent-notice" data-agent="Kiro">
-                <span>ℹ</span>
-                <span>Kiro CLI: output may include tool logs. <a href="https://github.com/kirodotdev/Kiro/issues/5006" target="_blank" rel="noopener noreferrer">Tracking issue</a></span>
-              </div>
-            )}
-
-
-            {/* KT-595 — a decision the room is waiting on, above the thread
-                rather than inside it: the message that asked scrolls away, the
-                need does not. */}
-            <DiscussionQuestionBanner
+            <ThreadNotices
+              key={activeDiscussion.id}
               discussionId={activeDiscussion.id}
               messageRevision={activeDiscussion.messages.at(-1)?.id}
-              onNavigate={handleReplyNavigate}
+              onRevealMessage={handleReplyNavigate}
+              agent={activeDiscussion.agent}
+              testMode={testModeNotice}
+              loadError={!loadedDiscussions[activeDiscussion.id] && detailLoadErrors[activeDiscussion.id]
+                ? { message: detailLoadErrors[activeDiscussion.id], onRetry: () => { void reloadDiscussion(activeDiscussion.id); } }
+                : null}
+              reconnecting={realtimeReconnecting}
+              agentDisabled={activeAgentDisabled
+                ? { agentLabel: AGENT_LABELS[activeDiscussion.agent] ?? activeDiscussion.agent, onOpenSettings: () => onNavigate('settings') }
+                : null}
+              readiness={readinessByDisc[activeDiscussion.id]
+                ? {
+                  results: readinessByDisc[activeDiscussion.id],
+                  onDismiss: () => setReadinessByDisc(prev => {
+                    const next = { ...prev };
+                    delete next[activeDiscussion.id];
+                    return next;
+                  }),
+                }
+                : null}
+              unaudited={(() => {
+                const pending = unauditedProject(activeDiscussion, projects);
+                return pending ? { ...pending, onOpenProject: () => onNavigate('projects', { projectId: pending.projectId }) } : null;
+              })()}
+              auditRunning={auditRunningOnActiveProject && !!activeDiscussion.project_id && !isSystemDisc(activeDiscussion.title)}
             />
 
             {/* KT-619 — find the steering cards without scrolling the whole
@@ -4537,21 +4456,6 @@ export function DiscussionsPage({
             >
               <MessageCompactContext.Provider value={compactMessageActions}>
               <MessageFoldContext.Provider value={messageFoldStore}>
-              {!loadedDiscussions[activeDiscussion.id] && detailLoadErrors[activeDiscussion.id] && (
-                <div className="disc-worktree-error" role="alert">
-                  <AlertTriangle size={14} className="text-error flex-shrink-0" />
-                  <span className="flex-1">
-                    {t('disc.loadFailed', detailLoadErrors[activeDiscussion.id])}
-                  </span>
-                  <button
-                    type="button"
-                    className="disc-worktree-retry-btn"
-                    onClick={() => { void reloadDiscussion(activeDiscussion.id); }}
-                  >
-                    {t('disc.loadRetry')}
-                  </button>
-                </div>
-              )}
               {transcriptElements}
 
               {(activeDiscussion.active_workflow_steps ?? []).map(step => (
@@ -4629,55 +4533,54 @@ export function DiscussionsPage({
                 // left is validating the audit, from the project.
                 if (auditDone && linkedValidation?.archived && validationState?.finished) {
                   return (
-                    <div className="disc-cta-banner" data-variant="accent">
-                      <p className="disc-cta-text" data-variant="accent">
-                        <ShieldCheck size={14} /> {t('audit.validationComplete')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="accent" {...newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null)} onClick={() => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id, projectAt: { view: 'audit' } }); }}>
-                        <Play size={12} /> {t('audit.goToProject')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="success" action={{
+                      label: t('audit.goToProject'),
+                      icon: <Play />,
+                      onClick: () => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id, projectAt: { view: 'audit' } }); },
+                      buttonProps: newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null),
+                    }}>
+                      {t('audit.validationComplete')}
+                    </Notice>
                   );
                 }
 
                 // State 3: Audit done + validation discussion exists → go to validation
                 if (auditDone && validationDisc) {
                   return (
-                    <div className="disc-cta-banner" data-variant="accent">
-                      <p className="disc-cta-text" data-variant="accent">
-                        <ShieldCheck size={14} /> {t('audit.auditDoneResume')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="accent" onClick={() => { setActiveDiscussionId(validationDisc.id); }}>
-                        <MessageSquare size={12} /> {t('audit.resumeValidation')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="success" action={{
+                      label: t('audit.resumeValidation'),
+                      icon: <MessageSquare />,
+                      onClick: () => { setActiveDiscussionId(validationDisc.id); },
+                    }}>
+                      {t('audit.auditDoneResume')}
+                    </Notice>
                   );
                 }
 
                 // State 2: Audit done but no validation yet (just finished, validation being created)
                 if (auditDone && !validationDisc) {
                   return (
-                    <div className="disc-cta-banner" data-variant="warning">
-                      <p className="disc-cta-text" data-variant="warning">
-                        <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> {t('audit.auditInProgress')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="warning" {...newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null)} onClick={() => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id }); }}>
-                        <Play size={12} /> {t('audit.goToProject')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="warning" action={{
+                      label: t('audit.goToProject'),
+                      icon: <Play />,
+                      onClick: () => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id }); },
+                      buttonProps: newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null),
+                    }}>
+                      {t('audit.auditInProgress')}
+                    </Notice>
                   );
                 }
 
                 // State 1: Briefing done, no audit yet → go launch audit
                 return (
-                  <div className="disc-cta-banner" data-variant="info">
-                    <p className="disc-cta-text" data-variant="info">
-                      <Check size={14} /> {t('audit.briefingDone')}
-                    </p>
-                    <button className="disc-cta-btn" data-variant="info" {...newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null)} onClick={() => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id }); }}>
-                      <Play size={12} /> {t('audit.goToProject')}
-                    </button>
-                  </div>
+                  <Notice className="disc-cta-notice" tone="info" action={{
+                    label: t('audit.goToProject'),
+                    icon: <Play />,
+                    onClick: () => { if (activeDiscussion.project_id) onNavigate('projects', { projectId: activeDiscussion.project_id }); },
+                    buttonProps: newTabClickProps(activeDiscussion.project_id ? projectPath(activeDiscussion.project_id) : null),
+                  }}>
+                    {t('audit.briefingDone')}
+                  </Notice>
                 );
               })()}
 
@@ -4693,37 +4596,33 @@ export function DiscussionsPage({
                 if (banner.kind === 'superseded') {
                   const currentId = banner.currentDiscussionId;
                   return (
-                    <div className="disc-cta-banner" data-variant="warning" data-testid="validation-superseded-banner">
-                      <p className="disc-cta-text" data-variant="warning">
-                        <AlertTriangle size={14} /> {t('audit.validationSuperseded')}
-                      </p>
-                      {currentId && (
-                        <button className="disc-cta-btn" data-variant="warning" onClick={() => { setActiveDiscussionId(currentId); }}>
-                          <MessageSquare size={12} /> {t('audit.resumeValidation')}
-                        </button>
-                      )}
-                    </div>
+                    <Notice
+                      className="disc-cta-notice"
+                      tone="warning"
+                      testId="validation-superseded-banner"
+                      action={currentId ? {
+                        label: t('audit.resumeValidation'),
+                        icon: <MessageSquare />,
+                        onClick: () => { setActiveDiscussionId(currentId); },
+                      } : undefined}
+                    >
+                      {t('audit.validationSuperseded')}
+                    </Notice>
                   );
                 }
                 // Finished, yet the server would refuse: show why, not a button.
                 if (banner.kind === 'blocked') {
                   return (
-                    <div className="disc-cta-banner" data-variant="warning" data-testid="validation-blocked-banner">
-                      <p className="disc-cta-text" data-variant="warning">
-                        <AlertTriangle size={14} /> {banner.block ? t(`auditTimeline.validation.block.${banner.block}`) : t('audit.validationComplete')}
-                      </p>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="warning" testId="validation-blocked-banner">
+                      {banner.block ? t(`auditTimeline.validation.block.${banner.block}`) : t('audit.validationComplete')}
+                    </Notice>
                   );
                 }
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <ShieldCheck size={14} /> {t('audit.validationComplete')}
-                    </p>
-                    <button
-                      className="disc-cta-btn"
-                      data-variant="accent"
-                      onClick={async () => {
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: t('audit.markValid'),
+                    icon: <Check />,
+                    onClick: async () => {
                         try {
                           await projectsApi.validateAudit(proj.id);
                           // This CTA confirms the audit, so it lands on the
@@ -4738,11 +4637,10 @@ export function DiscussionsPage({
                         } catch (error) {
                           toast(userError(error), 'error');
                         }
-                      }}
-                    >
-                      <Check size={12} /> {t('audit.markValid')}
-                    </button>
-                  </div>
+                    },
+                  }}>
+                    {t('audit.validationComplete')}
+                  </Notice>
                 );
               })()}
 
@@ -4760,14 +4658,10 @@ export function DiscussionsPage({
                 if (!onLaunchWorkflowFromPreset) return null;
                 const projectId = activeDiscussion.project_id;
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <Zap size={14} /> {t('audit.autopilotCtaText')}
-                    </p>
-                    <button
-                      className="disc-cta-btn"
-                      data-variant="accent"
-                      onClick={() => {
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: t('audit.autopilotCtaBtn'),
+                    icon: <Rocket />,
+                    onClick: () => {
                         // 0.8.3 — Switched from `ticket-to-pr` to
                         // `feasibility-autopilot`. The new preset adds
                         // a triage step that classifies every sub-task
@@ -4779,11 +4673,10 @@ export function DiscussionsPage({
                         // implementation (cf. EW-7247 stress test).
                         onLaunchWorkflowFromPreset('feasibility-autopilot', projectId);
                         onNavigate('workflows');
-                      }}
-                    >
-                      <Rocket size={12} /> {t('audit.autopilotCtaBtn')}
-                    </button>
-                  </div>
+                    },
+                  }}>
+                    {t('audit.autopilotCtaText')}
+                  </Notice>
                 );
               })()}
 
@@ -4800,14 +4693,13 @@ export function DiscussionsPage({
                   || streamedText.toUpperCase().includes('KRONN:BOOTSTRAP_COMPLETE');
                 if (!isComplete) return null;
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <Rocket size={14} /> {t('audit.bootstrapComplete')}
-                    </p>
-                    <button className="disc-cta-btn" data-variant="accent" onClick={async () => { await projectsApi.markBootstrapped(proj.id); refetchProjects(); refetchDiscussions(); }}>
-                      <Check size={12} /> {t('audit.markBootstrapped')}
-                    </button>
-                  </div>
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: t('audit.markBootstrapped'),
+                    icon: <Check />,
+                    onClick: async () => { await projectsApi.markBootstrapped(proj.id); refetchProjects(); refetchDiscussions(); },
+                  }}>
+                    {t('audit.bootstrapComplete')}
+                  </Notice>
                 );
               })()}
 
@@ -4847,10 +4739,19 @@ export function DiscussionsPage({
                   ...(Array.isArray(payload.child_workflows) ? payload.child_workflows : []).flatMap(workflowExecLines),
                 ];
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <Zap size={14} /> {t('wf.aiBundleReady', qpCount, qaCount, caCount)}
-                    </p>
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: t('wf.createBundleBtn', extras),
+                    icon: <Check />,
+                    onClick: async () => {
+                      try {
+                        await workflowsApi.createBundle(payload);
+                        onNavigate('workflows');
+                      } catch (e) {
+                        console.warn('Failed to create bundle:', e);
+                      }
+                    },
+                  }}>
+                    <p>{t('wf.aiBundleReady', qpCount, qaCount, caCount)}</p>
                     <p className="text-xs" data-testid="ai-created-disabled">{t('wf.aiCreatedDisabled')}</p>
                     {execLines.length > 0 && (
                       <div className="disc-cta-exec-lines">
@@ -4858,17 +4759,7 @@ export function DiscussionsPage({
                         <pre className="text-xs">{execLines.join('\n')}</pre>
                       </div>
                     )}
-                    <button className="disc-cta-btn" data-variant="accent" onClick={async () => {
-                      try {
-                        await workflowsApi.createBundle(payload);
-                        onNavigate('workflows');
-                      } catch (e) {
-                        console.warn('Failed to create bundle:', e);
-                      }
-                    }}>
-                      <Check size={12} /> {t('wf.createBundleBtn', extras)}
-                    </button>
-                  </div>
+                  </Notice>
                 );
               })()}
 
@@ -4897,10 +4788,19 @@ export function DiscussionsPage({
                 }
                 const execLines = workflowExecLines(payload);
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <Zap size={14} /> {t('wf.aiWorkflowReady')}
-                    </p>
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: t('wf.createThisWorkflow'),
+                    icon: <Check />,
+                    onClick: async () => {
+                      try {
+                        await workflowsApi.createAgentProposal(payload);
+                        onNavigate('workflows');
+                      } catch (e) {
+                        console.warn('Failed to create workflow:', e);
+                      }
+                    },
+                  }}>
+                    <p>{t('wf.aiWorkflowReady')}</p>
                     <p className="text-xs" data-testid="ai-created-disabled">{t('wf.aiCreatedDisabled')}</p>
                     {execLines.length > 0 && (
                       <div className="disc-cta-exec-lines">
@@ -4908,17 +4808,7 @@ export function DiscussionsPage({
                         <pre className="text-xs">{execLines.join('\n')}</pre>
                       </div>
                     )}
-                    <button className="disc-cta-btn" data-variant="accent" onClick={async () => {
-                      try {
-                        await workflowsApi.createAgentProposal(payload);
-                        onNavigate('workflows');
-                      } catch (e) {
-                        console.warn('Failed to create workflow:', e);
-                      }
-                    }}>
-                      <Check size={12} /> {t('wf.createThisWorkflow')}
-                    </button>
-                  </div>
+                  </Notice>
                 );
               })()}
 
@@ -4947,11 +4837,9 @@ export function DiscussionsPage({
                 const deployedVersion = getDeployedVersion(activeDiscussion.id);
                 if (deployedVersion != null) {
                   return (
-                    <div className="disc-cta-banner" data-variant="accent">
-                      <p className="disc-cta-text" data-variant="accent">
-                        {t('qp.deployedAtVersion', String(deployedVersion))}
-                      </p>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="success">
+                      {t('qp.deployedAtVersion', String(deployedVersion))}
+                    </Notice>
                   );
                 }
 
@@ -4978,15 +4866,11 @@ export function DiscussionsPage({
                 const isDeploying = deployingQpDiscId === activeDiscussion.id;
 
                 return (
-                  <div className="disc-cta-banner" data-variant="accent">
-                    <p className="disc-cta-text" data-variant="accent">
-                      <Zap size={14} /> {t('qp.improvedReady')}
-                    </p>
-                    <button
-                      className="disc-cta-btn"
-                      data-variant="accent"
-                      disabled={isDeploying}
-                      onClick={async () => {
+                  <Notice className="disc-cta-notice" tone="success" action={{
+                    label: isDeploying ? t('qp.deployInProgress') : t('qp.deployImproved'),
+                    icon: isDeploying ? <Loader2 className="spin" /> : <Check />,
+                    buttonProps: { disabled: isDeploying },
+                    onClick: async () => {
                         // useRef guard against a fast double-click — the
                         // `disabled` prop is closure-stale for ~1 paint
                         // after setState. Cf. [[feedback_race_guards]].
@@ -5032,19 +4916,10 @@ export function DiscussionsPage({
                           deployingQpRef.current = false;
                           setDeployingQpDiscId(null);
                         }
-                      }}
-                    >
-                      {isDeploying ? (
-                        <>
-                          <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> {t('qp.deployInProgress')}
-                        </>
-                      ) : (
-                        <>
-                          <Check size={12} /> {t('qp.deployImproved')}
-                        </>
-                      )}
-                    </button>
-                  </div>
+                    },
+                  }}>
+                    {t('qp.improvedReady')}
+                  </Notice>
                 );
               })()}
 
@@ -5070,31 +4945,25 @@ export function DiscussionsPage({
 
                 if (upper.includes('KRONN:REPO_READY')) {
                   return (
-                    <div className="disc-cta-banner" data-variant="info">
-                      <p className="disc-cta-text" data-variant="info">
-                        <Check size={14} /> {t('bootstrap.repoReady')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="info" onClick={() => {
-                        handleSendMessage(t('bootstrap.repoValidated'));
-                      }}>
-                        <Play size={12} /> {t('bootstrap.analyzeArchitecture')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="info" action={{
+                      label: t('bootstrap.analyzeArchitecture'),
+                      icon: <Play />,
+                      onClick: () => { handleSendMessage(t('bootstrap.repoValidated')); },
+                    }}>
+                      {t('bootstrap.repoReady')}
+                    </Notice>
                   );
                 }
 
                 if (upper.includes('KRONN:ARCHITECTURE_READY')) {
                   return (
-                    <div className="disc-cta-banner" data-variant="info">
-                      <p className="disc-cta-text" data-variant="info">
-                        <Check size={14} /> {t('bootstrap.architectureReady')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="info" onClick={() => {
-                        handleSendMessage(t('bootstrap.architectureValidated'));
-                      }}>
-                        <Play size={12} /> {t('bootstrap.generatePlan')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="info" action={{
+                      label: t('bootstrap.generatePlan'),
+                      icon: <Play />,
+                      onClick: () => { handleSendMessage(t('bootstrap.architectureValidated')); },
+                    }}>
+                      {t('bootstrap.architectureReady')}
+                    </Notice>
                   );
                 }
 
@@ -5104,16 +4973,13 @@ export function DiscussionsPage({
                 // an explicit "plan" header. Same CTA fires the issue creation.
                 if (upper.includes('KRONN:PLAN_READY') || upper.includes('KRONN:STRUCTURE_READY')) {
                   return (
-                    <div className="disc-cta-banner" data-variant="accent">
-                      <p className="disc-cta-text" data-variant="accent">
-                        <Check size={14} /> {t('bootstrap.planReady')}
-                      </p>
-                      <button className="disc-cta-btn" data-variant="accent" onClick={() => {
-                        handleSendMessage(t('bootstrap.planValidated'));
-                      }}>
-                        <Play size={12} /> {t('bootstrap.createIssues')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="success" action={{
+                      label: t('bootstrap.createIssues'),
+                      icon: <Play />,
+                      onClick: () => { handleSendMessage(t('bootstrap.planValidated')); },
+                    }}>
+                      {t('bootstrap.planReady')}
+                    </Notice>
                   );
                 }
 
@@ -5124,43 +4990,31 @@ export function DiscussionsPage({
                 if (upper.includes('KRONN:ISSUES_READY') || upper.includes('KRONN:ISSUES_CREATED')) {
                   const proj = projects.find(p => p.id === activeDiscussion.project_id);
                   return (
-                    <div className="disc-cta-banner" data-variant="accent">
-                      <p className="disc-cta-text" data-variant="accent">
-                        <Check size={14} /> {t('bootstrap.issuesCreated')}
-                      </p>
-                      {/* Dev kickoff (0.7.1) — closes the bootstrap_plus flow.
-                       *  Pre-fix the user had to manually create a new
-                       *  discussion or fire a Batch QP to start coding on
-                       *  the first issue. This CTA opens NewDiscussionForm
-                       *  prefilled with a localized "start coding on
-                       *  issue #1" prompt, scoped to the same project,
-                       *  unlocked so the user can tweak before sending. */}
-                      {proj && onSetDiscPrefill && (
-                        <button
-                          className="disc-cta-btn"
-                          data-variant="accent"
-                          onClick={() => {
-                            onSetDiscPrefill({
-                              projectId: proj.id,
-                              title: t('bootstrap.devKickoffTitle'),
-                              prompt: t('bootstrap.devKickoffPrompt'),
-                              // Unlocked: the user often wants to edit (pick
-                              // a different issue number, add constraints,
-                              // etc.) before firing.
-                              locked: false,
-                            });
-                            onNavigate('discussions', { projectId: proj.id });
-                          }}
-                        >
-                          <Play size={12} /> {t('bootstrap.startDev')}
-                        </button>
-                      )}
-                      <button className="disc-cta-btn" data-variant="accent" {...newTabClickProps(proj ? projectPath(proj.id) : null)} onClick={() => {
-                        if (proj) onNavigate('projects', { projectId: proj.id });
-                      }}>
-                        <Check size={12} /> {t('bootstrap.viewProject')}
-                      </button>
-                    </div>
+                    <Notice className="disc-cta-notice" tone="success" action={[
+                      // Dev kickoff (0.7.1): a new room prefilled with "start on issue #1", left
+                      // unlocked so the issue or the constraints can be changed before sending.
+                      ...(proj && onSetDiscPrefill ? [{
+                        label: t('bootstrap.startDev'),
+                        icon: <Play />,
+                        onClick: () => {
+                          onSetDiscPrefill({
+                            projectId: proj.id,
+                            title: t('bootstrap.devKickoffTitle'),
+                            prompt: t('bootstrap.devKickoffPrompt'),
+                            locked: false,
+                          });
+                          onNavigate('discussions', { projectId: proj.id });
+                        },
+                      }] : []),
+                      {
+                        label: t('bootstrap.viewProject'),
+                        icon: <Check />,
+                        onClick: () => { if (proj) onNavigate('projects', { projectId: proj.id }); },
+                        buttonProps: newTabClickProps(proj ? projectPath(proj.id) : null),
+                      },
+                    ]}>
+                      {t('bootstrap.issuesCreated')}
+                    </Notice>
                   );
                 }
 
@@ -5248,32 +5102,6 @@ export function DiscussionsPage({
                 </div>
               </div>
             </div>
-
-            {/* Disabled agent banner */}
-            {activeAgentDisabled && activeDiscussion && (
-              <div className="disc-agent-disabled-banner">
-                <AlertTriangle size={12} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
-                <span className="disc-agent-disabled-text">
-                  {t('disc.agentDisabled', AGENT_LABELS[activeDiscussion.agent] ?? activeDiscussion.agent)}
-                  {' — '}
-                  <AppLink className="kr-inline-link" to={PAGE_PATHS.settings} onNavigate={() => onNavigate('settings')}>
-                    {t('disc.agentDisabledLink')}
-                  </AppLink>
-                </span>
-              </div>
-            )}
-
-            {readinessByDisc[activeDiscussion.id] && (
-              <AgentReadinessNotice
-                results={readinessByDisc[activeDiscussion.id]}
-                onDismiss={() => setReadinessByDisc(prev => {
-                  const next = { ...prev };
-                  delete next[activeDiscussion.id];
-                  return next;
-                })}
-                t={t}
-              />
-            )}
 
             {/* Structured agent questions form (0.3.5) — surfaced when the
                 latest agent message contains `{{var}}: question` entries.
