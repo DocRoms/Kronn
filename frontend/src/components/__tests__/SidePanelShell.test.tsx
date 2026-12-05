@@ -480,6 +480,39 @@ describe('SidePanelShell — the shared Drawer (KT-1900)', () => {
     expect(readFileSync(join(SRC, 'components', 'SidePanelShell.tsx'), 'utf8')).not.toContain('side-panel-shell-spacer');
   });
 
+  // KT-2247 — « Détails » and « Activité » share one slot at the end edge.
+  it('closes the panel already open when another one opens, and keeps the newer one\'s column', () => {
+    narrow(false);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { width: this.classList.contains('side-panel-shell') ? 480 : 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    function Two() {
+      const [open, setOpen] = useState<Record<'a' | 'b', boolean>>({ a: true, b: false });
+      const shell = (id: 'a' | 'b') => (
+        <SidePanelShell
+          testId={`shell-${id}`} title={id} railLabel="Views" closeLabel="Close" items={[]} activeId=""
+          onSelect={() => {}} onClose={() => setOpen(current => ({ ...current, [id]: false }))}
+        >
+          <p>{id}</p>
+        </SidePanelShell>
+      );
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(current => ({ ...current, b: true }))}>Open b</button>
+          {open.a && shell('a')}
+          {open.b && shell('b')}
+        </>
+      );
+    }
+    render(<Two />);
+    expect(screen.getByTestId('shell-a')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open b' }));
+    expect(screen.queryByTestId('shell-a')).toBeNull();
+    expect(screen.getByTestId('shell-b')).toBeInTheDocument();
+    expect(document.documentElement.style.getPropertyValue('--side-panel-docked-w')).toBe('480px');
+    rect.mockRestore();
+  });
+
   it('reserves nothing under 640 px, where it is modal over the page', () => {
     narrow(true);
     render(<Opener />);

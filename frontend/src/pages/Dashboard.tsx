@@ -788,6 +788,7 @@ export function Dashboard({ onReset }: DashboardProps) {
               help button, and also carries the outage and server errors. */}
           <ActivityBell
             onOpenLink={link => openActivityLink(nav, link)}
+            locationKey={pathname}
             onActionSettled={() => {
               // The nav badges read the workflow list and the audit tracker.
               refetchWorkflows();

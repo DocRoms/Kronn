@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ActivityRow } from '../../types/generated';
-import { categoryOfRow, countByCategory, filterStorageKey, readFilter, writeFilter } from '../activityFilters';
+import { FILTER_STORAGE_KEY, categoryOfRow, countByCategory, readFilter, writeFilter } from '../activityFilters';
 
 const row = (type: string, link?: ActivityRow['link']): ActivityRow => ({
   id: type, type, compartment: 'running', state: 'running', source: 't', title: type,
@@ -28,16 +28,16 @@ describe('categories', () => {
 describe('the remembered filter', () => {
   beforeEach(() => { localStorage.clear(); });
 
-  it('is All until a choice is made, and each tab remembers its own', () => {
-    expect(readFilter('progress')).toBe('all');
-    writeFilter('progress', 'automations');
-    writeFilter('notifications', 'kronn');
-    expect(readFilter('progress')).toBe('automations');
-    expect(readFilter('notifications')).toBe('kronn');
+  it('is All until a choice is made, then the last choice', () => {
+    expect(readFilter()).toBe('all');
+    writeFilter('automations');
+    expect(readFilter()).toBe('automations');
+    writeFilter('kronn');
+    expect(readFilter()).toBe('kronn');
   });
 
   it('falls back to All on a value it does not know', () => {
-    localStorage.setItem(filterStorageKey('progress'), 'nonsense');
-    expect(readFilter('progress')).toBe('all');
+    localStorage.setItem(FILTER_STORAGE_KEY, 'nonsense');
+    expect(readFilter()).toBe('all');
   });
 });
