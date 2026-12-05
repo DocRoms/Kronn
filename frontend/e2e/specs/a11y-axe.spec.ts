@@ -240,7 +240,8 @@ const ROUTES: PageRoute[] = [
         // form (file, project): with no page, the only form of the route.
         name: 'import dialog and form', kind: ['dialog', 'form'],
         open: async page => {
-          await page.getByRole('button', { name: 'Importer un Artifact' }).click();
+          // KT-1897 — the list's +; the empty states offer the same import.
+          await page.locator('.collection-shell-titlebar').getByRole('button', { name: 'Importer un Artifact' }).click();
           return opened(page, '.artifact-import-dialog[role="dialog"]');
         },
       },

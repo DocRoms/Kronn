@@ -167,7 +167,7 @@ describe('Discussions row — everything stays reachable', () => {
 
   it('list bar: "+", then "…" with Select, import and mark all read, then collapse', () => {
     const props = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'disc.new' }));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.newTitle' }));
     expect(props.onNewDiscussion).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));

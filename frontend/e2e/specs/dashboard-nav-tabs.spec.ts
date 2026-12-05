@@ -16,8 +16,9 @@ test.describe('Dashboard — every nav tab loads', () => {
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
     await dashboard.clickProjects();
-    // The Projets page exposes "Ajouter un projet" / "Add a project" CTA.
-    await expect(page.getByRole('button', { name: /Ajouter un projet|Add a project/i })).toBeVisible({ timeout: 5_000 });
+    // The Projets page exposes "Ajouter un projet" / "Add a project" as the list's +
+    // (KT-1897: an empty list and the empty detail offer it too).
+    await expect(page.locator('.collection-shell-titlebar').getByRole('button', { name: /Ajouter un projet|Add a project/i })).toBeVisible({ timeout: 5_000 });
   });
 
   test('Automatisation tab loads', async ({ page }) => {

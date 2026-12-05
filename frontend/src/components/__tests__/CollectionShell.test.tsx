@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import { CollectionShell, type CollectionAction } from '../CollectionShell';
 import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 type Item = { id: string; name: string; favorite: boolean; archived?: boolean };
 const items: Item[] = [{ id: 'one', name: 'One', favorite: true }, { id: 'two', name: 'Two', favorite: false, archived: true }];
@@ -16,6 +17,8 @@ vi.mock('../../lib/I18nContext', () => {
 });
 
 const collectionShellCss = readFileSync(resolve(process.cwd(), 'src/components/CollectionShell.css'), 'utf8');
+
+const EMPTY = { firstUse: { title: 'Nothing yet' }, noResult: { title: 'Nothing found' } };
 
 const archiveAction: CollectionAction<Item> = { id: 'archive', label: 'Archive selected', icon: <Archive />, onSelect: () => {} };
 
@@ -33,7 +36,7 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const { ids: persistedFavoriteIds, toggle: togglePersistedFavorite } = usePersistentIdSet(`kronn:test-collection-favorites:${ariaLabel}`, items.map(item => item.id), true);
-  return <CollectionShell<Item>
+  return <CollectionShell<Item> empty={EMPTY}
     ariaLabel={ariaLabel} title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
     getItemPath={withPaths ? item => `/things/${item.id}` : undefined}
     isFavorite={item => persistentFavorites ? persistedFavoriteIds.has(item.id) : item.favorite}
@@ -46,7 +49,7 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
     actions={[{ ...archiveAction, onSelect: selected => setSelectedId(selected.map(item => item.id).join(',')) }]}
     isMobile={mobile} sidebarOpen={sidebarOpen} onSidebarOpenChange={setSidebarOpen} labels={labels}
-    slots={{ renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p>, renderEmpty: () => <>Nothing found</> }}
+    slots={{ renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p> }}
   />;
 }
 
@@ -144,7 +147,7 @@ describe('CollectionShell', () => {
       const [result, setResult] = useState('');
       return <>
         <output>{result}</output>
-        <CollectionShell<Item>
+        <CollectionShell<Item> empty={EMPTY}
           ariaLabel="Managed collection" title="Projects" titleCount={items.length}
           items={items} getId={item => item.id} getLabel={item => item.name}
           persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
@@ -178,7 +181,7 @@ describe('CollectionShell', () => {
   });
 
   it('draws every list bar as the page actions, then "…", then the collapse control (KT-1866)', () => {
-    const { container } = render(<CollectionShell<Item>
+    const { container } = render(<CollectionShell<Item> empty={EMPTY}
       ariaLabel="Ordered collection" title="Projects" items={items} getId={item => item.id} getLabel={item => item.name}
       persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
       selectedId={null} onSelect={() => {}} selectedIds={new Set()} onSelectedIdsChange={() => {}} actions={[archiveAction]}
@@ -196,7 +199,7 @@ describe('CollectionShell', () => {
     function SidebarOnlyFixture() {
       const [sidebarOpen, setSidebarOpen] = useState(true);
       return <div className="host-layout">
-        <CollectionShell<Item>
+        <CollectionShell<Item> empty={EMPTY}
           sidebarOnly
           ariaLabel="Sidebar-only collection"
           title="Pages"
@@ -232,7 +235,7 @@ describe('CollectionShell', () => {
       return <>
         <button type="button" onClick={() => setCurrentItems([items[0]])}>Refresh</button>
         <output>{[...selectedIds].sort().join(',')}</output>
-        <CollectionShell<Item>
+        <CollectionShell<Item> empty={EMPTY}
           ariaLabel="Refreshing collection" title="Things" items={currentItems} getId={item => item.id} getLabel={item => item.name}
           persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
           selectedId={null} onSelect={() => {}} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds} labels={labels}
@@ -248,7 +251,7 @@ describe('CollectionShell', () => {
 
   it('restores menu-trigger focus after a menu action or outside pointer dismissal', async () => {
     const refresh = vi.fn();
-    render(<CollectionShell<Item>
+    render(<CollectionShell<Item> empty={EMPTY}
       ariaLabel="Menu collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
       persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
       selectedId="one" onSelect={() => {}}
@@ -269,7 +272,7 @@ describe('CollectionShell', () => {
   });
 
   it('moves through enabled "…" menu items with Arrow keys, Home, and End', async () => {
-    render(<CollectionShell<Item>
+    render(<CollectionShell<Item> empty={EMPTY}
       ariaLabel="Menu collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
       persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
       selectedId="one" onSelect={() => {}}
@@ -305,7 +308,7 @@ describe('CollectionShell', () => {
   it('draws the design-system search field with its inline clear and the compact actions', () => {
     function SearchFixture() {
       const [query, setQuery] = useState('draft');
-      return <CollectionShell<Item>
+      return <CollectionShell<Item> empty={EMPTY}
         ariaLabel="Search collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
         selectedId={null} onSelect={() => {}} labels={labels}
@@ -381,7 +384,7 @@ describe('CollectionShell', () => {
       const [query, setQuery] = useState('');
       const [favoritesOnly, setFavoritesOnly] = useState(false);
       const [selectedId, setSelectedId] = useState<string | null>('one');
-      return <CollectionShell<Item>
+      return <CollectionShell<Item> empty={EMPTY}
         ariaLabel="Sectioned collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly, collapsedSections: new Set(['folded']) }}
         selectedId={selectedId} onSelect={setSelectedId} labels={labels}
@@ -406,7 +409,7 @@ describe('CollectionShell', () => {
     function GlobalShortcutFixture() {
       const [query, setQuery] = useState('');
       const [favoritesOnly, setFavoritesOnly] = useState(false);
-      return <CollectionShell<Item>
+      return <CollectionShell<Item> empty={EMPTY}
         ariaLabel="Global shortcut collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
         selectedId={null} onSelect={() => {}} globalSearchShortcut labels={labels}
@@ -423,7 +426,7 @@ describe('CollectionShell', () => {
     const five: Item[] = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, name: `Item ${id.toUpperCase()}`, favorite: false }));
     function SelectionFixture({ onDelete = () => {}, onArchive = () => {} }: { onDelete?: Run; onArchive?: Run }) {
       const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-      return <CollectionShell<Item>
+      return <CollectionShell<Item> empty={EMPTY}
         ariaLabel="Selectable" title="Things" items={five} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
         selectedId={null} onSelect={() => {}} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
@@ -535,5 +538,92 @@ describe('CollectionShell', () => {
       fireEvent.click(menuTrigger);
       expect(screen.getByRole('menuitem', { name: 'Auto layout' })).toBeInTheDocument();
     });
+  });
+});
+
+// KT-1897 — the shell draws the three empty cases with EmptyState, each with its action.
+describe('CollectionShell — empty states (KT-1897)', () => {
+  function EmptyFixture({ list = items, initialSelected = null, loadState, onCreate = () => {}, onClear }: {
+    list?: Item[]; initialSelected?: string | null; loadState?: 'loading' | 'failed'; onCreate?: () => void; onClear?: () => void;
+  }) {
+    const [query, setQuery] = useState('');
+    const [favoritesOnly, setFavoritesOnly] = useState(false);
+    const [selectedId, setSelectedId] = useState<string | null>(initialSelected);
+    return <CollectionShell<Item>
+      ariaLabel="Things" title="Things" items={list} getId={item => item.id} getLabel={item => item.name}
+      isFavorite={item => item.favorite}
+      persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
+      selectedId={selectedId} onSelect={setSelectedId} labels={labels}
+      createAction={{ label: 'New thing', onSelect: onCreate }}
+      loadState={loadState}
+      empty={{
+        firstUse: { title: 'No thing yet', description: 'A thing holds things.' },
+        noResult: { title: 'No thing matches', onClear },
+        nothingSelected: { title: 'No thing open', description: 'Open one, or add one.' },
+      }}
+      slots={{ renderDetail: item => item ? <p>Detail: {item.name}</p> : <p>Overview</p> }}
+    />;
+  }
+  const sidebar = () => screen.getByRole('complementary', { name: 'Things' });
+  const detail = () => document.querySelector('.collection-shell-detail') as HTMLElement;
+
+  it('offers the create action on an empty store, the detail\'s being the one solid button', () => {
+    const onCreate = vi.fn();
+    render(<EmptyFixture list={[]} onCreate={onCreate} />);
+    const first = within(sidebar()).getByText('No thing yet').closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('A thing holds things.');
+    const listCreate = within(first).getByRole('button', { name: 'New thing' });
+    expect(listCreate).toHaveAttribute('data-variant', 'neutral');
+    fireEvent.click(listCreate);
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(within(detail()).getByText('No thing open').closest('.ui-empty-state')).toHaveAttribute('data-kind', 'nothingSelected');
+    fireEvent.click(expectOnePrimary('New thing'));
+    expect(onCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the search and the filters from a query with no match, then gives the focus to the search', () => {
+    const onClear = vi.fn();
+    render(<EmptyFixture onClear={onClear} />);
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    const none = within(sidebar()).getByText('No thing matches').closest('.ui-empty-state') as HTMLElement;
+    expect(none).toHaveAttribute('data-kind', 'noResult');
+    // A store with items never reads as a first use.
+    expect(screen.queryByText('No thing yet')).toBeNull();
+    fireEvent.click(within(none).getByRole('button', { name: 'collection.clearFilters' }));
+    expect(search).toHaveValue('');
+    expect(search).toHaveFocus();
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'One' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Two' })).toBeInTheDocument();
+    expect(document.querySelector('.ui-empty-state[data-kind="noResult"]')).toBeNull();
+  });
+
+  it('shows the nothing-selected state with the create action above the page\'s own detail, and leaves it once a row opens', () => {
+    const onCreate = vi.fn();
+    render(<EmptyFixture onCreate={onCreate} />);
+    const state = within(detail()).getByText('No thing open').closest('.ui-empty-state') as HTMLElement;
+    expect(state).toHaveTextContent('Open one, or add one.');
+    // The page's own content for no selection (an overview) still follows it.
+    expect(state.nextElementSibling).toHaveTextContent('Overview');
+    fireEvent.click(expectOnePrimary('New thing'));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(within(sidebar()).getByRole('button', { name: 'New thing' })).toHaveAttribute('data-variant', 'neutral');
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+    expect(screen.queryByText('No thing open')).toBeNull();
+    expect(screen.getByText('Detail: One')).toBeInTheDocument();
+  });
+
+  it('shows a loader while loading and no empty state once the load failed', () => {
+    const { rerender } = render(<EmptyFixture list={[]} loadState="loading" />);
+    expect(within(sidebar()).getByText('common.loading')).toBeInTheDocument();
+    expect(document.querySelector('.ui-empty-state')).toBeNull();
+    expect(within(detail()).getByText('Overview')).toBeInTheDocument();
+    rerender(<EmptyFixture list={[]} loadState="failed" />);
+    expect(screen.queryByText('common.loading')).toBeNull();
+    expect(document.querySelector('.ui-empty-state')).toBeNull();
   });
 });

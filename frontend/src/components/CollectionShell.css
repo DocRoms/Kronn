@@ -37,16 +37,7 @@
 .collection-shell-list { flex: 1; margin: 0; overflow-y: auto; padding: var(--kr-sp-2); list-style: none; }
 .collection-shell-row-button { flex: 1; min-width: 0; padding: var(--kr-sp-2); border: 0; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-primary); font: inherit; text-align: left; cursor: pointer; }
 .collection-shell-row-button:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: -2px; }
-.collection-shell-empty { padding: var(--kr-sp-5) var(--kr-sp-3); color: var(--kr-text-muted); text-align: center; }
-.collection-shell-empty-action { display: flex; margin: var(--kr-sp-3) auto 0; }
 .collection-shell-detail { position: relative; flex: 1; min-width: 0; overflow: auto; padding: var(--kr-sp-4); }
-.collection-shell-detail-empty-hint {
-  display: flex;
-  min-height: 240px;
-  align-items: center;
-  justify-content: center;
-  color: var(--kr-text-faint);
-}
 .collection-shell-menu { position: absolute; top: calc(100% + var(--kr-sp-1)); right: 0; display: grid; min-width: 240px; max-width: min(320px, calc(100vw - 32px)); padding: var(--kr-sp-1); border: 1px solid var(--kr-border-strong); border-radius: var(--kr-r-md); background: var(--kr-bg-elevated); box-shadow: var(--kr-shadow-lg); }
 .collection-shell-menu button { display: flex; align-items: center; gap: var(--kr-sp-2); min-height: 34px; padding: 6px var(--kr-sp-2); border: 0; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-primary); font: inherit; font-size: var(--kr-fs-md); line-height: 1.3; text-align: left; white-space: nowrap; cursor: pointer; }
 .collection-shell-menu button > svg { flex-shrink: 0; }
@@ -180,4 +171,13 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--kr-space-1);
+}
+
+/* One look and one size for the list bar's buttons: the IconButtons (+, the page
+   action) drop their fill like the shell's own icons, which take the touch size. */
+.collection-shell-title-actions .ui-icon-button { border-color: var(--kr-border); background-color: transparent; }
+@media (pointer: coarse) {
+  .collection-shell-titlebar .collection-shell-icon,
+  .collection-shell-titlebar .kr-context-help-trigger,
+  .collection-shell-titlebar .collection-shell-collapse-button { flex-basis: var(--kr-control-h-touch); width: var(--kr-control-h-touch); height: var(--kr-control-h-touch); }
 }

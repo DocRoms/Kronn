@@ -107,16 +107,26 @@ describe('ProjectList — missing-path banner', () => {
     expect(screen.getByRole('complementary', { name: 'projects.title' })).toHaveClass('collection-shell-sidebar');
   });
 
-  it('renders the project empty state through the real collection adapter', () => {
-    renderList([]);
-    expect(screen.getByText('projects.emptyHint')).toBeInTheDocument();
+  it('renders the project empty states through the real collection adapter', () => {
+    const onAddProject = vi.fn();
+    renderList([], false, onAddProject);
+    // KT-1897 — the list offers Add a project, neutral; the detail holds the solid one.
+    const first = screen.getByText('projects.empty.title').closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('projects.empty.description');
+    fireEvent.click(within(first).getByRole('button', { name: 'projects.bootstrap' }));
+    const nothing = screen.getByText('projects.master.title').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(nothing).toHaveTextContent('projects.master.select');
+    fireEvent.click(expectOnePrimary('projects.bootstrap'));
+    expect(onAddProject).toHaveBeenCalledTimes(2);
   });
 
   // KT-1868 — projects exist but the default filter hides them: not "no project yet".
   it('says "no match" rather than "no project yet" when a filter hides every project', () => {
     renderList([proj('p1', 'Hidden', '/repos/.hidden', true)]);
-    expect(screen.getByText('projects.emptySearch')).toBeInTheDocument();
-    expect(screen.queryByText('projects.emptyHint')).toBeNull();
+    expect(screen.getByText('projects.emptySearch').closest('.ui-empty-state')).toHaveAttribute('data-kind', 'noResult');
+    expect(screen.queryByText('projects.empty.title')).toBeNull();
   });
 
   it('keeps the loading state inside the mounted master/detail shell', () => {
@@ -124,17 +134,17 @@ describe('ProjectList — missing-path banner', () => {
 
     const shell = container.querySelector('.project-shell');
     expect(shell).not.toBeNull();
-    expect(shell?.querySelector('.collection-shell-sidebar .project-sidebar-loading')).not.toBeNull();
+    expect(shell?.querySelector('.collection-shell-sidebar [role="status"]')).toHaveTextContent('common.loading');
     expect(shell?.querySelector('.collection-shell-detail > .project-detail-loading'))
       .toHaveTextContent('projects.loading');
     expect(container.querySelector('.dash-loading-bar')).toBeNull();
-    expect(screen.queryByText('projects.emptyHint')).toBeNull();
+    expect(container.querySelector('.ui-empty-state')).toBeNull();
   });
 
   it('covers the narrow rail, empty list, selection, and open menu on the real project list', () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const { rerender } = renderList([]);
-    expect(screen.getByText('projects.emptyHint')).toBeInTheDocument();
+    const { rerender } = renderList([], false, noop);
+    expect(screen.getByText('projects.empty.title')).toBeInTheDocument();
 
     rerender(
       <ProjectList

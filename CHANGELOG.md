@@ -192,6 +192,15 @@ Release notes for 0.9.3 and earlier are available in the
   a row's own archive or delete; the browser's confirm box is gone from the
   lists. Every bulk action is kept: Artifacts' mosaic layouts become a menu of
   the bar.
+- Lists: an empty list says why and offers the way out, the same way on the
+  six pages (KT-1897). With nothing yet, one sentence and the page's create
+  button (Add a project, New discussion, Add a task, Import an Artifact,
+  Create or import, Add a plugin); with no match, « Clear filters » empties
+  the search and the filters. With nothing open, the detail area offers the
+  same create button as the screen's one solid action, and the list's + is
+  never solid; Plugins and Automation keep their overview under it. While the
+  list loads it shows a loader, and a failed load no longer reads as an empty
+  list. On Artifacts, Import becomes the list's +.
 - Workflows: a BatchApiCall item keeps its JSON type when it is the lone
   placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
   sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a

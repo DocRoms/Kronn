@@ -553,15 +553,6 @@
   overflow: hidden;
 }
 
-.mcp-filter-empty {
-  grid-column: 1 / -1;
-  padding: var(--kr-sp-9);
-  border: 1px dashed var(--kr-border);
-  border-radius: var(--kr-r-lg);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-xs);
-  text-align: center;
-}
 
 .mcp-installed-card {
   position: relative;

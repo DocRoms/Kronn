@@ -30,7 +30,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     isBuiltinConfig, driftBySlug, healthFor,
     collapsedMcpGroups, setCollapsedMcpGroups,
     showBuiltinFallback,
-    activeFilterCount, clearPluginFilters, pluginView, projects,
+    pluginView, projects,
     mcpSort, mcpSortReversed, mcpKindFilter, mcpHealthFilter, mcpSyncFilter,
     selectedProjectId, testingProjectId, handleTestProject,
     setPortabilityMode, syncing, handlePreviewRescan,
@@ -181,8 +181,12 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         label: t('mcp.addTitle'),
         tourId: 'add-plugin-btn',
         onSelect: () => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); },
-        // KT-1899 — Add is the overview's one solid action; an open plugin's Test takes over.
-        primary: !selectedConfigId,
+      }}
+      // KT-1897 — with nothing open, the overview stays under the empty state.
+      empty={{
+        firstUse: { title: t('mcp.empty.title'), description: t('mcp.empty.description') },
+        noResult: { title: t('mcp.filter.empty') },
+        nothingSelected: { title: t('mcp.select.title'), description: t('mcp.select.description') },
       }}
       createActionRef={addMcpTriggerRef}
       menuActions={menuActions}
@@ -239,10 +243,6 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         // the overview shows when none is selected.
         renderDetail: config => <div className="mcp-project-detail-layout">
           {config ? <PluginDetailPanel key={config.id} cfg={config} state={state} /> : <PluginProjectOverview state={state} />}
-        </div>,
-        renderEmpty: () => <div className="mcp-filter-empty">
-          {t(totalConfigs > 0 ? 'mcp.filter.empty' : 'mcp.emptyList')}
-          {activeFilterCount > 0 && <Button variant="ghost" size="sm" className="collection-shell-empty-action" onClick={clearPluginFilters}>{t('collection.clearFilters')}</Button>}
         </div>,
       }}
     />

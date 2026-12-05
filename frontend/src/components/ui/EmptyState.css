@@ -48,6 +48,8 @@
   margin-top: var(--kr-space-2);
 }
 
-.ui-empty-state[data-kind="nothingSelected"] {
+/* Last in its pane it fills it; above an overview (KT-1897) it keeps its size. */
+.ui-empty-state[data-kind="nothingSelected"]:last-child {
+  flex: 1;
   height: 100%;
 }

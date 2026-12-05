@@ -495,11 +495,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     incomplete: mcpOverview.incomplete_configs.find(item => item.config_id === cfg.id),
     hasEndpointDrift: (driftBySlug[cfg.server_id]?.length ?? 0) > 0,
   });
-  const activeFilterCount = [
-    mcpKindFilter !== 'all', selectedProjectId !== '__all__', mcpHealthFilter !== 'all', mcpSyncFilter !== 'all',
-    pluginViewState.favoritesOnly,
-  ].filter(Boolean).length;
-  const clearPluginFilters = pluginView.clearFilters;
 
   // KT-828 — the badge/filter classification is computed once server-side
   // (`effective_kind`/`interfaces`) so it can't drift from what the agent
@@ -579,7 +574,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
 
     mcpSearch, setMcpSearch, mcpSort, mcpSortReversed, pluginView,
     mcpKindFilter, setMcpKindFilter, mcpHealthFilter, setMcpHealthFilter, mcpSyncFilter, setMcpSyncFilter,
-    activeFilterCount, clearPluginFilters,
     sidebarOpen, setSidebarOpen, collapsedMcpGroups, setCollapsedMcpGroups,
     selectedConfigIds, setSelectedConfigIds, favoriteConfigIds, toggleConfigFavorite,
     selectedConfigId, setSelectedConfigId, selectedProjectId, setSelectedProjectId,

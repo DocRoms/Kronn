@@ -272,8 +272,12 @@ const workflowOf = (summary: WorkflowSummary): Workflow => ({
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 } as unknown as Workflow);
 
+/** The list's + (KT-1897: the empty states offer the same action). */
+const createOrImport = () => within(document.querySelector('.collection-shell-titlebar') as HTMLElement)
+  .getByRole('button', { name: 'Créer ou importer' });
+
 const openAutomationActions = () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Créer ou importer' }));
+  fireEvent.click(createOrImport());
   return screen.getByRole('dialog', { name: 'Créer ou importer' });
 };
 
@@ -322,17 +326,26 @@ const chooseAutomationType = async (label: RegExp | string) => {
 describe('WorkflowsPage', () => {
   it('renders the automation empty state through the real page adapter', async () => {
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
-    // KT-1868 — nothing yet: the texts name the + button the list draws, not a filter.
-    expect(screen.getByText('Créez-en un avec le bouton + en haut de la liste.')).toBeInTheDocument();
-    expect(screen.getByText('Rien pour le moment. Créez ou importez avec le bouton + en haut.')).toBeInTheDocument();
+    // KT-1897 — nothing yet: the list says so and offers its create action, neutral…
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    const firstUse = within(sidebar).getByText('Rien ici pour l’instant').closest('.ui-empty-state') as HTMLElement;
+    expect(firstUse).toHaveAttribute('data-kind', 'firstUse');
+    expect(firstUse).toHaveTextContent('Les workflows, Quick Prompts, actions rapides et skills que vous créez ou importez sont listés ici.');
+    expect(within(firstUse).getByRole('button', { name: 'Créer ou importer' })).toHaveAttribute('data-variant', 'neutral');
+    // …the viewer has nothing open and holds the one solid create.
+    const viewer = document.querySelector('.automation-viewer') as HTMLElement;
+    const nothing = within(viewer).getByText('Rien d’ouvert').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(expectOnePrimary('Créer ou importer')).toBe(within(nothing).getByRole('button', { name: 'Créer ou importer' }));
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Créer ou importer' }));
+    expect(screen.getByRole('dialog', { name: 'Créer ou importer' })).toBeInTheDocument();
     expect(screen.queryByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeNull();
   });
 
   it('covers the narrow rail, empty list, selection, and open menu on the real Automations page', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    expect(screen.getByText('Rien ici pour l’instant')).toBeInTheDocument();
 
     const workflow = {
       id: 'wf-narrow', name: 'Narrow report', project_id: null, project_name: null,
@@ -438,7 +451,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} onNavigateDiscussion={vi.fn()} />);
 
-    const primaryAction = screen.getByRole('button', { name: 'Créer ou importer' });
+    const primaryAction = createOrImport();
     expect(primaryAction).toHaveClass('collection-shell-create');
     expect(primaryAction).toHaveAttribute('data-tour-id', 'automation-actions');
     expect(screen.queryByRole('button', { name: 'Importer' })).toBeNull();
@@ -802,7 +815,7 @@ describe('WorkflowsPage', () => {
       expect(rows(sidebar)).toEqual([]);
       expect(within(sidebar).getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
       // The empty list offers the way out as well.
-      expect(within(sidebar.querySelector('.collection-shell-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
+      expect(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
       // Clearing the filters leaves the search in force.
       fireEvent.click(clear() as HTMLElement);
@@ -830,7 +843,7 @@ describe('WorkflowsPage', () => {
       // + a type with no automation left in that project: the empty list clears it.
       await chooseAutomationType('Quick APIs (0)');
       expect(rows(sidebar)).toEqual([]);
-      fireEvent.click(within(sidebar.querySelector('.collection-shell-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
+      fireEvent.click(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
       expect(select('Projet')).toHaveValue('');
       expect(automationTypeSelect()).toHaveValue('');
       expect(rows(sidebar)).toHaveLength(5);
@@ -1384,7 +1397,7 @@ describe('WorkflowsPage', () => {
     // Without agentAccess
     const { unmount: u1 } = await wrap(<WorkflowsPage projects={[]} />);
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
     u1();
 
     // With restricted agentAccess
@@ -1396,7 +1409,7 @@ describe('WorkflowsPage', () => {
       />
     );
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
     u2();
 
     // With full access agentAccess
@@ -1408,7 +1421,7 @@ describe('WorkflowsPage', () => {
       />
     );
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
   });
 
   // ─── Mobile responsive ─────────────────────────────────────────────────
@@ -1430,7 +1443,7 @@ describe('WorkflowsPage', () => {
 
     // Page title and create button should still render on mobile
     expect(screen.getByText('Automatisation')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Créer ou importer' })).toBeDefined();
+    expect(createOrImport()).toBeDefined();
 
     // The layout should use column direction on mobile (flex-direction: column)
     // Just verify no crash and content is accessible: the filters live in the
@@ -3698,11 +3711,14 @@ describe('WorkflowsPage loading and re-renders', () => {
     let answer: (value: WorkflowSummary[]) => void = () => {};
     mockWorkflowsApi.list.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
     await wrap(<WorkflowsPage projects={[]} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Chargement...');
-    expect(screen.queryByText('Aucun workflow configuré')).toBeNull();
+    // KT-1897 — the list and the workflows' gallery both wait.
+    const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+    expect(within(sidebar).getByRole('status')).toHaveTextContent('Chargement...');
+    expect(screen.queryByText('Rien ici pour l’instant')).toBeNull();
 
     await act(async () => { answer([]); });
-    expect(screen.getByText('Aucun workflow configuré')).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('status')).toBeNull();
+    expect(within(sidebar).getByText('Rien ici pour l’instant')).toBeInTheDocument();
   });
 
   it('does not re-render when its parent re-renders with the same props', async () => {

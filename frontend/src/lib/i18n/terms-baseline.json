@@ -11,11 +11,11 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 49,
-        "Quick Execs?": 44
+        "Quick APIs?": 48,
+        "Quick Execs?": 43
       },
       "repository": {
-        "repos?": 30
+        "repos?": 29
       },
       "run": {
         "executions?": 35
@@ -49,8 +49,8 @@
         "providers?": 1
       },
       "quick-action": {
-        "Quick APIs?": 49,
-        "Quick Execs?": 44
+        "Quick APIs?": 48,
+        "Quick Execs?": 43
       },
       "repository": {
         "repos?": 10
@@ -89,8 +89,8 @@
         "MCPs?": 64
       },
       "quick-action": {
-        "Quick APIs?": 49,
-        "Quick Execs?": 44
+        "Quick APIs?": 48,
+        "Quick Execs?": 43
       },
       "repository": {
         "repos?": 19
@@ -137,10 +137,10 @@
       },
       "quick-action": {
         "Quick APIs?": 24,
-        "Quick Execs?": 38
+        "Quick Execs?": 37
       },
       "settings": {
-        "配置": 188
+        "配置": 187
       },
       "step": {
         "steps?": 1
@@ -357,7 +357,6 @@
       "projects.commitPolicy.identitySource.global": ["d514b6ff","term:settings:configs?"],
       "projects.contextAudit.whyHelp": ["7588b9dd","term:discussion:rooms?"],
       "projects.docker.openConfig": ["7b514653","term:settings:configurations?"],
-      "projects.emptyHint": ["4508b37a","term:repository:repos?"],
       "projects.master.overview.linkedMcps": ["04715875","term:plugin:MCPs?"],
       "projects.master.tab.resources": ["44d96af4","term:workflow:automations?"],
       "projects.mcpHint.beforeAudit": ["38298a20","term:plugin:MCPs?"],
@@ -373,7 +372,6 @@
       "qa.aiArchitectTitle": ["c9ebd92b","term:quick-action:Quick APIs?"],
       "qa.createWithAIHint": ["62773a6c","term:settings:configurations?","term:plugin:MCPs?"],
       "qa.deleteConfirm": ["d54f14f2","term:quick-action:Quick APIs?"],
-      "qa.empty": ["ade87496","term:quick-action:Quick APIs?"],
       "qa.fieldConfig": ["157a5b58","term:settings:configs?"],
       "qa.importHint": ["40a977f6","term:quick-action:Quick APIs?"],
       "qa.new": ["4766d776","term:quick-action:Quick APIs?"],
@@ -384,7 +382,6 @@
       "qe.createWithAIHint": ["bd463bd2","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["18c99d24","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["2d8ddf2f","term:quick-action:Quick Execs?"],
-      "qe.empty": ["98caa936","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["9490279a","term:quick-action:Quick Execs?"],
       "qe.importHint": ["435b93b6","term:quick-action:Quick Execs?"],
       "qe.new": ["0533ca2f","term:quick-action:Quick Execs?"],
@@ -844,7 +841,6 @@
       "qa.aiArchitectTitle": ["0e6b65e5","term:quick-action:Quick APIs?"],
       "qa.createWithAIHint": ["ed4ee32b","term:settings:configurations?","term:plugin:MCPs?"],
       "qa.deleteConfirm": ["51e92a9e","term:quick-action:Quick APIs?"],
-      "qa.empty": ["5d16e498","term:quick-action:Quick APIs?"],
       "qa.fieldConfig": ["04061f5a","term:settings:configs?"],
       "qa.importHint": ["dcf940fd","term:quick-action:Quick APIs?"],
       "qa.new": ["4c228775","term:quick-action:Quick APIs?"],
@@ -856,7 +852,6 @@
       "qe.createWithAIHint": ["866f9705","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["e482bf96","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["adb0f209","term:quick-action:Quick Execs?"],
-      "qe.empty": ["422994b1","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["b8360e35","term:quick-action:Quick Execs?"],
       "qe.importHint": ["2d7d46af","term:quick-action:Quick Execs?"],
       "qe.new": ["f2602012","term:quick-action:Quick Execs?"],
@@ -1472,7 +1467,6 @@
       "qa.aiArchitectTitle": ["bd9b18c4","term:quick-action:Quick APIs?"],
       "qa.createWithAIHint": ["49691c3e","term:settings:configuraci(?:ón|ones)","term:plugin:MCPs?"],
       "qa.deleteConfirm": ["fa5d1ccb","term:quick-action:Quick APIs?"],
-      "qa.empty": ["4b46c970","term:quick-action:Quick APIs?"],
       "qa.fieldConfig": ["04061f5a","term:settings:configs?"],
       "qa.importHint": ["0d77a0d3","term:quick-action:Quick APIs?"],
       "qa.new": ["f713a04f","term:quick-action:Quick APIs?"],
@@ -1483,7 +1477,6 @@
       "qe.createWithAIHint": ["5f714bfb","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["0ac16f2d","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["c95fb242","term:quick-action:Quick Execs?"],
-      "qe.empty": ["ca892939","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["6d153bb4","term:quick-action:Quick Execs?"],
       "qe.importHint": ["caa5de43","term:quick-action:Quick Execs?"],
       "qe.new": ["7b362474","term:quick-action:Quick Execs?"],
@@ -2169,7 +2162,6 @@
       "qe.createWithAIHint": ["96cd01d5","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["c35cab5d","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["364a8704","term:quick-action:Quick Execs?"],
-      "qe.empty": ["407479f5","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["6102c3da","term:quick-action:Quick Execs?"],
       "qe.importHint": ["fcafcec7","term:quick-action:Quick Execs?"],
       "qe.new": ["a01b3b85","term:quick-action:Quick Execs?"],
@@ -2300,7 +2292,6 @@
       "wf.apicall.testNeedsProjectLink": ["c9e611d2","term:settings:配置"],
       "wf.apicall.testVarsHint": ["8cd5bc01","term:settings:配置"],
       "wf.approvalIntro": ["e938ae32","term:agent:智能体"],
-      "wf.empty": ["98e0b6c6","term:settings:配置"],
       "wf.launchPreviewUnavailable": ["8fe11c2f","term:settings:配置"],
       "wf.modelUnknownHint": ["e60b5a40","term:settings:配置"],
       "wf.nativeToolsNoneHint": ["b0c56c43","term:quick-action:Quick APIs?"],

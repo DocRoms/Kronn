@@ -1,7 +1,7 @@
 // KT-1892 — the shell draws the row, the sections and the list bar from data:
 // a page passes getters and menu items, never JSX for a row or a section.
 import { describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 
 vi.mock('../../lib/I18nContext', () => ({
@@ -44,7 +44,8 @@ function Fixture(props: Partial<CollectionShellProps<Item>> & { onToggleSection?
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
     actions={[{ id: 'delete', label: 'Delete', icon: <span />, onSelect: () => {} }]}
     labels={labels}
-    slots={{ renderDetail: () => null, renderEmpty: () => <>Nothing</> }}
+    slots={{ renderDetail: () => null }}
+    empty={{ firstUse: { title: 'Nothing yet' }, noResult: { title: 'Nothing matches' } }}
     sidebarOnly
     {...rest}
   />;
@@ -60,7 +61,7 @@ describe('CollectionShell — list bar', () => {
     const onCreate = vi.fn();
     render(<Fixture
       headerActions={<button type="button">Page action</button>}
-      createAction={{ label: 'New thing', onSelect: onCreate, tourId: 'new-thing', primary: true }}
+      createAction={{ label: 'New thing', onSelect: onCreate, tourId: 'new-thing' }}
       onSidebarOpenChange={() => {}}
     />);
     const bar = document.querySelector('.collection-shell-titlebar') as HTMLElement;
@@ -68,14 +69,11 @@ describe('CollectionShell — list bar', () => {
     const names = within(bar).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent);
     expect(names).toEqual(['Page action', 'New thing', 'More actions', 'Close']);
     const create = screen.getByRole('button', { name: 'New thing' });
-    expect(create).toHaveAttribute('data-variant', 'primary');
+    // KT-1897 — the "+" is never solid: the detail's create leads while nothing is open.
+    expect(create).toHaveAttribute('data-variant', 'neutral');
     expect(create).toHaveAttribute('data-tour-id', 'new-thing');
     fireEvent.click(create);
     expect(onCreate).toHaveBeenCalledTimes(1);
-    // KT-1899 — without `primary` the "+" leaves the screen's solid action to the detail.
-    cleanup();
-    render(<Fixture createAction={{ label: 'New thing', onSelect: onCreate }} />);
-    expect(screen.getByRole('button', { name: 'New thing' })).toHaveAttribute('data-variant', 'neutral');
   });
 
   it('lists "Select" first, then the page entries after a separator, with an announced count', () => {
@@ -278,8 +276,12 @@ describe('CollectionShell — sections', () => {
   });
 
   it('shows the empty state when no item is left', () => {
-    render(<Fixture row={{}} sections={() => []} items={[]} />);
-    expect(screen.getByText('Nothing')).toBeInTheDocument();
+    const onCreate = vi.fn();
+    render(<Fixture row={{}} sections={() => []} items={[]} createAction={{ label: 'New thing', onSelect: onCreate }} />);
+    expect(document.querySelector('.ui-empty-state')).toHaveAttribute('data-kind', 'firstUse');
+    expect(screen.getByText('Nothing yet')).toBeInTheDocument();
+    fireEvent.click(within(document.querySelector('.ui-empty-state') as HTMLElement).getByRole('button', { name: 'New thing' }));
+    expect(onCreate).toHaveBeenCalledTimes(1);
   });
 });
 

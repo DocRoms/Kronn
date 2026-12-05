@@ -2932,8 +2932,8 @@ describe('DiscussionsPage', () => {
     );
 
     // On mobile, when sidebar is initially open, a close button should be visible
-    // OR when a discussion is active, a hamburger menu button with aria-label "Open sidebar" should exist
-    const menuBtn = document.querySelector('button[aria-label="Open sidebar"], button[aria-label="Close sidebar"]');
+    // OR with no discussion open, the way back to the list (KT-1897: named in the locale)
+    const menuBtn = document.querySelector('button.disc-placeholder-menu-btn[aria-label="Ouvrir la liste"], button[aria-label="Close sidebar"]');
     expect(menuBtn).toBeTruthy();
 
     // Restore default matchMedia

@@ -383,7 +383,11 @@ describe('PagesPage', () => {
   it('offers an import even when no Artifact exists', async () => {
     vi.mocked(pagesApi.list).mockResolvedValue([]);
     render(<PagesPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'pages.import.title' }));
+    // KT-1897 — the list's first use offers it, as the list's + does.
+    const first = (await screen.findByText('pages.empty')).closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('pages.emptyDescription');
+    fireEvent.click(within(first).getByRole('button', { name: 'pages.import.title' }));
     expect(await screen.findByRole('dialog', { name: 'pages.import.title' })).toBeInTheDocument();
     expect(pagesApi.importArtifact).not.toHaveBeenCalled();
   });
@@ -576,12 +580,18 @@ describe('PagesPage', () => {
     expect(screen.getByRole('complementary', { name: 'pages.title' })).toBeInTheDocument();
   });
 
-  // KT-1899 — one solid button per screen: Import on the list, Open (or Sync) on an Artifact.
-  it('shows Import as the list\'s one solid button while no Artifact is open', async () => {
-    vi.mocked(pagesApi.get).mockReturnValue(new Promise(() => {}));
+  // KT-1899 — one solid button per screen: Import while no Artifact is open, Open (or Sync) on one.
+  it('shows the nothing-open state\'s Import as the one solid button while no Artifact is open', async () => {
+    vi.mocked(pagesApi.list).mockResolvedValue([]);
     render(<PagesPage />);
-    await waitFor(() => expect(pagesApi.get).toHaveBeenCalled());
-    expectOnePrimary('pages.import.title');
+    const nothing = (await screen.findByText('pages.selectTitle')).closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(nothing).toHaveTextContent('pages.selectDescription');
+    // KT-1897 — the list's + stays neutral beside it.
+    expect(expectOnePrimary('pages.import.title')).toBe(within(nothing).getByRole('button', { name: 'pages.import.title' }));
+    expect(document.querySelector('.collection-shell-create')).toHaveAttribute('data-variant', 'neutral');
+    fireEvent.click(within(nothing).getByRole('button', { name: 'pages.import.title' }));
+    expect(await screen.findByRole('dialog', { name: 'pages.import.title' })).toBeInTheDocument();
   });
 
   it('shows Open as the viewer\'s one solid button for an Artifact refreshed on its own', async () => {
@@ -2868,7 +2878,8 @@ describe('Artifacts list row (KT-1893 inventory)', () => {
     await waitFor(() => expect(pagesApi.update).toHaveBeenCalledWith(page.id, { pinned: true }));
 
     // List bar, footer offer.
-    expect(screen.getByRole('button', { name: 'pages.import.title' })).toHaveAttribute('data-size', 'sm');
+    // KT-1897 — Import is the list's +.
+    expect(screen.getByRole('button', { name: 'pages.import.title' })).toHaveClass('collection-shell-create');
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
     expect(Array.from(screen.getByRole('menu').querySelectorAll('[role^="menuitem"]'), item => item.textContent))
       .toEqual(['collection.select', 'pages.refresh']);
