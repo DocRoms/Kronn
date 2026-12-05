@@ -727,7 +727,7 @@ mod tests {
         // sees structured data, not "data: null, status: ERROR".
         let output = "GET /v1/properties → 10 results\n\
             ---STEP_OUTPUT---\n\
-            {\"data\":[{\"id\":\"RJWTiiA9\",\"name\":\"Euronews English\"}],\"status\":\"OK\",\"summary\":\"GET /v1/properties → 10 results\"}\n\
+            {\"data\":[{\"id\":\"PROP0001\",\"name\":\"Acme English\"}],\"status\":\"OK\",\"summary\":\"GET /v1/properties → 10 results\"}\n\
             ---END_STEP_OUTPUT---\n\
             [SIGNAL: OK]";
 
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(data_arr.len(), 1);
         assert_eq!(
             data_arr[0].get("name").and_then(|v| v.as_str()),
-            Some("Euronews English")
+            Some("Acme English")
         );
     }
 

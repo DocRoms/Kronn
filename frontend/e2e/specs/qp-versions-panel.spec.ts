@@ -9,7 +9,7 @@
  * (which is covered by the backend unit tests).
  *
  * Target QP per the user spec: "Instances Analyses" on project
- * "front_euronews". The test stubs the responses so it passes even
+ * "front_site". The test stubs the responses so it passes even
  * when that QP isn't seeded yet (CI fresh DB), and exercises the
  * actual seed when present.
  */

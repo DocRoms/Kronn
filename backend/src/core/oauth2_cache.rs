@@ -725,19 +725,19 @@ mod tests {
     #[test]
     fn substitute_env_lowercase_prefix_and_key_resolve() {
         let mut env = HashMap::new();
-        env.insert("ORGANIZATION_ID".into(), "euronews".into());
+        env.insert("ORGANIZATION_ID".into(), "acme".into());
         let out =
             substitute_env_in_string("?organization_id=${env.organization_id}", &env).unwrap();
-        assert_eq!(out, "?organization_id=euronews");
+        assert_eq!(out, "?organization_id=acme");
     }
 
     #[test]
     fn substitute_env_uppercase_prefix_and_key_resolve() {
         let mut env = HashMap::new();
-        env.insert("ORGANIZATION_ID".into(), "euronews".into());
+        env.insert("ORGANIZATION_ID".into(), "acme".into());
         let out =
             substitute_env_in_string("?organization_id=${ENV.ORGANIZATION_ID}", &env).unwrap();
-        assert_eq!(out, "?organization_id=euronews");
+        assert_eq!(out, "?organization_id=acme");
     }
 
     #[test]

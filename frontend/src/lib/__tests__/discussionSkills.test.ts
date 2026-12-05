@@ -37,7 +37,7 @@ const CATALOG = [
   skill('devops', 'DevOps', 'Domain'),
 ];
 
-const PROJECT = { id: 'p1', name: 'front_euronews', default_skill_ids: ['devops'] };
+const PROJECT = { id: 'p1', name: 'front_site', default_skill_ids: ['devops'] };
 
 const model = (over: Partial<SkillPickerInput> = {}) => skillPickerModel({
   catalog: CATALOG,

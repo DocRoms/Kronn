@@ -110,7 +110,7 @@ export function ApiCallStepCard({
   // The step is identified by `api_config_id` (one row per user
   // credential) rather than by `api_plugin_slug` alone — otherwise the
   // wizard can't tell two configs of the same plugin apart (e.g. a
-  // personal GitHub PAT vs an org-bound Euronews PAT both pointing at
+  // personal GitHub PAT vs an org-bound Acme PAT both pointing at
   // `mcp-github`). The slug is derived from the matching config.
   // Legacy workflows that pre-date this fix may have only `api_plugin_slug`
   // set — fall back to the first matching server so they still render.

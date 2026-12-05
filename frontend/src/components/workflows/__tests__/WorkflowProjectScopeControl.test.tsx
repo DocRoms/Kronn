@@ -8,7 +8,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 import { WorkflowProjectScopeControl } from '../WorkflowProjectScopeControl';
 
 const projects = [
-  { id: 'home', name: 'Front Euronews' },
+  { id: 'home', name: 'Front Site' },
   { id: 'node', name: 'Front Node' },
   { id: 'api', name: 'API' },
 ];
@@ -35,7 +35,7 @@ describe('WorkflowProjectScopeControl (KT-851)', () => {
         homeProjectId="home"
       />,
     );
-    expect(screen.queryByLabelText('Front Euronews')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Front Site')).not.toBeInTheDocument();
     expect(screen.getByLabelText('API')).toBeChecked();
     fireEvent.click(screen.getByLabelText('Front Node'));
     expect(onChange).toHaveBeenLastCalledWith({ type: 'Projects', project_ids: ['api', 'node'] });

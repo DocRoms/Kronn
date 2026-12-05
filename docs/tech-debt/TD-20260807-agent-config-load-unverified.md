@@ -7,7 +7,7 @@
 
   Kronn writes `<project>/.vibe/config.toml` [src: file: backend/src/core/mcp_scanner.rs:1792-1912#sync_vibe_project_config] and appends the `kronn-internal` bridge to it [src: file: backend/src/core/mcp_scanner.rs:1865-1875#kronn-internal]. Vibe discovers that file, then checks its workspace-trust store against the file's **parent directory** — the `.vibe/` folder, not the repository root. (Verified against the installed `mistral-vibe` 2.24.0 package: `ProjectConfigLayer._check_trust` returns `self._trust_store.is_trusted(self._config_file_path.parent)`, and `TrustedFoldersManager._closest_decision` walks ancestors. Vibe is a third-party dependency, so this is not citable to a repo path.) The **nearest** decision wins, so an untrusted `.vibe/` overrides a trusted repository root. When the verdict is untrusted, Vibe drops the entire config layer and loads **zero** MCP servers, while the file on disk plainly lists them.
 
-  Observed on this machine 2026-08-08: `/Users/priol/Repositories/Kronn` was trusted, `/Users/priol/Repositories/Kronn/.vibe` was in the `untrusted` list, and Vibe connected to none of the six configured MCP servers. `front_euronews` was in the same state. Neither Kronn nor Vibe emitted any diagnostic.
+  Observed on this machine 2026-08-08: `/Users/priol/Repositories/Kronn` was trusted, `/Users/priol/Repositories/Kronn/.vibe` was in the `untrusted` list, and Vibe connected to none of the six configured MCP servers. `front_site` was in the same state. Neither Kronn nor Vibe emitted any diagnostic.
 
   A single declined trust prompt causes this permanently: Vibe's `ProjectConfigLayer._on_trust_changed(new=False)` writes the `.vibe` directory into `untrusted`, and no amount of re-syncing by Kronn changes the outcome.
 

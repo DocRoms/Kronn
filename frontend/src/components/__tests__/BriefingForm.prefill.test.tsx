@@ -40,7 +40,7 @@ const SAVED: SavedBriefing = {
     tracker: 'jira',
     tracker_key: 'EW',
     forge: 'github',
-    forge_repo: 'euronews/front',
+    forge_repo: 'acme/front',
     review_policy: 'two_approvals',
     environments: [{ kind: 'production', url: 'https://www.example.com' }],
     people: [{ role: 'devops', name: 'Sam', contact: '#devops' }],
@@ -110,7 +110,7 @@ describe('BriefingForm prefill (KT-1196)', () => {
     expect(checked('forge')).toBe('GitHub');
     expect(checked('review_policy')).toBe('Deux approbations');
     expect(screen.getByLabelText('Clé du projet')).toHaveValue('EW');
-    expect(card('forge').querySelector('input:not([data-note])')).toHaveValue('euronews/front');
+    expect(card('forge').querySelector('input:not([data-note])')).toHaveValue('acme/front');
     expect(card('environments').querySelector('input[type="url"]')).toHaveValue('https://www.example.com');
     expect(within(card('people')).getAllByRole('textbox').map(i => (i as HTMLInputElement).value))
       .toEqual(['Sam', '#devops', '']);

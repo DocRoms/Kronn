@@ -14,7 +14,7 @@ export type McpIncompleteConfig = {
  */
 config_id: string, 
 /**
- * User-facing label of the config (e.g. "Adobe Analytics", "GitLab Euronews").
+ * User-facing label of the config (e.g. "Adobe Analytics", "GitLab Acme").
  */
 label: string, 
 /**

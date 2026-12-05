@@ -33,7 +33,7 @@ from collections import defaultdict
 DB = sys.argv[1] if len(sys.argv) > 1 else "bench.db"
 DISCS = {
     "095dfee0-a727-41c2-a00c-1c25ad93fbcd": "Review next step 3.3",
-    "8490d400-1537-46d8-83a5-12fdae06551f": "front_euronews review",
+    "8490d400-1537-46d8-83a5-12fdae06551f": "front_site review",
 }
 
 # Enforced in code: core::review_payload::REVIEW_PAYLOAD_MAX_BYTES.

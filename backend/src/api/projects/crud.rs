@@ -1234,7 +1234,7 @@ pub fn rank_linked_repos_candidates(
 /// user could plausibly link to the current one as a companion. Sorted
 /// by proximity : same-parent dir first (the typical "monorepo of
 /// repos" pattern : `~/Repositories/front_node` linking to
-/// `~/Repositories/front_euronews`), then alphabetical fallback.
+/// `~/Repositories/front_site`), then alphabetical fallback.
 ///
 /// The frontend's linked-repos drawer uses this for an autocomplete
 /// picker. Manual path entry (off-Kronn repos, remote URLs) stays

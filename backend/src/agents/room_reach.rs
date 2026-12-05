@@ -3553,14 +3553,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let work = temp.path().join("work");
         std::fs::create_dir(&work).unwrap();
-        let own = checkout(temp.path(), "front_euronews");
+        let own = checkout(temp.path(), "front_site");
         let front_tools = checkout(temp.path(), "front-tools");
         let other = checkout(temp.path(), "other");
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         for (id, name, path) in [
-            ("own", "front_euronews", &own),
+            ("own", "front_site", &own),
             ("ft", "front_tools", &front_tools),
             ("ot", "other", &other),
         ] {

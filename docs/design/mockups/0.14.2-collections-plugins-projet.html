@@ -358,7 +358,7 @@ svg { flex: none; }
 
   // Example data (not live values). Orgs follow getProjectGroup(): repo_url owner, else "Local".
   const PROJECTS = [
-    { id: 'front_euronews', org: 'euronews' }, { id: 'front-backend', org: 'euronews' }, { id: 'front-acme', org: 'euronews' },
+    { id: 'front_site', org: 'acme' }, { id: 'front-backend', org: 'acme' }, { id: 'front-acme', org: 'acme' },
     { id: 'Kronn', org: 'kronn-ai' }, { id: 'docroms-web', org: 'Local' },
   ];
   const orgColor = org => org === 'Local' ? 'var(--kr-text-dim)' : `hsl(${[...org].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)}, 50%, 60%)`;
@@ -368,10 +368,10 @@ svg { flex: none; }
     { id: 'github', name: 'GitHub', desc: 'Issues, pull requests, dépôts', acc: ['mcp', 'api'], pref: 'api', scope: { mode: 'all', projects: [] }, host: true,
       cred: { mcp: 'stored', api: 'stored' }, keys: ['GITHUB_PERSONAL_ACCESS_TOKEN'],
       health: { mcp: ['ok', 'il y a 4 min', 'Serveur démarré · 38 outils'], api: ['ok', 'il y a 4 min', 'GET /user → 200'] } },
-    { id: 'atlassian', name: 'Atlassian', desc: 'Jira EW, Confluence SD', acc: ['mcp', 'api'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_euronews', 'front-backend', 'front-acme'] }, host: true,
+    { id: 'atlassian', name: 'Atlassian', desc: 'Jira EW, Confluence SD', acc: ['mcp', 'api'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_site', 'front-backend', 'front-acme'] }, host: true,
       cred: { mcp: 'stored', api: 'stored' }, keys: ['ATLASSIAN_EMAIL', 'ATLASSIAN_API_TOKEN'],
       health: { mcp: ['ok', 'il y a 12 min', 'Serveur démarré · 24 outils'], api: ['warn', 'jamais testé', 'Accès API jamais testé'] } },
-    { id: 'fastly', name: 'Fastly', desc: 'Services, purge, logs CDN', acc: ['api', 'mcp', 'cli'], pref: 'cli', scope: { mode: 'projects', projects: ['front_euronews', 'front-acme'] }, host: false,
+    { id: 'fastly', name: 'Fastly', desc: 'Services, purge, logs CDN', acc: ['api', 'mcp', 'cli'], pref: 'cli', scope: { mode: 'projects', projects: ['front_site', 'front-acme'] }, host: false,
       cred: { api: 'cli_token', mcp: 'cli_token', cli: 'host' }, keys: [], cliBin: 'fastly ≥ 10.0', cliAuth: 'fastly whoami', tokenCmd: 'fastly profile token',
       health: { cli: ['err', 'il y a 1 h', 'Pas de profil actif : lancez « fastly profile create »'], api: ['ok', 'il y a 1 h', 'GET /service → 200'], mcp: ['warn', 'test > 7 j', 'Dernier test le 18/09'] } },
     { id: 'gitlab', name: 'GitLab', desc: 'Merge requests, pipelines', acc: ['cli'], pref: 'cli', scope: { mode: 'projects', projects: ['docroms-web'] }, host: false,
@@ -380,14 +380,14 @@ svg { flex: none; }
     { id: 'm365', name: 'Microsoft 365', desc: 'Outlook, Teams, SharePoint', acc: ['api'], pref: 'api', scope: { mode: 'general', projects: [] }, host: false,
       cred: { api: 'cli_token' }, keys: [], tokenCmd: 'az account get-access-token',
       health: { api: ['warn', 'il y a 2 j', 'Jeton CLI expiré : relancez « az login »'] } },
-    { id: 'chartbeat', name: 'Chartbeat', desc: 'Audience temps réel', acc: ['api'], pref: 'api', scope: { mode: 'projects', projects: ['front_euronews'] }, host: false,
+    { id: 'chartbeat', name: 'Chartbeat', desc: 'Audience temps réel', acc: ['api'], pref: 'api', scope: { mode: 'projects', projects: ['front_site'] }, host: false,
       cred: { api: 'stored' }, keys: ['CHARTBEAT_API_KEY'], missing: ['CHARTBEAT_API_KEY'],
       health: { api: ['err', 'il y a 3 min', 'Secret manquant : CHARTBEAT_API_KEY'] } },
     { id: 'context7', name: 'context7', desc: 'Doc à jour des bibliothèques', acc: ['mcp'], pref: 'mcp', scope: { mode: 'all', projects: [] }, host: true,
       cred: { mcp: 'none' }, keys: [], health: { mcp: ['ok', 'il y a 1 h', 'Serveur démarré · 2 outils'] } },
-    { id: 'cloudwatch', name: 'AWS CloudWatch', desc: 'Logs et métriques', acc: ['mcp'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_euronews', 'front-backend'] }, host: false,
+    { id: 'cloudwatch', name: 'AWS CloudWatch', desc: 'Logs et métriques', acc: ['mcp'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_site', 'front-backend'] }, host: false,
       cred: { mcp: 'stored' }, keys: ['AWS_PROFILE', 'AWS_REGION'], health: { mcp: ['warn', 'test > 7 j', 'Dernier test le 16/09'] } },
-    { id: 'playwright', name: 'Playwright', desc: 'Navigateur piloté pour la recette', acc: ['mcp'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_euronews', 'Kronn'] }, host: true,
+    { id: 'playwright', name: 'Playwright', desc: 'Navigateur piloté pour la recette', acc: ['mcp'], pref: 'mcp', scope: { mode: 'projects', projects: ['front_site', 'Kronn'] }, host: true,
       cred: { mcp: 'none' }, keys: [], health: { mcp: ['ok', 'il y a 35 min', 'Serveur démarré · 21 outils'] } },
   ];
   const ACC = { mcp: 'MCP', api: 'API', cli: 'CLI' };
@@ -403,9 +403,9 @@ svg { flex: none; }
     theme: store.get('theme', 'dark'),
     screen: store.get('screen', 'plugins'),
     projVariant: store.get('projVariant', '1'),
-    pProject: 'front_euronews', sel: null, tab: 'etat', confirmDelete: false, rescan: false, q: '',
+    pProject: 'front_site', sel: null, tab: 'etat', confirmDelete: false, rescan: false, q: '',
     collapsed: new Set(JSON.parse(store.get('collapsed', '[]'))),
-    wfSel: 'autoCode · phase 1 (triage)|front_euronews', artSel: 'Santé du dépôt|front_euronews', resProject: 'front_euronews',
+    wfSel: 'autoCode · phase 1 (triage)|front_site', artSel: 'Santé du dépôt|front_site', resProject: 'front_site',
     picked: new Set(),
   };
   const saveCollapsed = () => store.set('collapsed', JSON.stringify([...state.collapsed]));
@@ -559,7 +559,7 @@ svg { flex: none; }
 
   /* ── Project card tab (3 variants) ──────────────────────────────────── */
   const RES = {
-    front_euronews: { published: true, items: [
+    front_site: { published: true, items: [
       ['Workflow', 'autoCode · phase 1 (triage)', 'N2', 'db'], ['Workflow', 'autoCode · phase 2 (implémentation)', 'N2', 'ok'], ['Workflow', 'Revue de PR v3', 'N2', 'ok'],
       ['Prompt', 'Rédiger un ticket Jira EW', 'N1', 'none'], ['Prompt', 'Expliquer une TD', 'N1', 'file'],
       ['Commande', 'make iso-lint', 'N1', 'ok'], ['Commande', 'make iso-test', 'N1', 'ok'],
@@ -618,14 +618,14 @@ ${lines.join('\n')}
   /* ── Automations & Artifacts (Discussions sidebar pattern) ───────────── */
   const WF = {
     __none__: [['Brief du matin', 'ok', '07:30'], ['Résumé Teams hebdo', 'idle', 'lun.']],
-    front_euronews: [['autoCode · phase 1 (triage)', 'ok', 'il y a 12 min'], ['autoCode · phase 2 (implémentation)', 'warn', 'il y a 1 h'], ['autoCode · phase 3 (PR)', 'ok', 'il y a 2 h'], ['Revue de PR v3', 'ok', 'il y a 3 h'], ['Veille Dependabot', 'err', 'hier']],
+    front_site: [['autoCode · phase 1 (triage)', 'ok', 'il y a 12 min'], ['autoCode · phase 2 (implémentation)', 'warn', 'il y a 1 h'], ['autoCode · phase 3 (PR)', 'ok', 'il y a 2 h'], ['Revue de PR v3', 'ok', 'il y a 3 h'], ['Veille Dependabot', 'err', 'hier']],
     'front-backend': [['autoCode · phase 1 (triage)', 'ok', 'il y a 40 min'], ['Audit de doc hebdomadaire', 'idle', 'ven.']],
     'front-acme': [['Revue de PR v3', 'ok', 'hier']],
     Kronn: [['Nightly qualification', 'ok', '03:00'], ['Veille des tickets KT', 'ok', 'il y a 5 min']],
   };
   const ART = {
     __none__: [['Brief du matin', 'ok', 'auj.']],
-    front_euronews: [['Santé du dépôt', 'ok', 'il y a 1 h'], ['Tableau autoCode', 'ok', 'il y a 12 min'], ['Audience Chartbeat', 'warn', 'hier']],
+    front_site: [['Santé du dépôt', 'ok', 'il y a 1 h'], ['Tableau autoCode', 'ok', 'il y a 12 min'], ['Audience Chartbeat', 'warn', 'hier']],
     'front-backend': [['Santé du dépôt', 'idle', '—']],
     Kronn: [['Campagne 0.14.2', 'ok', 'il y a 20 min']],
   };

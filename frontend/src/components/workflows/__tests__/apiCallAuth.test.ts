@@ -100,10 +100,10 @@ describe('authSlotsForServer + managed* helpers', () => {
 describe('stripManagedQuery / stripManagedHeaders', () => {
   it('drops auth-managed query keys from a suggestion', () => {
     const out = stripManagedQuery(
-      { host: 'fr.euronews.com', apikey: 'VOTRE_KEY' },
+      { host: 'fr.news.example', apikey: 'VOTRE_KEY' },
       new Set(['apikey']),
     );
-    expect(out).toEqual({ host: 'fr.euronews.com' });
+    expect(out).toEqual({ host: 'fr.news.example' });
   });
 
   it('returns null when stripping leaves no entry (cleanup)', () => {

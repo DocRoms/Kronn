@@ -11,7 +11,7 @@ fn put(root: &Path, rel: &str, body: &str) {
 
 /// The shape of a front-end repository: a root Node app with a Makefile and a
 /// PHP application in a sub-directory.
-fn front_euronews_like(root: &Path) {
+fn front_site_like(root: &Path) {
     put(
         root,
         "package.json",
@@ -60,7 +60,7 @@ fn a_line_that_could_carry_a_credential_is_never_quoted() {
 #[test]
 fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules() {
     let dir = tempfile::tempdir().unwrap();
-    front_euronews_like(dir.path());
+    front_site_like(dir.path());
     put(
         dir.path(),
         "AGENTS.md",
@@ -89,7 +89,7 @@ fn the_conventions_section_of_a_front_end_repository_names_its_tools_and_rules()
 #[test]
 fn doc_citations_are_for_a_project_whose_docs_carry_them() {
     let dir = tempfile::tempdir().unwrap();
-    front_euronews_like(dir.path());
+    front_site_like(dir.path());
     assert!(!has_doc_citations(dir.path()));
 
     put(dir.path(), "docs/guide.md", "Plain prose, no source.\n");
@@ -106,7 +106,7 @@ fn doc_citations_are_for_a_project_whose_docs_carry_them() {
 #[test]
 fn a_web_ui_is_a_node_root_with_a_ui_framework() {
     let ui = tempfile::tempdir().unwrap();
-    front_euronews_like(ui.path());
+    front_site_like(ui.path());
     assert!(has_web_ui(ui.path(), &detect_toolchains(ui.path())));
 
     let nested = tempfile::tempdir().unwrap();

@@ -2343,10 +2343,10 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = tmp.path();
         fixture_git(root, &["init", "-q"]);
-        std::fs::write(root.join(".env"), "URLS_BASE=local.euronews.com\n").unwrap();
+        std::fs::write(root.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
         fixture_git(root, &["add", ".env"]);
         fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-        let doc = "Register from `local.euronews.com` and the mail lands elsewhere.";
+        let doc = "Register from `local.example.test` and the mail lands elsewhere.";
         assert_eq!(check_docs_write(doc, &scan_sensitive_files(root)), Ok(()));
 
         // Edited in place: the secret is no longer the published one.
@@ -2434,10 +2434,10 @@ mod tests {
         let sub = root.join("sub");
         std::fs::create_dir(&sub).unwrap();
         fixture_git(root, &["init", "-q"]);
-        std::fs::write(sub.join(".env"), "URLS_BASE=local.euronews.com\n").unwrap();
+        std::fs::write(sub.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
         fixture_git(root, &["add", "sub/.env"]);
         fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-        assert!(!leaks(&sub, "local.euronews.com"), "committed: skipped");
+        assert!(!leaks(&sub, "local.example.test"), "committed: skipped");
         std::fs::write(sub.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
         assert!(leaks(&sub, "actuallySecretValue123"), "edited: scanned");
     }

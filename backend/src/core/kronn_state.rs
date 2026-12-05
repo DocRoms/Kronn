@@ -439,7 +439,7 @@ pub fn mark_bootstrapped(project_path: &Path) -> Result<(), String> {
 /// **Why:** projects audited in 0.7.x → 0.8.3 don't have `.kronn.json` even
 /// when they were validated multiple times. Without backfill they appear
 /// as `TemplateInstalled` to the audit-status badge — confusing for users
-/// (front_euronews case 2026-05-17 : audited many times yet showed as
+/// (front_site case 2026-05-17 : audited many times yet showed as
 /// never-touched). Forcing a full re-audit to "fix" the badge is wasteful
 /// (~30k tokens, rewrites `docs/AGENTS.md`). This function does the
 /// migration cheaply.

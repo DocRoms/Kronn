@@ -286,7 +286,7 @@ describe('DiscussionSettingsPanel — skill picker', () => {
     { id: 'seo', name: 'SEO', description: '', icon: '📈', category: 'Business', content: '', is_builtin: true, token_estimate: 0 },
   ] as Skill[];
   const project = {
-    id: 'p-1', name: 'front_euronews', path: '/repos/front_euronews', default_skill_ids: [],
+    id: 'p-1', name: 'front_site', path: '/repos/front_site', default_skill_ids: [],
   } as unknown as Project;
   const blockMigration = {
     project_id: 'p-1', slug: 'block-migration', name: 'Block migration',

@@ -105,7 +105,7 @@ and **anything that looks like a secret** — a key such as `token`,
 credential. The profile holds no secret: keep it in Kronn and let the
 workflow name it.
 
-## Example: front_euronews
+## Example: front_site
 
 The values the autoCode workflows hard-code today (read on the live instance,
 2026-10-09):

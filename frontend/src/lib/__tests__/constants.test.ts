@@ -563,8 +563,8 @@ describe('constants', () => {
     });
 
     it('handles org accounts (multi-word owner)', () => {
-      expect(parseRepoUrl('git@github.com:Euronews-tech/front_euronews.git'))
-        .toEqual({ owner: 'Euronews-tech', repo: 'front_euronews' });
+      expect(parseRepoUrl('git@github.com:Acme-tech/front_site.git'))
+        .toEqual({ owner: 'Acme-tech', repo: 'front_site' });
     });
 
     it('parses GitLab URLs in both SSH and HTTPS shapes', () => {

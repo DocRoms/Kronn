@@ -1,4 +1,4 @@
-.PHONY: typegen typegen-check install start start-build start-prod stop logs clean build dev-backend run-backend dev-frontend setup check check-diff docs-reanchor test-backend test-backend-cov test-backend-lib install-dev-tools require-nextest test-shell lint-backend .env kiro-login bump check-version desktop desktop-dev desktop-target
+.PHONY: typegen typegen-check hooks install start start-build start-prod stop logs clean build dev-backend run-backend dev-frontend setup check check-diff docs-reanchor test-backend test-backend-cov test-backend-lib install-dev-tools require-nextest test-shell lint-backend .env kiro-login bump check-version desktop desktop-dev desktop-target
 
 # Doc-skippers type `make` bare (or `make install`) before reading anything.
 # Bare `make` used to run the FIRST target — `_gen-override`, an internal Docker
@@ -341,6 +341,12 @@ dev:
 	@echo "  make dev-frontend"
 
 # ─── Utilities ───────────────────────────────────────────────────────────────
+
+## Install the repository's git hooks. pre-push refuses a push that would publish a
+## private identifier or an environment host: a pushed branch is public at once.
+hooks:
+	git config core.hooksPath scripts/git-hooks
+	@echo "$(GREEN)▸ git hooks installed (scripts/git-hooks)$(RESET)"
 
 ## Check prerequisites
 check:

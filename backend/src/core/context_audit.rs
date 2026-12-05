@@ -277,7 +277,7 @@ pub fn analyse(files: Vec<ScannedFile>, existing_paths: &HashSet<String>) -> Con
         }
 
         // Both forms, because the dominant one in practice is not a link.
-        // `CLAUDE.md` in Kronn and in front_euronews says "Read `docs/AGENTS.md`
+        // `CLAUDE.md` in Kronn and in front_site says "Read `docs/AGENTS.md`
         // first" — a backticked path in prose. Detecting only `](target)` found
         // the redirect in docroms-web and missed it in the two repositories that
         // matter most, which is how a 15 152 B index stayed unattributed.
@@ -408,7 +408,7 @@ fn per_agent_contexts(files: &[InstructionFile]) -> Vec<AgentContext> {
             }
 
             // A file reached only through a redirect is still LOADED, so it is
-            // still paid for. Measured on front_euronews — the pattern Kronn
+            // still paid for. Measured on front_site — the pattern Kronn
             // itself installs — nine 200-byte root files each say "read
             // docs/AGENTS.md first", and that target is 15 152 B. Counting only
             // the entry points reported 421 B for Claude Code against a real

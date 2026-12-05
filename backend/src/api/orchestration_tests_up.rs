@@ -22472,7 +22472,7 @@ async fn deliver_refuses_an_invented_sign_off_then_accepts_git_commit_s() {
         &db,
         &exec_id,
         "signed.txt",
-        "feat: add signed\n\nSigned-off-by: Romuald Priol <romuald.priol@euronews.com>",
+        "feat: add signed\n\nSigned-off-by: Romuald Priol <dev@example.com>",
         &[],
     )
     .await;
@@ -22482,7 +22482,7 @@ async fn deliver_refuses_an_invented_sign_off_then_accepts_git_commit_s() {
         .unwrap();
     match refused {
         DeliverOutcome::InvalidManifest(detail) => assert!(
-            detail.contains("Signed-off-by: Romuald Priol <romuald.priol@euronews.com>")
+            detail.contains("Signed-off-by: Romuald Priol <dev@example.com>")
                 && detail.contains("`T <t@t.com>`")
                 && detail.contains("git commit -s")
                 && detail.contains("never write an identity trailer by hand"),
@@ -23388,7 +23388,7 @@ fn identity_trailers_compare_name_exactly_and_email_case_insensitively() {
     assert!(!same_git_identity("t <t@t.com>", "T <t@t.com>"));
     assert!(!same_git_identity("T", "T <t@t.com>"));
     assert!(!same_git_identity(
-        "Romuald Priol <romuald.priol@euronews.com>",
+        "Romuald Priol <dev@example.com>",
         "Romuald Priol <romuald.priol@protonmail.com>"
     ));
 }

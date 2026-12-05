@@ -836,13 +836,13 @@ mod tests {
         // The executor must expose those keys as bare top-level vars so
         // `{{host}}` resolves at render time.
         let mut ctx = TemplateContext::new();
-        let item = serde_json::json!({ "host": "fr.euronews.com" });
+        let item = serde_json::json!({ "host": "fr.news.example" });
         inject_item_vars(&mut ctx, &item, 0);
-        assert_eq!(ctx.render("{{host}}").unwrap(), "fr.euronews.com");
+        assert_eq!(ctx.render("{{host}}").unwrap(), "fr.news.example");
         // The `batch.item.host` namespaced form still works (back-compat).
         assert_eq!(
             ctx.render("{{batch.item.host}}").unwrap(),
-            "fr.euronews.com"
+            "fr.news.example"
         );
     }
 

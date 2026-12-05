@@ -50,7 +50,7 @@ const project = (id: string, name: string, defaults: string[] = []) => ({
   id, name, default_skill_ids: defaults,
 }) as Project;
 
-const PROJECTS = [project('p1', 'front_euronews', ['devops']), project('p2', 'other')];
+const PROJECTS = [project('p1', 'front_site', ['devops']), project('p2', 'other')];
 
 interface Overrides {
   projectId?: string | null;

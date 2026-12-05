@@ -86,7 +86,7 @@ describe('buildContextBlock — fresh context attached to every message', () => 
       fakeServer,
       mkStep({
         api_endpoint_path: '/live/toppages/v4',
-        api_query: { host: 'www.euronews.com', limit: '5' },
+        api_query: { host: 'www.news.example', limit: '5' },
         api_extract: { path: '$.pages[*].title', fallback: null, fail_on_empty: false },
       }),
       undefined,
@@ -95,7 +95,7 @@ describe('buildContextBlock — fresh context attached to every message', () => 
     );
     expect(block).toContain('API : Chartbeat');
     expect(block).toContain('endpoint : /live/toppages/v4');
-    expect(block).toContain('"host":"www.euronews.com"');
+    expect(block).toContain('"host":"www.news.example"');
     expect(block).toContain('extract  : $.pages[*].title');
   });
 
@@ -223,14 +223,14 @@ describe('applyToStep — KRONN:APPLY field allowlist', () => {
     const updates = applyToStep({
       endpoint: '/live/toppages/v4',
       method: 'get',
-      query: { host: 'www.euronews.com', limit: 5 },
+      query: { host: 'www.news.example', limit: 5 },
       headers: { 'X-Test': 'yes' },
       body: { foo: 'bar' },
       extract: '$.pages[*].path',
     }, step);
     expect(updates.api_endpoint_path).toBe('/live/toppages/v4');
     expect(updates.api_method).toBe('GET');
-    expect(updates.api_query).toEqual({ host: 'www.euronews.com', limit: '5' });
+    expect(updates.api_query).toEqual({ host: 'www.news.example', limit: '5' });
     expect(updates.api_headers).toEqual({ 'X-Test': 'yes' });
     expect(updates.api_body).toEqual({ foo: 'bar' });
     expect(updates.api_extract?.path).toBe('$.pages[*].path');
@@ -268,11 +268,11 @@ describe('applyToStep — KRONN:APPLY field allowlist', () => {
     // — applyToStep must drop it silently.
     const step = mkStep();
     const updates = applyToStep(
-      { query: { host: 'fr.euronews.com', apikey: 'VOTRE_API_KEY' } },
+      { query: { host: 'fr.news.example', apikey: 'VOTRE_API_KEY' } },
       step,
       fakeServer,
     );
-    expect(updates.api_query).toEqual({ host: 'fr.euronews.com' });
+    expect(updates.api_query).toEqual({ host: 'fr.news.example' });
   });
 
   it('keeps a User-Agent header (Bearer plugin) — regression for the GitHub case', () => {
