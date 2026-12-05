@@ -617,6 +617,8 @@ const zh: TranslationDict = {
   "activity.action.on": "{0}：{1}",
   "activity.action.failed": "操作失败：{0}",
   "activity.pin": "在页面旁保持打开",
+  "activity.expandPanel": "展开面板",
+  "activity.collapsePanel": "折叠面板",
   "activity.decision.review": "审阅",
   "activity.section.waiting": "等待您处理",
   "activity.section.progress": "进行中",

@@ -459,3 +459,15 @@ a.notif-btn {
   padding: var(--kr-sp-3) var(--kr-sp-6);
   border-top: 1px solid var(--kr-border-soft);
 }
+
+/* Beside the page it opens narrow, like the Git panel; the expand toggle
+   widens it. Under 640 px the shell is full screen and keeps its own width. */
+@media (min-width: 640px) {
+  .ui-drawer.side-panel-shell.activity-side-panel {
+    width: var(--kr-overlay-w-sm);
+  }
+
+  .ui-drawer.side-panel-shell.activity-side-panel.is-expanded {
+    width: min(var(--kr-overlay-w-lg), calc(100vw - 320px));
+  }
+}

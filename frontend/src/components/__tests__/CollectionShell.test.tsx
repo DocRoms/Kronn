@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import { CollectionShell, type CollectionAction } from '../CollectionShell';
 import { useObjectPins } from '../../hooks/useObjectPins';
+import { useWidePanel } from '../../lib/widePanel';
 import { expectOnePrimary } from '../../test/onePrimary';
 
 type Item = { id: string; name: string; favorite: boolean; archived?: boolean };
@@ -181,6 +182,44 @@ describe('CollectionShell', () => {
     fireEvent.click(rail);
     expect(screen.getByRole('complementary', { name: 'Managed collection' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close collection' })).toHaveFocus());
+  });
+
+  it('folds to its rail while a side panel is widened, can be shown anyway, and comes back when it narrows', () => {
+    function WidePanel({ wide }: { wide: boolean }) {
+      useWidePanel('test-panel', wide);
+      return null;
+    }
+    const { rerender } = render(<><Fixture /><WidePanel wide={false} /></>);
+    expect(screen.getByRole('complementary', { name: 'Test collection' })).toBeInTheDocument();
+
+    rerender(<><Fixture /><WidePanel wide /></>);
+    expect(screen.queryByRole('complementary', { name: 'Test collection' })).toBeNull();
+    expect(screen.getByText('Detail: One')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open collection' }));
+    expect(screen.getByRole('complementary', { name: 'Test collection' })).toBeInTheDocument();
+
+    rerender(<><Fixture /><WidePanel wide={false} /></>);
+    rerender(<><Fixture /><WidePanel wide /></>);
+    expect(screen.queryByRole('complementary', { name: 'Test collection' })).toBeNull();
+    rerender(<><Fixture /><WidePanel wide={false} /></>);
+    expect(screen.getByRole('complementary', { name: 'Test collection' })).toBeInTheDocument();
+  });
+
+  it('keeps its scrolled content inside the list: a hidden label far down never stretches the page', () => {
+    for (const scroller of ['collection-shell-list', 'collection-shell-sections']) {
+      const rule = [...collectionShellCss.matchAll(new RegExp(`\\.${scroller}\\s*\\{([^}]*)\\}`, 'g'))]
+        .map(match => match[1]).find(body => /overflow-y:\s*auto/.test(body)) ?? '';
+      expect(rule, scroller).toMatch(/position:\s*relative/);
+    }
+  });
+
+  it('keeps the list beside a widened panel on a phone, where panels cover the screen', () => {
+    function WidePanel() {
+      useWidePanel('test-panel', true);
+      return null;
+    }
+    render(<><Fixture mobile /><WidePanel /></>);
+    expect(screen.getByRole('complementary', { name: 'Test collection' })).toBeInTheDocument();
   });
 
   it('draws every list bar as the page actions, then "…", then the collapse control (KT-1866)', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Clock, Loader2, Pin, ShieldAlert, Square, TriangleAlert, RotateCcw, XCircle } from 'lucide-react';
+import { Clock, Loader2, Maximize2, Minimize2, Pin, ShieldAlert, Square, TriangleAlert, RotateCcw, XCircle } from 'lucide-react';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { insideLayerAbove } from '../../hooks/useDialogFocus';
 import { useIsMobile } from '../../hooks/useMediaQuery';
@@ -37,6 +37,7 @@ import { RecentSection } from './RecentSection';
 import { countRecent, recentItems, unreadIds } from './recentItems';
 import type { ActivityAction, ActivityLink, ActivityOverview, ActivityRow } from '../../types/generated';
 import './ActivityPanel.css';
+import { useWidePanel } from '../../lib/widePanel';
 
 export interface ActivityPanelProps {
   overview: ActivityOverview | null;
@@ -107,6 +108,9 @@ export function ActivityPanel({
   // Full screen under the shell's breakpoint: no pin there, it is a dialog.
   const docked = !useIsMobile(BREAKPOINTS.sm);
   const keptOpen = pinned && docked;
+  // Narrow by default, like the Git panel; widening is the reader's choice.
+  const [expanded, setExpanded] = useState(false);
+  useWidePanel('activity', expanded && docked);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -204,7 +208,7 @@ export function ActivityPanel({
     <SidePanelShell
       id="activity-panel"
       testId="activity-panel"
-      className="activity-side-panel"
+      className={expanded ? 'activity-side-panel is-expanded' : 'activity-side-panel'}
       title={t('activity.panel.title')}
       railLabel={t('activity.panel.title')}
       items={NO_RAIL}
@@ -220,16 +224,28 @@ export function ActivityPanel({
       <div className="activity-panel">
         <SidePanelHeaderSlot
           standalone={null}
-          actions={docked && onTogglePin ? (
-            <IconButton
-              size="sm"
-              className="activity-pin"
-              label={t('activity.pin')}
-              icon={<Pin />}
-              aria-pressed={pinned}
-              data-testid="activity-pin"
-              onClick={onTogglePin}
-            />
+          actions={docked ? (
+            <>
+              <IconButton
+                size="sm"
+                label={expanded ? t('activity.collapsePanel') : t('activity.expandPanel')}
+                icon={expanded ? <Minimize2 /> : <Maximize2 />}
+                aria-pressed={expanded}
+                data-testid="activity-expand"
+                onClick={() => setExpanded(value => !value)}
+              />
+              {onTogglePin && (
+                <IconButton
+                  size="sm"
+                  className="activity-pin"
+                  label={t('activity.pin')}
+                  icon={<Pin />}
+                  aria-pressed={pinned}
+                  data-testid="activity-pin"
+                  onClick={onTogglePin}
+                />
+              )}
+            </>
           ) : undefined}
         />
         <ActivityFilterChips value={filter} counts={counts} onChange={changeFilter} />

@@ -34,7 +34,9 @@
 .collection-shell-titlebar .kr-context-help-trigger { width: 34px; height: 34px; padding: 0; border: 1px solid var(--kr-border); border-radius: var(--kr-r-sm); }
 .collection-shell-icon:hover, .collection-shell-icon:focus-visible, .collection-shell-clear:hover, .collection-shell-clear:focus-visible { background: var(--kr-bg-hover); color: var(--kr-text-primary); }
 .collection-shell-icon:focus-visible, .collection-shell-clear:focus-visible, .collection-shell-open:focus-visible, .collection-shell-menu button:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
-.collection-shell-list { flex: 1; margin: 0; overflow-y: auto; padding: var(--kr-sp-2); list-style: none; }
+/* A scroller holds its absolutely placed children (visually hidden labels):
+   unpositioned, they escape it and stretch the page below the viewport. */
+.collection-shell-list { position: relative; flex: 1; margin: 0; overflow-y: auto; padding: var(--kr-sp-2); list-style: none; }
 .collection-shell-row-button { flex: 1; min-width: 0; padding: var(--kr-sp-2); border: 0; border-radius: var(--kr-r-sm); background: transparent; color: var(--kr-text-primary); font: inherit; text-align: left; cursor: pointer; }
 .collection-shell-row-button:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: -2px; }
 .collection-shell-detail { position: relative; flex: 1; min-width: 0; overflow: auto; padding: var(--kr-sp-4); }
@@ -100,6 +102,7 @@
 
 /* KT-1892 — the sectioned list, the bar's menu entries and the filter button. */
 .collection-shell-sections {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;

@@ -14,6 +14,7 @@ import { Select } from './ui/Select';
 import { Switch } from './ui/Switch';
 import { Tooltip } from './ui/Tooltip';
 import { useT } from '../lib/I18nContext';
+import { useListFoldedByWidePanel } from '../lib/widePanel';
 import './CollectionShell.css';
 
 export type CollectionItemId = string;
@@ -267,6 +268,8 @@ export interface CollectionShellProps<TItem> {
   shortcutsEnabled?: boolean;
   sidebarOpen?: boolean;
   onSidebarOpenChange?: (open: boolean) => void;
+  /** False when the page itself folds the list beside a widened side panel. */
+  foldsBesideWidePanel?: boolean;
   onSearchSubmit?: () => void;
   labels: {
     search: string;
@@ -360,9 +363,11 @@ function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLab
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = NO_FILTERS, sorts = NO_SORTS, itemFilter, filterQuery = true, getSearchText, searchHint,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, slots, empty, loadState, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, slots, empty, loadState, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen: sidebarOpenProp = true, onSidebarOpenChange, foldsBesideWidePanel = true, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
   const { t, tp, locale } = useT();
+  const [listFoldedByPanel, showListOverPanel] = useListFoldedByWidePanel();
+  const sidebarOpen = sidebarOpenProp && (isMobile || !foldsBesideWidePanel || !listFoldedByPanel);
   const sidebarRef = useRef<HTMLElement>(null);
   const searchInputId = useId();
   const searchHintId = useId();
@@ -431,8 +436,9 @@ export function CollectionShell<TItem>({
   const openSidebar = useCallback(() => {
     setFocusRailOnMount(false);
     setFocusCollapseOnMount(true);
+    showListOverPanel();
     onSidebarOpenChange?.(true);
-  }, [onSidebarOpenChange]);
+  }, [onSidebarOpenChange, showListOverPanel]);
 
   const visibleItems = useMemo(() => {
     const query = persistence.query.trim().toLocaleLowerCase();

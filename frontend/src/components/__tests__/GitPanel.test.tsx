@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, fireEvent, waitFor } from '@testing-library/react';
+import { useSidePanelWide } from '../../lib/widePanel';
 import { GitPanel } from '../GitPanel';
 import { projects as projectsApi } from '../../lib/api';
 
@@ -96,22 +97,17 @@ describe('GitPanel', () => {
     });
   });
 
-  it('reports expanded state and restores it when the panel unmounts', async () => {
-    const onExpandedChange = vi.fn();
-    const { unmount } = render(
-      <GitPanel
-        projectId="p1"
-        onClose={onClose}
-        onExpandedChange={onExpandedChange}
-      />,
-    );
+  it('declares itself widened, and stops when the panel unmounts', async () => {
+    const wide = renderHook(() => useSidePanelWide());
+    const { unmount } = render(<GitPanel projectId="p1" onClose={onClose} />);
     await screen.findByText('feat/new-feature');
+    expect(wide.result.current).toBe(false);
 
     fireEvent.click(screen.getByLabelText('git.expandPanel'));
-    expect(onExpandedChange).toHaveBeenCalledWith(true);
+    expect(wide.result.current).toBe(true);
 
     unmount();
-    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+    expect(wide.result.current).toBe(false);
   });
 
   it('renders file list with correct statuses', async () => {

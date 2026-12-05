@@ -13,6 +13,7 @@ import { GitDiffViewer } from './GitDiffViewer';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import type { DiffLine } from '../lib/diff-syntax';
 import type { DiscussionWorkspace } from '../types/generated';
+import { useWidePanel } from '../lib/widePanel';
 
 // ─── Types (mirrors backend GitStatusResponse / GitDiffResponse) ─────────────
 
@@ -85,7 +86,6 @@ interface Props {
   initialWorkspaceId?: string;
   /** Omitted when a surrounding panel (the side-panel shell) owns the close button. */
   onClose?: () => void;
-  onExpandedChange?: (expanded: boolean) => void;
 }
 
 const STATUS_ICONS: Record<string, typeof FileEdit> = {
@@ -140,7 +140,6 @@ export function GitPanel({
   discussionId,
   initialWorkspaceId,
   onClose,
-  onExpandedChange,
 }: Props) {
   const { t } = useT();
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -433,17 +432,8 @@ export function GitPanel({
     }));
   }, [discussionId, diffPath, diffCommitted, status, t]);
 
-  const toggleExpanded = () => {
-    setExpanded(value => {
-      const next = !value;
-      onExpandedChange?.(next);
-      return next;
-    });
-  };
-
-  useEffect(() => () => {
-    onExpandedChange?.(false);
-  }, [onExpandedChange]);
+  const toggleExpanded = () => setExpanded(value => !value);
+  useWidePanel('git', expanded);
 
   const handleCreateBranch = async () => {
     if (!branchName.trim() || !projectId) return;

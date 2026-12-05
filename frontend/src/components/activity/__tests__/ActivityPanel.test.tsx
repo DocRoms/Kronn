@@ -232,6 +232,21 @@ describe('ActivityPanel — « En cours »', () => {
       expect(control).toHaveAccessibleName();
     }
   });
+
+  it('opens narrow and widens only when asked, like the Git panel', () => {
+    renderPanel(FOUR_KINDS);
+    const dialog = screen.getByRole('dialog', { name: 'Activité' });
+    const toggle = screen.getByTestId('activity-expand');
+    expect(dialog).not.toHaveClass('is-expanded');
+    expect(toggle).toHaveAccessibleName('Agrandir le panneau');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(dialog).toHaveClass('is-expanded');
+    expect(toggle).toHaveAccessibleName('Réduire le panneau');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(toggle);
+    expect(dialog).not.toHaveClass('is-expanded');
+  });
 });
 
 describe('ActivityPanel — a row it has never seen (DoD 1)', () => {
