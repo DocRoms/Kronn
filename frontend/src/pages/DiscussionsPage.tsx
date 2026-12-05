@@ -5183,65 +5183,70 @@ export function DiscussionsPage({
               </MessageCompactContext.Provider>
 
               <div ref={chatEndRef} />
-            </div>
 
-            {/* Floating "↓ New messages" pill — appears when the user is
-                scrolled up while new content (a new message OR streaming
-                chunks) is arriving. Click jumps back to the bottom and
-                re-engages auto-scroll. */}
-            {!stickToBottom && hasNewWhileScrolledUp && (
-              <button
-                className="disc-jump-to-bottom"
-                onClick={() => {
-                  setStickToBottom(true);
-                  setHasNewWhileScrolledUp(false);
-                  scrollToBottomSettled();
-                }}
-                aria-label="Jump to latest message"
-              >
-                ↓ {t('disc.newContent')}
-              </button>
-            )}
+              {/* The floating jumps ride a zero-height sticky anchor at the end of
+                  the thread: pinned to the thread's own bottom edge, they never
+                  overlap the composer, whatever its height. */}
+              <div className="disc-scroll-jump-anchor">
+                {/* Floating "↓ New messages" pill — appears when the user is
+                    scrolled up while new content (a new message OR streaming
+                    chunks) is arriving. Click jumps back to the bottom and
+                    re-engages auto-scroll. */}
+                {!stickToBottom && hasNewWhileScrolledUp && (
+                  <button
+                    className="disc-jump-to-bottom"
+                    onClick={() => {
+                      setStickToBottom(true);
+                      setHasNewWhileScrolledUp(false);
+                      scrollToBottomSettled();
+                    }}
+                    aria-label="Jump to latest message"
+                  >
+                    ↓ {t('disc.newContent')}
+                  </button>
+                )}
 
-            {/* Persistent jump arrows. Render as a small vertical stack in
-             *  the bottom-right of the message list. They appear only when
-             *  there's actually scroll room in that direction — short
-             *  discussions stay clean. User feedback on 2026-05-09:
-             *  "quand on est au début ou à la fin, on doit scroller à
-             *  mort pour aller à l'autre bout, pas moyen d'avoir une
-             *  petite flèche pour y aller direct". */}
-            <div className="disc-scroll-jump-stack" aria-hidden={!scrolledFromTop && stickToBottom}>
-              {scrolledFromTop && (
-                <button
-                  type="button"
-                  className="disc-scroll-jump-btn"
-                  title={t('disc.scrollToTop')}
-                  aria-label={t('disc.scrollToTop')}
-                  onClick={() => {
-                    const el = messagesContainerRef.current;
-                    if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                >
-                  ↑
-                </button>
-              )}
-              {!stickToBottom && (
-                <button
-                  type="button"
-                  className="disc-scroll-jump-btn"
-                  data-has-new={hasNewWhileScrolledUp}
-                  title={t('disc.scrollToBottom')}
-                  aria-label={t('disc.scrollToBottom')}
-                  onClick={() => {
-                    setStickToBottom(true);
-                    setHasNewWhileScrolledUp(false);
-                    scrollToBottomSettled();
-                  }}
-                  data-testid="disc-scroll-to-bottom"
-                >
-                  ↓
-                </button>
-              )}
+                {/* Persistent jump arrows. Render as a small vertical stack in
+                 *  the bottom-right of the message list. They appear only when
+                 *  there's actually scroll room in that direction — short
+                 *  discussions stay clean. User feedback on 2026-05-09:
+                 *  "quand on est au début ou à la fin, on doit scroller à
+                 *  mort pour aller à l'autre bout, pas moyen d'avoir une
+                 *  petite flèche pour y aller direct". */}
+                <div className="disc-scroll-jump-stack" aria-hidden={!scrolledFromTop && stickToBottom}>
+                  {scrolledFromTop && (
+                    <button
+                      type="button"
+                      className="disc-scroll-jump-btn"
+                      title={t('disc.scrollToTop')}
+                      aria-label={t('disc.scrollToTop')}
+                      onClick={() => {
+                        const el = messagesContainerRef.current;
+                        if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      ↑
+                    </button>
+                  )}
+                  {!stickToBottom && (
+                    <button
+                      type="button"
+                      className="disc-scroll-jump-btn"
+                      data-has-new={hasNewWhileScrolledUp}
+                      title={t('disc.scrollToBottom')}
+                      aria-label={t('disc.scrollToBottom')}
+                      onClick={() => {
+                        setStickToBottom(true);
+                        setHasNewWhileScrolledUp(false);
+                        scrollToBottomSettled();
+                      }}
+                      data-testid="disc-scroll-to-bottom"
+                    >
+                      ↓
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Disabled agent banner */}

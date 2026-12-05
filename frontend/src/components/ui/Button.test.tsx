@@ -75,4 +75,12 @@ describe('Button', () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'Button.css'), 'utf8');
     expect(css).toMatch(/(^|\n)a\.ui-button\s*\{[^}]*text-decoration:\s*none/);
   });
+
+  // Faded alone, a saturated accent still read as live on a dark surface.
+  it('draws a disabled primary on the neutral fill, not the accent', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'Button.css'), 'utf8');
+    const rule = css.match(/\.ui-button\[data-variant="primary"\]:is\(:disabled, \[aria-disabled="true"\]\)[^{]*\{([^}]*)\}/);
+    expect(rule?.[1]).toMatch(/background:\s*var\(--kr-bg-elevated\)/);
+    expect(rule?.[1]).not.toMatch(/--kr-accent/);
+  });
 });

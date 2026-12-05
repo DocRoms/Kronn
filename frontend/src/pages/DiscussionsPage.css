@@ -255,22 +255,6 @@
   white-space: nowrap;
 }
 
-/* ── QP chain picker (visible during streaming) ─────────── */
-.disc-chain-qp-btn {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.3);
-  border-radius: var(--kr-r-md);
-  color: var(--kr-accent);
-  cursor: pointer;
-  padding: 4px 6px;
-  display: flex;
-  align-items: center;
-  transition: background 0.15s;
-}
-.disc-chain-qp-btn:hover {
-  background: rgba(var(--kr-accent-rgb), 0.2);
-}
-
 /* Popover: anchored above + right of the ⚡ trigger. `disc-mention-popover`
    used to double as the container, but its styles (light-text-on-dark +
    no hover feedback) left items visually flat — and, because
@@ -1621,7 +1605,7 @@ button.disc-contact-open {
    above the ChatInput. */
 .disc-jump-to-bottom {
   position: absolute;
-  bottom: 90px;
+  bottom: var(--kr-space-3);
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
@@ -1643,22 +1627,26 @@ button.disc-contact-open {
 }
 
 /* ── Persistent scroll-top / scroll-bottom arrows ─────────
- * Vertical stack in the bottom-right of the messages container, just
- * above the composer. Each arrow is a circular FAB; we use plain
- * Unicode arrows (↑ ↓) so we don't need an extra Lucide import. */
+ * Vertical stack in the bottom-right of the thread. Each arrow is a
+ * circular FAB; we use plain Unicode arrows (↑ ↓) so we don't need an
+ * extra Lucide import. They and the pill hang from a zero-height anchor
+ * stuck to the thread's bottom edge: inside the thread, never over the
+ * composer, whatever its height. */
+.disc-scroll-jump-anchor {
+  position: sticky;
+  bottom: 0;
+  z-index: 9;
+  height: 0;
+}
+
 .disc-scroll-jump-stack {
   position: absolute;
-  right: 16px;
-  bottom: 90px;
-  z-index: 9;
+  right: 0;
+  bottom: var(--kr-space-3);
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none; /* let clicks pass through the gap to the messages */
-}
-
-.disc-messages-col[data-replying="true"] .disc-scroll-jump-stack {
-  bottom: 150px;
 }
 
 .disc-scroll-jump-btn {
@@ -3060,87 +3048,100 @@ button.disc-contact-open {
   min-height: 64px;
 }
 
+/* KT-1905 — the composer row: four commands and More, the settings that
+   are on as chips, the key hint, then Send or Stop. Popovers opened from
+   More are anchored on the row. */
 .disc-composer-toolbar {
+  position: relative;
   display: flex;
-  align-items: center;
-  padding: 4px 8px 8px;
-  gap: 2px;
-}
-
-.disc-composer-toolbar[data-mobile="true"] {
-  padding: 4px 4px 8px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-1) var(--kr-space-2);
+  padding: var(--kr-space-1) var(--kr-space-2) var(--kr-space-2);
 }
 
-.disc-composer-left {
+.disc-composer-commands {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
+}
+
+.disc-composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-1);
+  min-width: 0;
+}
+
+.disc-composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding-left: var(--kr-space-2);
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-primary);
+  background-color: rgba(var(--kr-accent-rgb), 0.12);
+  border: 1px solid rgba(var(--kr-accent-rgb), 0.35);
+  border-radius: var(--kr-radius-control);
 }
 
 .disc-composer-hint {
-  font-size: var(--kr-fs-xs);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--kr-type-sm);
   color: var(--kr-text-ghost);
-  margin-right: 4px;
   user-select: none;
 }
 
-/* ── Toolbar icon buttons (composer + general) ────────── */
-.disc-tool-btn {
-  background: transparent;
-  border: none;
-  border-radius: var(--kr-r-md);
-  padding: 6px 7px;
-  cursor: pointer;
-  color: var(--kr-text-dim);
+.disc-composer-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  transition: color 0.15s, background 0.15s;
+  gap: var(--kr-space-2);
+  margin-left: auto;
 }
 
-/* Touch / coarse pointer: bump to a 44 × 44 hitbox so the toolbar row
- * (TTS, debate, attach, voice…) meets WCAG 2.5.5. Desktop keeps the
- * compact 6 px padding so the toolbar doesn't grow unnecessarily. */
-@media (pointer: coarse) {
-  .disc-tool-btn {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 10px;
-    justify-content: center;
-  }
-}
-
-.disc-tool-btn[data-active="true"][data-color="red"] {
-  background: rgba(var(--kr-error-rgb), 0.15);
+/* Recording: the microphone reads as live. */
+.ui-icon-button.disc-mic-btn[data-recording] {
   color: var(--kr-error);
+  background-color: rgba(var(--kr-error-rgb), 0.15);
 }
 
-.disc-tool-btn[data-active="true"][data-color="accent"] {
-  background: rgba(var(--kr-accent-rgb), 0.12);
-  color: var(--kr-accent);
+/* The count of attached files sits on the paperclip's corner. */
+.ui-icon-button.disc-attach-btn {
+  position: relative;
 }
 
-.disc-tool-btn[data-active="true"][data-color="purple"] {
-  background: rgba(var(--kr-purple-rgb), 0.12);
-  color: var(--kr-purple);
+.ui-icon-button.disc-attach-btn .disc-attach-count {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
-.disc-tool-btn[data-active="true"][data-color="warning"] {
-  background: rgba(var(--kr-warning-rgb), 0.12);
-  color: var(--kr-warning);
+.disc-composer-toolbar > .disc-qp-picker,
+.disc-composer-toolbar > .disc-debate-popover {
+  left: var(--kr-space-2);
+  right: auto;
+  max-width: calc(100% - var(--kr-space-4));
 }
 
-.disc-note-tools {
-  display: inline-flex;
-  align-items: center;
-}
+/* At phone width the commands and Send keep one row: the hint goes, the
+   chips take a line of their own under it. */
+@media (max-width: 639px) {
+  .disc-composer-hint {
+    display: none;
+  }
 
-.disc-note-visibility-btn {
-  margin-left: -2px;
-}
-
-.disc-orchestration-visibility-btn {
-  margin-left: -2px;
+  .disc-composer-chips {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 /* KT-1330 — the folded run of orchestration messages. */
@@ -3219,25 +3220,6 @@ button.disc-contact-open {
 
 .disc-context-file-remove:hover {
   color: var(--kr-error);
-}
-
-.disc-attach-btn {
-  border-radius: var(--kr-r-lg);
-  padding: 6px 8px;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  background: transparent;
-  border: 1px solid var(--kr-border-light);
-  cursor: pointer;
-  color: var(--kr-text-muted);
-  transition: all 0.15s;
-  position: relative;
-}
-
-.disc-attach-btn:hover {
-  color: var(--kr-accent);
-  border-color: rgba(var(--kr-accent-rgb), 0.25);
 }
 
 .disc-composer-dragover {

@@ -257,6 +257,18 @@ import type { ToastFn } from '../../hooks/useToast';
 import { ApiRequestError } from '../../lib/apiRequestError';
 
 const noop = () => {};
+
+/** KT-1905 — a composer setting or view filter, inside the composer's More menu
+ *  (retried: the composer may remount once the discussion has loaded). */
+function composerMoreItem(name: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const trigger = screen.getByRole('button', { name: 'Plus' });
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+    const found = [...screen.queryAllByRole('menuitem', { name }), ...screen.queryAllByRole('menuitemcheckbox', { name })];
+    expect(found, name).toHaveLength(1);
+    return found[0];
+  });
+}
 const toastFn: ToastFn = vi.fn();
 
 /** KT-2103 — a room where Claude Code runs at the given level. */
@@ -495,7 +507,7 @@ describe('DiscussionsPage', () => {
         />,
       );
       await waitFor(() => expect(document.querySelector('.disc-composer-textarea')).not.toBeNull());
-      expectOnePrimary('Envoyer le message');
+      expectOnePrimary('Envoyer');
     });
   });
 
@@ -1203,14 +1215,16 @@ describe('DiscussionsPage', () => {
     );
 
     await waitFor(() => expect(screen.getAllByText('Private timeline note').length).toBeGreaterThan(0));
-    const hideNotes = screen.getByRole('button', { name: 'Masquer les notes' });
-    expect(hideNotes.closest('.disc-note-tools')).not.toBeNull();
+    // KT-1905 — a view filter of the composer's More menu, not a chip.
+    const showNotes = await composerMoreItem('Afficher les notes');
+    expect(showNotes).toHaveAttribute('aria-checked', 'true');
     expect(document.querySelector('.disc-messages .disc-notes-filter')).toBeNull();
-    fireEvent.click(hideNotes);
+    fireEvent.click(showNotes);
+    expect(document.querySelector('.disc-composer-chips')).toBeNull();
     expect(screen.queryByText('Private timeline note')).not.toBeInTheDocument();
     expect(screen.getByText('Visible main turn')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Afficher les notes' }));
+    fireEvent.click(await composerMoreItem('Afficher les notes'));
     expect(screen.getAllByText('Private timeline note').length).toBeGreaterThan(0);
   });
 
@@ -1240,8 +1254,8 @@ describe('DiscussionsPage', () => {
     await waitFor(() => expect(screen.getAllByText('Review requested for KT-1').length).toBeGreaterThan(0));
     expect(screen.queryByTestId('orchestration-fold-marker')).toBeNull();
 
-    const toggle = screen.getByRole('button', { name: "Masquer les messages d'orchestration" });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await composerMoreItem("Afficher les messages d'orchestration");
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(toggle);
 
     // Two runs fold (2 + 1); the question card between them stays.
@@ -1265,7 +1279,7 @@ describe('DiscussionsPage', () => {
     unmount();
     await wrap(<DiscussionsPage {...props} />);
     await waitFor(() => expect(screen.getAllByTestId('orchestration-fold-marker').length).toBe(2));
-    expect(screen.getByRole('button', { name: "Afficher les messages d'orchestration" })).toHaveAttribute('aria-pressed', 'false');
+    expect(await composerMoreItem("Afficher les messages d'orchestration")).toHaveAttribute('aria-checked', 'false');
     localStorage.removeItem('kronn:showOrchestrationMessages');
   });
 
@@ -1292,8 +1306,8 @@ describe('DiscussionsPage', () => {
     const first = await wrap(<DiscussionsPage {...props} />);
     await waitFor(() => expect(screen.getAllByText('A timeline note').length).toBeGreaterThan(0));
     expect(screen.getAllByText('Review requested for KT-2').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Masquer les notes' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: "Masquer les messages d'orchestration" })).toHaveAttribute('aria-pressed', 'true');
+    expect(await composerMoreItem('Afficher les notes')).toHaveAttribute('aria-checked', 'true');
+    expect(await composerMoreItem("Afficher les messages d'orchestration")).toHaveAttribute('aria-checked', 'true');
     first.unmount();
 
     // A stored "hidden" choice survives a fresh mount, independently per toggle.
@@ -1305,8 +1319,8 @@ describe('DiscussionsPage', () => {
       expect(screen.queryByText('A timeline note')).not.toBeInTheDocument();
       expect(screen.queryByText('Review requested for KT-2')).not.toBeInTheDocument();
       expect(screen.getByTestId('orchestration-fold-marker')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Afficher les notes' })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByRole('button', { name: "Afficher les messages d'orchestration" })).toHaveAttribute('aria-pressed', 'false');
+      expect(await composerMoreItem('Afficher les notes')).toHaveAttribute('aria-checked', 'false');
+      expect(await composerMoreItem("Afficher les messages d'orchestration")).toHaveAttribute('aria-checked', 'false');
     } finally {
       localStorage.removeItem('kronn:showDiscussionNotes');
       localStorage.removeItem('kronn:showOrchestrationMessages');
@@ -1509,8 +1523,10 @@ describe('DiscussionsPage', () => {
     expect(transcript).toContainElement(queued);
     expect(liveReply.compareDocumentPosition(queued) & Node.DOCUMENT_POSITION_FOLLOWING)
       .not.toBe(0);
-    // The queue is the chronological tail immediately before the scroll anchor.
-    expect(queued.nextElementSibling).toBe(transcript?.lastElementChild);
+    // The queue is the chronological tail: only the scroll sentinel and the
+    // jumps' zero-height anchor follow it.
+    expect(queued.nextElementSibling?.nextElementSibling).toBe(transcript?.lastElementChild);
+    expect(transcript?.lastElementChild).toHaveClass('disc-scroll-jump-anchor');
 
     expect(queued).toHaveTextContent('persistance…');
 
@@ -1778,7 +1794,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -1875,7 +1891,7 @@ describe('DiscussionsPage', () => {
       fireEvent.change(chatInput, { target: { value: 'Lancer une longue analyse' } });
     });
     await act(async () => {
-      fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
+      fireEvent.click(document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement);
       await new Promise(resolve => setTimeout(resolve, 10));
     });
 
@@ -3172,9 +3188,8 @@ describe('DiscussionsPage', () => {
       />
     );
 
-    // TTS toggle button should exist with the "Activer" title (disabled by default)
-    const ttsBtn = document.querySelector('button[title="Activer la lecture vocale"]');
-    expect(ttsBtn).toBeTruthy();
+    // KT-1905 — read aloud is a setting of the composer's More menu, off by default.
+    expect(await composerMoreItem('Lire les réponses à voix haute')).toHaveAttribute('aria-checked', 'false');
   });
 
   it('persists TTS preference to localStorage when toggled', async () => {
@@ -3207,16 +3222,18 @@ describe('DiscussionsPage', () => {
     // Initially TTS is off
     expect(localStorage.getItem('kronn:ttsEnabled')).toBe('false');
 
-    // Click the TTS toggle button
-    const ttsBtn = document.querySelector('button[title="Activer la lecture vocale"]') as HTMLButtonElement;
-    await act(async () => { fireEvent.click(ttsBtn); });
+    // Turn read aloud on from the More menu
+    const readAloud = await composerMoreItem('Lire les réponses à voix haute');
+    await act(async () => { fireEvent.click(readAloud); });
 
     // After toggle, it should be persisted as 'true'
     expect(localStorage.getItem('kronn:ttsEnabled')).toBe('true');
 
-    // Button title should now say "Desactiver"
-    const ttsBtnAfter = document.querySelector('button[title="Desactiver la lecture vocale"]');
-    expect(ttsBtnAfter).toBeTruthy();
+    // On, it shows as a chip whose cross turns it off
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Désactiver Lecture à voix haute' }));
+    });
+    expect(localStorage.getItem('kronn:ttsEnabled')).toBe('false');
   });
 
   it('shows TTS play button on agent messages', async () => {
@@ -3333,6 +3350,8 @@ describe('DiscussionsPage', () => {
 
     const button = document.querySelector('[data-testid="disc-scroll-to-bottom"]') as HTMLButtonElement;
     expect(button).not.toBeNull();
+    // Inside the thread, on its sticky bottom anchor: never over the composer.
+    expect(button.closest('.disc-scroll-jump-anchor')?.parentElement).toBe(container);
 
     // The list keeps growing for a few frames after the click, then settles.
     const grow = setInterval(() => { if (scrollHeight < 9000) scrollHeight += 1000; }, 16);
@@ -3596,7 +3615,7 @@ describe('DiscussionsPage', () => {
     expect(chatInput).toBeTruthy();
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'Another question' } }); });
 
-    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3666,7 +3685,7 @@ describe('DiscussionsPage', () => {
     await act(async () => { fireEvent.change(chatInput, { target: { value: 'New message' } }); });
 
     // Click send button
-    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement;
     expect(sendBtn).toBeTruthy();
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3710,7 +3729,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Stable optimistic id' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
     expect(sentPayload?.client_message_id).toMatch(
@@ -3775,7 +3794,7 @@ describe('DiscussionsPage', () => {
     const chatInput = document.querySelector('textarea') as HTMLTextAreaElement;
     fireEvent.change(chatInput, { target: { value: 'Follow-up answer' } });
     const sendBtn = document.querySelector(
-      'button[aria-label="Envoyer le message"]',
+      'button.disc-send-btn[data-variant="primary"]',
     ) as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
 
@@ -3827,7 +3846,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(chatInput, { target: { value: 'Retry after reconnect' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Envoyer le message"]',
+        'button.disc-send-btn[data-variant="primary"]',
       ) as HTMLButtonElement);
     });
 
@@ -3895,7 +3914,7 @@ describe('DiscussionsPage', () => {
       const textarea = document.querySelector('textarea') as HTMLTextAreaElement;
       fireEvent.change(textarea, { target: { value: 'Une question' } });
       await act(async () => {
-        fireEvent.click(document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement);
+        fireEvent.click(document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement);
       });
       await waitFor(() => expect(discussionsApi.sendMessageStream).toHaveBeenCalledTimes(1));
 
@@ -4010,7 +4029,7 @@ describe('DiscussionsPage', () => {
         />,
       );
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-      fireEvent.click(document.querySelector('.disc-tool-btn[data-color="purple"]') as HTMLElement);
+      fireEvent.click(await composerMoreItem('Lancer un débat…'));
       await act(async () => {
         fireEvent.click(document.querySelector('.disc-debate-launch-btn') as HTMLElement);
       });
@@ -4086,7 +4105,7 @@ describe('DiscussionsPage', () => {
     fireEvent.change(textarea, { target: { value: 'Message pendant la récupération' } });
     await act(async () => {
       fireEvent.click(document.querySelector(
-        'button[aria-label="Envoyer le message"]',
+        'button.disc-send-btn[data-variant="primary"]',
       ) as HTMLButtonElement);
     });
     return textarea;
@@ -4311,7 +4330,7 @@ describe('DiscussionsPage', () => {
     await act(async () => {
       fireEvent.change(chatInput, { target: { value: 'Phantom message' } });
     });
-    const sendBtn = document.querySelector('button[aria-label="Envoyer le message"]') as HTMLButtonElement;
+    const sendBtn = document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement;
     await act(async () => { fireEvent.click(sendBtn); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 

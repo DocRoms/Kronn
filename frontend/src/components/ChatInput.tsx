@@ -63,15 +63,15 @@ import { useT } from '../lib/I18nContext';
 import {
   Send, X, AlertTriangle, Users,
   Square, StopCircle, RotateCcw, Loader2,
-  Cpu, Mic, MicOff, Phone, PhoneOff,
-  Volume2, VolumeX, Check, Zap, FileText, Paperclip, Image, Reply,
-  Eye, EyeOff, StickyNote, Terminal, Workflow,
+  Cpu, Mic, MicOff,
+  Check, Zap, FileText, Paperclip, Image, Reply,
+  AtSign, Terminal,
 } from 'lucide-react';
-import { useIsMobile } from '../hooks/useMediaQuery';
 import { IconButton } from './ui/IconButton';
 import { Button } from './ui/Button';
-import { Menu } from './ui/Menu';
-import { MarkdownEditor } from './MarkdownComposerTools';
+import { Menu, type MenuItem } from './ui/Menu';
+import { MarkdownEditor, type MarkdownEditorControls } from './MarkdownComposerTools';
+import { shortcutLabel } from '../lib/platformKeys';
 import {
   composerMentions,
   positionedTargetsFromComposerText,
@@ -218,7 +218,6 @@ export function ChatInput({
   toast,
   t,
 }: ChatInputProps) {
-  const isMobile = useIsMobile();
   // `t` comes from the parent; the plural reader is the context's own.
   const { tp } = useT();
 
@@ -688,6 +687,10 @@ export function ChatInput({
 
   const [showDebatePopover, setShowDebatePopover] = useState(false);
   const [showQPPicker, setShowQPPicker] = useState(false);
+  const editorControls = useRef<MarkdownEditorControls>(null);
+  const [markdownPreview, setMarkdownPreview] = useState(false);
+  const setEditorPreview = useCallback((on: boolean) => editorControls.current?.setPreview(on), []);
+  const toggleWritingHelp = useCallback(() => editorControls.current?.toggleHelp(), []);
   const [debateAgents, setDebateAgents] = useState<AgentType[]>([]);
   const [debateRounds, setDebateRounds] = useState(2);
   const [debateSkillIds, setDebateSkillIds] = useState<string[]>(['token-saver', 'devils-advocate']);
@@ -698,13 +701,13 @@ export function ChatInput({
   // the Users icon again (Tya's audit, 2026-05-09). Mirrors the same
   // pattern used by ChatHeader's badge popover.
   useEffect(() => {
-    if (!showDebatePopover) return;
+    if (!showDebatePopover && !showQPPicker) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowDebatePopover(false);
+      if (e.key === 'Escape') { setShowDebatePopover(false); setShowQPPicker(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showDebatePopover]);
+  }, [showDebatePopover, showQPPicker]);
 
   const handleSendMessageRef = useRef<((routing?: 'orchestrate' | 'parallel', snapshot?: string) => Promise<void>) | null>(null);
   const mentionTrigger = (agent: AgentType) =>
@@ -1332,48 +1335,128 @@ export function ChatInput({
     onOrchestrate(debateAgents, debateRounds, debateSkillIds, debateDirectiveIds);
   };
 
-  // Chain-QP picker — shared by both composer states. While the agent
-  // streams, `onPick` queues the QP (auto-fires after the turn). When idle,
-  // `onPick` launches it now by sending its prompt. Same markup either way.
+  // Chain-QP picker, opened from More in both composer states. While an agent
+  // works, `onPick` queues the QP (auto-fires after the turn); idle, it sends now.
   const qpChainPicker = (onPick: (qp: QuickPrompt) => void) => (
-    <div className="relative">
-      <button
-        type="button"
-        className="disc-chain-qp-btn"
-        onClick={() => setShowQPPicker(prev => !prev)}
-        title={t('disc.chainQP')}
-        aria-label={t('disc.chainQP')}
-      >
-        <Zap size={13} />
-      </button>
-      {showQPPicker && (
-        <div className="disc-qp-picker" role="menu">
-          <div className="disc-qp-picker-header">{t('disc.chainQP')}</div>
-          {chainableQPs.map(qp => (
-            <button
-              key={qp.id}
-              type="button"
-              role="menuitem"
-              className="disc-qp-picker-item"
-              onMouseDown={e => {
-                e.preventDefault();
-                onPick(qp);
-                setShowQPPicker(false);
-              }}
-            >
-              <span className="disc-qp-picker-icon">{qp.icon}</span>
-              <span className="disc-qp-picker-meta">
-                <span className="disc-qp-picker-name">{qp.name}</span>
-                {qp.description && (
-                  <span className="disc-qp-picker-desc">{qp.description}</span>
-                )}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="disc-qp-picker" role="menu" aria-label={t('disc.chainQP')}>
+      <div className="disc-qp-picker-header">{t('disc.chainQP')}</div>
+      {chainableQPs.map(qp => (
+        <button
+          key={qp.id}
+          type="button"
+          role="menuitem"
+          className="disc-qp-picker-item"
+          onClick={() => {
+            onPick(qp);
+            setShowQPPicker(false);
+          }}
+        >
+          <span className="disc-qp-picker-icon">{qp.icon}</span>
+          <span className="disc-qp-picker-meta">
+            <span className="disc-qp-picker-name">{qp.name}</span>
+            {qp.description && (
+              <span className="disc-qp-picker-desc">{qp.description}</span>
+            )}
+          </span>
+        </button>
+      ))}
     </div>
   );
+
+  const toggleVoiceMode = useCallback(() => {
+    const next = !voiceMode;
+    setVoiceMode(next);
+    if (next) {
+      // Voice mode implicitly enables TTS — only toggle if currently disabled
+      if (!ttsEnabled) onTtsToggle();
+    } else {
+      if (voiceCountdownRef.current) { clearInterval(voiceCountdownRef.current); voiceCountdownRef.current = null; }
+      setVoiceCountdown(null);
+    }
+  }, [voiceMode, ttsEnabled, onTtsToggle]);
+
+  // KT-1905 — "@" at the caret opens the same mention palette as typing it.
+  const insertMention = () => {
+    const field = chatInputRef.current;
+    if (!field) return;
+    const value = field.value;
+    const start = field.selectionStart ?? value.length;
+    const end = field.selectionEnd ?? start;
+    const before = value.slice(0, start);
+    const spacer = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const next = `${before}${spacer}@${value.slice(end)}`;
+    const caret = start + spacer.length + 1;
+    updateChatInput(next);
+    refreshDraftTargets(next);
+    scheduleDraftSave(next);
+    field.focus();
+    field.setSelectionRange(caret, caret);
+    refreshMentionQuery(next, caret);
+  };
+
+  const canChainQP = chainableQPs.length > 0 && (working ? !queuedQP && !!onQueueQP : !!discussion);
+  const writingGroup = t('disc.more.writing');
+  const voiceGroup = t('disc.more.voice');
+  const notesGroup = t('disc.more.notes');
+  const orchestrationGroup = t('disc.more.orchestration');
+  const moreItems: MenuItem[] = [
+    {
+      id: 'markdown-preview', group: writingGroup, label: t('disc.more.markdownPreview'), checked: markdownPreview,
+      onSelect: () => setEditorPreview(!markdownPreview),
+    },
+    {
+      id: 'writing-help', group: writingGroup, label: t('disc.more.writingHelp'),
+      onSelect: toggleWritingHelp,
+    },
+    ...(showVoiceControls ? [
+      { id: 'voice-mode', group: voiceGroup, label: t('disc.voiceModeOn'), checked: voiceMode, onSelect: toggleVoiceMode },
+      { id: 'read-aloud', group: voiceGroup, label: t('disc.more.readAloud'), checked: ttsEnabled, onSelect: onTtsToggle },
+    ] : []),
+    ...(discussionNotesEnabled ? [
+      {
+        id: 'send-as-note', group: notesGroup, label: t('disc.note.sendAsNote'), checked: sendAsNote,
+        onSelect: () => setSendAsNote(current => !current),
+      },
+      ...(hasDiscussionNotes && onToggleDiscussionNotes ? [{
+        id: 'show-notes', group: notesGroup, label: t('disc.note.show'), checked: showDiscussionNotes,
+        onSelect: onToggleDiscussionNotes,
+      }] : []),
+    ] : []),
+    ...(showDebate ? [{
+      id: 'debate', group: orchestrationGroup, label: t('disc.more.debate'), disabled: sending,
+      onSelect: () => {
+        if (!showDebatePopover) setDebateAgents(installedAgentsList.map(a => a.agent_type));
+        setShowQPPicker(false);
+        setShowDebatePopover(!showDebatePopover);
+      },
+    }] : []),
+    ...(canChainQP ? [{
+      id: 'chain-qp', group: orchestrationGroup, label: t('disc.more.chainQP'),
+      onSelect: () => {
+        setShowDebatePopover(false);
+        setShowQPPicker(open => !open);
+      },
+    }] : []),
+    ...(hasOrchestrationMessages && onToggleOrchestrationMessages ? [{
+      id: 'show-orchestration', group: orchestrationGroup, label: t('disc.orchestration.show'),
+      checked: showOrchestrationMessages, onSelect: onToggleOrchestrationMessages,
+    }] : []),
+  ];
+
+  // A setting that changes what the next send does, while on; view filters are not chips.
+  type SettingChip = 'preview' | 'voice-mode' | 'read-aloud' | 'note';
+  const settingChips: Array<{ id: SettingChip; label: string }> = [
+    ...(markdownPreview ? [{ id: 'preview' as const, label: t('disc.chip.preview') }] : []),
+    ...(showVoiceControls && voiceMode ? [{ id: 'voice-mode' as const, label: t('disc.chip.voiceMode') }] : []),
+    ...(showVoiceControls && ttsEnabled ? [{ id: 'read-aloud' as const, label: t('disc.chip.readAloud') }] : []),
+    ...(sendAsNote ? [{ id: 'note' as const, label: t('disc.chip.note') }] : []),
+  ];
+  const turnOffSetting = (id: SettingChip) => {
+    if (id === 'preview') setEditorPreview(false);
+    else if (id === 'voice-mode') toggleVoiceMode();
+    else if (id === 'read-aloud') onTtsToggle();
+    else setSendAsNote(false);
+  };
 
   const composerHelpContent = (
     <div className="disc-routing-help-content">
@@ -1939,6 +2022,9 @@ export function ChatInput({
           embedded
           helpTitle={t('disc.composerHelpTitle')}
           helpContent={composerHelpContent}
+          toolbar={false}
+          controlRef={editorControls}
+          onViewChange={view => setMarkdownPreview(view === 'preview')}
         >
         <textarea
           id={`disc-message-composer-${discussion?.id ?? 'none'}`}
@@ -2089,385 +2175,306 @@ export function ChatInput({
         />
         </MarkdownEditor>
 
-        {/* Bottom toolbar inside composer */}
-        <div className="disc-composer-toolbar" data-mobile={isMobile}>
-          {/* Left: secondary actions */}
-          <div className="disc-composer-left">
-            {/* Mic / STT */}
-            <button
-              className="disc-tool-btn"
-              data-active={sttState === 'recording'}
-              data-color="red"
+        {/* KT-1905 — four commands and More, the settings that are on as chips,
+            then Send (Stop while an agent works). */}
+        <div className="disc-composer-toolbar">
+          <div className="disc-composer-commands">
+            {onUploadFiles && (
+              <>
+                <input
+                  type="file"
+                  multiple
+                  style={{ display: 'none' }}
+                  ref={fileInputRef}
+                  onChange={e => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length > 0) onUploadFiles(files);
+                    e.target.value = '';
+                  }}
+                />
+                <IconButton
+                  className="disc-attach-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingFiles}
+                  label={contextFiles.length > 0
+                    ? t('disc.attachFileCount', contextFiles.length)
+                    : t('disc.attachFile')}
+                  icon={(
+                    <>
+                      {uploadingFiles ? <Loader2 className="spin" /> : <Paperclip />}
+                      {contextFiles.length > 0 && <span className="disc-attach-count">{contextFiles.length}</span>}
+                    </>
+                  )}
+                />
+              </>
+            )}
+            <IconButton
+              className="disc-mention-btn"
+              onClick={insertMention}
+              disabled={disabled && !sendAsNote}
+              label={t('disc.mentionAgent')}
+              icon={<AtSign />}
+            />
+            <IconButton
+              className="disc-mic-btn"
+              data-recording={sttState === 'recording' || undefined}
               onClick={handleMicToggle}
               disabled={sending || sttState === 'transcribing' || sttState === 'loading'}
-              title={sttState === 'recording' ? t('disc.micStop') : t('disc.micDictate')}
-              aria-label={sttState === 'recording' ? t('disc.micStop') : t('disc.micDictate')}
-            >
-              {sttState === 'recording' ? <MicOff size={15} /> : <Mic size={15} />}
-            </button>
-
-            {showVoiceControls && <>
-            {/* Voice conversation mode */}
-            <button
-              className="disc-tool-btn"
-              data-active={voiceMode}
-              data-color="accent"
-              onClick={() => {
-                const next = !voiceMode;
-                setVoiceMode(next);
-                if (next) {
-                  // Voice mode implicitly enables TTS — only toggle if currently disabled
-                  if (!ttsEnabled) onTtsToggle();
-                } else {
-                  if (voiceCountdownRef.current) { clearInterval(voiceCountdownRef.current); voiceCountdownRef.current = null; }
-                  setVoiceCountdown(null);
-                }
-              }}
-              title={voiceMode ? t('disc.voiceModeOff') : t('disc.voiceModeOn')}
-              aria-label={voiceMode ? t('disc.voiceModeOff') : t('disc.voiceModeOn')}
-            >
-              {voiceMode ? <Phone size={15} /> : <PhoneOff size={15} />}
-            </button>
-
-            {/* TTS toggle */}
-            <button
-              className="disc-tool-btn"
-              data-active={ttsEnabled}
-              data-color="accent"
-              onClick={onTtsToggle}
-              title={ttsEnabled ? t('disc.ttsDisable') : t('disc.ttsEnable')}
-              aria-label={ttsEnabled ? t('disc.ttsDisable') : t('disc.ttsEnable')}
-            >
-              {ttsEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            </button>
-            </>}
-
-            {discussionNotesEnabled && (
-              <span className="disc-note-tools" role="group" aria-label={t('disc.note.label')}>
-                <button
-                  type="button"
-                  className="disc-tool-btn"
-                  data-active={sendAsNote}
-                  data-color="warning"
-                  onClick={() => setSendAsNote(current => !current)}
-                  title={sendAsNote ? t('disc.note.sendAsMessage') : t('disc.note.sendAsNote')}
-                  aria-label={sendAsNote ? t('disc.note.sendAsMessage') : t('disc.note.sendAsNote')}
-                  aria-pressed={sendAsNote}
-                >
-                  <StickyNote size={15} />
-                </button>
-                {hasDiscussionNotes && onToggleDiscussionNotes && (
-                  <button
-                    type="button"
-                    className="disc-tool-btn disc-note-visibility-btn"
-                    data-color="warning"
-                    data-active={showDiscussionNotes}
-                    onClick={onToggleDiscussionNotes}
-                    title={showDiscussionNotes ? t('disc.note.hide') : t('disc.note.show')}
-                    aria-label={showDiscussionNotes ? t('disc.note.hide') : t('disc.note.show')}
-                    aria-pressed={showDiscussionNotes}
-                  >
-                    {showDiscussionNotes ? <Eye size={15} /> : <EyeOff size={15} />}
-                  </button>
-                )}
-              </span>
-            )}
-
-            {hasOrchestrationMessages && onToggleOrchestrationMessages && (
-              <button
-                type="button"
-                className="disc-tool-btn disc-orchestration-visibility-btn"
-                data-color="warning"
-                data-active={showOrchestrationMessages}
-                data-testid="orchestration-visibility-toggle"
-                onClick={onToggleOrchestrationMessages}
-                title={showOrchestrationMessages ? t('disc.orchestration.hide') : t('disc.orchestration.show')}
-                aria-label={showOrchestrationMessages ? t('disc.orchestration.hide') : t('disc.orchestration.show')}
-                aria-pressed={showOrchestrationMessages}
-              >
-                <Workflow size={15} />
-              </button>
-            )}
-
-            {/* Debate / multi-agent */}
-            {showDebate && <div className="relative">
-              <button
-                className="disc-tool-btn"
-                data-active={showDebatePopover}
-                data-color="purple"
-                onClick={() => {
-                  if (!showDebatePopover) {
-                    setDebateAgents(installedAgentsList.map(a => a.agent_type));
-                  }
-                  setShowDebatePopover(!showDebatePopover);
-                }}
-                disabled={sending}
-                title={t('debate.title')}
-                aria-label={t('debate.title')}
-              >
-                <Users size={15} />
-              </button>
-              {showDebatePopover && (
-                <div className="disc-debate-popover">
-                  <div className="disc-debate-title">
-                    <Users size={12} /> {t('debate.header')}
-                  </div>
-                  <p className="disc-debate-desc">
-                    {tp('debate.instructions', debateRounds)}
-                  </p>
-                  {installedAgentsList.map(a => {
-                    const isPrincipal = a.agent_type === discussion?.agent;
-                    const checked = debateAgents.includes(a.agent_type);
-                    return (
-                      <label key={a.name} className="disc-debate-agent-label"
-                        style={{
-                          cursor: isPrincipal ? 'default' : 'pointer',
-                          color: checked ? 'var(--kr-text-primary)' : 'var(--kr-text-faint)',
-                        }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={isPrincipal}
-                          onChange={() => {
-                            if (isPrincipal) return;
-                            setDebateAgents(prev =>
-                              prev.includes(a.agent_type)
-                                ? prev.filter(t => t !== a.agent_type)
-                                : [...prev, a.agent_type]
-                            );
-                          }}
-                          style={{ accentColor: 'var(--kr-purple)' }}
-                        />
-                        <Cpu size={11} style={{ color: isPrincipal ? 'var(--kr-accent-ink)' : 'var(--kr-purple)' }} />
-                        {a.name}
-                        {isPrincipal && (
-                          <span className="disc-debate-agent-main">{t('debate.main')}</span>
-                        )}
-                      </label>
-                    );
-                  })}
-                  <div className="disc-debate-rounds-row">
-                    <span className="disc-debate-rounds-label">{t('debate.rounds')}</span>
-                    {[1, 2, 3].map(n => (
-                      <button
-                        key={n}
-                        className="disc-debate-round-btn"
-                        data-active={debateRounds === n}
-                        onClick={() => setDebateRounds(n)}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                  {/* Recommended skills for debate */}
-                  {(() => {
-                    const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
-                    const discSkillIds = discussion?.skill_ids ?? [];
-                    const relevantIds = [...new Set([...DEBATE_SKILL_IDS, ...discSkillIds])];
-                    const relevantSkills = relevantIds
-                      .map(id => availableSkills.find(s => s.id === id))
-                      .filter((s): s is Skill => !!s);
-                    if (relevantSkills.length === 0) return null;
-                    return (
-                      <div className="disc-debate-section">
-                        <div className="disc-debate-section-label">
-                          <Zap size={10} /> Skills
-                        </div>
-                        <div className="flex-wrap gap-2">
-                          {relevantSkills.map(skill => {
-                            const active = debateSkillIds.includes(skill.id);
-                            return (
-                              <button
-                                key={skill.id}
-                                title={skill.description || skill.name}
-                                className="disc-debate-chip"
-                                data-active={active}
-                                data-color="accent"
-                                onClick={() => setDebateSkillIds(prev =>
-                                  prev.includes(skill.id)
-                                    ? prev.filter(id => id !== skill.id)
-                                    : [...prev, skill.id]
-                                )}
-                              >
-                                {active && <Check size={8} />}
-                                {skill.name}
-                                <SkillVariablesBadge skill={skill} />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  {/* Directives for debate */}
-                  {availableDirectives.length > 0 && (
-                    <div className="disc-debate-section">
-                      <div className="disc-debate-section-label">
-                        <FileText size={10} /> {t('directives.title')}
-                      </div>
-                      <div className="flex-wrap gap-2">
-                        {availableDirectives.map(directive => {
-                          const active = debateDirectiveIds.includes(directive.id);
-                          return (
-                            <button
-                              key={directive.id}
-                              title={directive.description || directive.name}
-                              className="disc-debate-chip"
-                              data-active={active}
-                              data-color="warning"
-                              onClick={() => setDebateDirectiveIds(prev =>
-                                prev.includes(directive.id)
-                                  ? prev.filter(id => id !== directive.id)
-                                  : [...prev, directive.id]
-                              )}
-                            >
-                              {active && <Check size={8} />}
-                              {directive.icon} {directive.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  {debateAgents.some(a => isAgentRestricted(a)) && (
-                    <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
-                      <AlertTriangle size={10} className="text-warning flex-shrink-0" />
-                      <span className="disc-restricted-warn-text">
-                        {debateAgents.some(a => isAgentRestricted(a) && isNativeAgent(a))
-                          ? fullAccessRequiredText(t, debateAgents
-                            .filter(a => isAgentRestricted(a) && isNativeAgent(a))
-                            .map(a => AGENT_LABELS[a] ?? a)
-                            .join(', '))
-                          : t('access.restricted.debate')}
-                      </span>
-                    </div>
-                  )}
-                  <button
-                    className="disc-debate-launch-btn"
-                    data-ready={debateAgents.length >= 2}
-                    disabled={debateAgents.length < 2}
-                    onClick={handleOrchestrate}
-                  >
-                    {t('debate.launch', debateAgents.length)}
-                  </button>
-                </div>
-              )}
-            </div>}
-
+              label={sttState === 'recording' ? t('disc.micStop') : t('disc.micDictate')}
+              icon={sttState === 'recording' ? <MicOff /> : <Mic />}
+            />
+            <Menu
+              label={t('disc.composerMore')}
+              align="start"
+              items={moreItems}
+              triggerTestId="disc-composer-more"
+            />
           </div>
 
-          {/* Spacer */}
-          <div className="flex-1" />
+          {settingChips.length > 0 && (
+            <div className="disc-composer-chips" role="group" aria-label={t('disc.chip.group')}>
+              {settingChips.map(chip => (
+                <span key={chip.id} className="disc-composer-chip" data-testid={`composer-chip-${chip.id}`}>
+                  <span>{chip.label}</span>
+                  <IconButton
+                    size="sm"
+                    tooltip={false}
+                    onClick={() => turnOffSetting(chip.id)}
+                    label={t('disc.chip.turnOff', chip.label)}
+                    icon={<X />}
+                  />
+                </span>
+              ))}
+            </div>
+          )}
 
-          {/* Right: shortcut hint + primary action */}
           <span className="disc-composer-hint">
-            {working ? (chatInputHasText ? t('disc.queueHint') : '') : t('disc.composerKeyHint')}
+            {working ? (chatInputHasText ? t('disc.queueHint') : '') : shortcutLabel('enterSends', t)}
           </span>
 
-          {working ? (
-            <div className="flex-row gap-2" style={{ alignItems: 'center' }}>
-              {/* Queued QP badge — click to cancel */}
-              {queuedQP && onCancelQueuedQP && (
-                <button
-                  type="button"
-                  className="disc-queued-qp-badge"
-                  onClick={onCancelQueuedQP}
-                  title={t('disc.cancelQueuedQP')}
-                >
-                  <Zap size={10} />
-                  <span>{queuedQP.icon} {queuedQP.name}</span>
-                  <X size={9} />
-                </button>
-              )}
-              {/* Queue a QP picker — only QPs without variables */}
-              {!queuedQP && onQueueQP && chainableQPs.length > 0 && qpChainPicker(onQueueQP)}
-              {/* Queue-send: while the agent streams, a message with text can
-                  be added to the queue by mouse (Enter does it from the
-                  textarea). Only shown when there's something to queue. */}
-              {chatInputHasText && (
-                <IconButton
-                  className="disc-send-btn disc-queue-btn"
-                  onClick={() => { void handleSendMessage(); }}
-                  label={t('disc.queueSend')}
-                  icon={<Send size={16} />}
-                />
-              )}
-              {activeAgents.length > 1 ? (
-                <Menu
-                  label={t('disc.stopReply')}
-                  showLabel
-                  variant="neutral"
-                  icon={<Square fill="currentColor" />}
-                  triggerTestId="disc-stop-menu"
-                  items={[
-                    ...activeAgents.map(agent => ({
-                      id: agent.id,
-                      label: t('disc.stopAgentNamed', agent.label),
-                      disabled: stoppingAgentIds.has(agent.id),
-                      onSelect: () => onStopAgent?.(agent.id),
-                    })),
-                    { id: 'stop-all', label: t('disc.stopAllAgents'), onSelect: onStop },
-                  ]}
-                />
-              ) : (
-                <Button
-                  className="disc-stop-btn"
-                  variant="neutral"
-                  icon={stoppingAgentIds.has(activeAgents[0]?.id ?? '')
-                    ? <Loader2 className="spin" />
-                    : <Square fill="currentColor" />}
-                  disabled={stoppingAgentIds.has(activeAgents[0]?.id ?? '')}
-                  onClick={() => {
-                    const only = activeAgents[0];
-                    if (only && onStopAgent) onStopAgent(only.id);
-                    else onStop();
-                  }}
-                >
-                  {stoppingAgentIds.has(activeAgents[0]?.id ?? '') ? t('disc.stoppingReply') : t('disc.stopReply')}
-                </Button>
-              )}
-            </div>
-          ) : (
-            <>
-              {onUploadFiles && (
-                <>
-                  <input
-                    type="file"
-                    multiple
-                    style={{ display: 'none' }}
-                    ref={fileInputRef}
-                    onChange={e => {
-                      const files = Array.from(e.target.files ?? []);
-                      if (files.length > 0) onUploadFiles(files);
-                      e.target.value = '';
-                    }}
-                  />
+          <div className="disc-composer-actions">
+            {working ? (
+              <>
+                {/* Queued QP badge — click to cancel */}
+                {queuedQP && onCancelQueuedQP && (
                   <button
-                    className="disc-attach-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingFiles}
-                    aria-label={t('disc.attachFile')}
-                    title={t('disc.attachFile')}
+                    type="button"
+                    className="disc-queued-qp-badge"
+                    onClick={onCancelQueuedQP}
+                    title={t('disc.cancelQueuedQP')}
                   >
-                    {uploadingFiles ? <Loader2 size={14} className="set-spin" /> : <Paperclip size={14} />}
-                    {contextFiles.length > 0 && <span className="disc-attach-count">{contextFiles.length}</span>}
+                    <Zap size={10} />
+                    <span>{queuedQP.icon} {queuedQP.name}</span>
+                    <X size={9} />
                   </button>
-                </>
-              )}
-              {/* Chain picker while idle: launches the QP now (sends its
-                  prompt into this discussion). Variable-free QPs only. */}
-              {discussion && chainableQPs.length > 0 && qpChainPicker(qp => onSend(qp.prompt_template))}
-              {/* KT-1899 — Send is the open discussion's one primary action. */}
-              <IconButton
+                )}
+                {/* Queue-send: while the agent streams, a message with text can
+                    be added to the queue by mouse (Enter does it from the
+                    textarea). Only shown when there's something to queue. */}
+                {chatInputHasText && (
+                  <IconButton
+                    className="disc-send-btn disc-queue-btn"
+                    onClick={() => { void handleSendMessage(); }}
+                    label={t('disc.queueSend')}
+                    icon={<Send size={16} />}
+                  />
+                )}
+                {activeAgents.length > 1 ? (
+                  <Menu
+                    label={t('disc.stopReply')}
+                    showLabel
+                    variant="neutral"
+                    icon={<Square fill="currentColor" />}
+                    triggerTestId="disc-stop-menu"
+                    items={[
+                      ...activeAgents.map(agent => ({
+                        id: agent.id,
+                        label: t('disc.stopAgentNamed', agent.label),
+                        disabled: stoppingAgentIds.has(agent.id),
+                        onSelect: () => onStopAgent?.(agent.id),
+                      })),
+                      { id: 'stop-all', label: t('disc.stopAllAgents'), onSelect: onStop },
+                    ]}
+                  />
+                ) : (
+                  <Button
+                    className="disc-stop-btn"
+                    variant="neutral"
+                    icon={stoppingAgentIds.has(activeAgents[0]?.id ?? '')
+                      ? <Loader2 className="spin" />
+                      : <Square fill="currentColor" />}
+                    disabled={stoppingAgentIds.has(activeAgents[0]?.id ?? '')}
+                    onClick={() => {
+                      const only = activeAgents[0];
+                      if (only && onStopAgent) onStopAgent(only.id);
+                      else onStop();
+                    }}
+                  >
+                    {stoppingAgentIds.has(activeAgents[0]?.id ?? '') ? t('disc.stoppingReply') : t('disc.stopReply')}
+                  </Button>
+                )}
+              </>
+            ) : (
+              // KT-1899 — Send is the open discussion's one primary action.
+              <Button
                 variant="primary"
                 className="disc-send-btn"
                 onClick={() => { void handleSendMessage(); }}
                 disabled={!chatInputHasText}
-                label={t('disc.sendMessage')}
-                icon={<Send size={16} />}
-              />
-            </>
+                icon={<Send />}
+              >
+                {t('disc.send')}
+              </Button>
+            )}
+          </div>
+
+          {/* Opened from More, anchored on the toolbar so they stay in the window. */}
+          {showDebatePopover && (
+            <div className="disc-debate-popover">
+              <div className="disc-debate-title">
+                <Users size={12} /> {t('debate.header')}
+              </div>
+              <p className="disc-debate-desc">
+                {tp('debate.instructions', debateRounds)}
+              </p>
+              {installedAgentsList.map(a => {
+                const isPrincipal = a.agent_type === discussion?.agent;
+                const checked = debateAgents.includes(a.agent_type);
+                return (
+                  <label key={a.name} className="disc-debate-agent-label"
+                    style={{
+                      cursor: isPrincipal ? 'default' : 'pointer',
+                      color: checked ? 'var(--kr-text-primary)' : 'var(--kr-text-faint)',
+                    }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={isPrincipal}
+                      onChange={() => {
+                        if (isPrincipal) return;
+                        setDebateAgents(prev =>
+                          prev.includes(a.agent_type)
+                            ? prev.filter(t => t !== a.agent_type)
+                            : [...prev, a.agent_type]
+                        );
+                      }}
+                      style={{ accentColor: 'var(--kr-purple)' }}
+                    />
+                    <Cpu size={11} style={{ color: isPrincipal ? 'var(--kr-accent-ink)' : 'var(--kr-purple)' }} />
+                    {a.name}
+                    {isPrincipal && (
+                      <span className="disc-debate-agent-main">{t('debate.main')}</span>
+                    )}
+                  </label>
+                );
+              })}
+              <div className="disc-debate-rounds-row">
+                <span className="disc-debate-rounds-label">{t('debate.rounds')}</span>
+                {[1, 2, 3].map(n => (
+                  <button
+                    key={n}
+                    className="disc-debate-round-btn"
+                    data-active={debateRounds === n}
+                    onClick={() => setDebateRounds(n)}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              {/* Recommended skills for debate */}
+              {(() => {
+                const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
+                const discSkillIds = discussion?.skill_ids ?? [];
+                const relevantIds = [...new Set([...DEBATE_SKILL_IDS, ...discSkillIds])];
+                const relevantSkills = relevantIds
+                  .map(id => availableSkills.find(s => s.id === id))
+                  .filter((s): s is Skill => !!s);
+                if (relevantSkills.length === 0) return null;
+                return (
+                  <div className="disc-debate-section">
+                    <div className="disc-debate-section-label">
+                      <Zap size={10} /> {t('skills.title')}
+                    </div>
+                    <div className="flex-wrap gap-2">
+                      {relevantSkills.map(skill => {
+                        const active = debateSkillIds.includes(skill.id);
+                        return (
+                          <button
+                            key={skill.id}
+                            title={skill.description || skill.name}
+                            className="disc-debate-chip"
+                            data-active={active}
+                            data-color="accent"
+                            onClick={() => setDebateSkillIds(prev =>
+                              prev.includes(skill.id)
+                                ? prev.filter(id => id !== skill.id)
+                                : [...prev, skill.id]
+                            )}
+                          >
+                            {active && <Check size={8} />}
+                            {skill.name}
+                            <SkillVariablesBadge skill={skill} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+              {/* Directives for debate */}
+              {availableDirectives.length > 0 && (
+                <div className="disc-debate-section">
+                  <div className="disc-debate-section-label">
+                    <FileText size={10} /> {t('directives.title')}
+                  </div>
+                  <div className="flex-wrap gap-2">
+                    {availableDirectives.map(directive => {
+                      const active = debateDirectiveIds.includes(directive.id);
+                      return (
+                        <button
+                          key={directive.id}
+                          title={directive.description || directive.name}
+                          className="disc-debate-chip"
+                          data-active={active}
+                          data-color="warning"
+                          onClick={() => setDebateDirectiveIds(prev =>
+                            prev.includes(directive.id)
+                              ? prev.filter(id => id !== directive.id)
+                              : [...prev, directive.id]
+                          )}
+                        >
+                          {active && <Check size={8} />}
+                          {directive.icon} {directive.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {debateAgents.some(a => isAgentRestricted(a)) && (
+                <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
+                  <AlertTriangle size={10} className="text-warning flex-shrink-0" />
+                  <span className="disc-restricted-warn-text">
+                    {debateAgents.some(a => isAgentRestricted(a) && isNativeAgent(a))
+                      ? fullAccessRequiredText(t, debateAgents
+                        .filter(a => isAgentRestricted(a) && isNativeAgent(a))
+                        .map(a => AGENT_LABELS[a] ?? a)
+                        .join(', '))
+                      : t('access.restricted.debate')}
+                  </span>
+                </div>
+              )}
+              <button
+                className="disc-debate-launch-btn"
+                data-ready={debateAgents.length >= 2}
+                disabled={debateAgents.length < 2}
+                onClick={handleOrchestrate}
+              >
+                {t('debate.launch', debateAgents.length)}
+              </button>
+            </div>
           )}
+          {showQPPicker && qpChainPicker(working && onQueueQP ? onQueueQP : qp => onSend(qp.prompt_template))}
         </div>
       </div>
     </div>

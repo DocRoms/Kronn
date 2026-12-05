@@ -1,4 +1,5 @@
 import { stripAcpToolMarkers } from '../lib/acpToolMarkers';
+import { shortcutLabel } from '../lib/platformKeys';
 import { PAGE_PATHS, projectPath, settingsSectionPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { queueMarkdownUpgrade } from '../lib/markdownUpgradeQueue';
@@ -1065,7 +1066,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               <button type="button" className="disc-icon-btn" style={{ fontSize: 11, padding: '4px 10px', color: 'var(--kr-text-faint)' }} onClick={onEditCancel}>{t('disc.cancel')}</button>
               <button type="button" className="disc-scan-btn" style={{ fontSize: 11, padding: '4px 10px' }} onClick={onEditSubmit} disabled={!editingText.trim()}>
                 <Send size={10} /> {t('disc.resend')}
-                <span className="text-2xs opacity-50" style={{ marginLeft: 4 }}>Ctrl+Enter</span>
+                <span className="text-2xs opacity-50" style={{ marginLeft: 4 }}>{shortcutLabel('modEnter', t)}</span>
               </button>
             </div>
           </div>

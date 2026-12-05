@@ -83,17 +83,26 @@ function baseProps(extra: Partial<Parameters<typeof ChatInput>[0]> = {}) {
   };
 }
 
+
+/** Opens the composer's More menu (if closed) and returns its item named `name`, or null. */
+function moreItem(name: string): HTMLElement | null {
+  const trigger = screen.getByRole('button', { name: 'disc.composerMore' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+  return screen.queryAllByRole('menuitem').concat(screen.queryAllByRole('menuitemcheckbox'))
+    .find(item => item.textContent === name) ?? null;
+}
+
 describe('ChatInput — QP chain picker', () => {
   it('shows the chain-QP button while sending when chainable QPs are provided', () => {
     const onQueue = vi.fn();
     render(<ChatInput {...baseProps({ chainableQPs: [makeQP()], onQueueQP: onQueue })} />);
-    // The picker button uses the `disc.chainQP` aria-label.
-    expect(screen.getByLabelText('disc.chainQP')).toBeInTheDocument();
+    // KT-1905 — the chain picker is opened from More.
+    expect(moreItem('disc.more.chainQP')).toBeInTheDocument();
   });
 
   it('hides the chain button when there are no chainable QPs', () => {
     render(<ChatInput {...baseProps({ chainableQPs: [], onQueueQP: vi.fn() })} />);
-    expect(screen.queryByLabelText('disc.chainQP')).toBeNull();
+    expect(moreItem('disc.more.chainQP')).toBeNull();
   });
 
   it('while idle (sending=false) the picker LAUNCHES the QP now instead of queueing it', () => {
@@ -105,8 +114,8 @@ describe('ChatInput — QP chain picker', () => {
     const qp = makeQP();
     render(<ChatInput {...baseProps({ sending: false, chainableQPs: [qp], onQueueQP: onQueue, onSend })} />);
 
-    fireEvent.click(screen.getByLabelText('disc.chainQP'));
-    fireEvent.mouseDown(screen.getByText('Review code'));
+    fireEvent.click(moreItem('disc.more.chainQP')!);
+    fireEvent.click(screen.getByText('Review code'));
 
     expect(onSend).toHaveBeenCalledWith(qp.prompt_template);
     expect(onQueue).not.toHaveBeenCalled();
@@ -117,9 +126,9 @@ describe('ChatInput — QP chain picker', () => {
     const qp = makeQP();
     render(<ChatInput {...baseProps({ chainableQPs: [qp], onQueueQP: onQueue })} />);
 
-    fireEvent.click(screen.getByLabelText('disc.chainQP'));
+    fireEvent.click(moreItem('disc.more.chainQP')!);
     // The popover item shows the QP name.
-    fireEvent.mouseDown(screen.getByText('Review code'));
+    fireEvent.click(screen.getByText('Review code'));
 
     expect(onQueue).toHaveBeenCalledTimes(1);
     expect(onQueue).toHaveBeenCalledWith(qp);
@@ -135,7 +144,7 @@ describe('ChatInput — QP chain picker', () => {
     })} />);
     // Badge shows QP name and icon; picker button is hidden (only one slot).
     expect(screen.getByTitle('disc.cancelQueuedQP')).toBeInTheDocument();
-    expect(screen.queryByLabelText('disc.chainQP')).toBeNull();
+    expect(moreItem('disc.more.chainQP')).toBeNull();
   });
 
   it('clicking the queued badge calls onCancelQueuedQP', () => {
@@ -154,13 +163,13 @@ describe('ChatInput — QP chain picker', () => {
 describe('ChatInput — optional controls', () => {
   it('hides voice, read-aloud and debate controls where the page cannot serve them', () => {
     const { unmount } = render(<ChatInput {...baseProps({ sending: false })} />);
-    for (const name of ['disc.voiceModeOn', 'disc.ttsEnable', 'debate.title']) {
-      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    for (const name of ['disc.voiceModeOn', 'disc.more.readAloud', 'disc.more.debate']) {
+      expect(moreItem(name)).not.toBeNull();
     }
     unmount();
     render(<ChatInput {...baseProps({ sending: false, showVoiceControls: false, showDebate: false })} />);
-    for (const name of ['disc.voiceModeOn', 'disc.ttsEnable', 'debate.title']) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['disc.voiceModeOn', 'disc.more.readAloud', 'disc.more.debate']) {
+      expect(moreItem(name)).toBeNull();
     }
     expect(screen.getByRole('button', { name: 'disc.micDictate' })).toBeInTheDocument();
   });

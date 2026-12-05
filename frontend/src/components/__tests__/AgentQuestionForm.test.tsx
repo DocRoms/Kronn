@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AgentQuestionForm } from '../AgentQuestionForm';
 
@@ -110,5 +110,15 @@ describe('AgentQuestionForm', () => {
     );
     const newInput = screen.getByRole('textbox', { name: 'New ?' }) as HTMLInputElement;
     expect(newInput.value).toBe('');
+  });
+
+  // KT-1905 — the submit hint names Cmd on macOS and Ctrl elsewhere.
+  describe('shortcut hint', () => {
+    afterEach(() => { delete (navigator as unknown as Record<string, unknown>).platform; });
+    it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('on %s reads %s+Enter', (platform, modifier) => {
+      Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+      render(<AgentQuestionForm questions={[{ var: 'a', question: 'A ?' }]} discussionId="d-1" onSubmit={() => {}} t={t} />);
+      expect(document.querySelector('.agent-question-form-shortcut')).toHaveTextContent(`${modifier}+keys.enter`);
+    });
   });
 });

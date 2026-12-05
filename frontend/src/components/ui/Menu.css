@@ -83,3 +83,31 @@
     animation: none;
   }
 }
+
+/* A labelled run of items; the heading is not an item, the arrows skip it. */
+.ui-menu-group + .ui-menu-group,
+.ui-menu-group + .ui-menu-item,
+.ui-menu-item + .ui-menu-group {
+  margin-top: var(--kr-space-1);
+  padding-top: var(--kr-space-1);
+  border-top: 1px solid var(--kr-border-medium);
+}
+
+.ui-menu-group-heading {
+  padding: var(--kr-space-1) var(--kr-space-3);
+  font-size: var(--kr-type-sm);
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-text-tertiary);
+}
+
+/* The tick column of a checkbox item, kept when unticked so labels line up. */
+.ui-menu-item-check {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 1.25em;
+}
+
+.ui-menu-item-check svg {
+  width: 1.25em;
+  height: 1.25em;
+}

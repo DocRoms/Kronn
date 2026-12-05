@@ -32,7 +32,7 @@ import { externalAgentTargets } from '../lib/externalAgentIdentity';
 import { loadDefaultDiscussionProject, saveDefaultDiscussionProject } from '../lib/new-discussion-preferences';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
-import { primaryModifierLabel } from '../lib/platformKeys';
+import { shortcutLabel } from '../lib/platformKeys';
 import {
   applyEmojiReplacement,
   findEmojiQuery,
@@ -1658,7 +1658,7 @@ export function NewDiscussionForm({
               }
             >
               {launchAgentNow ? t('disc.start') : t('disc.createEmpty')}
-              <span className="disc-create-shortcut">{t('disc.createShortcut', primaryModifierLabel())}</span>
+              <span className="disc-create-shortcut">{shortcutLabel('modEnter', t)}</span>
             </Button>
           </div>
         )}

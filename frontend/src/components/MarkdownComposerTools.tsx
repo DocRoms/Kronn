@@ -2,9 +2,11 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
@@ -34,8 +36,18 @@ const EMOJI_PATTERNS = [
 ] as const;
 const GITHUB_MARKDOWN_DOCS = 'https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax';
 
+/** What a caller that hides the toolbar drives instead (the composer's More). */
+export interface MarkdownEditorControls {
+  setPreview: (on: boolean) => void;
+  toggleHelp: () => void;
+}
+
 export interface MarkdownEditorProps {
   children: ReactNode;
+  /** The Edit / Preview tabs and the help button (default true). */
+  toolbar?: boolean;
+  controlRef?: Ref<MarkdownEditorControls>;
+  onViewChange?: (view: 'edit' | 'preview') => void;
   content?: string;
   sourceId?: string;
   helpTitle?: string;
@@ -69,6 +81,9 @@ export function MarkdownEditor({
   showEmojiHelp = true,
   embedded = false,
   className = '',
+  toolbar = true,
+  controlRef,
+  onViewChange,
 }: MarkdownEditorProps) {
   const { t } = useT();
   const instanceId = useId();
@@ -76,7 +91,11 @@ export function MarkdownEditor({
   const previewPanelId = `${instanceId}-preview`;
   const helpPanelId = `${instanceId}-help`;
   const rootRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<'edit' | 'preview'>('edit');
+  const [view, setViewState] = useState<'edit' | 'preview'>('edit');
+  const setView = (next: 'edit' | 'preview') => {
+    setViewState(next);
+    onViewChange?.(next);
+  };
   const [helpOpen, setHelpOpen] = useState(false);
   const [snapshot, setSnapshot] = useState('');
   const [helpPosition, setHelpPosition] = useState<PanelPosition | null>(null);
@@ -184,6 +203,14 @@ export function MarkdownEditor({
     };
   }, [closeHelp, helpOpen, helpPanelId, updateHelpPosition]);
 
+  useImperativeHandle(controlRef, () => ({
+    setPreview: on => {
+      if (on) showPreview();
+      else setView('edit');
+    },
+    toggleHelp,
+  }));
+
   const preview = content ?? snapshot;
 
   return (
@@ -192,7 +219,7 @@ export function MarkdownEditor({
       className={`md-editor${embedded ? ' md-editor-embedded' : ''}${className ? ` ${className}` : ''}`}
       data-view={view}
     >
-      <div className="md-editor-toolbar">
+      {toolbar && <div className="md-editor-toolbar">
         <div className="md-editor-tabs" role="tablist" aria-label={t('markdown.mode')}>
           <button
             id={`${instanceId}-edit-tab`}
@@ -232,13 +259,13 @@ export function MarkdownEditor({
         >
           <CircleHelp size={13} aria-hidden="true" />
         </button>
-      </div>
+      </div>}
 
       <div
         id={editPanelId}
         className="md-editor-edit-pane"
-        role="tabpanel"
-        aria-labelledby={`${instanceId}-edit-tab`}
+        role={toolbar ? 'tabpanel' : undefined}
+        aria-labelledby={toolbar ? `${instanceId}-edit-tab` : undefined}
         hidden={view !== 'edit'}
       >
         {children}
@@ -246,8 +273,9 @@ export function MarkdownEditor({
       <div
         id={previewPanelId}
         className="md-editor-preview-pane"
-        role="tabpanel"
-        aria-labelledby={`${instanceId}-preview-tab`}
+        role={toolbar ? 'tabpanel' : 'region'}
+        aria-labelledby={toolbar ? `${instanceId}-preview-tab` : undefined}
+        aria-label={toolbar ? undefined : t('markdown.preview')}
         hidden={view !== 'preview'}
       >
         {preview.trim() ? (
