@@ -22,10 +22,10 @@ const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
 
 const rows = [
   { id: 'a:1', type: 'agent_turn', compartment: 'running', state: 'running', source: 'agent_dispatch_jobs', title: 'Refactor the billing module', project_name: 'Kronn', started_at: iso(6), stalled: false, actions: [] },
-  { id: 'a:2', type: 'agent_turn', compartment: 'needs_decision', state: 'running', source: 'agent_dispatch_jobs', title: 'Which migration strategy?', project_name: 'Euronews', started_at: iso(22), stalled: false, actions: [] },
+  { id: 'a:2', type: 'agent_turn', compartment: 'needs_decision', state: 'running', source: 'agent_dispatch_jobs', title: 'Which migration strategy?', project_name: 'Acme', started_at: iso(22), stalled: false, actions: [] },
   { id: 'w:1', type: 'workflow_run', compartment: 'running', state: 'running', source: 'workflow_runs', title: 'Nightly changelog digest', detail: 'Step 3 / 5', started_at: iso(2), stalled: false, actions: [] },
   { id: 'w:2', type: 'workflow_run', compartment: 'running', state: 'queued', source: 'workflow_runs', title: 'Weekly dependency check', started_at: iso(1), stalled: false, actions: [] },
-  { id: 'k:1', type: 'audit', compartment: 'running', state: 'running', source: 'audit_tracker', title: 'Audit of the mobile app', project_name: 'Euronews', started_at: iso(9), stalled: false, actions: [] },
+  { id: 'k:1', type: 'audit', compartment: 'running', state: 'running', source: 'audit_tracker', title: 'Audit of the mobile app', project_name: 'Acme', started_at: iso(9), stalled: false, actions: [] },
   { id: 'k:2', type: 'task_worker', compartment: 'running', state: 'running', source: 'task_executions', title: 'KT-1684 worker', project_name: 'Kronn', started_at: iso(31), stalled: false, actions: [] },
 ];
 

@@ -47,7 +47,7 @@ fn a_node_project_names_its_package_manager_from_its_lock_file() {
 }
 
 #[test]
-fn a_front_euronews_like_repository_is_a_yarn_root_with_a_php_application_and_make() {
+fn a_front_site_like_repository_is_a_yarn_root_with_a_php_application_and_make() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     write(repo, "package.json", "{}");

@@ -217,7 +217,7 @@ fn dependency_and_build_directories_are_not_read() {
 const NODE_SERVICE_PACKAGE: &str = r#"{
   "scripts": {"build": "x", "dev": "x", "doc": "x", "start": "x", "restart": "x", "test": "x"},
   "dependencies": {"@hapi/hapi": "21"},
-  "devDependencies": {"@euronews/eslint-config-js": "3", "eslint": "9", "jest": "29"}
+  "devDependencies": {"@acme/eslint-config-js": "3", "eslint": "9", "jest": "29"}
 }"#;
 const NODE_SERVICE_MAKEFILE: &str =
     ".PHONY: test\ntest:\n\tjest\nlint:\n\tyarn run eslint . --fix\naws:\n\t./aws.sh\n";

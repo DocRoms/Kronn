@@ -48,7 +48,7 @@ vi.mock('../../lib/api', () => ({
       servers: [],
       configs: [
         { id: 'cfg-gh-perso', server_id: 'mcp-github', label: 'github' },
-        { id: 'cfg-gh-eu', server_id: 'mcp-github', label: 'github Euronews' },
+        { id: 'cfg-gh-eu', server_id: 'mcp-github', label: 'github Acme' },
         { id: 'cfg-gl', server_id: 'mcp-gitlab', label: 'GitLab' },
       ],
       customized_contexts: [],
@@ -85,13 +85,13 @@ import { Dashboard } from '../Dashboard';
 const THREE_SOURCES = [
   { id: 'cfg-gl', label: 'GitLab', provider: 'gitlab' },
   { id: 'cfg-gh-perso', label: 'github', provider: 'github' },
-  { id: 'cfg-gh-eu', label: 'github Euronews', provider: 'github' },
+  { id: 'cfg-gh-eu', label: 'github Acme', provider: 'github' },
 ];
 const FOUR_REPOS = [
   { full_name: 'DocRoms/personal-1', name: 'personal-1', description: null, clone_url: 'https://github.com/DocRoms/personal-1.git', ssh_url: 'git@github.com:DocRoms/personal-1.git', language: null, stargazers_count: 0, updated_at: '2026-01-01', already_cloned: false },
   { full_name: 'DocRoms/personal-2', name: 'personal-2', description: null, clone_url: 'https://github.com/DocRoms/personal-2.git', ssh_url: 'git@github.com:DocRoms/personal-2.git', language: null, stargazers_count: 0, updated_at: '2026-01-02', already_cloned: false },
-  { full_name: 'Euronews-tech/front_euronews', name: 'front_euronews', description: null, clone_url: 'https://github.com/Euronews-tech/front_euronews.git', ssh_url: 'git@github.com:Euronews-tech/front_euronews.git', language: null, stargazers_count: 0, updated_at: '2026-01-03', already_cloned: false },
-  { full_name: 'Euronews-tech/front_php', name: 'front_php', description: null, clone_url: 'https://github.com/Euronews-tech/front_php.git', ssh_url: 'git@github.com:Euronews-tech/front_php.git', language: null, stargazers_count: 0, updated_at: '2026-01-04', already_cloned: false },
+  { full_name: 'Acme-tech/front_site', name: 'front_site', description: null, clone_url: 'https://github.com/Acme-tech/front_site.git', ssh_url: 'git@github.com:Acme-tech/front_site.git', language: null, stargazers_count: 0, updated_at: '2026-01-03', already_cloned: false },
+  { full_name: 'Acme-tech/front_php', name: 'front_php', description: null, clone_url: 'https://github.com/Acme-tech/front_php.git', ssh_url: 'git@github.com:Acme-tech/front_php.git', language: null, stargazers_count: 0, updated_at: '2026-01-04', already_cloned: false },
 ];
 
 beforeEach(() => {
@@ -160,7 +160,7 @@ describe('Dashboard — Discover repos modal-close state reset (Bug 1)', () => {
   it('clears selectedSourceIds + discovered state when the modal closes', async () => {
     // First open : the discover call returns all 3 sources + 4 repos.
     discoverRepos.mockResolvedValue({
-      repos: FOUR_REPOS, sources: ['github', 'github Euronews'],
+      repos: FOUR_REPOS, sources: ['github', 'github Acme'],
       available_sources: THREE_SOURCES, errors: [],
     });
 
@@ -195,7 +195,7 @@ describe('Dashboard — Discover repos per-source errors (Bug 2)', () => {
   it('renders a chip for every source that reported an error', async () => {
     discoverRepos.mockResolvedValue({
       repos: FOUR_REPOS,
-      sources: ['github', 'github Euronews'],
+      sources: ['github', 'github Acme'],
       available_sources: THREE_SOURCES,
       errors: [
         { source_id: 'cfg-gl', source_label: 'GitLab', provider: 'gitlab',

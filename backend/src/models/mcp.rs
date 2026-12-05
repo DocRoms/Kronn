@@ -1001,7 +1001,7 @@ pub struct McpIncompatibility {
 pub struct McpIncompleteConfig {
     /// MCP config DB id.
     pub config_id: String,
-    /// User-facing label of the config (e.g. "Adobe Analytics", "GitLab Euronews").
+    /// User-facing label of the config (e.g. "Adobe Analytics", "GitLab Acme").
     pub label: String,
     /// Server name behind this config (helps the user remember which plugin).
     pub server_name: String,

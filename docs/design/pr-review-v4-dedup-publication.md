@@ -1,6 +1,6 @@
 # Design spec — PR Review v4: dedup & publication policy
 
-> Status: **DRAFT / DESIGN (pre-code)**. Product of a ClaudeCode × Codex debate, 2026-07-22 (disc `72806022-1669-4638-9c6d-ca7971937e8e`), grounded in an empirical analysis of the last 30 PRs of `Euronews-tech/front_euronews`. To be challenged line by line before any change to the WF.
+> Status: **DRAFT / DESIGN (pre-code)**. Product of a ClaudeCode × Codex debate, 2026-07-22 (disc `72806022-1669-4638-9c6d-ca7971937e8e`), grounded in an empirical analysis of the last 30 PRs of `Acme-tech/front_site`. To be challenged line by line before any change to the WF.
 >
 > WFs involved: cron parent `f120ca51` → child "PR Review — single PR (PROD v3.2)" `0a792084` → skill `custom-pr-review-rubric-v3-2`.
 

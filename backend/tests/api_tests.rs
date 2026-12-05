@@ -5841,7 +5841,7 @@ async fn a_native_skill_used_in_kronn_is_listed_with_its_folder_and_its_skill_md
                 let now = chrono::Utc::now().to_rfc3339();
                 conn.execute(
                     "INSERT INTO projects (id, name, path, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-                    rusqlite::params!["front-euronews", "front_euronews", project_path, now],
+                    rusqlite::params!["front-site", "front_site", project_path, now],
                 )?;
                 Ok(())
             }
@@ -5858,7 +5858,7 @@ async fn a_native_skill_used_in_kronn_is_listed_with_its_folder_and_its_skill_md
 
     let (_, used) = post_json(
         app.clone(),
-        "/api/projects/front-euronews/repository-resources/skills/use",
+        "/api/projects/front-site/repository-resources/skills/use",
         serde_json::json!({ "relative_path": ".agents/skills/block-migration/SKILL.md" }),
     )
     .await;
@@ -5868,7 +5868,7 @@ async fn a_native_skill_used_in_kronn_is_listed_with_its_folder_and_its_skill_md
     assert_eq!(
         listed["data"],
         serde_json::json!([{
-            "project_id": "front-euronews",
+            "project_id": "front-site",
             "slug": "block-migration",
             "name": "Block migration",
             "root": ".agents/skills",
@@ -5881,7 +5881,7 @@ async fn a_native_skill_used_in_kronn_is_listed_with_its_folder_and_its_skill_md
 
     let (status, file) = get_json(
         app.clone(),
-        "/api/projects/front-euronews/repository-resources/skills/content?relative_path=.agents%2Fskills%2Fblock-migration%2FSKILL.md",
+        "/api/projects/front-site/repository-resources/skills/content?relative_path=.agents%2Fskills%2Fblock-migration%2FSKILL.md",
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -5894,7 +5894,7 @@ async fn a_native_skill_used_in_kronn_is_listed_with_its_folder_and_its_skill_md
 
     let (_, refused) = get_json(
         app,
-        "/api/projects/front-euronews/repository-resources/skills/content?relative_path=.agents%2Fskills%2Funused%2FSKILL.md",
+        "/api/projects/front-site/repository-resources/skills/content?relative_path=.agents%2Fskills%2Funused%2FSKILL.md",
     )
     .await;
     assert_eq!(refused["success"], false, "{refused}");
@@ -15764,10 +15764,10 @@ async fn litellm_saved_connection_state(endpoint: String) -> AppState {
     let state = test_state();
     let connection = kronn::models::ExternalApiConnection {
         id: "litellm-saved".into(),
-        display_name: "Euronews proxy".into(),
-        mention_alias: "euronews".into(),
+        display_name: "Acme proxy".into(),
+        mention_alias: "acme".into(),
         endpoint: Some(endpoint),
-        credential_slug: "conn-euronews".into(),
+        credential_slug: "conn-acme".into(),
         origin_preset: kronn::models::ExternalApiConnectionPreset::LiteLlm,
         economy_model: Some("gemini-3.6-flash".into()),
         default_model: Some("vertex_ai/claude-sonnet-5".into()),
@@ -15793,7 +15793,7 @@ async fn litellm_saved_connection_state(endpoint: String) -> AppState {
         .tokens
         .keys
         .push(kronn::models::ApiKey {
-            id: "euronews-key".into(),
+            id: "acme-key".into(),
             name: "proxy credential".into(),
             provider: connection.credential_slug,
             value: "proxy-secret".into(),
@@ -15805,8 +15805,8 @@ async fn litellm_saved_connection_state(endpoint: String) -> AppState {
 /// The body of a save of the `litellm-saved` connection with these tiers.
 fn litellm_save_body(endpoint: &str, tiers: [&str; 3], confirm: bool) -> Value {
     serde_json::json!({
-        "display_name": "Euronews proxy",
-        "mention_alias": "euronews",
+        "display_name": "Acme proxy",
+        "mention_alias": "acme",
         "endpoint": endpoint,
         "origin_preset": "lite_llm",
         "economy_model": tiers[0],
@@ -26826,7 +26826,7 @@ mod cold_api_handlers_tests {
             "traps": "Cache purge", "additional": "",
             "project": {
                 "tracker": "jira", "tracker_key": "ew", "forge": "github",
-                "forge_repo": "euronews/front", "default_branch": "develop",
+                "forge_repo": "acme/front", "default_branch": "develop",
                 "commit_convention": "conventional", "signoff_required": "yes",
                 "merge_strategy": "squash", "review_policy": "two_approvals",
                 "release_cadence": "scheduled",

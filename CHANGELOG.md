@@ -301,7 +301,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Artifacts: a sub-workflow child stays out of an Artifact's run feed, as in
   the bell: its Gate shows through its parent.
 - Docs audit: a committed `.env*` file no longer counts as a secret. Its
-  public defaults (`URLS_BASE=local.euronews.com`) made the post-step audit
+  public defaults (`URLS_BASE=local.example.test`) made the post-step audit
   reject any document citing them. A `.env*` file is skipped only when it is
   byte-identical to the blob `HEAD` records at its path; edited, skip-worktree,
   assume-unchanged, untracked or ignored (`.env.local`), it is scanned, and
@@ -5828,7 +5828,7 @@ Release notes for 0.9.3 and earlier are available in the
   `SKILL.md` is injected; skills with extra files stay KT-919.
 
 - The AI & automation tab of a project with many automations no longer takes
-  seconds to load (about 5.2 s in front_euronews, the same on every read).
+  seconds to load (about 5.2 s in front_site, the same on every read).
   Each read rendered every automation and masked its secrets again, and built
   the diffs of every differing one. The listing now carries no diff, only the
   status; the diffs come from `.../repository-resources/comparison` when

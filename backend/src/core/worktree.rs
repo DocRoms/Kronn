@@ -10408,7 +10408,7 @@ mod tests {
         make_branch(repo.path(), "feat/EW-7704");
         let autocode = kronn_home_path
             .join(AUTOCODE_WORKTREES_DIR)
-            .join("front_euronews");
+            .join("front_site");
         fs::create_dir_all(&autocode).unwrap();
         add_worktree(repo.path(), &autocode.join("EW-7704"), "feat/EW-7704");
         assert_eq!(ownership("feat/EW-7704", &|_| false), Ok(()));

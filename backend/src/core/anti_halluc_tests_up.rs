@@ -990,7 +990,7 @@ fn bare_basename_resolves_to_unique_nested_file() {
 
 #[test]
 fn bare_basename_skips_dot_kronn_worktree_copies() {
-    // The real front_euronews case: 1 real file + a copy under
+    // The real front_site case: 1 real file + a copy under
     // `.kronn/worktrees/`. Without the skip the basename looks ambiguous;
     // with it, the main copy is the unique match → Verified.
     let root = temp_root_with(|r| {

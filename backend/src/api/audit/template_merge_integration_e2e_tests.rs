@@ -268,7 +268,7 @@ fn v1_clone(project: &Path, entry: &str) {
             "docs/architecture/overview.md",
             "# Overview\n\nA service.\n",
         ),
-        ("docs/glossary.md", "# Glossary\n\nEW = Euronews\n"),
+        ("docs/glossary.md", "# Glossary\n\nAC = Acme Corp\n"),
     ] {
         let path = project.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

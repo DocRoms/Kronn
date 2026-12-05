@@ -405,7 +405,7 @@ to accept only global or explicitly project-linked configurations.
 ## Multi-config plumbing (2026-04-26)
 
 Two pitfalls that surfaced as soon as the user ran multiple credentials
-for the same plugin (perso vs Euronews on GitHub):
+for the same plugin (perso vs Acme on GitHub):
 
 1. **Picker collision** — `ApiCallStepCard.tsx` keyed `<option>` on
    `server.id`, so two configs pointing at `mcp-github` collapsed onto
@@ -589,7 +589,7 @@ and leaf values. The wiring lives in `JsonNode` (`ApiCallStepCard.tsx`)
 and propagates two parallel path streams via props:
 
 - `pathSegments` — the concrete path with `[0]`, `[1]`, … indices,
-  used when the user picks a leaf VALUE (`"fr.euronews.com/"` →
+  used when the user picks a leaf VALUE (`"fr.news.example/"` →
   `$.toppages[0].path`, the specific item).
 - `wildcardSegments` — the same path with the closest enclosing
   array's index swapped for `[*]`, used when the user picks a KEY

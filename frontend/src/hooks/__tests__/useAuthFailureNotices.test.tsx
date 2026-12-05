@@ -27,12 +27,12 @@ describe('useAuthFailureNotices', () => {
 
   it('reports each refused connection with the card that fixes it', async () => {
     mcps.overview.mockResolvedValue({
-      configs: [config('cfg-1', 'GitHub Euronews', true), config('cfg-2', 'Notion', false), config('cfg-3', 'Adobe', true)],
+      configs: [config('cfg-1', 'GitHub Acme', true), config('cfg-2', 'Notion', false), config('cfg-3', 'Adobe', true)],
     });
     render(<Host />);
     await waitFor(() => expect(getNotifications().notices).toHaveLength(2));
     expect(getNotifications().notices.map(n => [n.id, n.kind, n.label, n.link, n.category])).toEqual([
-      ['token:cfg-1', 'token_refused', 'GitHub Euronews', '/plugins/cfg-1', 'automations'],
+      ['token:cfg-1', 'token_refused', 'GitHub Acme', '/plugins/cfg-1', 'automations'],
       ['token:cfg-3', 'token_refused', 'Adobe', '/plugins/cfg-3', 'automations'],
     ]);
   });

@@ -2426,7 +2426,7 @@ pub fn line_bounds_status(
 /// bare basename. Mirrors `scanner::scan_kronn_markers`'s skip list. Skipping
 /// `.kronn` is load-bearing: its `worktrees/` hold FULL project copies, so
 /// without it every basename looks ambiguous — the exact false-ambiguity that
-/// masked the real unique file in front_euronews (11 copies, 1 real).
+/// masked the real unique file in front_site (11 copies, 1 real).
 const BASENAME_WALK_SKIP_DIRS: &[&str] = &[
     "node_modules",
     "vendor",

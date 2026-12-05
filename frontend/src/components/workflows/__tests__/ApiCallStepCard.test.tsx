@@ -117,14 +117,14 @@ describe('previewString — one-line preview chip', () => {
     // an array of 5 strings. The preview must render the first 3 items
     // with `… (+N)` suffix — not just "Array(5)".
     const arr = [
-      'fr.euronews.com/',
-      'fr.euronews.com/voyages/2026/04/25/voyage-espagne',
-      'fr.euronews.com/my-europe/2026/04/24/quels-sont',
-      'fr.euronews.com/sante/2026/04/25/biere',
-      'fr.euronews.com/live',
+      'fr.news.example/',
+      'fr.news.example/voyages/2026/04/25/voyage-espagne',
+      'fr.news.example/my-europe/2026/04/24/quels-sont',
+      'fr.news.example/sante/2026/04/25/biere',
+      'fr.news.example/live',
     ];
     const out = previewString(arr);
-    expect(out).toContain('"fr.euronews.com/"');
+    expect(out).toContain('"fr.news.example/"');
     expect(out).toContain('… (+2)');
     expect(out.startsWith('[')).toBe(true);
     expect(out.endsWith(']')).toBe(true);
@@ -214,8 +214,8 @@ describe('ApiCallStepCard', () => {
       envelope: {
         data: {
           toppages: [
-            { path: 'fr.euronews.com/', visitors: 32 },
-            { path: 'fr.euronews.com/voyages/', visitors: 28 },
+            { path: 'fr.news.example/', visitors: 32 },
+            { path: 'fr.news.example/voyages/', visitors: 28 },
           ],
         },
         status: 'OK',
@@ -252,7 +252,7 @@ describe('ApiCallStepCard', () => {
 
   it('clicking a leaf VALUE inside an array item keeps the specific [N] index', async () => {
     // Counterpart to the wildcard rule: when the user clicks the actual
-    // string `"fr.euronews.com/"` (a leaf), they want THAT specific
+    // string `"fr.news.example/"` (a leaf), they want THAT specific
     // value, not "all paths". The path stays indexed.
     testApiCallMock.mockResolvedValue({
       success: true,
@@ -260,8 +260,8 @@ describe('ApiCallStepCard', () => {
       envelope: {
         data: {
           toppages: [
-            { path: 'fr.euronews.com/', visitors: 32 },
-            { path: 'fr.euronews.com/voyages/', visitors: 28 },
+            { path: 'fr.news.example/', visitors: 32 },
+            { path: 'fr.news.example/voyages/', visitors: 28 },
           ],
         },
         status: 'OK',
@@ -284,11 +284,11 @@ describe('ApiCallStepCard', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /wf\.apicall\.testBtn/ }));
     await waitFor(() => expect(testApiCallMock).toHaveBeenCalled());
-    // The first leaf rendering of `"fr.euronews.com/"` lives inside the
+    // The first leaf rendering of `"fr.news.example/"` lives inside the
     // JSON tree (the second match is the suggest-chip sample). We pick
     // the one inside the response viewer, which is the first occurrence
     // — both share the literal text but only the JSON one is a button.
-    const leafBtns = await screen.findAllByRole('button', { name: /"fr\.euronews\.com\/"/ });
+    const leafBtns = await screen.findAllByRole('button', { name: /"fr\.news\.example\/"/ });
     fireEvent.click(leafBtns[0]);
     const calls = onChange.mock.calls.map(c => c[0]);
     const extractCall = calls.find(c => c.api_extract);
@@ -517,7 +517,7 @@ describe('ApiCallStepCard', () => {
 
   it('two configs of the same plugin are distinguishable in the picker (perso vs org)', () => {
     // The killer regression: a user with both a personal GitHub PAT and
-    // an org-bound (Euronews) PAT pointing at the SAME plugin (`mcp-github`)
+    // an org-bound (Acme) PAT pointing at the SAME plugin (`mcp-github`)
     // must be able to pick which token Kronn uses. The picker keys on
     // `config.id` rather than `server.id`, otherwise both options
     // collapse onto the same value and the wizard always picks the
@@ -527,7 +527,7 @@ describe('ApiCallStepCard', () => {
       api_spec: { ...chartbeatServer.api_spec!, base_url: 'https://api.github.com' },
     };
     const persoConfig = { ...mkConfig('cfg-perso', 'mcp-github'), label: 'Perso' };
-    const orgConfig = { ...mkConfig('cfg-org', 'mcp-github'), label: 'Euronews' };
+    const orgConfig = { ...mkConfig('cfg-org', 'mcp-github'), label: 'Acme' };
     const onChange = vi.fn();
     render(
       <ApiCallStepCard
@@ -543,7 +543,7 @@ describe('ApiCallStepCard', () => {
     );
     // Both options appear with the config label visible.
     expect(screen.getByText('GitHub — Perso')).toBeInTheDocument();
-    expect(screen.getByText('GitHub — Euronews')).toBeInTheDocument();
+    expect(screen.getByText('GitHub — Acme')).toBeInTheDocument();
 
     // Picking the org one writes its config_id verbatim.
     const pluginSelect = screen.getAllByRole('combobox')[0];
@@ -764,16 +764,16 @@ describe('ApiCallStepCard', () => {
     const valueInput = screen.getByPlaceholderText('value (can use {{steps.X.data}})');
     const keyInput = valueInput.previousElementSibling as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'host' } });
-    fireEvent.change(valueInput, { target: { value: 'euronews.com' } });
+    fireEvent.change(valueInput, { target: { value: 'news.example' } });
     // Two `+` buttons exist (query + headers). Pick the one inside the
     // query row.
     const addBtn = valueInput.nextElementSibling as HTMLButtonElement;
     fireEvent.click(addBtn);
-    expect(onChange).toHaveBeenCalledWith({ api_query: { host: 'euronews.com' } });
+    expect(onChange).toHaveBeenCalledWith({ api_query: { host: 'news.example' } });
   });
 
   it('auto-commits a draft query row when focus leaves the editor (regression: 400 Chartbeat host param)', () => {
-    // Regression: a real user typed `host = www.euronews.com` in the
+    // Regression: a real user typed `host = www.news.example` in the
     // draft inputs without clicking the `+`, then hit Test → the call
     // went out without `host`, Chartbeat returned 400. The fix is
     // commit-on-blur: when focus leaves the row entirely (relatedTarget
@@ -795,14 +795,14 @@ describe('ApiCallStepCard', () => {
     const valueInput = screen.getByPlaceholderText('value (can use {{steps.X.data}})');
     const keyInput = valueInput.previousElementSibling as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'host' } });
-    fireEvent.change(valueInput, { target: { value: 'www.euronews.com' } });
+    fireEvent.change(valueInput, { target: { value: 'www.news.example' } });
     onChange.mockClear();
     // User clicks Test (or anywhere outside the row) without pressing +.
     // The blur from valueInput fires with relatedTarget = outside button,
     // outside the row → commitOnBlur fires, addRow is called.
     const outside = screen.getByTestId('outside-focus-target');
     fireEvent.blur(valueInput, { relatedTarget: outside });
-    expect(onChange).toHaveBeenCalledWith({ api_query: { host: 'www.euronews.com' } });
+    expect(onChange).toHaveBeenCalledWith({ api_query: { host: 'www.news.example' } });
   });
 
   it('blur within the same row (key→value) does NOT auto-commit (lets user finish typing)', () => {

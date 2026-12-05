@@ -1,6 +1,6 @@
 # Audit live — Autopilot décomposé (PR-C) sur EW-7247
 
-> Run réel `15cf080d` (workflow `a020a277`), projet front_euronews, ticket EW-7247 (Epic migration Acme News multi-brand). But : relever finement ce qui marche / cloche pour fiabiliser les prompts de l'autopilot avant les prochains tickets. Date : 2026-06-11.
+> Run réel `15cf080d` (workflow `a020a277`), projet front_site, ticket EW-7247 (Epic migration Acme News multi-brand). But : relever finement ce qui marche / cloche pour fiabiliser les prompts de l'autopilot avant les prochains tickets. Date : 2026-06-11.
 
 ## Étape `fetch_issue` (JsonData) — ✅
 - 0 token, instantané. Le corps EW-7247 seedé via l'endpoint `templates/feasibility-autopilot` est bien lu par le triage.
@@ -17,8 +17,8 @@
 - **Schéma typé valide** (TypedSchema on_invalid=Fail passé).
 
 **🏆 Pépite — ticket↔code discrepancy capturée :**
-- Ticket EW-7247 : « channel_id Euronews = **2** ».
-- Vrai code `ChannelEnum.php:10` : `EURONEWS_WEB = **1**`.
+- Ticket EW-7247 : « channel_id Globex = **2** ».
+- Vrai code `ChannelEnum.php:10` : `GLOBEX_WEB = **1**`.
 - L'agent a utilisé **1** (la valeur du code) en citant la source, IGNORANT le **2** du ticket. → c'est le comportement voulu (grounding code) ET ça lève un vrai écart ticket↔prod que l'humain doit trancher au Gate. À confirmer : le ticket est-il périmé, ou EN doit-il vraiment être 2 ?
 
 **Pistes d'amélioration prompt (mineures) :**
@@ -278,7 +278,7 @@ Principe user validé, AVEC la nuance « taxe de contexte » (chaque agent paie 
 
 **Verdict honnête** : le débat améliore RÉELLEMENT le plan (zéro outlier, zéro échec, gaps attrapés avant d'écrire du code — sur un vrai gros ticket c'est un re-run d'item évité). Mais à 3 rounds le surcoût (+177 k) dépasse ce qu'un re-run d'item raté coûterait (~13 k). **Recos** : (1) **cap reviewer à 1 round par défaut** (2 = opt-in « ticket critique ») ; (2) **re-triage incrémental** — le reviewer pointe des items précis, le triage ne devrait régénérer QUE ces items (merge engine-side), pas tout le manifeste ; (3) le **casting** (déployé post-run 8 : plan=Claude Reasoning, review=Codex, fan-out=Sonnet) doit faire baisser les 3 postes à la fois — à mesurer au run 9.
 
-**Casting livré (post-run 8, non encore testé live)** : `reviewer_agent` param (défaut Codex) · triage épinglé ModelTier::Reasoning · fan-out tier routing (low→Economy) · **run_tests v2 au parent** : double suite **JS (yarn/npm) + PHP (phpunit)**, symlink node_modules+vendor depuis le checkout principal, verdict `TEST VERDICT — JS: x | PHP: y` cité verbatim dans la PR, exit 0 toujours (les échecs sont documentés, pas bloquants) · **static_checks enfant** (php -l + JSON sur fichiers changés, exit 2 → re-implement max 2). ⚠️ Prérequis JS : `yarn install` dans le checkout principal de front_euronews (node_modules absent → JS: SKIPPED).
+**Casting livré (post-run 8, non encore testé live)** : `reviewer_agent` param (défaut Codex) · triage épinglé ModelTier::Reasoning · fan-out tier routing (low→Economy) · **run_tests v2 au parent** : double suite **JS (yarn/npm) + PHP (phpunit)**, symlink node_modules+vendor depuis le checkout principal, verdict `TEST VERDICT — JS: x | PHP: y` cité verbatim dans la PR, exit 0 toujours (les échecs sont documentés, pas bloquants) · **static_checks enfant** (php -l + JSON sur fichiers changés, exit 2 → re-implement max 2). ⚠️ Prérequis JS : `yarn install` dans le checkout principal de front_site (node_modules absent → JS: SKIPPED).
 
 ## ✅ RUN 11b — pipeline COMPLET propre de bout en bout (casting opus/Codex/sonnet/haiku)
 

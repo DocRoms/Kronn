@@ -340,9 +340,9 @@ fn the_session_probe_names_folders_as_claude_does() {
     // Expected values computed by the CLI 2.1.332's own JavaScript (`eU`).
     assert_eq!(
         claude_project_slug(Path::new(
-            "/Users/priol/Repositories/front_euronews/.kronn/worktrees/autoCode - phase 2 - implémentation"
+            "/Users/priol/Repositories/front_site/.kronn/worktrees/autoCode - phase 2 - implémentation"
         )),
-        "-Users-priol-Repositories-front-euronews--kronn-worktrees-autoCode---phase-2---impl-mentation"
+        "-Users-priol-Repositories-front-site--kronn-worktrees-autoCode---phase-2---impl-mentation"
     );
     assert_eq!(claude_project_slug(Path::new("/tmp/a🙂b")), "-tmp-a--b");
     let long = format!(
@@ -2888,7 +2888,7 @@ fn github_collection_keeps_names_languages_and_timestamps_for_every_repo() {
                 serde_json::json!({
                     "id": i,
                     "name": format!("repo-{i}"),
-                    "full_name": format!("euronews/repo-{i}"),
+                    "full_name": format!("acme/repo-{i}"),
                     "language": if i % 2 == 0 { "Rust" } else { "TypeScript" },
                     "created_at": "2026-08-18T10:00:00Z",
                     "updated_at": format!("2026-08-20T12:{i:02}:00Z"),
@@ -2920,7 +2920,7 @@ fn github_collection_keeps_names_languages_and_timestamps_for_every_repo() {
     assert_eq!(repos.len(), 10);
     for (index, repo) in repos.iter().enumerate() {
         assert_eq!(repo["name"], format!("repo-{index}"));
-        assert_eq!(repo["full_name"], format!("euronews/repo-{index}"));
+        assert_eq!(repo["full_name"], format!("acme/repo-{index}"));
         assert!(repo["language"].is_string());
         assert!(repo["created_at"].is_string());
         assert!(repo["updated_at"].is_string());
@@ -3078,7 +3078,7 @@ fn speedcurve_tests_page(rows: usize) -> serde_json::Value {
         "data": (0..rows).map(|run| serde_json::json!({
             "test_id": format!("t-{run:04}"),
             "site_id": 4,
-            "url": format!("https://www.euronews.com/2026/09/{:02}/story-{run}", 1 + run % 28),
+            "url": format!("https://www.news.example/2026/09/{:02}/story-{run}", 1 + run % 28),
             "browser": if run % 2 == 0 { "Chrome" } else { "Firefox" },
             "day": format!("2026-09-{:02}", 1 + run % 28),
             "region": "eu-west-1",

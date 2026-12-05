@@ -195,7 +195,7 @@ fn a_remote_merge_starts_from_the_fetched_default_branch() {
     write(
         other.path(),
         "documentation/terms.md",
-        "## Glossary\n\nEW = Euronews\n",
+        "## Glossary\n\nAC = Acme Corp\n",
     );
     sh_git(other.path(), &["add", "-A"]);
     sh_git(other.path(), &["commit", "-q", "-m", "terms"]);
@@ -213,7 +213,7 @@ fn a_remote_merge_starts_from_the_fetched_default_branch() {
     let wt = PathBuf::from(view.worktree_path.unwrap());
     assert!(std::fs::read_to_string(wt.join("docs/glossary.md"))
         .unwrap()
-        .contains("EW = Euronews"));
+        .contains("AC = Acme Corp"));
     // The local checkout never received the remote commit.
     assert!(!root.join("documentation/terms.md").exists());
 }

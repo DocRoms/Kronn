@@ -386,7 +386,7 @@ mod tests {
         let project = crate::models::Project {
             pinned: false,
             id: "p1".into(),
-            name: "front_euronews".into(),
+            name: "front_site".into(),
             path: root.display().to_string(),
             repo_url: None,
             token_override: None,

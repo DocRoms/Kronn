@@ -1832,20 +1832,20 @@ mod tests {
 
     #[test]
     fn normalize_string_items_with_first_var_wraps_each_into_object() {
-        // The headline use case — user pastes `["fr.euronews.com", ...]`
+        // The headline use case — user pastes `["fr.news.example", ...]`
         // with a 1-variable QA `host`. Each string must become
         // `{ "host": "..." }` so the executor exposes `host` as a bare
         // template variable downstream.
         let items = vec![
-            serde_json::json!("fr.euronews.com"),
-            serde_json::json!("de.euronews.com"),
-            serde_json::json!("euronews.com"),
+            serde_json::json!("fr.news.example"),
+            serde_json::json!("de.news.example"),
+            serde_json::json!("news.example"),
         ];
         let out = normalize_batch_items(&items, Some("host"));
         assert_eq!(out.len(), 3);
-        assert_eq!(out[0], serde_json::json!({ "host": "fr.euronews.com" }));
-        assert_eq!(out[1], serde_json::json!({ "host": "de.euronews.com" }));
-        assert_eq!(out[2], serde_json::json!({ "host": "euronews.com" }));
+        assert_eq!(out[0], serde_json::json!({ "host": "fr.news.example" }));
+        assert_eq!(out[1], serde_json::json!({ "host": "de.news.example" }));
+        assert_eq!(out[2], serde_json::json!({ "host": "news.example" }));
     }
 
     #[test]
@@ -1877,15 +1877,15 @@ mod tests {
         // either way — but if we silently dropped one shape we'd get
         // partial fan-outs in production with no error.
         let items = vec![
-            serde_json::json!("fr.euronews.com"),
+            serde_json::json!("fr.news.example"),
             serde_json::json!({ "host": "de.example.com" }),
-            serde_json::json!("it.euronews.com"),
+            serde_json::json!("it.news.example"),
         ];
         let out = normalize_batch_items(&items, Some("host"));
         assert_eq!(out.len(), 3);
-        assert_eq!(out[0], serde_json::json!({ "host": "fr.euronews.com" }));
+        assert_eq!(out[0], serde_json::json!({ "host": "fr.news.example" }));
         assert_eq!(out[1], serde_json::json!({ "host": "de.example.com" }));
-        assert_eq!(out[2], serde_json::json!({ "host": "it.euronews.com" }));
+        assert_eq!(out[2], serde_json::json!({ "host": "it.news.example" }));
     }
 
     #[test]

@@ -954,8 +954,8 @@ mod tests {
         let codec = codec_for(crate::models::ExternalApiConnectionPreset::LiteLlm);
         // `/v1/images` answers 404 on a LiteLLM proxy: that was the bug.
         assert_eq!(
-            codec.image_url("http://litellm.stg.euronews.internal"),
-            "http://litellm.stg.euronews.internal/v1/images/generations"
+            codec.image_url("http://litellm.example.test"),
+            "http://litellm.example.test/v1/images/generations"
         );
         let params = MediaParams {
             aspect_ratio: Some("16:9".into()),
