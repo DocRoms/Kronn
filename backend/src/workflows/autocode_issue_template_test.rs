@@ -287,6 +287,7 @@ fn a_run_whose_python3_disappeared_says_what_to_install() {
 
 fn project(id: &str) -> Project {
     Project {
+        pinned: false,
         id: id.into(),
         name: "widgets".into(),
         path: "/work/widgets".into(),

@@ -12,7 +12,7 @@ snapshot request succeeded. Clearing an override is an explicit action; its
 placeholder and card preview show the catalogue's tier assignment when known.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:921-946#renderSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:934-959#renderSelect]
 
 The settings endpoint replaces the whole model-tier document. Before a save,
 the editor rereads it and merges only the selected agent/tier, guarded against
@@ -20,7 +20,7 @@ synchronous re-entry. It updates its displayed state after a successful write,
 not optimistically. This preserves edits already saved by another card, but is
 not a server-side compare-and-swap guarantee against another client writing
 between that GET and POST.
-[src: file: frontend/src/components/settings/AgentsSection.tsx:263-308#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:276-321#saveTierPreference]
 
 The component regressions cover dynamic IDs, runtime separation, OpenCode,
 manual Kiro/Vibe entries, unavailable/cache metadata, empty/error recovery,
@@ -92,7 +92,7 @@ that distinction, including an existing historical identity assigned to another
 tier and a refusal for the explicitly configured unavailable model.
 [src: file: backend/tests/model_catalog_migration.rs:220-271#an_existing_historical_identity_keeps_its_other_tier_and_explicit_configuration]
 [src: file: backend/tests/model_catalog_migration.rs:273-332#one_configured_identity_can_still_resolve_multiple_explicit_tiers]
-[src: file: backend/src/agents/runner.rs:3654-3726#configured_model_flag]
+[src: file: backend/src/agents/runner.rs:3698-3770#configured_model_flag]
 
 Qualification on backend tree `189eb0f577ac44372ea5e85540ff5052321729e7`:
 the first five migration controls produced four failures on unchanged code;
@@ -129,9 +129,9 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/ChatHeader.tsx:360#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3455-3456#currentModel]
+[src: file: frontend/src/components/ChatHeader.tsx:356#customModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1803-1834#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3470-3471#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -185,9 +185,9 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:124#lastChecked]
-[src: file: frontend/src/components/ChatInput.tsx:519#useModelCatalogSnapshot]
-[src: file: frontend/src/components/ChatInput.tsx:741-751#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:208#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:523#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:747-757#mentionTierResolution]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:210#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -198,8 +198,8 @@ keep their exact session and stable ordinal, expose no model tier, and do not
 change native preferences. New-discussion submissions retain the immutable
 connection and explicitly selected tier.
 [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:519-525#applyMentionSuggestion]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:663-670#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:526-532#applyMentionSuggestion]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:670-677#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
@@ -218,8 +218,8 @@ explicitly unverified. A joined CLI's results never inherit a native catalogue
 tier. Canonical alias prefixes rank before additional substring matches, so
 typing `@co` still highlights Codex before a Claude Code substring result.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:75-84#matchesCatalogSearch]
-[src: file: frontend/src/components/ChatInput.tsx:752-769#mentionMatchesQuery]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:239-242#matchingMentionTargets]
+[src: file: frontend/src/components/ChatInput.tsx:758-775#mentionMatchesQuery]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:244-247#matchingMentionTargets]
 [src: file: frontend/src/lib/mention-autocomplete.ts:7-10#mentionMatchRank]
 
 The unfinished search token accepts Unicode letters and common model-ID
@@ -256,7 +256,7 @@ Unavailable known entries remain disabled. Clearing an override is explicit
 and leaves tier resolution to the caller/backend.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:309-315#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4554-4569#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4635-4650#ModelCatalogPicker]
 
 Reasoning choices come from the effective model's `reasoning_modes`, not a
 fixed low/medium/high list. An existing value absent from that list is retained
@@ -287,16 +287,16 @@ clears it for a connectionless agent. A change between two connections of the
 same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:337-366#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1283-1315#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1784-1815#changeQuickPromptAgent]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-410#renderAgentTierPicker]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1302-1334#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1803-1834#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model
 and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1370-1412#StepAgentSwitcher]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1387-1429#StepAgentSwitcher]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:780-830#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
@@ -309,9 +309,9 @@ agent or tier change clears the old model and reasoning override while retaining
 configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:339-368#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5034-5037#updateRb]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:339-343#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-410#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5129-5132#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-385#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
 Five picker controls failed against the previous compensation form; the

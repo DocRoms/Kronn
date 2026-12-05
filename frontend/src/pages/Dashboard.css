@@ -1,10 +1,18 @@
 /* Dashboard — page-specific styles */
 
 /* ── App shell ─────────────────────────────────────────── */
+/* The width of a side panel open beside the page; SidePanelShell sets it on <html>. */
+:root {
+  --side-panel-docked-w: 0px;
+}
+
 .dash-app {
   min-height: 100vh;
   overflow-x: clip;
   background: var(--kr-bg-base);
+  /* KT-1900 — an open side panel beside the page takes its own column: the
+     whole app, navigation included, ends where the panel starts. */
+  padding-inline-end: var(--side-panel-docked-w, 0);
 }
 
 /* ── Nav bar ───────────────────────────────────────────── */
@@ -1264,11 +1272,6 @@ button.dash-badge-tech-debt {
   padding: 40px;
 }
 
-.dash-empty-text {
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-md);
-}
-
 /* ── Modal overlay ─────────────────────────────────────── */
 .dash-modal-overlay {
   position: fixed;
@@ -1424,27 +1427,9 @@ button.dash-badge-tech-debt {
 }
 
 /* ── Submit buttons ────────────────────────────────────── */
+/* KT-1899 — a Button primary (the add-project dialog's one solid action); only its width is set here. */
 .dash-submit-btn {
   width: 100%;
-  padding: var(--kr-sp-5) var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  border: none;
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
-  font-size: var(--kr-fs-lg);
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-4);
-}
-
-.dash-submit-btn:disabled {
-  background: rgba(var(--kr-accent-rgb), 0.15);
-  color: rgba(var(--kr-accent-rgb), 0.4);
-  cursor: wait;
 }
 
 .dash-discover-btn {
@@ -2448,16 +2433,6 @@ button.dash-badge-tech-debt {
   flex: 0 0 auto;
 }
 
-.project-list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  justify-content: space-between;
-  padding: var(--kr-sp-2) var(--kr-sp-3);
-  border-bottom: 1px solid var(--kr-border-light);
-}
-
 .project-shell {
   height: 100%;
   min-height: 440px;
@@ -2465,7 +2440,6 @@ button.dash-badge-tech-debt {
   overflow: hidden;
 }
 
-.project-sidebar-loading,
 .project-detail-loading {
   display: flex;
   align-items: center;
@@ -2473,153 +2447,11 @@ button.dash-badge-tech-debt {
   color: var(--kr-text-muted);
 }
 
-.project-sidebar-loading {
-  min-height: 160px;
-}
-
 .project-detail-loading {
   height: 100%;
   min-height: 240px;
   gap: var(--kr-sp-3);
   font-size: var(--kr-fs-sm);
-}
-
-.project-list-result-count {
-  margin: 0 4px var(--kr-sp-3);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-
-.project-group-btn {
-  width: 100%;
-}
-
-.project-sidebar-state-icon[data-tone='success'] { color: var(--kr-success); }
-.project-sidebar-state-icon[data-tone='warning'] { color: var(--kr-warning); }
-.project-sidebar-state-icon[data-tone='running'] { color: var(--kr-cyan); }
-.project-sidebar-state-icon[data-tone='info'] { color: var(--kr-accent); }
-.project-sidebar-state-icon[data-tone='error'] { color: var(--kr-error); }
-
-.project-sidebar-docker-up {
-  display: inline-flex;
-  height: 16px;
-  align-items: center;
-  gap: 2px;
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--kr-success) 40%, var(--kr-border));
-  border-radius: var(--kr-r-xs);
-  background: color-mix(in srgb, var(--kr-success) 9%, var(--kr-bg-elevated));
-  color: color-mix(in srgb, var(--kr-success) 76%, var(--kr-text-primary));
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: .03em;
-}
-
-.project-sidebar-meta-count {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 2px;
-  color: var(--kr-text-faint);
-  font-size: 10px;
-}
-
-.project-sidebar-row .disc-item[data-hidden='true'] {
-  opacity: 0.72;
-}
-
-.project-list-card {
-  position: relative;
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  gap: 7px;
-  margin-bottom: var(--kr-sp-3);
-  padding: 13px 14px 12px 17px;
-  overflow: hidden;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-lg);
-  background: linear-gradient(135deg, var(--kr-bg-card), color-mix(in srgb, var(--kr-bg-hover) 48%, var(--kr-bg-card)));
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
-}
-
-.project-list-card:hover {
-  border-color: color-mix(in srgb, var(--kr-accent) 38%, var(--kr-border-light));
-  transform: translateY(-1px);
-}
-
-.project-list-card[data-active='true'] {
-  border-color: color-mix(in srgb, var(--kr-accent) 62%, var(--kr-border-light));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--kr-accent) 8%, var(--kr-bg-card)), var(--kr-bg-card));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--kr-accent) 12%, transparent);
-}
-
-.project-list-card[data-hidden='true'] {
-  opacity: .72;
-}
-
-.project-list-card-rail {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--kr-text-faint);
-}
-
-.project-list-card-rail[data-tone='success'] { background: var(--kr-success); }
-.project-list-card-rail[data-tone='warning'] { background: var(--kr-warning); }
-.project-list-card-rail[data-tone='running'] { background: var(--kr-cyan); }
-.project-list-card-rail[data-tone='info'] { background: var(--kr-accent); }
-
-.project-list-card-head,
-.project-list-card-status,
-.project-list-card-meta {
-  display: flex;
-  align-items: center;
-}
-
-.project-list-card-head {
-  justify-content: space-between;
-  gap: var(--kr-sp-3);
-}
-
-.project-list-card-name {
-  overflow: hidden;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  font-weight: 750;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-list-card-chevron {
-  flex: 0 0 auto;
-  color: var(--kr-text-faint);
-  transition: transform 150ms ease, color 150ms ease;
-}
-
-.project-list-card[data-active='true'] .project-list-card-chevron {
-  color: var(--kr-accent-ink);
-  transform: translateX(2px);
-}
-
-.project-list-card-path {
-  overflow: hidden;
-  color: var(--kr-text-faint);
-  font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-list-card-status {
-  flex-wrap: wrap;
-  gap: 5px;
 }
 
 .project-status-chip,
@@ -2662,32 +2494,6 @@ button.dash-badge-tech-debt {
   color: var(--kr-error);
 }
 
-.project-list-card-meta {
-  gap: var(--kr-sp-4);
-  padding-top: 2px;
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-2xs);
-}
-
-.project-list-card-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.project-list-empty,
-.project-detail-empty {
-  display: flex;
-  min-height: 240px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: var(--kr-sp-4);
-  border: 1px dashed var(--kr-border-light);
-  border-radius: var(--kr-r-xl);
-  color: var(--kr-text-faint);
-}
-
 .project-detail-card {
   display: flex;
   height: 100%;
@@ -2698,94 +2504,28 @@ button.dash-badge-tech-debt {
   flex-direction: column;
 }
 
-.project-detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--kr-sp-5);
-  padding: 18px 20px;
-}
-
-.project-detail-heading,
-.project-detail-title-row,
-.project-detail-actions {
-  display: flex;
-  align-items: center;
-}
-
-.project-detail-heading {
-  min-width: 0;
-  gap: var(--kr-sp-4);
-}
-
-.project-detail-icon {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--kr-accent) 28%, var(--kr-border-light));
-  border-radius: var(--kr-r-lg);
-  background: color-mix(in srgb, var(--kr-accent) 9%, var(--kr-bg-hover));
-  color: var(--kr-accent-ink);
-}
-
-.project-detail-title-block {
-  min-width: 0;
-}
-
-.project-detail-title-row {
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-}
-
-.project-detail-title-row h2 {
-  margin: 0;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-lg);
-}
-
+/* KT-1898 — the header itself is DetailHeader; only the path is the project's own. */
 .project-detail-path {
-  max-width: min(620px, 54vw);
-  margin-top: 4px;
-  overflow: hidden;
-  color: var(--kr-text-faint);
+  overflow-wrap: anywhere;
   font-family: var(--kr-font-mono);
-  font-size: var(--kr-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--kr-type-sm);
 }
 
-.project-detail-actions {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: min(100%, 720px);
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--kr-sp-3);
+/* KT-1900 — the project's state, in its side panel (Details). */
+.project-detail-properties {
+  overflow-y: auto;
+  padding: var(--kr-space-3);
 }
 
+.project-detail-properties .project-audit-details-content {
+  justify-content: flex-start;
+  padding-top: 0;
+}
+
+/* KT-1899 — the card's next audit step is a real Button primary; it only keeps its wrapping here. */
 .project-audit-primary {
-  display: inline-flex;
   min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-1) var(--kr-sp-4);
-  border: 1px solid var(--kr-accent-border);
-  border-radius: var(--kr-r-pill);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-text);
-  font: inherit;
-  font-size: var(--kr-fs-2xs);
-  font-weight: 750;
-  line-height: 1.4;
-  cursor: pointer;
   white-space: normal;
-}
-
-.project-audit-primary:hover:not(:disabled) {
-  background: var(--kr-accent-bg-hover);
 }
 
 .project-audit-details {
@@ -3821,35 +3561,14 @@ button.dash-badge-tech-debt {
 }
 
 @media (max-width: 900px) {
-  .project-detail-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .project-detail-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
   .project-audit-details > summary,
   .project-audit-details-content {
     justify-content: flex-start;
     float: none;
   }
-
-  .project-detail-path {
-    max-width: 75vw;
-  }
 }
 
 @media (max-width: 560px) {
-  .project-detail-actions > .project-status-chip,
-  .project-detail-actions > .project-audit-primary,
-  .project-detail-actions > .doc-state-summary {
-    max-width: 100%;
-    flex: 1 1 auto;
-  }
-
   .dash-card-header {
     align-items: flex-start;
     gap: var(--kr-sp-3);
@@ -4015,12 +3734,17 @@ button.dash-badge-tech-debt {
   gap: 7px;
   min-height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--kr-accent);
+  /* KT-1899 — neutral: the project's solid action stays the header's audit step. */
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-md);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  font-weight: 700;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  font-weight: 600;
   cursor: pointer;
+}
+
+.project-git-switcher > button:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .project-git-switcher > button:disabled {

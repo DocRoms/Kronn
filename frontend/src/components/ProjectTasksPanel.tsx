@@ -16,6 +16,7 @@ import { listAllPlanningTasks } from '../lib/planningPages';
 import { useT } from '../lib/I18nContext';
 import type { PlanningTaskSummary } from '../types/generated';
 import { CopyIdPill } from './CopyIdPill';
+import { IconButton } from './ui/IconButton';
 import './ProjectTasksPanel.css';
 import { awaitingMergeTitle, shortBranch } from '../lib/awaitingMerge';
 
@@ -200,15 +201,14 @@ export function ProjectTasksPanel({
           placeholder={t('planning.quickCreate')}
           aria-label={t('planning.quickCreate')}
         />
-        <button
-          type="button"
-          className="btn btn-primary"
+        {/* KT-1899 — the Tasks tab's one solid action. */}
+        <IconButton
+          variant="primary"
           onClick={() => void createTask()}
           disabled={!quickTitle.trim() || creating}
-          aria-label={t('planning.newIdea')}
-        >
-          {creating ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-        </button>
+          label={t('planning.newIdea')}
+          icon={creating ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+        />
       </div>
 
       {loading ? (

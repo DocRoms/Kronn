@@ -7,8 +7,8 @@ The MCP create, update, delete, and agent-change handlers invoke
 Codex, Copilot, Claude, and Gemini host adapters. Any router fixture that
 exercises those MCP handlers therefore needs both owned configuration and host
 roots. [src: file: backend/src/api/mcps.rs:945-953#sync_pids]
-[src: file: backend/src/api/mcps.rs:1674-1686#secrets_changed]
-[src: file: backend/src/api/mcps.rs:1752-1758#cfg]
+[src: file: backend/src/api/mcps.rs:1697-1709#secrets_changed]
+[src: file: backend/src/api/mcps.rs:1797-1803#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
 [src: file: backend/src/core/mcp_scanner.rs:2533-2536#registry]
 [src: file: backend/src/core/mcp_scanner.rs:3671-3681#sync_all_projects]
@@ -17,8 +17,8 @@ roots. [src: file: backend/src/api/mcps.rs:945-953#sync_pids]
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
 `test_state` calls a single `OnceLock<TempDir>` initializer which creates and
 installs both `KRONN_DATA_DIR` and `KRONN_HOST_HOME`; subsequent state builders
-do not mutate either process-global variable. [src: file: backend/tests/api_tests.rs:6136-6161#isolate_config_dir]
-[src: file: backend/tests/api_tests.rs:6635-6642#test_state]
+do not mutate either process-global variable. [src: file: backend/tests/api_tests.rs:6246-6271#isolate_config_dir]
+[src: file: backend/tests/api_tests.rs:6745-6752#test_state]
 
 The library test module has a different constraint: its non-serial state
 constructors do not mutate the environment, while the pre-existing config-save
@@ -83,14 +83,14 @@ and sends two ordinary concurrent create requests after initialization. The
 blocked child places a file inside the owned Codex fixture and verifies that a
 write failure leaves the outside sentinels unchanged. The parent re-executes its
 own test binary with `--exact`, has a 15-second deadline/kill path, and asserts
-that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:19655-19885#MCP_HOST_ISOLATION_CHILD]
+that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:19771-20001#MCP_HOST_ISOLATION_CHILD]
 
 The parent initializes the ordinary `OnceLock` before taking those environment
 snapshots. Otherwise a parallel non-serial router test can perform the first
 initialization during a child run and make the parent falsely report an
 environment leak. Keep that initialization inside the parent branch: doing it
 in the child before its RED control would hide the confinement regression.
-[src: file: backend/tests/api_tests.rs:6136-6141#isolate_config_dir]
+[src: file: backend/tests/api_tests.rs:6246-6251#isolate_config_dir]
 
 The focused regression is not a replacement for the principal's combined-suite
 qualification; it is the source-level confinement audit and regression proof

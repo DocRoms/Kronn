@@ -57,7 +57,7 @@ const config: McpConfigDisplay = {
   effective_preferred_interface: 'api',
   credential_source: 'cli_token',
   last_probes: [],
-  token_probe: false,
+  token_probe: false, pinned: false
 };
 
 const preview: PluginBundlePreview = {
@@ -556,7 +556,7 @@ describe('PluginPortabilityModal import review (KT-1010, KT-833)', () => {
     renderModal('import');
     dropFile(clearBundle);
     await screen.findByText('GitHub A');
-    expect(document.querySelector('.mcp-btn-action-primary')).toBeDisabled();
+    expect(document.querySelector('.ui-button[data-variant="primary"]')).toBeDisabled();
   });
 
   it('says so when the bundle was already imported, and lets a re-import add consent', async () => {

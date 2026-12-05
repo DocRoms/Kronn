@@ -27,6 +27,7 @@ import { TourProvider } from '../components/tour/TourProvider';
 import { KronnMark } from '../components/KronnMark';
 import { TourOverlay } from '../components/tour/TourOverlay';
 import { TourHelpButton } from '../components/tour/TourHelpButton';
+import { Button } from '../components/ui/Button';
 import { fetchSttModelId } from '../lib/stt-models';
 import { readActiveDiscussionId, writeActiveDiscussionId } from '../lib/dashboard-navigation';
 import { DEFAULT_PAGE, PAGE_PATHS, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
@@ -53,7 +54,7 @@ const canAudit = (a: { installed: boolean; runtime_available: boolean; enabled: 
 
 // Sort score for project readiness
 export function Dashboard({ onReset }: DashboardProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // The complete desktop nav is wider than a tablet viewport once every
   // collection route is enabled. Switch to its compact rendering before it
   // can widen the document and push a page sidebar outside the viewport.
@@ -689,8 +690,8 @@ export function Dashboard({ onReset }: DashboardProps) {
           {runningWorkflows > 0 && (
             <span
               className="dash-nav-live"
-              title={t('workflows.runningTooltip', runningWorkflows, runningWorkflows > 1 ? 's' : '')}
-              aria-label={t('workflows.runningTooltip', runningWorkflows, runningWorkflows > 1 ? 's' : '')}
+              title={tp('workflows.runningTooltip', runningWorkflows)}
+              aria-label={tp('workflows.runningTooltip', runningWorkflows)}
             >
               <span className="dash-nav-live-dot" />
               {!isMobile && 'LIVE'}
@@ -750,8 +751,8 @@ export function Dashboard({ onReset }: DashboardProps) {
                  * unread messages vs total discs). */
                 <span
                   className="dash-nav-badge"
-                  title={t('disc.unseenMessagesTooltip', totalUnseen, totalUnseen > 1 ? 's' : '')}
-                  aria-label={t('disc.unseenMessagesTooltip', totalUnseen, totalUnseen > 1 ? 's' : '')}
+                  title={tp('disc.unseenMessagesTooltip', totalUnseen)}
+                  aria-label={tp('disc.unseenMessagesTooltip', totalUnseen)}
                 >
                   {totalUnseen}
                 </span>
@@ -759,8 +760,8 @@ export function Dashboard({ onReset }: DashboardProps) {
               {id === 'workflows' && runningRuns > 0 && (
                 <span
                   className="dash-nav-badge"
-                  title={t('workflows.runningTooltip', runningRuns, runningRuns > 1 ? 's' : '')}
-                  aria-label={t('workflows.runningTooltip', runningRuns, runningRuns > 1 ? 's' : '')}
+                  title={tp('workflows.runningTooltip', runningRuns)}
+                  aria-label={tp('workflows.runningTooltip', runningRuns)}
                 >
                   {runningRuns}
                 </span>
@@ -768,8 +769,8 @@ export function Dashboard({ onReset }: DashboardProps) {
               {id === 'projects' && activeAudits.length > 0 && (
                 <span
                   className="dash-nav-badge"
-                  title={t('audit.runningTooltip', activeAudits.length, activeAudits.length > 1 ? 's' : '')}
-                  aria-label={t('audit.runningTooltip', activeAudits.length, activeAudits.length > 1 ? 's' : '')}
+                  title={tp('audit.runningTooltip', activeAudits.length)}
+                  aria-label={tp('audit.runningTooltip', activeAudits.length)}
                 >
                   {activeAudits.length}
                 </span>
@@ -787,6 +788,7 @@ export function Dashboard({ onReset }: DashboardProps) {
               help button, and also carries the outage and server errors. */}
           <ActivityBell
             onOpenLink={link => openActivityLink(nav, link)}
+            locationKey={pathname}
             onActionSettled={() => {
               // The nav badges read the workflow list and the audit tracker.
               refetchWorkflows();
@@ -1022,14 +1024,16 @@ export function Dashboard({ onReset }: DashboardProps) {
                   );
                 })()}
 
-                <button
+                <Button
+                  variant="primary"
+                  size="lg"
                   onClick={handleBootstrap}
                   disabled={bootstrapLoading || !bootstrapReady || !bootstrapName.trim() || !bootstrapDesc.trim()}
                   className="dash-submit-btn"
+                  icon={bootstrapLoading ? <Loader2 size={16} className="spin" /> : <Zap size={16} />}
                 >
-                  {bootstrapLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <Zap size={16} />}
                   {bootstrapLoading ? t('projects.bootstrap.creating') : t('projects.bootstrap.start')}
-                </button>
+                </Button>
               </div>
             )}
             {newProjectMode === 'clone' && (
@@ -1052,14 +1056,16 @@ export function Dashboard({ onReset }: DashboardProps) {
                   />
                 </label>
                 <div className="flex-row gap-4 mb-8">
-                  <button
+                  <Button
+                    variant="primary"
+                    size="lg"
                     onClick={handleClone}
                     disabled={cloneLoading || !cloneUrl.trim()}
                     className="dash-submit-btn flex-1"
+                    icon={cloneLoading ? <Loader2 size={16} className="spin" /> : <Folder size={16} />}
                   >
-                    {cloneLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <Folder size={16} />}
                     {cloneLoading ? t('projects.clone.cloning') : t('projects.clone.start')}
-                  </button>
+                  </Button>
                   <button
                     onClick={() => handleDiscoverRepos()}
                     disabled={discoverLoading}
@@ -1201,7 +1207,9 @@ export function Dashboard({ onReset }: DashboardProps) {
                     placeholder={t('projects.folder.namePlaceholder')}
                   />
                 </label>
-                <button
+                <Button
+                  variant="primary"
+                  size="lg"
                   onClick={async () => {
                     if (!folderPath.trim()) return;
                     setFolderLoading(true);
@@ -1220,10 +1228,10 @@ export function Dashboard({ onReset }: DashboardProps) {
                   }}
                   disabled={folderLoading || !folderPath.trim()}
                   className="dash-submit-btn"
+                  icon={folderLoading ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
                 >
-                  {folderLoading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <FolderOpen size={16} />}
                   {folderLoading ? '...' : t('projects.folder.add')}
-                </button>
+                </Button>
               </div>
             )}
           </div>

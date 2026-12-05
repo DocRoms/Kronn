@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { ToastFn } from '../../hooks/useToast';
 import { mcps as mcpsApi, apiCallLogs, type EndpointDrift } from '../../lib/api';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
-import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
+import { useObjectPins } from '../../hooks/useObjectPins';
 import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
+import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
 import { userError } from '../../lib/userError';
 import type { SelectionReason } from '../../lib/routes';
 import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, McpProbeResponse, McpRescanReport, HostSyncMode, PluginInterface, PluginKind, Project } from '../../types/generated';
@@ -12,6 +13,29 @@ import { hasAgentScope, slugify } from './mcpPageHelpers';
 import { configHealth, isAvailableLocally, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
 
 const MCP_COLLAPSED_GROUPS_STORAGE_KEY = 'kronn:mcpCollapsedGroups';
+const getConfigId = (config: McpConfigDisplay) => config.id;
+const isPinnedConfig = (config: McpConfigDisplay) => config.pinned;
+export const PLUGIN_SORTS = ['name', 'kind', 'scope'] as const;
+export type PluginSort = typeof PLUGIN_SORTS[number];
+/** KT-1894 — before the shared list view, Plugins kept its sort direction and
+ *  its project filter under keys of their own: read once, then removed. */
+const LEGACY_SORT_KEY = 'kronn:mcpSort';
+const LEGACY_PROJECT_KEY = 'kronn:mcpSelectedProject';
+const PLUGIN_LEGACY_KEYS = [LEGACY_SORT_KEY, LEGACY_PROJECT_KEY] as const;
+
+export function readLegacyPluginView(): Partial<CollectionView> | null {
+  try {
+    const sort = localStorage.getItem(LEGACY_SORT_KEY);
+    const project = localStorage.getItem(LEGACY_PROJECT_KEY);
+    if (sort === null && project === null) return null;
+    return {
+      sortReversed: sort === 'za',
+      filters: project && project !== '__all__' ? { project } : {},
+    };
+  } catch {
+    return null;
+  }
+}
 
 function readCollapsedMcpGroups(): Set<string> {
   try {
@@ -49,27 +73,35 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   const [editingLabelText, setEditingLabelText] = useState('');
 
   const [mcpSearch, setMcpSearch] = useState('');
-  const [mcpSort, setMcpSort] = useState<'name' | 'kind' | 'scope'>('name');
-  const [mcpSortReversed, setMcpSortReversed] = useState(() => {
-    try {
-      const saved = localStorage.getItem('kronn:mcpSort');
-      return saved === 'za';
-    } catch { return false; }
+  // KT-1894 — the filters and the sort survive a reload; '' (absent) is "all".
+  const pluginView = useCollectionView('plugins', {
+    sort: 'name', sorts: PLUGIN_SORTS, migrate: readLegacyPluginView, legacyKeys: PLUGIN_LEGACY_KEYS,
   });
-  const [mcpKindFilter, setMcpKindFilter] = useState<'all' | 'mcp' | 'api' | 'cli'>('all');
-  const [mcpHealthFilter, setMcpHealthFilter] = useState<'all' | PluginHealthState>('all');
-  const [mcpSyncFilter, setMcpSyncFilter] = useState<'all' | 'local' | 'none'>('all');
-  const [mcpSearchPanel, setMcpSearchPanel] = useState<'filters' | 'sort' | null>(null);
+  const { view: pluginViewState, setFilter: setPluginFilter } = pluginView;
+  const mcpSort = pluginViewState.sort as PluginSort;
+  const mcpSortReversed = pluginViewState.sortReversed;
+  const mcpKindFilter = (pluginViewState.filters.kind ?? 'all') as 'all' | 'mcp' | 'api' | 'cli';
+  const mcpHealthFilter = (pluginViewState.filters.health ?? 'all') as 'all' | PluginHealthState;
+  const mcpSyncFilter = (pluginViewState.filters.sync ?? 'all') as 'all' | 'local' | 'none';
+  const storedProjectId = pluginViewState.filters.project ?? '__all__';
+  const setMcpKindFilter = useCallback((value: 'all' | 'mcp' | 'api' | 'cli') => setPluginFilter('kind', value === 'all' ? '' : value), [setPluginFilter]);
+  const setMcpHealthFilter = useCallback((value: 'all' | PluginHealthState) => setPluginFilter('health', value === 'all' ? '' : value), [setPluginFilter]);
+  const setMcpSyncFilter = useCallback((value: 'all' | 'local' | 'none') => setPluginFilter('sync', value === 'all' ? '' : value), [setPluginFilter]);
+  const setSelectedProjectId = useCallback((value: string) => setPluginFilter('project', value === '__all__' ? '' : value), [setPluginFilter]);
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:plugins:sidebarCollapsed', isMobile);
   const [collapsedMcpGroups, setCollapsedMcpGroups] = useState<Set<string>>(readCollapsedMcpGroups);
   const [selectedConfigIds, setSelectedConfigIds] = useState<Set<string>>(new Set());
-  const availableConfigIds = useMemo(() => mcpOverview.configs.map(config => config.id), [mcpOverview.configs]);
-  const { ids: favoriteConfigIds, toggle: toggleConfigFavorite } = usePersistentIdSet('kronn:collection-favorites:plugins', availableConfigIds, overviewLoaded);
-  useEffect(() => {
-    try {
-      localStorage.setItem('kronn:mcpSort', mcpSortReversed ? 'za' : 'az');
-    } catch { /* localStorage disabled (incognito / quota) — sort defaults to A→Z on next load */ }
-  }, [mcpSortReversed]);
+  // KT-1896 — the favourite is the config's `pinned`, written through its API.
+  const { isFavorite: isConfigFavorite, toggle: toggleConfigFavorite } = useObjectPins<McpConfigDisplay>({
+    items: mcpOverview.configs,
+    getId: getConfigId,
+    isPinned: isPinnedConfig,
+    save: async (configId, pinned) => {
+      await mcpsApi.updateConfig(configId, { pinned });
+      refetchMcps();
+    },
+    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+  });
   useEffect(() => {
     try {
       localStorage.setItem(MCP_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...collapsedMcpGroups]));
@@ -81,15 +113,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     setOwnSelectedConfigId(configId);
     onSelectedConfigChange?.(configId, reason);
   }, [onSelectedConfigChange]);
-  const [storedProjectId, setSelectedProjectId] = useState(() => {
-    try {
-      const saved = localStorage.getItem('kronn:mcpSelectedProject') ?? '__all__';
-      return saved === '__all__' || saved === '__none__' || projects.some(project => project.id === saved)
-        ? saved
-        : '__all__';
-    }
-    catch { return '__all__'; }
-  });
   const [syncing, setSyncing] = useState(false);
   const [testingProjectId, setTestingProjectId] = useState<string | null>(null);
   const [rescanPreview, setRescanPreview] = useState<McpRescanReport | null>(null);
@@ -103,10 +126,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     || projects.some(project => project.id === storedProjectId)
     ? storedProjectId
     : '__all__';
-  useEffect(() => {
-    try { localStorage.setItem('kronn:mcpSelectedProject', storedProjectId); }
-    catch { /* navigation preference remains in memory */ }
-  }, [storedProjectId]);
 
   // Endpoints that keep failing, grouped by plugin. A spec is written once and
   // never re-checked against the API, so when it drifts nothing says so — this
@@ -283,7 +302,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   };
 
   const handleDeleteSelectedMcpConfigs = async (selected: McpConfigDisplay[]) => {
-    if (selected.length === 0 || !confirm(t('collection.deleteConfirm', selected.length))) return;
     try {
       await Promise.all(selected.map(config => mcpsApi.deleteConfig(config.id)));
       if (selectedConfigId && selected.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
@@ -488,15 +506,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     incomplete: mcpOverview.incomplete_configs.find(item => item.config_id === cfg.id),
     hasEndpointDrift: (driftBySlug[cfg.server_id]?.length ?? 0) > 0,
   });
-  const activeFilterCount = [
-    mcpKindFilter !== 'all', selectedProjectId !== '__all__', mcpHealthFilter !== 'all', mcpSyncFilter !== 'all',
-  ].filter(Boolean).length;
-  const clearPluginFilters = () => {
-    setMcpKindFilter('all');
-    setSelectedProjectId('__all__');
-    setMcpHealthFilter('all');
-    setMcpSyncFilter('all');
-  };
 
   // KT-828 — the badge/filter classification is computed once server-side
   // (`effective_kind`/`interfaces`) so it can't drift from what the agent
@@ -574,11 +583,10 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   return {
     editingLabelId, setEditingLabelId, editingLabelText, setEditingLabelText, handleSaveLabel,
 
-    mcpSearch, setMcpSearch, mcpSort, setMcpSort, mcpSortReversed, setMcpSortReversed,
+    mcpSearch, setMcpSearch, mcpSort, mcpSortReversed, pluginView,
     mcpKindFilter, setMcpKindFilter, mcpHealthFilter, setMcpHealthFilter, mcpSyncFilter, setMcpSyncFilter,
-    activeFilterCount, clearPluginFilters, mcpSearchPanel, setMcpSearchPanel,
     sidebarOpen, setSidebarOpen, collapsedMcpGroups, setCollapsedMcpGroups,
-    selectedConfigIds, setSelectedConfigIds, favoriteConfigIds, toggleConfigFavorite,
+    selectedConfigIds, setSelectedConfigIds, isConfigFavorite, toggleConfigFavorite,
     selectedConfigId, setSelectedConfigId, selectedProjectId, setSelectedProjectId,
     syncing, setSyncing, testingProjectId, rescanPreview, setRescanPreview,
     handleTestProject, handlePreviewRescan, handleApplyRescan,

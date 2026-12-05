@@ -154,6 +154,14 @@ fn line_of(content: &str, offset: usize) -> usize {
 /// Regex denylist match. Returns the matched pattern name and the byte
 /// offset of the match on hit.
 pub fn match_denylist(content: &str) -> Option<(&'static str, usize)> {
+    denylist_matches(content)
+        .next()
+        .map(|(name, start, _end)| (name, start))
+}
+
+/// Every denylist match of `content` as `(pattern name, start, end)` byte
+/// offsets: first by pattern, then in document order.
+fn denylist_matches(content: &str) -> impl Iterator<Item = (&'static str, usize, usize)> + '_ {
     static PATTERNS: &[(&str, &str)] = &[
         // Well-known token prefixes (vendor-attributable).
         ("sk-...", r"\bsk-[A-Za-z0-9_\-]{20,}"),
@@ -196,9 +204,10 @@ pub fn match_denylist(content: &str) -> Option<(&'static str, usize)> {
             .filter_map(|(name, regex)| Some((*name, regex_lite::Regex::new(regex).ok()?)))
             .collect()
     });
-    compiled
-        .iter()
-        .find_map(|(name, re)| Some((*name, re.find(content)?.start())))
+    compiled.iter().flat_map(move |(name, re)| {
+        re.find_iter(content)
+            .map(move |found| (*name, found.start(), found.end()))
+    })
 }
 
 /// The byte offset of every contiguous run of ≥ 32 base64-or-hex characters
@@ -569,10 +578,262 @@ pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
 }
 
 /// Content identities, independent of HEAD/index status. No document contents
-/// or credentials are retained in the snapshot.
+/// or credentials are retained in the snapshot: only SHA-256 fingerprints of
+/// the whole file and of each of its lines.
 #[derive(Default)]
 pub struct DocsSnapshot {
-    files: std::collections::BTreeMap<std::path::PathBuf, [u8; 32]>,
+    files: std::collections::BTreeMap<std::path::PathBuf, FileSnapshot>,
+    /// Per document, the lines it holds at the tips of the project's remote,
+    /// fetched into the private upstream mirror (KT-1498) and read from its
+    /// objects before the step: a worktree shares its refs and its object
+    /// directory, so nothing the repository holds can say what is upstream.
+    /// Empty when no tip was given: the mirror is not available (fail closed).
+    upstream: std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>>,
+}
+
+struct FileSnapshot {
+    fingerprint: [u8; 32],
+    /// Fingerprints of the lines the file held. `None` when the file was too
+    /// large to read: every line then counts as added.
+    lines: Option<HashSet<[u8; 32]>>,
+}
+
+/// Fingerprint of a line without its line ending: a CRLF checkout and the LF
+/// blobs of the upstream mirror hold the same lines.
+fn line_fingerprint(line: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(line.strip_suffix('\r').unwrap_or(line).as_bytes()).into()
+}
+
+fn line_fingerprints(text: &str) -> HashSet<[u8; 32]> {
+    text.split('\n').map(line_fingerprint).collect()
+}
+
+/// `text` with every line already present before the step blanked out. Line
+/// numbers and byte offsets of the added lines stay those of the document.
+/// A pattern that spans a newline needs the full text: see
+/// [`added_denylist_match`].
+fn added_lines_only(text: &str, before: &HashSet<[u8; 32]>) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if !before.contains(&line_fingerprint(line)) {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// The tips of the project's remote, fetched by the caller into the private
+/// upstream mirror (KT-1498; `upstream_mirror::refresh`, never the `origin` of
+/// the checkout). Their objects are read from `mirror`.
+#[derive(Debug, Clone)]
+pub struct UpstreamTips {
+    pub mirror: std::path::PathBuf,
+    pub tips: Vec<String>,
+}
+
+/// A git command bound to the private mirror: its objects, refs and config are
+/// Kronn's own, no worker can write them.
+fn mirror_git(mirror: &Path) -> std::process::Command {
+    // lane-git-allow: Kronn's own private mirror, never a worker's worktree.
+    let mut cmd = crate::core::cmd::git_cmd();
+    cmd.arg("--git-dir").arg(mirror).current_dir(mirror);
+    cmd
+}
+
+/// The lines each document holds at the tips of `upstream`, read from the
+/// private mirror's objects.
+fn upstream_lines(
+    worktree: &Path,
+    upstream: &UpstreamTips,
+    paths: &[std::path::PathBuf],
+) -> std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> {
+    let mut merged: std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> =
+        std::collections::BTreeMap::new();
+    for tip in &upstream.tips {
+        // Documents the tip holds and the checkout does not yet: a step that
+        // rebases brings them in.
+        let mut wanted = paths.to_vec();
+        wanted.extend(upstream_document_paths(worktree, &upstream.mirror, tip));
+        wanted.sort();
+        wanted.dedup();
+        for (path, lines) in lines_at_commit(&upstream.mirror, tip, &wanted) {
+            merged.entry(path).or_default().extend(lines);
+        }
+    }
+    merged
+}
+
+/// The first denylist match of the full `text` that ends on a line the step
+/// added: `(pattern, 1-based line of its end)`. Several patterns span a newline
+/// (`password:` then the value on the next line): the keyword line may be known
+/// while the value under it is not.
+fn added_denylist_match(text: &str, before: &HashSet<[u8; 32]>) -> Option<(&'static str, usize)> {
+    // Byte offset of the start of each line, computed once for every match.
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    denylist_matches(text).find_map(|(name, start, end)| {
+        // Every line the match covers counts: its value may sit between a
+        // known keyword line and a known closing-quote line.
+        let line_of = |at: usize| starts.partition_point(|s| *s <= at) - 1;
+        let (first, last) = (line_of(start), line_of(end.saturating_sub(1).max(start)));
+        (first..=last).find_map(|index| {
+            let line = text[starts[index]..].split('\n').next()?;
+            (!before.contains(&line_fingerprint(line))).then_some((name, index + 1))
+        })
+    })
+}
+
+/// The 1-based line of the first line the step added inside a PEM private key
+/// block of the document, whose header it did not write. A block runs from its
+/// `BEGIN ... PRIVATE KEY` line to its `END` line, or, when it has none, to the
+/// first blank line after a body line (blank lines right under the header do
+/// not close it). A header the step wrote itself is rejected by the
+/// denylist already.
+fn added_pem_body_line(text: &str, before: &HashSet<[u8; 32]>) -> Option<usize> {
+    let mut inside = false;
+    let mut seen_body = false;
+    for (i, line) in text.split('\n').enumerate() {
+        if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {
+            inside = true;
+            seen_body = false;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if line.trim().is_empty() {
+            if seen_body {
+                inside = false;
+            }
+            continue;
+        }
+        if line.contains("-----END ") && line.contains("PRIVATE KEY") {
+            inside = false;
+            continue;
+        }
+        seen_body = true;
+        if !before.contains(&line_fingerprint(line)) {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+/// The documents of the project's docs directory that commit `tip` holds,
+/// under the same rules as [`document_paths`]. Empty when they cannot be listed.
+fn upstream_document_paths(worktree: &Path, mirror: &Path, tip: &str) -> Vec<std::path::PathBuf> {
+    let docs_dir = crate::core::scanner::detect_docs_dir(worktree);
+    let Ok(docs_rel) = docs_dir.strip_prefix(worktree) else {
+        return Vec::new();
+    };
+    let Ok(output) = mirror_git(mirror)
+        .args(["ls-tree", "-r", "-z", "--name-only", tip, "--"])
+        .arg(docs_rel)
+        .env("LC_ALL", "C")
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|raw| !raw.is_empty())
+        .filter_map(|raw| native_document_path(raw).ok())
+        .filter(|path| {
+            path.starts_with(docs_rel)
+                && path
+                    .components()
+                    .all(|component| matches!(component, std::path::Component::Normal(_)))
+                && !matches!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("AGENTS.md" | "index.md")
+                )
+        })
+        .collect()
+}
+
+/// Fingerprints of the lines each of `paths` holds at commit `tip` of the
+/// private repository `mirror`, in one `cat-file --batch` run. A document missing at `tip`, unreadable or larger
+/// than the audit buffer is left out.
+fn lines_at_commit(
+    mirror: &Path,
+    tip: &str,
+    paths: &[std::path::PathBuf],
+) -> std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> {
+    use std::io::{BufRead, Read, Write};
+    let mut found = std::collections::BTreeMap::new();
+    let names: Vec<(&std::path::PathBuf, String)> = paths
+        .iter()
+        .filter_map(|path| Some((path, path.to_str()?.replace('\\', "/"))))
+        .filter(|(_, name)| !name.contains('\n'))
+        .collect();
+    if names.is_empty() {
+        return found;
+    }
+    let Ok(mut child) = mirror_git(mirror)
+        .args(["cat-file", "--batch"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return found;
+    };
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        return found;
+    };
+    let requests: String = names
+        .iter()
+        .map(|(_, name)| format!("{tip}:{name}\n"))
+        .collect();
+    // Written from a thread: git answers while it reads, a full pipe would block.
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(requests.as_bytes());
+    });
+    let mut reader = std::io::BufReader::new(stdout);
+    for (path, _) in &names {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+            break;
+        }
+        let mut fields = header.split_whitespace().rev();
+        let size = fields.next().and_then(|n| n.parse::<usize>().ok());
+        let kind = fields.next();
+        // `<spec> missing` has no body; any other answer has one, whatever its
+        // type (a directory answers `tree`): skip it or it is read as a header.
+        let (Some(size), Some(kind)) = (size, kind) else {
+            continue;
+        };
+        if kind != "blob" || size > MAX_AUDIT_BUFFER_BYTES {
+            let mut sink = std::io::sink();
+            if std::io::copy(&mut reader.by_ref().take(size as u64 + 1), &mut sink).is_err() {
+                break;
+            }
+            continue;
+        }
+        let mut body = vec![0u8; size + 1];
+        if reader.read_exact(&mut body).is_err() {
+            break;
+        }
+        body.truncate(size);
+        found.insert(
+            (*path).clone(),
+            line_fingerprints(document_text(&body).as_ref()),
+        );
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = writer.join();
+    found
 }
 
 const MAX_AUDIT_BUFFER_BYTES: usize = 16 * 1024 * 1024;
@@ -742,22 +1003,48 @@ pub async fn snapshot_docs(worktree: &Path) -> Result<DocsSnapshot, String> {
     let worktree = worktree.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let mut snapshot = DocsSnapshot::default();
-        for relative in document_paths(&worktree)? {
-            if let Some(document) =
-                read_document(&worktree.join(&relative), false).map_err(|e| {
-                    format!(
-                        "Cannot fingerprint document {}: {e}",
-                        document_path_label(&relative)
-                    )
-                })?
-            {
-                snapshot.files.insert(relative, document.fingerprint);
+        let paths = document_paths(&worktree)?;
+        for relative in paths {
+            if let Some(document) = read_document(&worktree.join(&relative), true).map_err(|e| {
+                format!(
+                    "Cannot fingerprint document {}: {e}",
+                    document_path_label(&relative)
+                )
+            })? {
+                let lines = document
+                    .content
+                    .as_deref()
+                    .map(|bytes| line_fingerprints(document_text(bytes).as_ref()));
+                snapshot.files.insert(
+                    relative,
+                    FileSnapshot {
+                        fingerprint: document.fingerprint,
+                        lines,
+                    },
+                );
             }
         }
         Ok(snapshot)
     })
     .await
     .map_err(|e| format!("Document snapshot interrupted: {e}"))?
+}
+
+impl DocsSnapshot {
+    /// Without a document there is nothing to compare, nor upstream to ask for.
+    pub fn has_documents(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    /// Read what the documents of the snapshot hold at the tips of `upstream`.
+    pub async fn read_upstream(&mut self, root: &Path, up: &UpstreamTips) -> Result<(), String> {
+        let (root, up) = (root.to_path_buf(), up.clone());
+        let paths: Vec<_> = self.files.keys().cloned().collect();
+        self.upstream = tokio::task::spawn_blocking(move || upstream_lines(&root, &up, &paths))
+            .await
+            .map_err(|e| format!("Document snapshot interrupted: {e}"))?;
+        Ok(())
+    }
 }
 
 /// What an audit found in the documents a step changed.
@@ -777,7 +1064,7 @@ pub struct DocsAudit {
     pub incomplete: Vec<String>,
 }
 
-/// Inspect only content changed since the pre-step snapshot. Never mutate the
+/// Inspect only lines added since the pre-step snapshot. Never mutate the
 /// worktree or index: another process may have authored any observed change.
 /// The caller must fail the step on rejection or an incomplete audit, and
 /// show the possible secrets.
@@ -811,7 +1098,8 @@ pub async fn audit_docs_writes(
             }
         };
         present.insert(path.clone());
-        if before.files.get(&path) == Some(&document.fingerprint) {
+        let previous = before.files.get(&path);
+        if previous.map(|file| &file.fingerprint) == Some(&document.fingerprint) {
             continue;
         }
         let Some(bytes) = document.content else {
@@ -822,13 +1110,62 @@ pub async fn audit_docs_writes(
             continue;
         };
         let content = document_text(&bytes);
-        let content = content.as_ref();
+        // Only the lines the step added are inspected: a line the document
+        // already held, or holds at the upstream tip (brought by a rebase),
+        // is not the step's doing. Both were read before the step. A
+        // document too large to fingerprint before the step is inspected
+        // whole.
+        let known = match (
+            previous.map(|file| file.lines.as_ref()),
+            before.upstream.get(&path).cloned(),
+        ) {
+            (Some(None), _) => None,
+            (Some(Some(lines)), Some(mut upstream)) => {
+                upstream.extend(lines.iter().copied());
+                Some(std::borrow::Cow::Owned(upstream))
+            }
+            (Some(Some(lines)), None) => Some(std::borrow::Cow::Borrowed(lines)),
+            (None, upstream) => upstream.map(std::borrow::Cow::Owned),
+        };
+        let full = content.clone();
+        let added;
+        let content = match &known {
+            Some(lines) => {
+                added = added_lines_only(content.as_ref(), lines);
+                added.as_str()
+            }
+            None => content.as_ref(),
+        };
         audit.inspected.push(document_path_label(&path));
+        // A header the document already held is blanked above: a key body
+        // the step adds under it is still a private key.
+        let pem_line = known
+            .as_ref()
+            .and_then(|lines| added_pem_body_line(full.as_ref(), lines));
+        // A keyword line the document already held hides, once blanked, the
+        // value added under it: patterns that span a newline run on the full
+        // text and count when they end on an added line.
+        let spanning = known
+            .as_ref()
+            .and_then(|lines| added_denylist_match(full.as_ref(), lines));
         // Only the first known secret is named: every line worth a look is
         // told, the rejected one too (it can hold another run).
         let lines = possible_secret_lines(content);
         if let Err(reason) = check_docs_content(content, sensitive) {
             audit.rejections.push((document_path_label(&path), reason));
+        } else if let Some((pattern, line)) = spanning {
+            audit.rejections.push((
+                document_path_label(&path),
+                SecretRejection::DenylistPattern { pattern, line },
+            ));
+        } else if let Some(line) = pem_line {
+            audit.rejections.push((
+                document_path_label(&path),
+                SecretRejection::DenylistPattern {
+                    pattern: "PEM private key",
+                    line,
+                },
+            ));
         }
         if !lines.is_empty() {
             audit
@@ -926,6 +1263,92 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         output.stdout
+    }
+
+    /// A private mirror (under `scratch`) holding `rev` of `root` as the tip
+    /// of the remote, as `upstream_mirror::refresh` leaves it.
+    fn fixture_remote(root: &Path, rev: &str, scratch: &Path) -> UpstreamTips {
+        let mirror = scratch.join("mirror.git");
+        std::fs::create_dir(&mirror).unwrap();
+        fixture_git(&mirror, &["init", "-q", "--bare"]);
+        fixture_git(
+            root,
+            &[
+                "push",
+                "-q",
+                mirror.to_str().unwrap(),
+                &format!("{rev}:refs/upstream/default"),
+            ],
+        );
+        let tip = fixture_git(&mirror, &["rev-parse", "refs/upstream/default"]);
+        UpstreamTips {
+            mirror,
+            tips: vec![String::from_utf8(tip).unwrap().trim().to_string()],
+        }
+    }
+
+    /// The pre-step snapshot as the runner takes it: the documents, then what
+    /// they hold at the tips of `remote` (`read_upstream`).
+    async fn snapshot_with_upstream(root: &Path, remote: &UpstreamTips) -> DocsSnapshot {
+        let mut snapshot = snapshot_docs(root).await.unwrap();
+        snapshot.read_upstream(root, remote).await.unwrap();
+        snapshot
+    }
+
+    /// A repo on `work` whose `docs/guide.md` holds `# Guide`, committed as `base`.
+    fn fixture_guide_repo(root: &Path) -> std::path::PathBuf {
+        fixture_git(root, &["init", "-q", "-b", "work"]);
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let path = root.join("docs/guide.md");
+        std::fs::write(&path, "# Guide\n").unwrap();
+        fixture_git(root, &["add", "docs"]);
+        fixture_git(root, &["commit", "-q", "-m", "base"]);
+        path
+    }
+
+    /// A bare `git init` with an empty `docs/`; the path of `docs/guide.md`.
+    fn fixture_plain_docs(root: &Path) -> std::path::PathBuf {
+        fixture_git(root, &["init", "-q"]);
+        std::fs::create_dir(root.join("docs")).unwrap();
+        root.join("docs/guide.md")
+    }
+
+    async fn audit_without_sensitive(root: &Path, before: &DocsSnapshot) -> DocsAudit {
+        audit_docs_writes(root, &SensitiveSubstrings::new(), before)
+            .await
+            .unwrap()
+    }
+
+    /// Exactly one rejection: a denylist pattern, at `line`.
+    fn assert_denylist_leak_at(audit: &DocsAudit, line: usize) {
+        assert!(matches!(
+            audit.rejections.as_slice(),
+            [(_, SecretRejection::DenylistPattern { line: l, .. })] if *l == line
+        ));
+    }
+
+    fn leak_sensitive() -> SensitiveSubstrings {
+        let mut sensitive = SensitiveSubstrings::new();
+        sensitive.add("some-long-sensitive-value", "application/.env");
+        sensitive
+    }
+
+    fn assert_nothing_flagged(audit: &DocsAudit) {
+        assert!(audit.rejections.is_empty(), "{:?}", audit.rejections);
+        assert!(
+            audit.possible_secrets.is_empty(),
+            "{:?}",
+            audit.possible_secrets
+        );
+    }
+
+    /// Exactly one rejection: the sensitive-file substring, at `line`.
+    fn assert_substring_leak_at(audit: &DocsAudit, line: usize) {
+        assert_eq!(audit.rejections.len(), 1, "{:?}", audit.rejections);
+        assert!(matches!(
+            audit.rejections[0].1,
+            SecretRejection::SensitiveFileSubstring { line: l, .. } if l == line
+        ));
     }
 
     #[tokio::test]
@@ -1319,6 +1742,374 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    }
+
+    #[tokio::test]
+    async fn audit_ignores_lines_present_before_the_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture_git(root, &["init", "-q"]);
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let known = "Origin: https://internal.example/v1/some-long-sensitive-value";
+        let entropy = format!("Value {BASE64_TOKEN} here.");
+        let path = root.join("docs/guide.md");
+        std::fs::write(&path, format!("# Guide\n{known}\n{entropy}\n")).unwrap();
+        let sensitive = leak_sensitive();
+        let before = snapshot_docs(root).await.unwrap();
+
+        // The step edits another line: the old ones are not its doing.
+        std::fs::write(&path, format!("# Guide\nNew prose.\n{known}\n{entropy}\n")).unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_nothing_flagged(&audit);
+
+        // The step adds the same substring and another run: both are seen,
+        // at their real lines.
+        std::fs::write(
+            &path,
+            format!(
+                "# Guide\n{known}\n{entropy}\nCopy: some-long-sensitive-value\nAlso {HEX_TOKEN}\n"
+            ),
+        )
+        .unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_eq!(audit.rejections.len(), 1);
+        assert!(matches!(
+            audit.rejections[0].1,
+            SecretRejection::SensitiveFileSubstring { line: 4, .. }
+        ));
+        assert_eq!(
+            audit.possible_secrets,
+            vec![("docs/guide.md".to_string(), vec![5])]
+        );
+    }
+
+    // A step that rebases on origin's default branch brings documents and
+    // lines it did not write: they are already upstream and fail nothing,
+    // in a document the step also edits as in one it never touched.
+    #[tokio::test]
+    async fn audit_ignores_lines_a_rebase_brings_from_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        let known = "Origin: https://internal.example/v1/some-long-sensitive-value";
+        let entropy = format!("Value {BASE64_TOKEN} here.");
+        std::fs::write(&path, format!("# Guide\n{known}\n")).unwrap();
+        std::fs::write(root.join("docs/notes.md"), format!("{entropy}\n")).unwrap();
+        fixture_git(root, &["add", "docs"]);
+        fixture_git(root, &["commit", "-q", "-m", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let up = String::from_utf8(fixture_git(root, &["rev-parse", "HEAD"])).unwrap();
+        fixture_git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        let sensitive = leak_sensitive();
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The step rebases: both documents now hold upstream lines.
+        fixture_git(root, &["reset", "-q", "--hard", up.trim()]);
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_nothing_flagged(&audit);
+
+        // What the step itself adds is still seen, in either document.
+        std::fs::write(
+            &path,
+            format!("# Guide\n{known}\nCopy: some-long-sensitive-value\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("docs/notes.md"),
+            format!("{entropy}\nAlso {HEX_TOKEN}\n"),
+        )
+        .unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 3);
+        assert_eq!(
+            audit.possible_secrets,
+            vec![("docs/notes.md".to_string(), vec![2])]
+        );
+    }
+
+    // A worktree shares its refs and replace refs: a step that points
+    // `origin/HEAD` at its own commit, or makes the upstream commit "be" it with
+    // `git replace`, must not make what it wrote "upstream". The ref is read
+    // before the step, replace refs are not honoured.
+    #[tokio::test]
+    async fn audit_ignores_refs_a_step_rewrote_after_the_snapshot() {
+        for tamper in [
+            ["update-ref", "refs/remotes/origin/HEAD", "HEAD"],
+            ["replace", "BASE", "HEAD"],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let path = fixture_guide_repo(root);
+            let scratch = tempfile::tempdir().unwrap();
+            let remote = fixture_remote(root, "HEAD", scratch.path());
+            let base = String::from_utf8(fixture_git(root, &["rev-parse", "HEAD"])).unwrap();
+            let before = snapshot_with_upstream(root, &remote).await;
+
+            // The step commits a leak, then rewrites the ref around it.
+            std::fs::write(&path, "# Guide\nCopy: some-long-sensitive-value\n").unwrap();
+            fixture_git(root, &["commit", "-q", "-am", "step"]);
+            fixture_git(
+                root,
+                &tamper.map(|arg| if arg == "BASE" { base.trim() } else { arg }),
+            );
+            let audit = audit_docs_writes(root, &leak_sensitive(), &before)
+                .await
+                .unwrap();
+            assert_substring_leak_at(&audit, 2);
+        }
+    }
+
+    // A step that grafts its commit under the upstream tip must not make its own
+    // lines upstream: the audit asks the checkout nothing after the step.
+    #[tokio::test]
+    async fn audit_ignores_grafts_a_step_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        fixture_git(root, &["checkout", "-q", "-b", "up"]);
+        std::fs::write(&path, "# Guide\nUpstream.\n").unwrap();
+        fixture_git(root, &["commit", "-q", "-am", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let tip = String::from_utf8(fixture_git(root, &["rev-parse", "HEAD"])).unwrap();
+        fixture_git(root, &["checkout", "-q", "work"]);
+        let sensitive = leak_sensitive();
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The step commits a leak, then grafts the upstream tip on top of it.
+        std::fs::write(&path, "# Guide\nCopy: some-long-sensitive-value\n").unwrap();
+        fixture_git(root, &["commit", "-q", "-am", "step"]);
+        let step = String::from_utf8(fixture_git(root, &["rev-parse", "HEAD"])).unwrap();
+        std::fs::write(
+            root.join(".git/info/grafts"),
+            format!("{} {}\n", tip.trim(), step.trim()),
+        )
+        .unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 2);
+    }
+
+    // What is upstream is read before the step. A step that destroys the
+    // upstream tip afterwards (or forges a cache that describes it, such as the
+    // commit-graph) changes nothing: the audit asks the repository no more.
+    #[tokio::test]
+    async fn audit_reads_upstream_lines_before_the_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        fixture_git(root, &["checkout", "-q", "-b", "up"]);
+        std::fs::write(&path, "# Guide\nUpstream: first-sensitive-value\n").unwrap();
+        fixture_git(root, &["commit", "-q", "-am", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        fixture_git(root, &["checkout", "-q", "work"]);
+        let mut sensitive = SensitiveSubstrings::new();
+        sensitive.add("first-sensitive-value", "application/.env");
+        sensitive.add("second-sensitive-value", "application/.env");
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The step brings the upstream line in, adds a leak, then wipes the
+        // upstream commit from the repository.
+        std::fs::write(
+            &path,
+            "# Guide\nUpstream: first-sensitive-value\nCopy: second-sensitive-value\n",
+        )
+        .unwrap();
+        fixture_git(root, &["branch", "-q", "-D", "up"]);
+        fixture_git(root, &["reflog", "expire", "--expire=now", "--all"]);
+        fixture_git(root, &["gc", "-q", "--prune=now"]);
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 3);
+    }
+
+    // What counts as upstream is read from the private mirror of the remote,
+    // not from `refs/remotes/origin/*`, which a worker (or a sibling worker
+    // sharing the repository) can write: an `origin/HEAD` pointed, before the
+    // snapshot, at a commit holding the leak exempts nothing.
+    #[tokio::test]
+    async fn audit_ignores_an_origin_head_a_worker_rewrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let leak = "Copy: some-long-sensitive-value";
+        std::fs::write(&path, format!("# Guide\n{leak}\n")).unwrap();
+        fixture_git(root, &["commit", "-q", "-am", "planted"]);
+        fixture_git(root, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+        fixture_git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        let sensitive = leak_sensitive();
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        std::fs::write(&path, format!("# Guide\n{leak}\n")).unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 2);
+    }
+
+    // What a step adds under a line the document already held is still seen:
+    // a keyword line (`password:`), a PEM header with or without a blank line
+    // under it, a header whose block already closed. The known line alone, or
+    // prose after the block, fails nothing. Cases: (before, rejected after,
+    // line of the leak, before of the clean case, clean after).
+    #[tokio::test]
+    async fn audit_rejects_a_secret_added_under_a_known_line() {
+        let header = "-----BEGIN PRIVATE KEY-----";
+        let end = "-----END PRIVATE KEY-----";
+        let key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwgg";
+        let cases = [
+            (
+                "# Guide\npassword:\n".to_string(),
+                "# Guide\npassword:\n  \"hunter2-prod\"\n".to_string(),
+                3,
+                "# Guide\npassword:\n".to_string(),
+                "# Guide\npassword:\nProse.\n".to_string(),
+            ),
+            // A block with no END line stays open over the blank lines under its
+            // header until a body line is seen; once one was, a blank line closes it.
+            (
+                format!("# Guide\n{header}\n"),
+                format!("# Guide\n{header}\n\n{key}\n"),
+                4,
+                format!("# Guide\n{header}\nAAAA\n"),
+                format!("# Guide\n{header}\nAAAA\n\nProse after the block.\n"),
+            ),
+            (
+                format!("# Guide\n{header}\n{end}\n"),
+                format!("# Guide\n{header}\n{key}\n{end}\nTail.\n"),
+                3,
+                format!("# Guide\n{header}\n{end}\n"),
+                format!("# Guide\n{header}\n{end}\nTail.\n"),
+            ),
+        ];
+        for (initial, bad, line, ok_initial, ok_after) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let path = fixture_plain_docs(root);
+            std::fs::write(&path, &initial).unwrap();
+            let before = snapshot_docs(root).await.unwrap();
+            std::fs::write(&path, &bad).unwrap();
+            assert_denylist_leak_at(&audit_without_sensitive(root, &before).await, line);
+
+            std::fs::write(&path, &ok_initial).unwrap();
+            let before = snapshot_docs(root).await.unwrap();
+            std::fs::write(&path, &ok_after).unwrap();
+            let audit = audit_without_sensitive(root, &before).await;
+            assert!(audit.rejections.is_empty(), "{:?}", audit.rejections);
+        }
+    }
+
+    // A match that spans lines is rejected when ANY line it covers is added,
+    // not only the one it ends on: the value may sit between a known keyword
+    // line and a known closing-quote line.
+    #[tokio::test]
+    async fn audit_rejects_a_multiline_secret_between_known_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_plain_docs(root);
+        std::fs::write(&path, "# Guide\npassword: \"\nKnown closing line\n\"\n").unwrap();
+        let before = snapshot_docs(root).await.unwrap();
+        std::fs::write(
+            &path,
+            "# Guide\npassword: \"\nhunter2-prod\nKnown closing line\n\"\n",
+        )
+        .unwrap();
+        assert_denylist_leak_at(&audit_without_sensitive(root, &before).await, 3);
+    }
+
+    // Line endings do not make a line new: a checkout in CRLF holds lines the
+    // mirror's blobs (LF) hold too, and the other way round.
+    #[tokio::test]
+    async fn audit_ignores_line_ending_differences_with_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        let known = "Origin: https://internal.example/v1/some-long-sensitive-value";
+        std::fs::write(&path, format!("# Guide\n{known}\n")).unwrap();
+        fixture_git(root, &["add", "docs"]);
+        fixture_git(root, &["commit", "-q", "-m", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        fixture_git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The rebased checkout holds the upstream lines with CRLF endings.
+        std::fs::write(&path, format!("# Guide\r\n{known}\r\n")).unwrap();
+        let audit = audit_docs_writes(root, &leak_sensitive(), &before)
+            .await
+            .unwrap();
+        assert_nothing_flagged(&audit);
+
+        // A CRLF line already in the checkout is known when the step saves it in LF.
+        std::fs::write(&path, format!("# Guide\r\n{known}\r\n")).unwrap();
+        let before = snapshot_docs(root).await.unwrap();
+        std::fs::write(&path, format!("# Guide\n{known}\n")).unwrap();
+        let audit = audit_docs_writes(root, &leak_sensitive(), &before)
+            .await
+            .unwrap();
+        assert_nothing_flagged(&audit);
+    }
+
+    // A line is known when the document held it before the step OR holds it
+    // upstream: neither source alone covers both.
+    #[tokio::test]
+    async fn audit_knows_the_lines_of_both_the_snapshot_and_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = fixture_guide_repo(root);
+        let upstream_line = "Origin: https://internal.example/v1/some-long-sensitive-value";
+        let local_line = "Local: https://internal.example/v1/other-long-sensitive-value";
+        std::fs::write(&path, format!("# Guide\n{upstream_line}\n")).unwrap();
+        fixture_git(root, &["commit", "-q", "-am", "upstream"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let up = String::from_utf8(fixture_git(root, &["rev-parse", "HEAD"])).unwrap();
+        fixture_git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::write(&path, format!("# Guide\n{local_line}\n")).unwrap();
+        let mut sensitive = leak_sensitive();
+        sensitive.add("other-long-sensitive-value", "application/.env");
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        // The step moves onto upstream, keeping its own edit.
+        fixture_git(root, &["reset", "-q", "--soft", up.trim()]);
+        std::fs::write(
+            &path,
+            format!("# Guide\n{upstream_line}\n{local_line}\nNew prose.\n"),
+        )
+        .unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert!(audit.rejections.is_empty(), "{:?}", audit.rejections);
+
+        std::fs::write(
+            &path,
+            format!("# Guide\n{upstream_line}\n{local_line}\nCopy: some-long-sensitive-value\n"),
+        )
+        .unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_eq!(audit.rejections.len(), 1, "{:?}", audit.rejections);
+    }
+
+    // A document too large to fingerprint before the step has no known lines:
+    // what it holds now is inspected whole, upstream lines included.
+    #[tokio::test]
+    async fn audit_inspects_whole_a_document_too_large_before_the_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture_git(root, &["init", "-q", "-b", "work"]);
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let path = root.join("docs/guide.md");
+        std::fs::write(&path, "# Guide\nCopy: some-long-sensitive-value\n").unwrap();
+        fixture_git(root, &["add", "docs"]);
+        fixture_git(root, &["commit", "-q", "-m", "base"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        std::fs::write(&path, vec![b'a'; MAX_AUDIT_BUFFER_BYTES + 1]).unwrap();
+        let sensitive = leak_sensitive();
+        let before = snapshot_with_upstream(root, &remote).await;
+
+        std::fs::write(&path, "# Guide\nCopy: some-long-sensitive-value\nMore.\n").unwrap();
+        let audit = audit_docs_writes(root, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 2);
     }
 
     /// The rejections of an audit alone.

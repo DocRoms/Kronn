@@ -48,7 +48,7 @@ import { BatchComparePanel } from '../components/BatchComparePanel';
 import { TestModeBanner } from '../components/TestModeBanner';
 import { TestModeModal } from '../components/TestModeModal';
 import type { TestModeBlocker } from '../types/extensions';
-import { SidePanelShell } from '../components/SidePanelShell';
+import { DetailSidePanel } from '../components/detailPanels';
 import { AccessPanel } from '../components/AccessPanel';
 import { DiscussionAccessPendingBadge } from '../components/DiscussionScope';
 import { ChatHeader } from '../components/ChatHeader';
@@ -60,6 +60,7 @@ import { AgentQuestionForm } from '../components/AgentQuestionForm';
 import { AgentReadinessNotice } from '../components/AgentReadinessPanel';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
 import { userError } from '../lib/userError';
+import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
 import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, ExecutionDiscussionLink, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
@@ -96,9 +97,11 @@ import {
   Settings,
   ListTodo,
   Download,
-  Trash2,
   Copy,
+  Plus,
 } from 'lucide-react';
+import { EmptyState } from '../components/ui/EmptyState';
+import { useConfirm } from '../components/ui/useConfirm';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import {
   composerMentions,
@@ -335,6 +338,8 @@ export function DiscussionsPage({
     try { return localStorage.getItem('kronn:sidebarCollapsed') === 'true'; } catch { return false; }
   });
   const [focusCollapsedSidebarRail, setFocusCollapsedSidebarRail] = useState(false);
+  // KT-1895 — the deletes started from the list ask through a ConfirmDialog.
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   const [activeDiscussionId, setActiveDiscussionId] = useState<string | null>(initialActiveDiscussionId ?? null);
   // KT-1902 — the messages unfolded in the open thread; opening another
   // discussion (or reloading) starts folded again.
@@ -412,7 +417,6 @@ export function DiscussionsPage({
       return next;
     });
   }, []);
-  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [globalSearchTarget, setGlobalSearchTarget] = useState<GlobalSearchTarget | null>(() =>
     initialActiveDiscussionId && initialMessageId ? { discussionId: initialActiveDiscussionId, messageId: initialMessageId } : null);
   const globalSearchTargetRef = useRef<GlobalSearchTarget | null>(globalSearchTarget);
@@ -465,8 +469,8 @@ export function DiscussionsPage({
     return () => window.clearInterval(interval);
   }, [allDiscussions.length, refreshExecutionDiscussionLinks]);
 
-  // Export and delete moved out of the header with the panel buttons: the
-  // header now carries nothing a discussion does, only what it is.
+  // KT-1898 — export, archive and delete are in the header's "…" menu; export
+  // stays in the side panel's menu too.
   const [exportingDiscussion, setExportingDiscussion] = useState(false);
   const exportInFlight = useRef(false);
   const exportActiveDiscussion = useCallback(async (discId: string) => {
@@ -484,11 +488,14 @@ export function DiscussionsPage({
       setExportingDiscussion(false);
     }
   }, [toast, t]);
+  const exportDiscussionFromList = useCallback((discId: string) => {
+    void exportActiveDiscussion(discId);
+  }, [exportActiveDiscussion]);
 
-  // One panel at a time, decided here rather than in the switcher: the rule
-  // already lived in this file (Escape closes them all), and splitting it in
-  // two is how the two halves drift apart.
+  // One panel at a time, decided here rather than in the switcher. Escape
+  // closes whichever shows, Notes included (KT-1900): the side panel owns it.
   type PanelId = 'plan' | 'assets' | 'notes' | 'git' | 'terminal' | 'settings' | 'access';
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
   // KT-2103 — the room's access level per agent. A terminal is only offered
   // when some agent runs at Accès complet here, as the level resolves it.
   const roomAccess = useRoomAccess(activeDiscussionId);
@@ -525,23 +532,6 @@ export function DiscussionsPage({
     setShowNotesPanel(target === 'notes');
   }, []);
 
-  useEffect(() => {
-    if (!showGitPanel && !showTerminalPanel && !showPlanPanel && !showSettingsPanel && !showAccessPanel
-      && !showAssetsPanel && !showNotesPanel) return;
-    const closePanel = (event: KeyboardEvent) => {
-      // KT-2015 — a key a menu already handled (the composer's @ or emoji
-      // menu closing) is not also a request to close the panel behind it.
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      setShowGitPanel(false);
-      setShowTerminalPanel(false);
-      setShowPlanPanel(false);
-      setShowSettingsPanel(false);
-      setShowAccessPanel(false);
-      setShowAssetsPanel(false);
-    };
-    window.addEventListener('keydown', closePanel);
-    return () => window.removeEventListener('keydown', closePanel);
-  }, [showGitPanel, showTerminalPanel, showPlanPanel, showSettingsPanel, showAccessPanel, showAssetsPanel, showNotesPanel]);
 
   // A workspace to open the Git panel on, once its discussion is the active one:
   // handed over by the plan panel, or by an arrival from Planning.
@@ -1494,12 +1484,6 @@ export function DiscussionsPage({
     };
   }, [refetchBatchSummaries]);
 
-  // WebSocket-based real-time events (presence, chat, invites).
-  // The handler cancels in-flight sends through the `abortControllers` ref.
-  // The rule would have that registry held in state; it must not be — an
-  // AbortController is not render data, and storing it there re-renders the
-  // page for every request in flight. Declared here rather than worked around.
-  // eslint-disable-next-line react-hooks/immutability
   // KT-1108 — frames missed while the page was closed or the socket down.
   const loadRunProgress = useCallback((discId: string) => {
     if (typeof discussionsApi.runProgress !== 'function') return;
@@ -1516,6 +1500,7 @@ export function DiscussionsPage({
     if (activeDiscussionId) loadRunProgress(activeDiscussionId);
   }, [activeDiscussionId, loadRunProgress]);
 
+  // WebSocket-based real-time events (presence, chat, invites).
   const handleWsMessage = useCallback((msg: WsMessage) => {
     // KT-1108 — lands in its own store: only the bubble showing the run re-renders.
     if (msg.type === 'agent_run_progress') {
@@ -3306,10 +3291,22 @@ export function DiscussionsPage({
     if (isMobile) setSidebarOpen(false);
   }, [closeBatchCompare, isMobile, markDiscussionSeen]);
   const handleDiscArchive = useCallback(async (discId: string) => {
-    await discussionsApi.update(discId, { archived: true });
-    setActiveDiscussionId(prev => prev === discId ? null : prev);
-    refetchDiscussions();
-  }, [refetchDiscussions]);
+    const wasActive = activeDiscussionIdRef.current === discId;
+    await archiveDiscussionWithUndo(discId, {
+      update: discussionsApi.update,
+      toast,
+      t,
+      onArchived: () => {
+        setActiveDiscussionId(prev => prev === discId ? null : prev);
+        refetchDiscussions();
+      },
+      onRestored: () => {
+        // Reopen it only if nothing else was opened meanwhile.
+        if (wasActive) setActiveDiscussionId(prev => prev ?? discId);
+        refetchDiscussions();
+      },
+    });
+  }, [refetchDiscussions, t, toast]);
   const handleDiscTogglePin = useCallback(async (discId: string, pinned: boolean) => {
     try {
       await discussionsApi.update(discId, { pinned });
@@ -3344,7 +3341,13 @@ export function DiscussionsPage({
     if (keptWorktree) toast(t('disc.deleteWorktreeKept', keptWorktree), 'info');
   }, [abortControllers, cleanupStreamBase, t, toast]);
   const handleDiscDelete = useCallback(async (discId: string) => {
-    if (!confirm(t('disc.confirmDelete'))) return;
+    const title = allDiscussions.find(disc => disc.id === discId)?.title;
+    const confirmed = await askConfirm({
+      title: t('disc.confirmDelete'),
+      message: [title && t('collection.confirm.itemName', title), t('collection.confirm.irreversible')].filter(Boolean).join('\n'),
+      confirmLabel: t('disc.deleteConfirmLabel'),
+    });
+    if (!confirmed) return;
     const [refusal] = await deleteDiscussions(
       [discId], discussionsApi.delete, forgetDeletedDiscussion, deletingDiscussionsRef.current,
     );
@@ -3354,7 +3357,7 @@ export function DiscussionsPage({
     }
     setActiveDiscussionId(prev => prev === discId ? null : prev);
     refetchDiscussions();
-  }, [refetchDiscussions, forgetDeletedDiscussion, t, toast]);
+  }, [allDiscussions, askConfirm, refetchDiscussions, forgetDeletedDiscussion, t, toast]);
   const handleDiscUnarchive = useCallback(async (discId: string) => {
     await discussionsApi.update(discId, { archived: false });
     refetchDiscussions();
@@ -3523,11 +3526,16 @@ export function DiscussionsPage({
     // delete with no confirmation. Removing a contact tears down the
     // shared-discussion bridge and revokes every shared message —
     // costly to recreate. Now a confirm is required.
-    if (!confirm(t('contacts.deleteConfirm'))) return;
+    const confirmed = await askConfirm({
+      title: t('contacts.deleteTitle'),
+      message: t('contacts.deleteConfirm'),
+      confirmLabel: t('contacts.deleteConfirmLabel'),
+    });
+    if (!confirmed) return;
     await contactsApi.delete(id);
     setContactsList(prev => prev.filter(x => x.id !== id));
     toast(t('contacts.deleted'), 'success');
-  }, [toast, t]);
+  }, [askConfirm, toast, t]);
 
   const handleEditMessage = async () => {
     if (!activeDiscussionId || !activeDiscussion || !editingMsgId || !editingText.trim()) return;
@@ -4040,6 +4048,7 @@ export function DiscussionsPage({
 
   return (
     <div className="disc-root">
+      {confirmDialog}
       {/* Sidebar — collapsed mode shows a thin rail with expand button */}
       {!isMobile && (sidebarCollapsed || gitPanelExpanded) ? (
         <CollectionSidebarRail
@@ -4063,15 +4072,11 @@ export function DiscussionsPage({
           executionLinks={executionDiscussionLinks}
           lastSeenMsgCount={lastSeenMsgCount}
           onMarkAllRead={markAllDiscussionsSeen}
-          onOpenGlobalSearch={() => setShowGlobalSearch(true)}
-          globalSearchOpen={showGlobalSearch}
           globalSearchAuthors={globalSearchAuthors}
-          onCloseGlobalSearch={() => setShowGlobalSearch(false)}
           onOpenGlobalSearchResult={(hit: MessageSearchHit) => {
             const target = { discussionId: hit.disc_id, messageId: hit.message_id };
             globalSearchTargetRef.current = target;
             setGlobalSearchTarget(target);
-            setShowGlobalSearch(false);
             setShowNewDiscussion(false);
             setActiveDiscussionId(hit.disc_id);
             ensureDiscussionVisible(hit.disc_id);
@@ -4187,6 +4192,7 @@ export function DiscussionsPage({
             return next;
           })}
           onDelete={handleDiscDelete}
+          onExport={exportDiscussionFromList}
           onCollapse={() => {
             setFocusCollapsedSidebarRail(true);
             setSidebarCollapsed(true);
@@ -4358,11 +4364,16 @@ export function DiscussionsPage({
               externalConnections={externalConnections}
               isMobile={isMobile}
               sending={sending}
-              settingsPanelOpen={showSettingsPanel}
-              onOpenDetails={() => openOnlyPanel('settings', openPanels)}
+              detailsOpen={activeSidePanel !== null}
+              detailsButtonRef={detailsButtonRef}
+              onOpenDetails={() => openOnlyPanel(activeSidePanel ? null : 'settings')}
               accessPanelOpen={showAccessPanel}
               onOpenAccess={() => openOnlyPanel('access', openPanels)}
               onToggleSidebar={() => setSidebarOpen(true)}
+              onExport={() => { void exportActiveDiscussion(activeDiscussion.id); }}
+              exporting={exportingDiscussion}
+              onArchive={() => { void handleDiscArchive(activeDiscussion.id); }}
+              onDelete={() => { void handleDiscDelete(activeDiscussion.id); }}
               onDiscussionUpdated={handleDiscussionUpdated}
               onNativeAgentModeChange={handleNativeAgentModeChange}
               onAgentSwitch={handleAgentSwitch}
@@ -5367,15 +5378,15 @@ export function DiscussionsPage({
             {/* The mobile sidebar is a full-screen sheet above the panel: the panel
                 waits (its state is kept) instead of opening hidden underneath. */}
             {activeSidePanel && !(isMobile && sidebarOpen) && (
-            <SidePanelShell
+            <DetailSidePanel
+              kind="discussion"
               testId="panel-switcher"
-              ariaLabel={t('disc.panelRail.group')}
               title={activeDiscussion.title}
               railLabel={t('disc.panelRail.group')}
               activeId={activeSidePanel}
               onSelect={(id) => {
                 if (id === activeSidePanel) return;
-                openOnlyPanel(id as PanelId);
+                openOnlyPanel(id);
               }}
               onClose={() => {
                 setGitPanelExpanded(false);
@@ -5384,6 +5395,7 @@ export function DiscussionsPage({
               }}
               closeLabel={t('disc.panelRail.close')}
               closeTestId="panel-open-toggle"
+              returnFocusRef={detailsButtonRef}
               menuLabel={t('disc.panelRail.more')}
               menuActions={[
                 {
@@ -5406,223 +5418,203 @@ export function DiscussionsPage({
                     );
                   },
                 },
-                {
-                  id: 'delete',
-                  label: t('disc.panelRail.delete'),
-                  icon: <Trash2 size={14} />,
-                  danger: true,
-                  onSelect: () => { void handleDiscDelete(activeDiscussion.id); },
-                },
+                // KT-1898 — Delete lives in the header's "…" menu only, as its last item.
               ]}
-              items={[
-                {
-                  id: 'settings',
+              panels={{
+                settings: {
                   label: t('disc.panelRail.settings'),
                   description: t('disc.settingsPanel'),
                   icon: <Settings size={18} />,
+                  render: () => (
+                    <DiscussionSettingsPanel
+                      discussion={activeDiscussion}
+                      projects={projects}
+                      availableSkills={availableSkills}
+                      availableProfiles={availableProfiles}
+                      availableDirectives={availableDirectives}
+                      mcpConfigs={mcpConfigs}
+                      mcpIncompatibilities={mcpIncompatibilities}
+                      contacts={contactsList}
+                      onRequestTestMode={() => { void handleRequestTestMode(activeDiscussion.id); }}
+                      onDiscussionUpdated={handleDiscussionUpdated}
+                      onShare={async (contactIds) => {
+                        try {
+                          await discussionsApi.share(activeDiscussion.id, contactIds);
+                          toast(t('contacts.added'), 'success');
+                          reloadDiscussion(activeDiscussion.id);
+                        } catch {
+                          toast(t('contacts.addError'), 'error');
+                        }
+                      }}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'access',
+                access: {
                   label: t('access.title'),
                   description: t('access.panel.description'),
                   icon: <ShieldCheck size={18} />,
                   badge: <DiscussionAccessPendingBadge discussionId={activeDiscussion.id} />,
+                  render: () => (
+                    <AccessPanel
+                      subject={{ kind: 'room', discussionId: activeDiscussion.id, primaryProjectId: activeDiscussion.project_id ?? null }}
+                      projects={projects.filter(project => !isHiddenPath(project.path))}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'plan',
+                plan: {
                   label: t('disc.panelRail.plan'),
                   description: t('planning.openPlan'),
                   icon: <ListTodo size={18} />,
                   badge: proposalInboxDiscussionId === activeDiscussion.id
-                    && (proposalInbox?.pending_item_count ?? 0) > 0
-                    ? proposalInbox?.pending_item_count
-                    : undefined,
+                  && (proposalInbox?.pending_item_count ?? 0) > 0
+                  ? proposalInbox?.pending_item_count
+                  : undefined,
+                  render: () => (
+                    <DiscussionPlanPanel
+                      key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
+                      discussionId={activeDiscussion.id}
+                      initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
+                      onChanged={setDiscussionPlan}
+                      onNavigateDiscussion={(targetDiscussionId, options) => {
+                        if (options?.gitWorkspaceId) {
+                          setPendingGitWorkspace({ discussionId: targetDiscussionId, workspaceId: options.gitWorkspaceId });
+                        }
+                        setActiveDiscussionId(targetDiscussionId);
+                        ensureDiscussionVisible(targetDiscussionId);
+                        reloadDiscussion(targetDiscussionId);
+                        setShowPlanPanel(false);
+                      }}
+                      onNavigateProject={(projectId) => {
+                        setShowPlanPanel(false);
+                        onNavigate('projects', { projectId });
+                      }}
+                      toast={toast}
+                    />
+                  ),
                 },
-                {
-                  id: 'assets',
+                assets: {
                   label: t('disc.panelRail.assets'),
                   description: t('disc.assets.open', activeContextFiles.length),
                   icon: <Images size={18} />,
+                  render: () => (
+                    <DiscussionAssetsPanel
+                      discussionId={activeDiscussion.id}
+                      files={activeContextFiles}
+                      connections={mediaConnections}
+                      onMediaLaunched={(jobId) => {
+                        const launchedDiscussionId = activeDiscussion.id;
+                        void runsApi.get(jobId).then(run => {
+                          if (activeDiscussionIdRef.current !== launchedDiscussionId) return;
+                          const messageId = (run.result as { message_id?: string } | null)?.message_id;
+                          if (messageId) {
+                            setMediaJobsByMessage(current => ({ ...current, [messageId]: run }));
+                          }
+                        }).catch(() => { /* the scheduled relist remains authoritative */ });
+                        reloadDiscussion(activeDiscussion.id);
+                      }}
+                      openAssetRequest={showAssetsPanel ? assetOpenRequest : null}
+                      retryRequest={showAssetsPanel ? mediaRetryRequest : null}
+                      onAssetDeleted={(fileId) => {
+                        // Dropped from the discussion's own inventory, which every
+                        // surface reads: the grid, the counters, the carousel and a
+                        // message's attachments all follow from this one map.
+                        const discId = activeDiscussion.id;
+                        setContextFilesMap(current => ({
+                          ...current,
+                          [discId]: (current[discId] ?? []).filter(file => file.id !== fileId),
+                        }));
+                      }}
+                      onAssetExtracted={(file) => {
+                        // Same single inventory as a deletion, so the fresh frame is
+                        // immediately offered as a starting image by the launcher.
+                        const discId = activeDiscussion.id;
+                        setContextFilesMap(current => ({
+                          ...current,
+                          [discId]: [...(current[discId] ?? []), file],
+                        }));
+                      }}
+                      onNavigateMessage={(messageId) => {
+                        setShowAssetsPanel(false);
+                        handleReplyNavigate(messageId);
+                        requestAnimationFrame(() => {
+                          const row = [...(messagesContainerRef.current?.querySelectorAll<HTMLElement>(
+                            '[data-message-id]',
+                          ) ?? [])].find(item => item.dataset.messageId === messageId);
+                          if (!row) return;
+                          row.classList.add('disc-message-asset-target');
+                          window.setTimeout(() => row.classList.remove('disc-message-asset-target'), 1800);
+                        });
+                      }}
+                      t={t}
+                    />
+                  ),
                 },
-                {
-                  id: 'notes',
+                notes: {
                   label: t('disc.panelRail.notes'),
                   description: t('disc.note.panelOpen'),
                   icon: <NotebookPen size={18} />,
+                  render: () => (
+                    <DiscussionNotesPanel
+                      discussionId={activeDiscussion.id}
+                      refreshKey={notesRefresh}
+                      toast={toast}
+                      t={t}
+                    />
+                  ),
                 },
-                {
-                  id: 'git',
+                git: {
                   label: t('disc.panelRail.git'),
                   description: pendingFilesCount > 0
-                    ? t('git.pendingFilesTooltip', pendingFilesCount)
-                    : t('git.filesBtn'),
+                  ? t('git.pendingFilesTooltip', pendingFilesCount)
+                  : t('git.filesBtn'),
                   icon: <GitBranch size={18} />,
                   badge: pendingFilesCount > 0 ? (pendingFilesCount > 9 ? '9+' : pendingFilesCount) : undefined,
+                  render: () => (
+                    <GitPanel
+                      projectId={activeDiscussion.project_id ?? undefined}
+                      discussionId={activeDiscussion.id}
+                      initialWorkspaceId={initialGitWorkspaceId}
+                      onExpandedChange={setGitPanelExpanded}
+                    />
+                  ),
                 },
-                ...(terminalEnabled
-                  ? [{
-                      id: 'terminal',
-                      label: t('disc.panelRail.terminal'),
-                      description: t('git.terminal'),
-                      icon: <Terminal size={18} />,
-                    }]
-                  : []),
-              ]}
-            >
-            {/* Git Panel (side panel) */}
-            {showGitPanel && (
-              <GitPanel
-                projectId={activeDiscussion.project_id ?? undefined}
-                discussionId={activeDiscussion.id}
-                initialWorkspaceId={initialGitWorkspaceId}
-                onExpandedChange={setGitPanelExpanded}
-              />
-            )}
-
-            {showTerminalPanel && (
-              <TerminalPanel
-                key={activeDiscussion.id}
-                discussionId={activeDiscussion.id}
-              />
-            )}
-
-            {showPlanPanel && (
-              <DiscussionPlanPanel
-                key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
-                discussionId={activeDiscussion.id}
-                initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
-                onChanged={setDiscussionPlan}
-                onNavigateDiscussion={(targetDiscussionId, options) => {
-                  if (options?.gitWorkspaceId) {
-                    setPendingGitWorkspace({ discussionId: targetDiscussionId, workspaceId: options.gitWorkspaceId });
-                  }
-                  setActiveDiscussionId(targetDiscussionId);
-                  ensureDiscussionVisible(targetDiscussionId);
-                  reloadDiscussion(targetDiscussionId);
-                  setShowPlanPanel(false);
-                }}
-                onNavigateProject={(projectId) => {
-                  setShowPlanPanel(false);
-                  onNavigate('projects', { projectId });
-                }}
-                toast={toast}
-              />
-            )}
-
-            {showSettingsPanel && (
-              <DiscussionSettingsPanel
-                discussion={activeDiscussion}
-                projects={projects}
-                availableSkills={availableSkills}
-                availableProfiles={availableProfiles}
-                availableDirectives={availableDirectives}
-                mcpConfigs={mcpConfigs}
-                mcpIncompatibilities={mcpIncompatibilities}
-                contacts={contactsList}
-                onRequestTestMode={() => { void handleRequestTestMode(activeDiscussion.id); }}
-                onDiscussionUpdated={handleDiscussionUpdated}
-                onShare={async (contactIds) => {
-                  try {
-                    await discussionsApi.share(activeDiscussion.id, contactIds);
-                    toast(t('contacts.added'), 'success');
-                    reloadDiscussion(activeDiscussion.id);
-                  } catch {
-                    toast(t('contacts.addError'), 'error');
-                  }
-                }}
-                toast={toast}
-              />
-            )}
-
-            {showAccessPanel && (
-              <AccessPanel
-                subject={{ kind: 'room', discussionId: activeDiscussion.id, primaryProjectId: activeDiscussion.project_id ?? null }}
-                projects={projects.filter(project => !isHiddenPath(project.path))}
-                toast={toast}
-              />
-            )}
-
-            {showNotesPanel && (
-              <DiscussionNotesPanel
-                discussionId={activeDiscussion.id}
-                refreshKey={notesRefresh}
-                toast={toast}
-                t={t}
-              />
-            )}
-
-            {showAssetsPanel && (
-              <DiscussionAssetsPanel
-                discussionId={activeDiscussion.id}
-                files={activeContextFiles}
-                connections={mediaConnections}
-                onMediaLaunched={(jobId) => {
-                  const launchedDiscussionId = activeDiscussion.id;
-                  void runsApi.get(jobId).then(run => {
-                    if (activeDiscussionIdRef.current !== launchedDiscussionId) return;
-                    const messageId = (run.result as { message_id?: string } | null)?.message_id;
-                    if (messageId) {
-                      setMediaJobsByMessage(current => ({ ...current, [messageId]: run }));
-                    }
-                  }).catch(() => { /* the scheduled relist remains authoritative */ });
-                  reloadDiscussion(activeDiscussion.id);
-                }}
-                openAssetRequest={showAssetsPanel ? assetOpenRequest : null}
-                retryRequest={showAssetsPanel ? mediaRetryRequest : null}
-                onAssetDeleted={(fileId) => {
-                  // Dropped from the discussion's own inventory, which every
-                  // surface reads: the grid, the counters, the carousel and a
-                  // message's attachments all follow from this one map.
-                  const discId = activeDiscussion.id;
-                  setContextFilesMap(current => ({
-                    ...current,
-                    [discId]: (current[discId] ?? []).filter(file => file.id !== fileId),
-                  }));
-                }}
-                onAssetExtracted={(file) => {
-                  // Same single inventory as a deletion, so the fresh frame is
-                  // immediately offered as a starting image by the launcher.
-                  const discId = activeDiscussion.id;
-                  setContextFilesMap(current => ({
-                    ...current,
-                    [discId]: [...(current[discId] ?? []), file],
-                  }));
-                }}
-                onNavigateMessage={(messageId) => {
-                  setShowAssetsPanel(false);
-                  handleReplyNavigate(messageId);
-                  requestAnimationFrame(() => {
-                    const row = [...(messagesContainerRef.current?.querySelectorAll<HTMLElement>(
-                      '[data-message-id]',
-                    ) ?? [])].find(item => item.dataset.messageId === messageId);
-                    if (!row) return;
-                    row.classList.add('disc-message-asset-target');
-                    window.setTimeout(() => row.classList.remove('disc-message-asset-target'), 1800);
-                  });
-                }}
-                t={t}
-              />
-            )}
-
-            </SidePanelShell>
+                terminal: terminalEnabled ? {
+                  label: t('disc.panelRail.terminal'),
+                  description: t('git.terminal'),
+                  icon: <Terminal size={18} />,
+                  render: () => (
+                    <TerminalPanel
+                      key={activeDiscussion.id}
+                      discussionId={activeDiscussion.id}
+                    />
+                  ),
+                } : null,
+              }}
+            />
             )}
             </div>{/* end flex row (messages + utility panel) */}
           </>
-        ) : !showNewDiscussion && (
-          <div className="disc-placeholder">
-            {isMobile && (
-              <button
-                className="disc-placeholder-menu-btn"
-                onClick={() => setSidebarOpen(true)}
-                aria-label="Open sidebar"
-              >
-                <Menu size={20} />
-              </button>
-            )}
-            <MessageSquare size={48} style={{ marginBottom: 16, opacity: 0.3 }} />
-            <p style={{ fontSize: 14 }}>{t('disc.selectOrCreate')}</p>
-          </div>
-        )}
+        ) : !showNewDiscussion && <>
+          {isMobile && (
+            <button
+              className="disc-placeholder-menu-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label={t('collection.openCollection')}
+            >
+              <Menu size={20} />
+            </button>
+          )}
+          {/* KT-1897 — with nothing open, starting a discussion is the page's one primary (KT-1899). */}
+          <EmptyState
+            kind="nothingSelected"
+            icon={<MessageSquare />}
+            title={t('disc.selectTitle')}
+            description={t('disc.selectOrCreate')}
+            action={{ label: t('disc.newTitle'), icon: <Plus />, onClick: () => setShowNewDiscussion(true) }}
+          />
+        </>}
       </div>
     </div>
   );

@@ -134,15 +134,19 @@ const page = (props: Partial<React.ComponentProps<typeof WorkflowsPage>> = {}) =
 const skillSelection = (skillId: string) => ({ tab: 'skills' as const, resourceId: skillId, runId: null });
 
 const sidebar = () => screen.getByRole('complementary', { name: 'Automatisation' });
-const list = () => sidebar().querySelector('.automation-sidebar-items') as HTMLElement;
-/** A group of the sidebar list, by key: `kind:skills`, `project:p-alpha`… */
-const group = (key: string) => sidebar().querySelector(`[data-group="${key}"]`) as HTMLElement;
+const list = () => sidebar().querySelector('.collection-shell-sections') as HTMLElement;
+/** A section of the sidebar list, by id: `kind:skills`, `project:p-alpha`… */
+const group = (key: string) => list().querySelector(`[data-section-id="${key}"]`) as HTMLElement;
 const PROJECT_GROUPS: Record<string, string> = { Alpha: 'project:p-alpha', Beta: 'project:p-beta', 'Sans projet': 'project:__global__' };
 const projectGroup = (name: string) => group(PROJECT_GROUPS[name]);
 const openButtons = (scope: HTMLElement) => (
   within(scope).queryAllByRole('button', { name: /Ouvrir /i }).map(button => button.getAttribute('aria-label'))
 );
-const headers = () => Array.from(sidebar().querySelectorAll('.automation-group-header')).map(header => header.getAttribute('aria-label'));
+// Each section as "label count", in the order they are listed.
+const headers = () => Array.from(list().querySelectorAll('.collection-section'), section => [
+  section.querySelector('.collection-section-label')?.textContent,
+  section.querySelector('.collection-section-count')?.textContent,
+].filter(Boolean).join(' '));
 
 /** The fold under the list: « Voir les skills disponibles (N) ». */
 const AVAILABLE_GROUP = 'skills:available';
@@ -153,24 +157,34 @@ const openAvailable = async (count: number) => {
   await act(async () => { fireEvent.click(availableToggle(count)); });
 };
 
+/** "Grouper par" is a radio group of the bar's "…" menu (KT-1893). */
 const groupBy = async (name: 'Type' | 'Projet' | 'Aucun') => {
-  const segmented = within(sidebar()).getByRole('group', { name: 'Grouper par' });
-  await act(async () => { fireEvent.click(within(segmented).getByRole('button', { name })); });
+  fireEvent.click(within(sidebar()).getByRole('button', { name: 'Autres actions' }));
+  const group = within(sidebar()).getByRole('group', { name: 'Grouper par' });
+  await act(async () => { fireEvent.click(within(group).getByRole('menuitemradio', { name })); });
 };
-const typeChip = () => screen.getByRole('button', { name: /^Type d’automatisation : / });
-const typeList = () => {
-  if (!screen.queryByRole('listbox', { name: 'Filtre par type d’automatisation' })) fireEvent.click(typeChip());
-  return screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
+/** The list's Filter popover (KT-1894), opened on demand. */
+const openFilters = () => {
+  const filters = within(sidebar()).getByRole('button', { name: 'Filtres' });
+  if (filters.getAttribute('aria-expanded') !== 'true') fireEvent.click(filters);
+  return screen.getByRole('dialog', { name: 'Filtres' });
+};
+/** The Type choice of the popover. Resolve it outside `act`, which would hold the opening back. */
+const typeSelect = () => within(openFilters()).getByRole('combobox', { name: 'Type' }) as HTMLSelectElement;
+const chooseType = async (label: RegExp | string) => {
+  const select = typeSelect();
+  const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement;
+  await act(async () => { fireEvent.change(select, { target: { value: option.value } }); });
 };
 const search = async (text: string) => {
-  const input = screen.getByRole('textbox', { name: 'Rechercher une automatisation…' });
+  const input = screen.getByRole('searchbox', { name: 'Rechercher une automatisation…' });
   await act(async () => { fireEvent.change(input, { target: { value: text } }); });
 };
 
 describe('WorkflowsPage — skills (KT-914)', () => {
   it('offers Skills in the type list with its count, next to the other types', async () => {
     await wrap(page());
-    const options = within(typeList()).getAllByRole('option').map(option => option.getAttribute('aria-label'));
+    const options = Array.from(typeSelect().options, option => option.textContent);
     // 1 workflow + 1 Quick Prompt + the 2 skills a project uses: the 2 others wait behind « Voir les skills disponibles ».
     expect(options).toEqual(['Tout (4)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (2)']);
   });
@@ -217,35 +231,37 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     expect(sidebar().querySelector('.collection-shell-title-count')).toHaveTextContent('4');
   });
 
-  it('keeps the same rows under the project chip, by project and by "No project"', async () => {
+  it('keeps the same rows under the project filter, by project and by "No project"', async () => {
     await wrap(page());
-    fireEvent.click(screen.getByRole('button', { name: 'Filtrer les automatisations par projet' }));
-    expect(within(screen.getByRole('listbox', { name: 'Filtrer les automatisations par projet' }))
-      .getAllByRole('option').map(option => option.getAttribute('aria-label')))
-      .toEqual(['Sans projet (1)', 'Alpha (3)', 'Beta (1)']);
-    fireEvent.click(screen.getByRole('option', { name: 'Beta (1)' }));
+    const project = () => within(openFilters()).getByRole('combobox', { name: 'Projet' }) as HTMLSelectElement;
+    const chooseProject = (label: string) => {
+      const option = within(project()).getByRole('option', { name: label }) as HTMLOptionElement;
+      fireEvent.change(project(), { target: { value: option.value } });
+    };
+    expect(Array.from(project().options, option => option.textContent))
+      .toEqual(['Tous les projets', 'Sans projet (1)', 'Alpha (3)', 'Beta (1)']);
+    chooseProject('Beta (1)');
     expect(openButtons(list())).toEqual(['Ouvrir Review']);
-    fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Sans projet (1)' }));
+    chooseProject('Sans projet (1)');
     // "No project" is where the unused skills are, folded away like anywhere else.
     expect(openButtons(list())).toEqual(['Ouvrir Daily standup']);
     await openAvailable(2);
     expect(openButtons(list())).toEqual(['Ouvrir Daily standup', 'Ouvrir Orphan', 'Ouvrir Spare']);
   });
 
-  it('lists a starred skill from the Épinglés chip, and keeps the star in this browser', async () => {
+  it('lists a starred skill from « Favoris seulement », and keeps the star in this browser', async () => {
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(['rust']));
     await wrap(page());
-    const pinned = within(sidebar()).getByRole('button', { name: 'Épinglés' });
-    fireEvent.click(pinned);
+    const pinned = () => within(openFilters()).getByRole('switch', { name: 'Favoris seulement' });
+    fireEvent.click(pinned());
     expect(openButtons(list())).toEqual(['Ouvrir Rust']);
-    fireEvent.click(pinned);
+    fireEvent.click(pinned());
 
     await openAvailable(2);
     const orphanStar = within(group(AVAILABLE_GROUP)).getByRole('button', { name: 'Ajouter aux favoris · Orphan' });
     await act(async () => { fireEvent.click(orphanStar); });
     expect(JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]').sort()).toEqual(['orphan', 'rust']);
-    fireEvent.click(pinned);
+    fireEvent.click(pinned());
     expect(openButtons(list())).toEqual(['Ouvrir Rust', 'Ouvrir Orphan']);
 
     await act(async () => { fireEvent.click(within(list()).getByRole('button', { name: 'Retirer des favoris · Rust' })); });
@@ -326,15 +342,13 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     await search('attached to nothing');
     expect(openButtons(group(AVAILABLE_GROUP))).toEqual(['Ouvrir Orphan']);
     await search('no such skill');
-    expect(screen.getByText('Aucune automatisation ne correspond à ces filtres.')).toBeInTheDocument();
+    expect(screen.getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
   });
 
   it('lists only the skills, as cards that open their sheet, when the Skills type is picked', async () => {
     await wrap(page());
-    // `typeList()` opens the menu with its own click: resolve it outside `act`, which would hold the render back.
-    const skillsOption = within(typeList()).getByRole('option', { name: 'Skills (2)' });
-    await act(async () => { fireEvent.click(skillsOption); });
-    expect(typeChip()).toHaveAttribute('data-value', 'skills');
+    await chooseType('Skills (2)');
+    expect(typeSelect()).toHaveValue('skills');
     expect(openButtons(list())).toEqual(['Ouvrir Review', 'Ouvrir Rust']);
 
     const viewer = document.querySelector('.automation-viewer') as HTMLElement;
@@ -350,10 +364,10 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Rust' })).toBeInTheDocument();
   });
 
-  it('sends the reader to Config, the one place a skill is edited', async () => {
+  it('sends the reader to Settings, the one place a skill is edited', async () => {
     const onNavigateSettings = vi.fn();
     await wrap(page({ onNavigateSettings, selection: skillSelection('review') }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir dans Config' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir dans Réglages' }));
     expect(onNavigateSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -425,10 +439,14 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     const menu = async (name: string) => {
       const skills = group('kind:skills');
       await act(async () => { fireEvent.click(within(skills).getByRole('button', { name: `Plus d’actions · ${name}` })); });
-      return within(skills).getByRole('menu');
+      return screen.getByRole('menu');
     };
-    expect(within(await menu('Rust')).queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
-    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
+    // A built-in skill keeps Copy ID only.
+    const builtIn = await menu('Rust');
+    expect(within(builtIn).getByRole('menuitem', { name: 'Copier l’ID' })).toBeInTheDocument();
+    expect(within(builtIn).queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
+    await act(async () => { fireEvent.keyDown(builtIn, { key: 'Escape' }); });
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(within(await menu('Review')).getByRole('menuitem', { name: 'Supprimer' })).toBeInTheDocument();
   });
 });
@@ -549,9 +567,9 @@ describe('WorkflowsPage — skills used from a repository (KT-921)', () => {
     fireEvent.click(within(content).getByRole('button', { name: 'Source' }));
     expect(within(content).getByTestId('content-source').textContent).toBe(BLOCK_MD);
 
-    // Its source is the repository: nothing of it to edit in Config or to delete in Kronn.
+    // Its source is the repository: nothing of it to edit in Settings or to delete in Kronn.
     expect(within(sheet).getByText(/Ce skill vit dans le dépôt du projet/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Ouvrir dans Config' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ouvrir dans Réglages' })).toBeNull();
     expect(sheet.querySelector('[data-testid^="skill-delete-"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem('kronn:automationNavigation') ?? '{}')).toEqual({ tab: 'skills', resourceId: REPOSITORY_SKILL_ID });
   });
@@ -627,8 +645,7 @@ describe('WorkflowsPage — Kronn skills apart from the user\'s (KT-1140)', () =
 
   const showCards = async () => {
     await wrap(page());
-    const skillsOption = within(typeList()).getByRole('option', { name: /^Skills \(/ });
-    await act(async () => { fireEvent.click(skillsOption); });
+    await chooseType(/^Skills \(/);
     return document.querySelector('.automation-viewer') as HTMLElement;
   };
   const skillGroup = (viewer: HTMLElement, name: string) => within(viewer).getByRole('region', { name });

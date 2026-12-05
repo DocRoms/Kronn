@@ -250,6 +250,7 @@ async fn bootstrap_in(
     // 3. Create project in DB
     let now = Utc::now();
     let mut project = Project {
+        pinned: false,
         id: project_id.clone(),
         name: project_name.clone(),
         path: project_path_str.clone(),

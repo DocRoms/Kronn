@@ -92,11 +92,11 @@ test.describe('Project — docs migration banner', () => {
 
     // The project workspace is now master/detail: selecting a compact list
     // item mounts the full ProjectCard in the right-hand detail pane.
-    await page.getByTestId('project-list-item-p-modern').click();
+    await page.locator('[data-section-id="all"] [data-row-id="p-modern"] .collection-row-open').click();
     await expect(page.getByTestId('migration-banner-p-modern')).toHaveCount(0);
 
     // Switch the detail pane to the legacy project. Banner appears.
-    await page.getByTestId('project-list-item-p-legacy').click();
+    await page.locator('[data-section-id="all"] [data-row-id="p-legacy"] .collection-row-open').click();
     const legacyBanner = page.getByTestId('migration-banner-p-legacy');
     await expect(legacyBanner).toBeVisible();
 
@@ -138,7 +138,7 @@ test.describe('Project — docs migration banner', () => {
     await dashboard.goto();
     await dashboard.clickProjects();
 
-    await page.getByTestId('project-list-item-p-legacy').click();
+    await page.locator('[data-section-id="all"] [data-row-id="p-legacy"] .collection-row-open').click();
     await page.getByTestId('migrate-docs-btn-p-legacy').click();
 
     const banner = page.getByTestId('migration-banner-p-legacy');

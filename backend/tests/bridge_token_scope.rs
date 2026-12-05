@@ -6274,3 +6274,186 @@ async fn an_agent_access_exception_is_written_through_its_routes_behind_the_trus
     .await;
     assert_eq!(status, 200, "{done}");
 }
+
+/// KT-2206 — a token's workflow whose script pastes the id of another
+/// project's workflow: the export follows only what the token may see. The
+/// foreign one is a row left out, without its name, and the export succeeds
+/// instead of being refused whole; the operator's export carries it.
+#[tokio::test]
+async fn a_cited_workflow_outside_the_token_s_reach_is_a_row_left_out_of_its_export() {
+    const OWN: &str = "6b2d1f63-3b4d-4e5f-8a9b-000000000021";
+    const FOREIGN: &str = "6b2d1f63-3b4d-4e5f-8a9b-000000000022";
+    let (app, _repos, db) = fixture_with_db().await;
+    db.with_conn(|conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        let script = json!([{
+            "name": "cycle", "step_type": {"type": "Exec"}, "exec_command": "echo",
+            "exec_args": [format!("OWN={OWN}"), format!("FOREIGN={FOREIGN}")],
+        }])
+        .to_string();
+        for (id, project, steps) in [
+            ("wf-cites", "p1", script.as_str()),
+            (OWN, "p1", "[]"),
+            (FOREIGN, "p2", "[]"),
+        ] {
+            conn.execute(
+                "INSERT INTO workflows(id, name, project_id, trigger_json, steps_json, created_at, updated_at) \
+                 VALUES (?1, ?1, ?2, '{\"type\":\"Manual\"}', ?3, ?4, ?4)",
+                rusqlite::params![id, project, steps, now],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let ids = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let row = |file: &Value, id: &str| -> Value {
+        file["cited"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no row {id}: {file}"))
+    };
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+    for query in [String::new(), format!("?exclude={FOREIGN}")] {
+        let path = format!("/api/workflows/wf-cites/export{query}");
+        let (status, file) = call(&app, "GET", &path, Some(&token), None).await;
+        assert_eq!(status, 200, "{path}: {file}");
+        assert_eq!(ids(&file["referenced_workflows"]), [OWN], "{file}");
+        assert_eq!(row(&file, OWN)["included"], true);
+        assert_eq!(row(&file, OWN)["name"], OWN);
+        let foreign = row(&file, FOREIGN);
+        assert_eq!(foreign["included"], false, "{foreign}");
+        assert_eq!(foreign["name"], "", "{foreign}");
+        assert!(foreign.get("project").is_none(), "{foreign}");
+        let expected = if query.is_empty() {
+            json!("out_of_scope")
+        } else {
+            Value::Null
+        };
+        assert_eq!(
+            foreign.get("reason").cloned().unwrap_or(Value::Null),
+            expected,
+            "{foreign}"
+        );
+    }
+    // The operator sees every project: the file carries both.
+    let (status, file) = call(&app, "GET", "/api/workflows/wf-cites/export", None, None).await;
+    assert_eq!(status, 200, "{file}");
+    let mut carried = ids(&file["referenced_workflows"]);
+    carried.sort();
+    assert_eq!(carried, [OWN, FOREIGN]);
+    assert_eq!(row(&file, FOREIGN)["name"], FOREIGN);
+}
+
+/// KT-2206 review round 2 — the token reads the granted project p2, but a
+/// grant never reaches a config. Its p1 workflow pastes the id of a p2
+/// workflow that calls an API through p2's config: the token may see that
+/// workflow, yet its response scoping would cut it (it names the config). It
+/// is a row left out, out of scope, and the export answers 200 as it did
+/// before KT-2206 instead of being refused whole.
+#[tokio::test]
+async fn a_cited_workflow_the_token_sees_but_that_names_a_config_it_does_not_is_left_out() {
+    const CALLS: &str = "6b2d1f63-3b4d-4e5f-8a9b-000000000023";
+    let (app, _repos, db) = fixture_with_db().await;
+    db.with_conn(|conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        let script = json!([{
+            "name": "cycle", "step_type": {"type": "Exec"}, "exec_command": "echo",
+            "exec_args": [format!("CALLS={CALLS}")],
+        }])
+        .to_string();
+        let api_call = serde_json::to_string(&[kronn::models::WorkflowStep {
+            name: "call".into(),
+            step_type: kronn::models::StepType::ApiCall,
+            api_plugin_slug: Some("synthetic-api".into()),
+            api_config_id: Some("cfg-b".into()),
+            api_endpoint_path: Some("/x".into()),
+            ..Default::default()
+        }])
+        .unwrap();
+        for (id, project, steps) in [
+            ("wf-cites-config", "p1", script.as_str()),
+            (CALLS, "p2", api_call.as_str()),
+        ] {
+            conn.execute(
+                "INSERT INTO workflows(id, name, project_id, trigger_json, steps_json, created_at, updated_at) \
+                 VALUES (?1, ?1, ?2, '{\"type\":\"Manual\"}', ?3, ?4, ?4)",
+                rusqlite::params![id, project, steps, now],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (status, body) = grant_scope(
+        &app,
+        "room-a",
+        json!({"project_id": "p2", "access": "read"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let guard = bridge_for("room-a");
+    let token = guard.value().to_owned();
+    // The token reads p2, yet the scoper cuts the step naming the config.
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/workflows/{CALLS}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["steps"], json!([]), "{body}");
+    for query in [String::new(), format!("?exclude={CALLS}")] {
+        let path = format!("/api/workflows/wf-cites-config/export{query}");
+        let (status, file) = call(&app, "GET", &path, Some(&token), None).await;
+        assert_eq!(status, 200, "{path}: {file}");
+        assert!(
+            file["referenced_workflows"]
+                .as_array()
+                .is_none_or(|carried| carried.is_empty()),
+            "{file}"
+        );
+        let row = file["cited"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == CALLS)
+            .cloned()
+            .unwrap_or_else(|| panic!("no row: {file}"));
+        assert_eq!(row["included"], false, "{row}");
+        assert_eq!(row["name"], "", "{row}");
+        let expected = if query.is_empty() {
+            json!("out_of_scope")
+        } else {
+            Value::Null
+        };
+        assert_eq!(
+            row.get("reason").cloned().unwrap_or(Value::Null),
+            expected,
+            "{row}"
+        );
+    }
+    // The operator's file carries it.
+    let (status, file) = call(
+        &app,
+        "GET",
+        "/api/workflows/wf-cites-config/export",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{file}");
+    assert_eq!(file["referenced_workflows"][0]["id"], CALLS, "{file}");
+}

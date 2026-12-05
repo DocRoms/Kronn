@@ -361,3 +361,195 @@ async fn a_title_only_edit_keeps_a_long_unicode_description_byte_for_byte() {
     assert_eq!(stored.summary.title, "Renamed");
     assert_eq!(stored.description.as_bytes(), description.as_bytes());
 }
+
+// KT-2210 — where a TaskBoard run acts.
+
+async fn launch_and_run(
+    state: &crate::AppState,
+    tokens: &crate::models::TokensConfig,
+    agents: &crate::models::AgentsConfig,
+    workflow_id: &str,
+    values: &[(&str, &str)],
+    launch: crate::core::launch_context::LaunchContext,
+) -> WorkflowRun {
+    let values = values
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let (workflow, mut run) = crate::api::workflows::create_manual_run(
+        state,
+        workflow_id,
+        values,
+        Default::default(),
+        launch,
+    )
+    .await
+    .expect("admitted");
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        tokens,
+        agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("run");
+    run
+}
+
+async fn task_projects(state: &crate::AppState, title: &str) -> Vec<String> {
+    let title = title.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| {
+            let id: String = conn.query_row(
+                "SELECT id FROM planning_tasks WHERE title = ?1",
+                [&title],
+                |row| row.get(0),
+            )?;
+            Ok(crate::db::planning::get_task(conn, &id)?
+                .ok_or_else(|| anyhow::anyhow!("task {title} is missing"))?
+                .summary
+                .project_ids)
+        })
+        .await
+        .unwrap()
+}
+
+/// Registers `project` on a fresh directory, removed when the returned guard drops.
+async fn register(state: &crate::AppState, project: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    crate::api::other_projects_fixture::register_project(
+        state,
+        project,
+        project,
+        dir.path().to_str().unwrap(),
+        serde_json::json!({}),
+    )
+    .await;
+    dir
+}
+
+/// « Ma Todo » declares no project. Launched from a project's room or page, or
+/// by an agent of a project through `/api/mcp/workflow-trigger` (the bridge
+/// names the token's project), its run gets that project, and its board stays
+/// the personal list all the same.
+#[tokio::test]
+async fn ma_todo_launched_for_a_project_stays_the_personal_list() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let project = "kt2210-room-project";
+    let _dir = register(&state, project).await;
+    let status = state
+        .db
+        .with_conn(|conn| {
+            crate::core::default_todo::ensure_installed(conn, "en")?;
+            crate::core::default_todo::status(conn)
+        })
+        .await
+        .unwrap();
+    let page_id = status.page_id.clone().unwrap();
+    let ids = status.workflow_ids.clone();
+    let add = state
+        .db
+        .with_conn(move |conn| {
+            for id in &ids {
+                let workflow = crate::db::workflows::get_workflow(conn, id)?
+                    .ok_or_else(|| anyhow::anyhow!("workflow {id} is missing"))?;
+                if workflow.name.ends_with("— add") {
+                    return Ok(workflow);
+                }
+            }
+            Err(anyhow::anyhow!("no add workflow"))
+        })
+        .await
+        .unwrap();
+    assert_eq!(add.project_id, None, "« Ma Todo » declares no project");
+    assert!(add.project_scope.is_none());
+    let launches = [
+        (
+            "From the project's room",
+            crate::core::launch_context::LaunchContext {
+                project_id: Some(project.into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "From a project agent's trigger",
+            crate::core::launch_context::LaunchContext {
+                requested_project_id: Some(project.into()),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (title, launch) in launches {
+        let run = launch_and_run(
+            &state,
+            &tokens,
+            &agents,
+            &add.id,
+            &[("title", title)],
+            launch,
+        )
+        .await;
+        assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+        assert_eq!(
+            run.project_id.as_deref(),
+            Some(project),
+            "the run's project"
+        );
+        assert!(
+            task_projects(&state, title).await.is_empty(),
+            "{title}: the task stays personal"
+        );
+    }
+    let mut titles: Vec<String> = published(&state, &page_id)
+        .await
+        .into_iter()
+        .map(|(title, _)| title)
+        .collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        vec!["From a project agent's trigger", "From the project's room"],
+        "the personal page shows the personal list"
+    );
+}
+
+/// A workflow with a home project: its board acts in the run's project.
+#[tokio::test]
+async fn a_project_workflow_board_acts_in_its_project() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let project = "kt2210-home-project";
+    let _dir = register(&state, project).await;
+    let workflow: Workflow = serde_json::from_value(serde_json::json!({
+        "id": "kt2210-project-board", "name": "project board", "project_id": project,
+        "trigger": {"type": "Manual"}, "actions": [], "safety": {}, "enabled": true,
+        "steps": [{"name": "board", "step_type": {"type": "TaskBoard"},
+                   "task_board": {"tag": "backlog", "operation": "add", "title": "Project card"}}],
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+    }))
+    .unwrap();
+    state
+        .db
+        .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &workflow))
+        .await
+        .unwrap();
+    let run = launch_and_run(
+        &state,
+        &tokens,
+        &agents,
+        "kt2210-project-board",
+        &[],
+        Default::default(),
+    )
+    .await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    assert_eq!(run.project_id.as_deref(), Some(project));
+    assert_eq!(
+        task_projects(&state, "Project card").await,
+        vec![project.to_string()]
+    );
+}

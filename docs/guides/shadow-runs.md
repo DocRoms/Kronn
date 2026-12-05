@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3036#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:3119#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1122-1124#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -350,7 +350,7 @@ step is. A `PublishPageData` step writes it into a dataset with
 `value_from: "steps.advise.shadows"`, and the Artifact then shows the merged shadow
 and the identical one beside the step's own agent.
 [src: file: backend/src/workflows/shadow_summary.rs:296-298#summarize]
-[src: file: backend/src/workflows/template.rs:236-240#set_step_shadows]
+[src: file: backend/src/workflows/template.rs:269-273#set_step_shadows]
 
 ```json
 { "step": "advise",
@@ -413,7 +413,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:1184#promote]
-[src: file: backend/src/api/workflows.rs:3011-3015#promote_shadow]
+[src: file: backend/src/api/workflows.rs:3040-3044#promote_shadow]
 
 ## From the workflow-level shadow
 

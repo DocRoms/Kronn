@@ -236,6 +236,10 @@ pub struct ApiResponse<T: Serialize> {
     /// Omitted for every other response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readiness: Option<WorkflowReadiness>,
+    /// What an import left to configure about connections (KT-2203), the
+    /// structured form of the notice's sentences. Omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connection_notes: Vec<ConnectionImportNote>,
 }
 
 impl<T: Serialize> ApiResponse<T> {
@@ -247,6 +251,7 @@ impl<T: Serialize> ApiResponse<T> {
             error_code: None,
             notice: None,
             readiness: None,
+            connection_notes: Vec::new(),
         }
     }
 
@@ -258,6 +263,7 @@ impl<T: Serialize> ApiResponse<T> {
             error_code: None,
             notice: None,
             readiness: None,
+            connection_notes: Vec::new(),
         }
     }
 
@@ -271,12 +277,19 @@ impl<T: Serialize> ApiResponse<T> {
             error_code: Some(code.as_str().to_string()),
             notice: None,
             readiness: None,
+            connection_notes: Vec::new(),
         }
     }
 
     /// The same response with a notice for whoever made the write.
     pub fn with_notice(mut self, notice: Option<String>) -> Self {
         self.notice = notice;
+        self
+    }
+
+    /// The same response with the connections an import left to configure.
+    pub fn with_connection_notes(mut self, notes: Vec<ConnectionImportNote>) -> Self {
+        self.connection_notes = notes;
         self
     }
 

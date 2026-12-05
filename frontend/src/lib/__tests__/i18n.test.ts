@@ -23,14 +23,32 @@ describe('i18n', () => {
       expect(t(locale, 'pages.open', 'Report')).toContain('Report');
     });
 
+    // KT-1897 — a first use draws its own create button: its words no longer
+    // point at the "+" (KT-1868) nor name a button.
+    it.each(['fr', 'en', 'es', 'zh'] as const)('keeps the "nothing yet" texts free of a button name in %s', locale => {
+      for (const key of ['disc.empty', 'planning.empty', 'mcp.empty', 'automation.empty', 'projects.empty']) {
+        for (const part of ['title', 'description']) {
+          const text = t(locale, `${key}.${part}`);
+          expect(text).not.toBe(`${key}.${part}`);
+          expect(text).not.toMatch(/\+|"|New|Nouvelle|Nueva|新建/);
+        }
+      }
+    });
+
+    // KT-1874 — every text that announces the tour's length gives the same range.
+    it.each(['fr', 'en', 'es', 'zh'] as const)('announces one tour duration in %s', locale => {
+      const range = (key: string) => t(locale, key).match(/\d+/g);
+      expect(range('tour.welcome.desc')).toEqual(['5', '7']);
+      expect(range('tour.progress.start')).toEqual(range('tour.welcome.desc'));
+    });
+
     it('keeps dollar sequences in an argument literal', () => {
       expect(t('en', 'auditTimeline.cost.unknownReason', "a $& b $' c $` d $$")).toContain("a $& b $' c $` d $$");
     });
 
     it('replaces every occurrence of a repeated placeholder', () => {
-      expect(t('fr', 'setup.browseSelected', 2, 's')).toBe('2 dossiers sélectionnés');
-      expect(t('es', 'setup.browseSelected', 2, 's')).toBe('2 carpetas seleccionadas');
-      expect(t('fr', 'disc.unseenMessagesTooltip', 3, 's')).toBe('3 messages non lus');
+      expect(t('fr', 'techDebt.rule', 4, 1)).toBe('Le projet passe à Validé quand les 4 Critical/High sont tranchées (1/4)');
+      expect(t('en', 'techDebt.rule', 4, 1)).toBe('The project becomes Validated once the 4 Critical/High items are settled (1/4)');
     });
 
     it('returns French translation by default', () => {

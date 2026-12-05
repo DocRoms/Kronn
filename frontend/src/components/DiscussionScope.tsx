@@ -221,11 +221,13 @@ function GrantLine({
 }
 
 function RequestRow({
-  request, projects, busy, onDecide, t,
+  request, projects, busy, lead, onDecide, t,
 }: {
   request: DiscussionScopeRequest;
   projects: Project[];
   busy: boolean;
+  /** The first request waiting: its approval is the section's one solid action (KT-1899). */
+  lead: boolean;
   onDecide: (access: ScopeAccess | null) => void;
   t: T;
 }) {
@@ -245,17 +247,17 @@ function RequestRow({
       {!known && <span className="disc-scope-reason">{t('disc.scopeUnknownProject')}</span>}
       <span className="disc-scope-actions">
         {known && request.access === 'code' && (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => onDecide('code')}>
+          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('code')}>
             {t('access.requests.approveCode')}
           </Button>
         )}
         {known && request.access === 'plan' && (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => onDecide('plan')}>
+          <Button size="sm" variant={lead ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('plan')}>
             {t('access.requests.approvePlan')}
           </Button>
         )}
         {known && (
-          <Button size="sm" variant={request.access === 'read' ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('read')}>
+          <Button size="sm" variant={lead && request.access === 'read' ? 'primary' : 'neutral'} disabled={busy} onClick={() => onDecide('read')}>
             {t('access.requests.approveRead')}
           </Button>
         )}
@@ -355,17 +357,19 @@ export function DiscussionScopeSection({
   const granted = new Set(grants.map(grant => grant.project_id));
   const candidates = projects.filter(p => p.id !== primaryProjectId && !granted.has(p.id));
 
+  // KT-1899 — the access panel is a screen of its own beside the chat.
   return (
-    <div className="disc-scope" data-testid="disc-scope-section">
+    <div className="disc-scope" data-testid="disc-scope-section" data-solid-scope>
       {pending.length > 0 && <p className="disc-scope-title">{t('disc.scopeRequests')}</p>}
       {pending.length > 0 && (
         <ul className="disc-scope-list" aria-label={t('disc.scopeRequests')}>
-          {pending.map(request => (
+          {pending.map((request, index) => (
             <RequestRow
               key={request.id}
               request={request}
               projects={projects}
               busy={busy}
+              lead={index === 0}
               t={t}
               onDecide={decision => void run(
                 () => decision
@@ -407,7 +411,8 @@ export function DiscussionScopeSection({
         />
         <Button
           size="sm"
-          variant="primary"
+          // A waiting request outranks opening another project.
+          variant={pending.length > 0 ? 'neutral' : 'primary'}
           disabled={!project || busy}
           onClick={() => void run(
             () => discussionsApi.grantScope(discussionId, {

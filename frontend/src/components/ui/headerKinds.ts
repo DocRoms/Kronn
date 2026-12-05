@@ -8,11 +8,12 @@ export type HeaderKind = 'list' | 'detail' | 'tab' | 'section' | 'drawer' | 'car
 /** The heading level of each kind, fixed: a caller cannot change it. */
 export const HEADER_LEVELS: Readonly<Record<HeaderKind, 1 | 2 | 3>> = {
   // A level is set by where the kind sits, so a page read heading by heading
-  // never skips one: list (1) > detail, drawer, card (2) > tab, section (3).
+  // never skips one: list, detail (1) > drawer, card (2) > tab, section (3).
   /** The page header of a list page (and of Settings): the page's one h1. */
   list: 1,
-  /** The selected object of a list, shown beside or instead of the list. */
-  detail: 2,
+  /** KT-1898 (owner) — the object a list opens: the page's h1, beside the
+   *  list whose own header is not a heading. */
+  detail: 1,
   /** One tab of a detail, under its tab bar. */
   tab: 3,
   /** A group of content inside a detail, a tab or a drawer. */

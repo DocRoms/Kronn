@@ -30,6 +30,9 @@ describe('locale bootstrap fallback', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('could not start');
     const button = root.querySelector('button');
     expect(button?.textContent).toBe('Retry');
+    // KT-1899 — the screen's one action is Button's solid primary.
+    expect(button).toHaveClass('ui-button');
+    expect(button).toHaveAttribute('data-variant', 'primary');
     button?.click();
     expect(reload).toHaveBeenCalledTimes(1);
   });

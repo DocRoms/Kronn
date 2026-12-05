@@ -18,8 +18,8 @@ component when that table changed. The arbitration card was below this
 component, so changing its identity remounted the form instead of updating props.
 The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:1019-1034#reloadDiscussion]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:808-809#reconcileLoadedDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:851-866#reloadDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:818-819#reconcileLoadedDiscussion]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1204-1214#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 
@@ -54,7 +54,7 @@ does not transfer the previous draft.
 `[src: file: frontend/src/components/MessageBubble.tsx:2089-2105#MarkdownRenderContext]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2115-2187#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2191-2196#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2235-2237#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2234-2236#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

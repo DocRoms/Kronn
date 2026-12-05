@@ -1,38 +1,55 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { discussionPath, planningTaskPath } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import {
   Archive,
+  Bot,
   Check,
   ChevronRight,
   Circle,
   Clock3,
-  Filter,
+  Copy,
   Folder,
   GitBranch,
   History,
   Link2,
   Loader2,
+  LockOpen,
+  Play,
   Plus,
+  RotateCcw,
+  Star,
   Target,
   X,
 } from 'lucide-react';
-import { planning } from '../lib/api';
+import { discussions as discussionApi, orchestration, planning, type CampaignView } from '../lib/api';
 import { listAllPlanningTasks } from '../lib/planningPages';
 import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { userError } from '../lib/userError';
 import { CopyIdPill } from '../components/CopyIdPill';
+import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailHeader';
+import { DetailSidePanel } from '../components/detailPanels';
+import { useDetailPanel } from '../components/useDetailPanel';
+import { Button } from '../components/ui/Button';
+import { Menu } from '../components/ui/Menu';
+import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell } from '../components/CollectionShell';
-import { CollectionFavoritesHeader } from '../components/CollectionFavoritesHeader';
-import { CollectionRowActions } from '../components/CollectionRowActions';
+import { CollectionShell, type CollectionActionConfirm, type CollectionFilterGroup, type CollectionSectionsContext } from '../components/CollectionShell';
+import { useConfirm } from '../components/ui/useConfirm';
+import { useCollectionView } from '../hooks/useCollectionView';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
+import type { MenuItem } from '../components/ui/Menu';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { TaskDescription } from '../components/TaskDescription';
-import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
+import { useObjectPins } from '../hooks/useObjectPins';
 import type { ToastFn } from '../hooks/useToast';
 import type {
   Discussion,
+  DiscussionWorkspace,
   PlanningTaskDetail,
   PlanningTaskPriority,
   PlanningTaskStatus,
@@ -69,8 +86,14 @@ interface TaskCounts {
 }
 
 const PRIORITIES: PlanningTaskPriority[] = ['critical', 'high', 'normal', 'low'];
-const ACTIVE_STATUSES: PlanningTaskStatus[] = ['idea', 'todo', 'in_progress', 'blocked'];
 const PLANNING_COLLAPSED_STORAGE_KEY = 'kronn:planningCollapsedSections';
+const getTaskSummaryId = (task: PlanningTaskSummary) => task.id;
+const isPinnedTask = (task: PlanningTaskSummary) => task.pinned;
+// One tone per status, for the list row and the detail header alike: blocked
+// keeps the error colour it always had.
+const TASK_STATUS_TONE: Record<PlanningTaskStatus, StatusTone> = {
+  idea: 'neutral', todo: 'neutral', in_progress: 'info', blocked: 'danger', done: 'success', archived: 'neutral',
+};
 
 function readCollapsedPlanningSections(): Set<string> {
   try {
@@ -109,7 +132,7 @@ function PlanningPageView({
   toast,
   onNavigateDiscussion,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const isMobile = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tasks, setTasks] = useState<PlanningTaskSummary[]>([]);
@@ -118,11 +141,13 @@ function PlanningPageView({
   // one the project tab and `task_list` report.
   const [counts, setCounts] = useState<TaskCounts>({ total: 0, byProject: {}, unassigned: 0 });
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<PlanningTaskStatus | ''>('');
-  const [priorityFilter, setPriorityFilter] = useState<PlanningTaskPriority | ''>('');
-  const [projectId, setProjectId] = useState('');
-  const [withDiscussion, setWithDiscussion] = useState<'' | 'yes' | 'no'>('');
-  const [tag, setTag] = useState('');
+  // KT-1894 — the filters survive a reload; the server applies them.
+  const planningView = useCollectionView('planning');
+  const status = (planningView.view.filters.status ?? '') as PlanningTaskStatus | '';
+  const priorityFilter = (planningView.view.filters.priority ?? '') as PlanningTaskPriority | '';
+  const projectId = planningView.view.filters.project ?? '';
+  const withDiscussion = (planningView.view.filters.link ?? '') as '' | 'yes' | 'no';
+  const tag = planningView.view.filters.tag ?? '';
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<PlanningTaskPriority>('normal');
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -138,8 +163,9 @@ function PlanningPageView({
   // elsewhere (Back, a link) must not show the previous task's detail.
   const detail = loadedDetail && loadedDetail.id === selectedId ? loadedDetail : null;
   const detailLoading = selectedId !== null && detail === null;
+  // KT-1900 — the task's history sits in the side panel; the centre is the form.
+  const sidePanel = useDetailPanel('task', 'activity', 'task-details-btn');
   const [saving, setSaving] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   // The page ceiling was hit: the sidebar lists a prefix of `counts.total`.
   const [tasksTruncated, setTasksTruncated] = useState(false);
@@ -153,17 +179,6 @@ function PlanningPageView({
   const createModalRef = useRef<HTMLElement>(null);
   const createWasOpenRef = useRef(false);
   const creatingRef = useRef(false);
-  const taskIds = useMemo(() => tasks.map(task => task.id), [tasks]);
-  // The Planning endpoint returns one filtered, paginated page. Its IDs are
-  // useful for rendering but cannot prove that an omitted favorite is stale.
-  const { ids: favoriteIds, toggle: toggleFavorite } = usePersistentIdSet(
-    'kronn:collection-favorites:planning',
-    taskIds,
-    tasksLoaded,
-    false,
-  );
-  const activeFilterCount = [status, priorityFilter, projectId, withDiscussion, tag]
-    .filter(Boolean).length;
 
   useEffect(() => {
     try {
@@ -272,8 +287,6 @@ function PlanningPageView({
     () => [...new Set(tasks.flatMap(task => task.tags))].sort((a, b) => a.localeCompare(b)),
     [tasks],
   );
-  const activeTasks = tasks.filter(task => ACTIVE_STATUSES.includes(task.status));
-  const completedTasks = tasks.filter(task => task.status === 'done');
   const duplicateCandidates = useMemo(() => {
     const query = titleTokens(quickTitle);
     if (query.size === 0) return [];
@@ -351,8 +364,55 @@ function PlanningPageView({
     return updated;
   };
 
+  // KT-1896 — the favourite is the task's `pinned`, written through its API.
+  const { isFavorite: isFavoriteTask, toggle: toggleFavoriteTask } = useObjectPins<PlanningTaskSummary>({
+    items: tasks,
+    getId: getTaskSummaryId,
+    isPinned: isPinnedTask,
+    save: (taskId, pinned) => updateTask(taskId, { pinned }),
+    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+  });
+
+  // KT-1901 — the header's status step and the form's Save make the same call.
+  const saveDetail = async (taskId: string, patch: Parameters<typeof planning.update>[1]) => {
+    setSaving(true);
+    try {
+      await updateTask(taskId, patch);
+      toast(t('planning.saved'), 'success');
+    } catch (cause) {
+      toast(userError(cause), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // KT-1901 — the plan panel's launch dialog, fed the way that panel feeds it.
+  const linkControlId = useId();
+  const [launch, setLaunch] = useState<TaskLaunch | null>(null);
+  const [launchLoading, setLaunchLoading] = useState(false);
+  const launchDiscussion = launch ? discussions.find(item => item.id === launch.discussionId) : undefined;
+  const handToAgent = async (task: PlanningTaskDetail, discussionId: string) => {
+    setLaunchLoading(true);
+    try {
+      const [campaign, workspaces] = await Promise.all([
+        orchestration.discussionCampaign(discussionId),
+        discussionApi.workspaces(discussionId),
+      ]);
+      setLaunch({ taskId: task.id, taskReference: task.reference, discussionId, campaign, workspaces });
+    } catch (cause) {
+      toast(userError(cause), 'error');
+    } finally {
+      setLaunchLoading(false);
+    }
+  };
+
+  const copyTaskId = useCallback((id: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(id))
+      .then(() => toast(t('disc.idCopied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
+  }, [t, toast]);
+
   const archiveSelectedTasks = async (selected: PlanningTaskSummary[]) => {
-    if (selected.length === 0 || !confirm(t('collection.archiveConfirm', selected.length))) return;
     try {
       const archived = await Promise.all(selected.map(task => planning.update(task.id, { status: 'archived' })));
       const archivedIds = new Set(archived.map(task => task.id));
@@ -366,47 +426,159 @@ function PlanningPageView({
     }
   };
 
+  const getTaskId = useCallback((task: PlanningTaskSummary) => task.id, []);
+  const getTaskTitle = useCallback((task: PlanningTaskSummary) => task.title, []);
+  const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
+  // KT-1895 — archiving asks first, from the selection bar or a row's menu.
+  const archiveConfirm = (selected: PlanningTaskSummary[]): CollectionActionConfirm => ({
+    title: tp('planning.bulk.archiveTitle', selected.length),
+    confirmLabel: tp('planning.bulk.archiveAction', selected.length),
+  });
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
+  const archiveOneTask = async (task: PlanningTaskSummary) => {
+    const request = archiveConfirm([task]);
+    if (!await askConfirm({ ...request, message: t('collection.confirm.itemName', task.title), tone: 'primary' })) return;
+    await archiveSelectedTasks([task]);
+  };
+  const archiveRef = useRef(archiveOneTask);
+  useEffect(() => { archiveRef.current = archiveOneTask; });
+
+  // KT-1893 — the row as data: reference, parent and subtasks on the meta
+  // line, the status (or "awaiting merge") as the row status.
+  const row = useMemo<CollectionRowModel<PlanningTaskSummary>>(() => ({
+    getMeta: (task, state) => {
+      const parts = [task.reference];
+      if (task.parent_reference) parts.push(`${task.parent_reference} ${task.parent_title ?? ''}`.trim());
+      if (task.total_subtasks > 0) parts.push(`${task.completed_subtasks}/${task.total_subtasks}`);
+      // A shortcut section does not say which project the task is in.
+      if (state.sectionId === 'favorites' || state.sectionId === 'recent') {
+        parts.push(...task.project_ids.map(id => projectNames.get(id) ?? id.slice(0, 8)));
+      }
+      return parts.join(' · ');
+    },
+    getStatus: task => (task.awaiting_merge
+      ? {
+        tone: 'warning',
+        label: t('planning.row.awaitingMerge'),
+        hint: `${t('planning.status.awaitingMerge', shortBranch(task.awaiting_merge.branch))} — ${awaitingMergeTitle(task.awaiting_merge)}`,
+        testId: 'planning-row-status',
+      }
+      : { tone: TASK_STATUS_TONE[task.status], label: t(`planning.status.${task.status}`), testId: 'planning-row-status' }),
+    rowActions: task => {
+      const actions: MenuItem[] = [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyTaskId(task.id) }];
+      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current(task).catch(() => {}); } });
+      return actions;
+    },
+  }), [copyTaskId, projectNames, t]);
+
+  const sections = ({ visibleItems, selectionMode }: CollectionSectionsContext<PlanningTaskSummary>): CollectionSection<PlanningTaskSummary>[] => {
+    // A search unfolds every section; a selection unfolds the projects too.
+    const section = (id: string, unfoldInSelection: boolean) => ({
+      collapsed: (!unfoldInSelection || !selectionMode) && isSectionCollapsed(id),
+      onToggle: () => toggleSection(id),
+    });
+    // "Favourites only" narrows the rows here, not the server's counts.
+    const localCounts = planningView.view.favoritesOnly;
+    const favorites = selectionMode ? [] : visibleItems.filter(isFavoriteTask);
+    const recent = selectionMode ? [] : visibleItems
+      .filter(task => !isFavoriteTask(task))
+      .sort(byMostRecentlyUpdated)
+      .slice(0, 10);
+    const projectGroups = [...new Set(visibleItems.flatMap(task => task.project_ids))]
+      .map(id => ({ id, label: projectNames.get(id) ?? id.slice(0, 8) }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+    const generalTasks = visibleItems.filter(task => task.project_ids.length === 0);
+    const groups: CollectionSection<PlanningTaskSummary>[] = [];
+    if (generalTasks.length > 0) groups.push({
+      id: 'general', label: t('disc.general'), icon: <Target size={12} />, items: generalTasks,
+      count: localCounts ? generalTasks.length : counts.unassigned, ...section('general', true),
+    });
+    for (const project of projectGroups) {
+      const items = visibleItems.filter(task => task.project_ids.includes(project.id));
+      groups.push({
+        id: `project:${project.id}`, label: project.label, icon: <Folder size={12} />, items,
+        count: localCounts ? items.length : counts.byProject[project.id] ?? items.length, ...section(`project:${project.id}`, true),
+      });
+    }
+    const out: CollectionSection<PlanningTaskSummary>[] = [];
+    if (favorites.length > 0) out.push({ id: 'favorites', label: t('disc.favorites'), icon: <Star size={12} />, items: favorites, ...section('favorites', false) });
+    if (recent.length > 0) out.push({ id: 'recent', label: t('disc.recent'), icon: <Clock3 size={12} />, items: recent, ...section('recent', false) });
+    if (visibleItems.length > 0) out.push({
+      id: 'projects', label: t('projects.title'), icon: <Folder size={12} />, count: localCounts ? visibleItems.length : counts.total,
+      sections: groups, ...section('projects', true),
+    });
+    return out;
+  };
+
+  // KT-1894 — the server filters the tasks (`fetchTasks`), the counts with them.
+  const planningFilters: CollectionFilterGroup<PlanningTaskSummary>[] = [
+    {
+      id: 'status', label: t('planning.filter.status'), anyLabel: t('planning.allStatuses'),
+      options: (['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => ({ value, label: t(`planning.status.${value}`) })),
+    },
+    {
+      id: 'project', label: t('planning.filter.project'), anyLabel: t('planning.allProjects'),
+      options: projects.map(project => ({ value: project.id, label: project.name })),
+    },
+    {
+      id: 'priority', label: t('planning.filter.priority'), anyLabel: t('planning.allPriorities'),
+      options: PRIORITIES.map(value => ({ value, label: t(`planning.priority.${value}`) })),
+    },
+    {
+      id: 'link', label: t('planning.filter.link'), anyLabel: t('planning.allLinks'),
+      options: [{ value: 'yes', label: t('planning.withDiscussion') }, { value: 'no', label: t('planning.withoutDiscussion') }],
+    },
+    ...(tags.length > 0 || tag ? [{
+      id: 'tag', label: t('planning.filter.tag'), anyLabel: t('planning.allTags'),
+      options: tags.map(value => ({ value, label: value })),
+    }] : []),
+  ];
+
   return (
     <div className="planning-page">
       <div className="planning-shell">
         <CollectionShell<PlanningTaskSummary>
           ariaLabel={t('planning.title')}
           getItemPath={task => planningTaskPath(task.id)}
+          // One count, like the other lists: the active / done split did not fit the bar.
           title={<><Target size={17} /> {t('planning.title')}</>}
           titleCount={tasks.length}
-          headerActions={<>
-            <button
-              ref={createTriggerRef}
-              type="button"
-              className="collection-shell-icon collection-shell-primary-action"
-              onClick={() => setCreateModalOpen(true)}
-              aria-label={t('planning.quickCreate')}
-              title={t('planning.quickCreate')}
-            >
-              <Plus size={16} />
-            </button>
-            <ContextHelp title={t('contextHelp.planning.title')}>
-              <p>{t('contextHelp.planning.intro')}</p>
-              <ul>
-                <li>{t('contextHelp.planning.global')}</li>
-                <li>{t('contextHelp.planning.discussions')}</li>
-                <li>{t('contextHelp.planning.priority')}</li>
-                <li>{t('contextHelp.planning.orchestration')}</li>
-              </ul>
-              <p className="kr-context-help-agent-note">{t('contextHelp.planning.mcp')}</p>
-            </ContextHelp>
-          </>}
+          headerActions={<ContextHelp title={t('contextHelp.planning.title')}>
+            <p>{t('contextHelp.planning.intro')}</p>
+            <ul>
+              <li>{t('contextHelp.planning.global')}</li>
+              <li>{t('contextHelp.planning.discussions')}</li>
+              <li>{t('contextHelp.planning.priority')}</li>
+              <li>{t('contextHelp.planning.orchestration')}</li>
+            </ul>
+            <p className="kr-context-help-agent-note">{t('contextHelp.planning.mcp')}</p>
+          </ContextHelp>}
+          createAction={{
+            label: t('planning.quickCreate'), onSelect: () => setCreateModalOpen(true),
+          }}
+          empty={{
+            firstUse: { title: t('planning.empty.title'), description: t('planning.empty.description') },
+            noResult: { title: t('planning.emptyBacklogFiltered') },
+            nothingSelected: { title: t('planning.selectTitle'), description: t('planning.selectHint') },
+          }}
+          loadState={!tasksSettled ? 'loading' : !tasksLoaded ? 'failed' : undefined}
+          createActionRef={createTriggerRef}
+          filters={planningFilters}
           items={tasks}
-          getId={task => task.id}
-          getLabel={task => `${task.title} ${task.reference} ${task.tags.join(' ')}`}
-          // The backend search also matches the description; filtering again on
-          // the label would hide rows the counts still include.
+          getId={getTaskId}
+          getLabel={getTaskTitle}
+          // The backend search also matches the reference, the tags and the
+          // description; filtering again here would hide rows the counts include.
           filterQuery={false}
+          isFavorite={isFavoriteTask}
+          onToggleFavorite={task => void toggleFavoriteTask(task)}
           persistence={{
             query: search,
             onQueryChange: setSearch,
-            favoritesOnly: false,
-            onFavoritesOnlyChange: () => {},
+            favoritesOnly: planningView.view.favoritesOnly,
+            onFavoritesOnlyChange: planningView.setFavoritesOnly,
+            filterValues: planningView.view.filters,
+            onFilterValueChange: planningView.setFilter,
           }}
           selectedId={selectedId}
           onSelect={id => selectTask(id)}
@@ -418,226 +590,74 @@ function PlanningPageView({
             icon: <Archive size={15} />,
             danger: true,
             disabled: selected => selected.length === 0,
+            confirm: archiveConfirm,
             onSelect: archiveSelectedTasks,
           }]}
+          row={row}
+          sections={sections}
           isMobile={isMobile}
           sidebarOpen={sidebarOpen}
           onSidebarOpenChange={setSidebarOpen}
           globalSearchShortcut
-          showSearchClear
           labels={{
             search: t('planning.search'),
             favorites: t('collection.favorites'),
-            clearFilters: t('collection.clearFilters'),
             moreActions: t('collection.moreActions'),
             openCollection: t('collection.openCollection'),
             closeCollection: t('collection.closeCollection'),
             selectItem: t('collection.selectItem'),
-            selectMultiple: t('collection.selectMultiple'),
-            cancelSelection: t('collection.cancelSelection'),
-            selectedCount: count => t('collection.selectedCount', count),
+            rowActions: t('collection.moreActions'),
+            addFavorite: t('wf.pin'),
+            removeFavorite: t('wf.unpin'),
           }}
           slots={{
-            sidebarHeaderEnd: <button
-              type="button"
-              className="collection-shell-search-action collection-shell-search-action-icon"
-              data-active={filtersOpen || activeFilterCount > 0}
-              onClick={() => setFiltersOpen(value => !value)}
-              aria-expanded={filtersOpen}
-              aria-controls={filtersOpen ? 'planning-search-options' : undefined}
-              aria-label={t('planning.filters')}
-              title={t('planning.filters')}
-            >
-              <Filter size={14} aria-hidden="true" />
-            </button>,
-            afterSidebarHeader: <>
-              {filtersOpen && <div id="planning-search-options" className="collection-shell-search-options planning-filters">
-                <select value={status} onChange={event => setStatus(event.target.value as PlanningTaskStatus | '')} aria-label={t('planning.allStatuses')}>
-                  <option value="">{t('planning.allStatuses')}</option>
-                  {(['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'] as PlanningTaskStatus[]).map(value => <option key={value} value={value}>{t(`planning.status.${value}`)}</option>)}
-                </select>
-                <select value={projectId} onChange={event => setProjectId(event.target.value)} aria-label={t('planning.allProjects')}>
-                  <option value="">{t('planning.allProjects')}</option>
-                  {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-                </select>
-                <select value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as PlanningTaskPriority | '')} aria-label={t('planning.allPriorities')}>
-                  <option value="">{t('planning.allPriorities')}</option>
-                  {PRIORITIES.map(value => <option key={value} value={value}>{t(`planning.priority.${value}`)}</option>)}
-                </select>
-                <select value={withDiscussion} onChange={event => setWithDiscussion(event.target.value as typeof withDiscussion)} aria-label={t('planning.allLinks')}>
-                  <option value="">{t('planning.allLinks')}</option><option value="yes">{t('planning.withDiscussion')}</option><option value="no">{t('planning.withoutDiscussion')}</option>
-                </select>
-                {tags.length > 0 && <select value={tag} onChange={event => setTag(event.target.value)} aria-label={t('planning.allTags')}>
-                  <option value="">{t('planning.allTags')}</option>{tags.map(value => <option key={value} value={value}>{value}</option>)}
-                </select>}
-              </div>}
-              <div className="planning-sidebar-summary">
-                <span><strong>{activeTasks.length}</strong>{t('planning.activeCount')}</span>
-                <span><strong>{completedTasks.length}</strong>{t('planning.doneCount')}</span>
-              </div>
+            // A truncated list says so under its last row, above the shortcuts.
+            sidebarFooter: <>
+              {tasksTruncated && <p className="planning-truncated" role="status">{t('planning.truncated', tasks.length, counts.total)}</p>}
+              <CollectionSidebarFooter
+                label={t('planning.sidebar.hint')}
+                navigateLabel={t('disc.sidebar.navigate')}
+                searchLabel={t('disc.sidebar.searchShortcut')}
+              />
             </>,
-            renderList: ({
-              visibleItems,
-              canMultiSelect,
-              isMultiSelected,
-              toggleMultiSelection,
-              getRowProps,
-            }) => {
-              const favorites = canMultiSelect
-                ? []
-                : visibleItems.filter(task => favoriteIds.has(task.id));
-              const recent = canMultiSelect
-                ? []
-                : visibleItems
-                  .filter(task => !favoriteIds.has(task.id))
-                  .sort(byMostRecentlyUpdated)
-                  .slice(0, 10);
-              const projectNames = new Map(projects.map(project => [project.id, project.name]));
-              const projectIds = new Set(visibleItems.flatMap(task => task.project_ids));
-              const projectGroups = [...projectIds]
-                .map(id => ({
-                  id,
-                  label: projectNames.get(id) ?? id.slice(0, 8),
-                  tasks: visibleItems.filter(task => task.project_ids.includes(id)),
-                  count: counts.byProject[id],
-                }))
-                .sort((left, right) => left.label.localeCompare(right.label));
-              const generalTasks = visibleItems.filter(task => task.project_ids.length === 0);
-              const collapsedInCurrentMode = (section: string) => (
-                !canMultiSelect && isSectionCollapsed(section)
-              );
-
-              const row = (task: PlanningTaskSummary, keyPrefix: string) => {
-                const rowProps = getRowProps(task);
-                const multiSelected = isMultiSelected(task);
-                return <div className="disc-swipe-wrap planning-sidebar-row" key={`${keyPrefix}-${task.id}`}>
-                  <div className="disc-item" data-active={task.id === selectedId} data-selected={multiSelected} data-status={task.status}>
-                    {canMultiSelect && <input
-                      type="checkbox"
-                      aria-label={`${task.title} ${t('collection.selectItem')}`}
-                      checked={multiSelected}
-                      onChange={() => toggleMultiSelection(task.id)}
-                    />}
-                    <button type="button" {...rowProps} className={`${rowProps.className} disc-item-open`}>
-                      <span className="disc-item-content">
-                        {task.parent_reference && <span className="planning-sidebar-parent">{task.parent_reference} · {task.parent_title}</span>}
-                        <span className="disc-item-title"><span className="disc-item-title-text">{task.title}</span></span>
-                        <span className="disc-item-meta">
-                          <span className="planning-ref">{task.reference}</span>
-                          {!task.awaiting_merge && <span className="planning-status" data-status={task.status}>{t(`planning.status.${task.status}`)}</span>}
-                          {task.total_subtasks > 0 && <span>{task.completed_subtasks}/{task.total_subtasks}</span>}
-                        </span>
-                        {task.awaiting_merge && (
-                          <span
-                            className="planning-status planning-sidebar-awaiting"
-                            data-status="awaiting_merge"
-                            title={awaitingMergeTitle(task.awaiting_merge)}
-                          >
-                            {t('planning.status.awaitingMerge', shortBranch(task.awaiting_merge.branch))}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {!canMultiSelect && <CollectionRowActions
-                      itemName={task.title}
-                      favorite={{
-                        active: favoriteIds.has(task.id),
-                        onToggle: () => toggleFavorite(task.id),
-                        activeLabel: t('wf.unpin'),
-                        inactiveLabel: t('wf.pin'),
-                      }}
-                      menuLabel={t('collection.moreActions')}
-                      copyId={task.id}
-                      copyLabel={t('disc.copyId')}
-                      actions={task.status === 'archived' ? [] : [{
-                        id: 'archive',
-                        label: t('disc.archive'),
-                        icon: <Archive size={12} />,
-                        onSelect: () => archiveSelectedTasks([task]),
-                      }]}
-                    />}
-                  </div>
-                </div>;
-              };
-
-              const group = (key: string, label: string, groupTasks: PlanningTaskSummary[], count?: number) => {
-                if (groupTasks.length === 0) return null;
-                const collapsed = collapsedInCurrentMode(key);
-                return <div key={key} data-planning-group={key}>
-                  <button
-                    type="button"
-                    className="disc-group-btn"
-                    data-no-border="true"
-                    onClick={() => toggleSection(key)}
-                    aria-expanded={!collapsed}
-                  >
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsed} />
-                    <Target size={10} />
-                    <span>{label}</span><span className="disc-group-count">{count ?? groupTasks.length}</span>
-                  </button>
-                  {!collapsed && groupTasks.map(task => row(task, key))}
-                </div>;
-              };
-
-              return <div className="disc-sidebar-list planning-sidebar-list">
-                {tasksTruncated && <div className="disc-empty" role="status">{t('planning.truncated', tasks.length, counts.total)}</div>}
-                {favorites.length > 0 && <div className="disc-sidebar-section disc-sidebar-favorites" data-expanded={!isSectionCollapsed('favorites')}>
-                  <CollectionFavoritesHeader
-                    label={t('disc.favorites')}
-                    count={favorites.length}
-                    expanded={!isSectionCollapsed('favorites')}
-                    onToggle={() => toggleSection('favorites')}
-                  />
-                  {!isSectionCollapsed('favorites') && favorites.map(task => row(task, 'favorite'))}
-                </div>}
-
-                {recent.length > 0 && <div className="disc-sidebar-section disc-sidebar-recent" data-expanded={!isSectionCollapsed('recent')}>
-                  <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('recent')} aria-expanded={!isSectionCollapsed('recent')}>
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!isSectionCollapsed('recent')} />
-                    <Clock3 size={10} />
-                    <span>{t('disc.recent')}</span><span className="disc-group-count">{recent.length}</span>
-                  </button>
-                  {!isSectionCollapsed('recent') && recent.map(task => row(task, 'recent'))}
-                </div>}
-
-                {visibleItems.length > 0 && <div className="disc-sidebar-section disc-sidebar-projects" data-expanded={!collapsedInCurrentMode('projects')}>
-                  <button type="button" className="disc-group-btn" data-no-border="true" onClick={() => toggleSection('projects')} aria-expanded={!collapsedInCurrentMode('projects')}>
-                    <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsedInCurrentMode('projects')} />
-                    <Folder size={10} />
-                    <span>{t('projects.title')}</span><span className="disc-group-count">{counts.total}</span>
-                  </button>
-                  {!collapsedInCurrentMode('projects') && <div className="disc-project-tree">
-                    {group('general', t('disc.general'), generalTasks, counts.unassigned)}
-                    {projectGroups.map(project => group(`project:${project.id}`, project.label, project.tasks, project.count))}
-                  </div>}
-                </div>}
-
-                {visibleItems.length === 0 && (tasksSettled
-                  ? <div className="disc-empty"><Target size={24} /> {t('planning.emptyBacklog')}</div>
-                  : <LoadingState message={t('common.loading')} />)}
-              </div>;
-            },
-            sidebarFooter: <CollectionSidebarFooter
-              label={t('planning.sidebar.hint')}
-              navigateLabel={t('disc.sidebar.navigate')}
-              searchLabel={t('disc.sidebar.searchShortcut')}
-            />,
             renderDetail: () => {
-              if (!selectedId) {
-                return <div className="collection-shell-detail-empty-hint">{t('planning.selectHint')}</div>;
-              }
+              if (!selectedId) return null;
               return (
                 <aside className="planning-detail" aria-label={t('planning.taskActions')}>
-                  <header className="collection-detail-header">
-                    {detail && (
-                      <CopyIdPill
-                        id={detail.id}
-                        label={detail.reference}
-                        title={t('planning.copyTaskId', detail.reference)}
-                      />
-                    )}
-                    <button type="button" className="planning-detail-close" onClick={() => setSelectedId(null)} aria-label={t('common.close')}><X size={16} /></button>
-                  </header>
+                  {/* KT-1898 — the shared detail header; no cross: Escape leaves the task.
+                      A task has no delete in the API yet, so it has no « … » menu. */}
+                  {detail && (
+                    <TaskDetailHeader
+                      task={detail}
+                      discussions={discussions}
+                      busy={saving}
+                      launching={launchLoading}
+                      linkControlId={linkControlId}
+                      details={sidePanel.details}
+                      onClose={() => setSelectedId(null)}
+                      onStep={patch => void saveDetail(detail.id, patch)}
+                      onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
+                    />
+                  )}
+                  {detail && sidePanel.active && (
+                    <DetailSidePanel
+                      kind="task"
+                      title={detail.title}
+                      railLabel={t('planning.panel.group')}
+                      activeId={sidePanel.active}
+                      onSelect={sidePanel.open}
+                      onClose={sidePanel.close}
+                      closeLabel={t('planning.panel.close')}
+                      returnFocusRef={sidePanel.buttonRef}
+                      panels={{
+                        activity: {
+                          label: t('planning.activity'),
+                          icon: <History size={18} />,
+                          render: () => <TaskActivity task={detail} />,
+                        },
+                      }}
+                    />
+                  )}
                   {detailLoading && <div className="planning-state"><LoadingState message={t('common.loading')} /></div>}
                   {detail && (
                     <PlanningDetailForm
@@ -646,6 +666,7 @@ function PlanningPageView({
                       projects={projects}
                       discussions={discussions}
                       saving={saving}
+                      linkControlId={linkControlId}
                       onNavigateDiscussion={onNavigateDiscussion}
                       onOpenTask={selectTask}
                       onToggleDod={async (dodId, completed, evidence) => {
@@ -724,17 +745,7 @@ function PlanningPageView({
                           throw cause;
                         }
                       }}
-                      onSave={async patch => {
-                        setSaving(true);
-                        try {
-                          await updateTask(detail.id, patch);
-                          toast(t('planning.saved'), 'success');
-                        } catch (cause) {
-                          toast(userError(cause), 'error');
-                        } finally {
-                          setSaving(false);
-                        }
-                      }}
+                      onSave={patch => saveDetail(detail.id, patch)}
                     />
                   )}
                 </aside>
@@ -743,6 +754,7 @@ function PlanningPageView({
           }}
         />
       </div>
+      {confirmDialog}
       {createModalOpen && (
         <div
           className="planning-create-modal-backdrop"
@@ -808,16 +820,156 @@ function PlanningPageView({
               </div>
               <footer className="planning-create-modal-footer">
                 <button type="button" className="btn btn-ghost" onClick={closeCreateModal} disabled={creating}>{t('common.cancel')}</button>
-                <button type="submit" className="planning-create-modal-submit" disabled={!quickTitle.trim() || creating}>
-                  {creating ? <Loader2 size={15} className="spin" /> : <Plus size={15} />}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="planning-create-modal-submit"
+                  icon={creating ? <Loader2 className="spin" /> : <Plus />}
+                  disabled={!quickTitle.trim() || creating}
+                >
                   {t('planning.createAction')}
-                </button>
+                </Button>
               </footer>
             </form>
           </section>
         </div>
       )}
+      <TaskLaunchDialog
+        open={launch !== null}
+        discussionId={launch?.discussionId ?? ''}
+        projectId={launchDiscussion?.project_id ?? null}
+        taskReference={launch?.taskReference ?? ''}
+        defaultAgent={launchDiscussion?.agent ?? 'Codex'}
+        defaultBranch={launch?.workspaces[0]?.branch ?? 'main'}
+        workspaces={launch?.workspaces ?? []}
+        campaign={launch?.campaign ?? null}
+        onClose={() => setLaunch(null)}
+        onLaunched={() => {
+          const taskId = launch?.taskId;
+          setLaunch(null);
+          toast(t('planning.handedToAgent'), 'success');
+          refreshTasks();
+          if (taskId) void planning.get(taskId).then(setDetail).catch(() => undefined);
+        }}
+      />
     </div>
+  );
+}
+
+interface TaskLaunch {
+  taskId: string;
+  taskReference: string;
+  discussionId: string;
+  campaign: CampaignView | null;
+  workspaces: DiscussionWorkspace[];
+}
+
+type TaskPatch = Parameters<typeof planning.update>[1];
+
+interface TaskStatusStep {
+  label: string;
+  icon: ReactNode;
+  patch: TaskPatch;
+  /** A forward step is the screen's primary action; a step back is secondary. */
+  primary: boolean;
+}
+
+const START: TaskStatusStep = { label: 'planning.action.start', icon: <Play />, patch: { status: 'in_progress' }, primary: true };
+const REOPEN: TaskStatusStep = { label: 'planning.action.reopen', icon: <RotateCcw />, patch: { status: 'todo' }, primary: false };
+
+/** KT-1901 — the one status step the header offers for each status. */
+const TASK_STATUS_STEP: Record<PlanningTaskStatus, TaskStatusStep> = {
+  idea: START,
+  todo: START,
+  in_progress: { label: 'planning.action.finish', icon: <Check />, patch: { status: 'done' }, primary: true },
+  // Same patch as the form's "all blockers are complete" hint.
+  blocked: { label: 'planning.unblock', icon: <LockOpen />, patch: { status: 'todo', blocked_reason: null }, primary: false },
+  done: REOPEN,
+  archived: REOPEN,
+};
+
+interface TaskDetailHeaderProps {
+  task: PlanningTaskDetail;
+  discussions: Discussion[];
+  busy: boolean;
+  launching: boolean;
+  /** Id of the form's "Link a discussion" control. */
+  linkControlId: string;
+  onClose: () => void;
+  onStep: (patch: TaskPatch) => void;
+  onHandToAgent: (discussionId: string) => void;
+  details?: DetailHeaderDetails;
+}
+
+/** KT-1901 — the task's header: its status step, and "Hand to an agent"
+ *  through a linked discussion, the only place a task runs from. */
+function TaskDetailHeader({
+  task, discussions, busy, launching, linkControlId, onClose, onStep, onHandToAgent, details,
+}: TaskDetailHeaderProps) {
+  const { t } = useT();
+  const reasonId = useId();
+  const step = TASK_STATUS_STEP[task.status];
+  const stepButton = (
+    <Button variant={step.primary ? 'primary' : 'neutral'} icon={step.icon} disabled={busy} onClick={() => onStep(step.patch)}>
+      {t(step.label)}
+    </Button>
+  );
+
+  // A closed task is reopened before anyone works on it again.
+  const open = task.status !== 'done' && task.status !== 'archived';
+  const linked = task.discussion_ids;
+  const unlinked = open && linked.length === 0;
+  const handLabel = t('planning.handToAgent');
+  let hand: ReactNode = null;
+  if (unlinked) {
+    // Focusable while unavailable, so the keyboard reaches it and hears why.
+    hand = (
+      <Button icon={<Bot />} aria-disabled="true" aria-describedby={reasonId}>
+        {handLabel}
+      </Button>
+    );
+  } else if (open && linked.length === 1) {
+    hand = <Button icon={<Bot />} disabled={launching} onClick={() => onHandToAgent(linked[0])}>{handLabel}</Button>;
+  } else if (open) {
+    hand = (
+      <Menu
+        label={handLabel}
+        showLabel
+        icon={<Bot />}
+        variant="neutral"
+        items={linked.map(id => ({
+          id,
+          label: discussions.find(discussion => discussion.id === id)?.title ?? id,
+          icon: <Link2 />,
+          disabled: launching,
+          onSelect: () => onHandToAgent(id),
+        }))}
+      />
+    );
+  }
+
+  const focusLinkControl = () => {
+    const control = document.getElementById(linkControlId);
+    control?.scrollIntoView?.({ block: 'center' });
+    control?.focus({ preventScroll: true });
+  };
+
+  return (
+    <DetailHeader
+      className="collection-detail-header"
+      icon={<Target size={18} />}
+      title={task.title}
+      idChip={<CopyIdPill id={task.id} label={task.reference} title={t('planning.copyTaskId', task.reference)} />}
+      status={<StatusBadge tone={TASK_STATUS_TONE[task.status]}>{t(`planning.status.${task.status}`)}</StatusBadge>}
+      description={unlinked ? <>
+        <span id={reasonId}>{t('planning.handToAgentNeedsDiscussion')}</span>
+        <Button variant="ghost" size="sm" icon={<Link2 />} onClick={focusLinkControl}>{t('planning.linkDiscussion')}</Button>
+      </> : undefined}
+      primaryAction={step.primary ? stepButton : undefined}
+      secondaryActions={[step.primary ? undefined : stepButton, hand]}
+      details={details}
+      onClose={onClose}
+    />
   );
 }
 
@@ -826,6 +978,8 @@ interface DetailProps {
   projects: Project[];
   discussions: Discussion[];
   saving: boolean;
+  /** Id for the "Link a discussion" control, which the header's shortcut focuses. */
+  linkControlId: string;
   onSave: (patch: Parameters<typeof planning.update>[1]) => Promise<void>;
   onToggleDod: (dodId: string, completed: boolean, evidence?: string) => Promise<void>;
   onCreateSubtask: (title: string) => Promise<void>;
@@ -842,6 +996,7 @@ function PlanningDetailForm({
   projects,
   discussions,
   saving,
+  linkControlId,
   onSave,
   onToggleDod,
   onCreateSubtask,
@@ -875,6 +1030,13 @@ function PlanningDetailForm({
   const [creatingSubtask, setCreatingSubtask] = useState(false);
   const [blockerReference, setBlockerReference] = useState('');
   const [linking, setLinking] = useState(false);
+  // The header changes the status on its own: follow it, or Save would send the old one back.
+  const [shown, setShown] = useState({ status: task.status, reason: task.blocked_reason });
+  if (shown.status !== task.status || shown.reason !== task.blocked_reason) {
+    setShown({ status: task.status, reason: task.blocked_reason });
+    setStatus(task.status);
+    setBlockedReason(task.blocked_reason ?? '');
+  }
 
   return (
     <div className="planning-detail-form">
@@ -922,14 +1084,8 @@ function PlanningDetailForm({
         && (
           <div className="planning-suggestion">
             <Check size={14} />
+            {/* KT-1901 — Unblock is the header's status step. */}
             <span>{t('planning.allBlockersDone')}</span>
-            <button type="button" onClick={() => {
-              setStatus('todo');
-              setBlockedReason('');
-              void onSave({ status: 'todo', blocked_reason: null });
-            }}>
-              {t('planning.unblock')}
-            </button>
           </div>
         )}
       <TaskDescription value={description} onChange={setDescription} />
@@ -1147,6 +1303,8 @@ function PlanningDetailForm({
         </section>
       )}
       <select
+        id={linkControlId}
+        aria-label={t('planning.linkDiscussion')}
         value=""
         disabled={linking}
         onChange={event => {
@@ -1211,27 +1369,10 @@ function PlanningDetailForm({
         </div>
       </section>
 
-      {task.events.length > 0 && (
-        <section className="planning-detail-events">
-          <h3><History size={12} /> {t('planning.activity')}</h3>
-          {task.events.slice(0, 8).map(event => (
-            <div key={event.id}>
-              <span>{event.action}</span>
-              <small>
-                {event.actor_kind === 'agent'
-                  ? event.actor_id ?? t('planning.agentActor')
-                  : t('planning.humanActor')}
-                {' · '}
-                {new Date(event.created_at).toLocaleString()}
-              </small>
-            </div>
-          ))}
-        </section>
-      )}
-
-      <button
-        type="button"
-        className="btn btn-primary planning-save"
+      {/* KT-1901 — neutral: the header's status step is the screen's one primary. */}
+      <Button
+        className="planning-save"
+        icon={saving ? <Loader2 className="spin" /> : <Check />}
         disabled={saving || !title.trim()}
         onClick={() => void onSave({
           title: title.trim(),
@@ -1251,9 +1392,8 @@ function PlanningDetailForm({
           })),
         })}
       >
-        {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
         {t('common.save')}
-      </button>
+      </Button>
       <button
         type="button"
         className="planning-archive"
@@ -1262,6 +1402,62 @@ function PlanningDetailForm({
         <Archive size={13} /> {t('planning.archive')}
       </button>
     </div>
+  );
+}
+
+/** The label of each event a task records (backend db/planning.rs). */
+const TASK_EVENT_LABELS: Record<string, string> = {
+  created: 'planning.event.created',
+  updated: 'planning.event.updated',
+  status: 'planning.event.status',
+  assigned: 'planning.event.assigned',
+  unassigned: 'planning.event.unassigned',
+  blocker_added: 'planning.event.blocker_added',
+  blocker_removed: 'planning.event.blocker_removed',
+  discussion_linked: 'planning.event.discussion_linked',
+  discussion_unlinked: 'planning.event.discussion_unlinked',
+  dod_updated: 'planning.event.dod_updated',
+  dod_carried: 'planning.event.dod_carried',
+  dod_verification: 'planning.event.dod_verification',
+  integrated_pending_live_check: 'planning.event.integrated_pending_live_check',
+  integrated_awaiting_merge: 'planning.event.integrated_awaiting_merge',
+  closed: 'planning.event.closed',
+};
+const IMPORTED_PREFIX = 'imported_source:';
+
+/** An event's label; an action this version does not know reads as words, not as a key. */
+function taskEventLabel(action: string, t: (key: string, ...args: (string | number)[]) => string): string {
+  if (action.startsWith(IMPORTED_PREFIX)) {
+    return t('planning.event.imported', taskEventLabel(action.slice(IMPORTED_PREFIX.length), t));
+  }
+  const key = TASK_EVENT_LABELS[action];
+  if (key) return t(key);
+  const words = action.replace(/[_:]+/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** KT-1900 — the task's events, newest first, in its side panel: one compact
+ *  row each, what happened, then who and when in muted text. */
+function TaskActivity({ task }: { task: PlanningTaskDetail }) {
+  const { t } = useT();
+  if (task.events.length === 0) {
+    return <p className="planning-detail-events-empty" data-testid="task-activity-empty">{t('planning.noActivity')}</p>;
+  }
+  return (
+    <ol className="planning-detail-events" data-testid="task-activity">
+      {task.events.map(event => (
+        <li key={event.id} data-action={event.action}>
+          <span className="planning-detail-event-label">{taskEventLabel(event.action, t)}</span>
+          <small className="planning-detail-event-meta">
+            {event.actor_kind === 'agent'
+              ? event.actor_id ?? t('planning.agentActor')
+              : t('planning.humanActor')}
+            {' · '}
+            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+          </small>
+        </li>
+      ))}
+    </ol>
   );
 }
 

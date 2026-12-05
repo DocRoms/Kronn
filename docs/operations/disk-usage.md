@@ -237,8 +237,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:6074-6112#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:17475-17486#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:6503-6541#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:18033-18044#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -302,7 +302,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:13290-13313#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:13751-13774#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
@@ -336,7 +336,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   [src: file: backend/src/api/disk.rs:198-199#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7870-7902#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:7880-7912#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 

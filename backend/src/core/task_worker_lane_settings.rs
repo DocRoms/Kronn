@@ -218,6 +218,8 @@ pub fn rebuild(global: &LaneWarmConfig, projects: &[crate::models::Project]) {
         return;
     }
     *SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()) = fresh;
+    // The project table is the source of the agents' user-config setting too.
+    crate::core::agent_user_config::set_projects(projects);
 }
 
 /// KT-1751 fifth review — the project listing failed: no project's list stays

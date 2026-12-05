@@ -59,6 +59,7 @@ import {
   type EmojiQuery, type EmojiSuggestion,
 } from '../lib/emoji-autocomplete';
 import type { ToastFn } from '../hooks/useToast';
+import { useT } from '../lib/I18nContext';
 import {
   Send, X, AlertTriangle, Users,
   StopCircle, RotateCcw, Loader2,
@@ -67,6 +68,7 @@ import {
   Eye, EyeOff, StickyNote, Terminal, Workflow,
 } from 'lucide-react';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { IconButton } from './ui/IconButton';
 import { MarkdownEditor } from './MarkdownComposerTools';
 import {
   composerMentions,
@@ -197,6 +199,8 @@ export function ChatInput({
   t,
 }: ChatInputProps) {
   const isMobile = useIsMobile();
+  // `t` comes from the parent; the plural reader is the context's own.
+  const { tp } = useT();
 
   // ── Auto-trigger opt-out list ────────────────────────────────────────
   // Pulled once on mount + on external toggle events. The `Set` is
@@ -2187,7 +2191,7 @@ export function ChatInput({
                     <Users size={12} /> {t('debate.header')}
                   </div>
                   <p className="disc-debate-desc">
-                    {t('debate.instructions', debateRounds, debateRounds > 1 ? 's' : '')}
+                    {tp('debate.instructions', debateRounds)}
                   </p>
                   {installedAgentsList.map(a => {
                     const isPrincipal = a.agent_type === discussion?.agent;
@@ -2335,7 +2339,7 @@ export function ChatInput({
 
           {/* Right: shortcut hint + primary action */}
           <span className="disc-composer-hint">
-            {sending ? (chatInputHasText ? t('disc.queueHint') : '') : 'Enter'}
+            {sending ? (chatInputHasText ? t('disc.queueHint') : '') : t('disc.composerKeyHint')}
           </span>
 
           {sending ? (
@@ -2409,15 +2413,15 @@ export function ChatInput({
               {/* Chain picker while idle: launches the QP now (sends its
                   prompt into this discussion). Variable-free QPs only. */}
               {discussion && chainableQPs.length > 0 && qpChainPicker(qp => onSend(qp.prompt_template))}
-              <button
+              {/* KT-1899 — Send is the open discussion's one primary action. */}
+              <IconButton
+                variant="primary"
                 className="disc-send-btn"
-                data-active={chatInputHasText}
                 onClick={() => { void handleSendMessage(); }}
                 disabled={!chatInputHasText}
-                aria-label="Send message"
-              >
-                <Send size={16} />
-              </button>
+                label={t('disc.sendMessage')}
+                icon={<Send size={16} />}
+              />
             </>
           )}
         </div>

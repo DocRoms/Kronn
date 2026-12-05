@@ -2,10 +2,12 @@
 // per-kind button set drifts, users end up with wrong remediation options
 // (e.g. "Stash and proceed" on WorktreeDirty would destroy agent work).
 
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TestModeModal } from '../TestModeModal';
 import type { TestModeBlocker } from '../../types/extensions';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 const t = (key: string, ...args: (string | number)[]) => {
   if (key === 'testMode.modal.mainDirtyTitle') return `dirty on ${args[0]}`;
@@ -112,5 +114,40 @@ describe('TestModeModal', () => {
     );
     expect(footerCancel).toBeDefined();
     expect(footerCancel!.hasAttribute('disabled')).toBe(true);
+  });
+
+  it('puts Cancel first and the main action last, on the right (KT-1876)', () => {
+    const footerOrder = () => Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.test-mode-modal-actions button'),
+      button => button.textContent?.replace('testMode.modal.', ''),
+    );
+    const view = render(<TestModeModal blocker={makeBlocker('WorktreeDirty')} busy={false} onRetry={vi.fn()} onGoCommit={vi.fn()} onCancel={vi.fn()} t={t} />);
+    expect(footerOrder()).toEqual(['cancel', 'openGitPanel']);
+    view.rerender(<TestModeModal blocker={makeBlocker('MainDirty')} busy={false} onRetry={vi.fn()} onGoCommit={vi.fn()} onCancel={vi.fn()} t={t} />);
+    expect(footerOrder()).toEqual(['cancel', 'commitFirst', 'stashAndProceed']);
+    view.rerender(<TestModeModal blocker={makeBlocker('Detached')} busy={false} onRetry={vi.fn()} onGoCommit={vi.fn()} onCancel={vi.fn()} t={t} />);
+    expect(footerOrder()).toEqual(['cancel', 'proceedAnyway']);
+    expect(document.querySelector('.test-mode-modal-actions button:last-child')).toHaveAttribute('data-variant', 'primary');
+    // KT-1899 — the dialog is a screen of its own: its main action is its one solid button.
+    expectOnePrimary('testMode.modal.proceedAnyway');
+  });
+
+  it('closes with Escape and gives the focus back to its opener (KT-1876)', () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>open</button>
+        {open && <TestModeModal blocker={makeBlocker('MainDirty')} busy={false} onRetry={vi.fn()} onGoCommit={vi.fn()} onCancel={() => setOpen(false)} t={t} />}
+      </>;
+    }
+    render(<Host />);
+    const opener = screen.getByRole('button', { name: 'open' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opener).toHaveFocus();
   });
 });

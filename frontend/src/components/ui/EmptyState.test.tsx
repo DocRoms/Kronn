@@ -1,6 +1,6 @@
 // KT-1883 — EmptyState: three cases, each with its way out. A first use
 // offers the action that creates; a search with no result offers to clear;
-// nothing selected offers nothing (the list next to it is the way out).
+// nothing selected points to the list, and may offer to create (KT-1897).
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -39,9 +39,21 @@ describe('EmptyState', () => {
     expect(screen.getByRole('button', { name: 'Clear the search' })).toHaveAttribute('data-variant', 'neutral');
   });
 
-  it('offers no action when nothing is selected', () => {
-    render(<EmptyState kind="nothingSelected" title="Pick a discussion on the left" />);
+  it('offers no action when nothing is selected, unless it is given one', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    const { rerender } = render(<EmptyState kind="nothingSelected" title="Pick a discussion on the left" />);
     expect(screen.queryByRole('button')).toBeNull();
+    rerender(<EmptyState kind="nothingSelected" title="No discussion open" action={{ label: 'New discussion', onClick }} />);
+    const button = screen.getByRole('button', { name: 'New discussion' });
+    expect(button).toHaveAttribute('data-variant', 'primary');
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the action neutral when another action leads the screen', () => {
+    render(<EmptyState kind="firstUse" title="No task yet" action={{ label: 'New task', onClick: () => {}, primary: false }} />);
+    expect(screen.getByRole('button', { name: 'New task' })).toHaveAttribute('data-variant', 'neutral');
   });
 
   it('requires the way out of each case at the type level', () => {
@@ -49,8 +61,8 @@ describe('EmptyState', () => {
     void <EmptyState kind="firstUse" title="x" />;
     // @ts-expect-error — no result needs its clear.
     void <EmptyState kind="noResult" title="x" />;
-    // @ts-expect-error — nothing selected takes no action.
-    void <EmptyState kind="nothingSelected" title="x" action={{ label: 'y', onClick: () => {} }} />;
+    // @ts-expect-error — nothing selected has no clear.
+    void <EmptyState kind="nothingSelected" title="x" onClear={() => {}} />;
   });
 
   it('hides its icon from assistive technology and takes another one', () => {

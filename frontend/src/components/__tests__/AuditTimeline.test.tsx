@@ -12,6 +12,7 @@ vi.mock('../../lib/api', async () => {
 import { projects as projectsApi, externalApi } from '../../lib/api';
 import { AuditTimeline, type AuditTimelineProps } from '../AuditTimeline';
 import type { AgentDetection } from '../../types/generated';
+import { expectOnePrimary } from '../../test/onePrimary';
 
 const wrap = (ui: ReactElement) => render(<I18nProvider>{ui}</I18nProvider>);
 
@@ -76,6 +77,21 @@ describe('AuditTimeline', () => {
     expect(launch).toBeEnabled();
     fireEvent.click(launch);
     expect(onVerifyDocs).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-1899 (absorbs KT-1497) — the tab showed up to four solid buttons; launch,
+  // resume or verify is now its only one, the doc-state Verify turns neutral.
+  it('shows one solid button, the launch, on an audited project', async () => {
+    mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1)]);
+    const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited', onVerifyDocs: vi.fn() })} />);
+    await screen.findByTestId('audit-timeline-doc-state');
+    const primary = expectOnePrimary(/.+/, container);
+    expect(primary).toHaveAttribute('data-testid', 'audit-timeline-launch');
+  });
+
+  it('shows one solid button, the launch, before the first audit', () => {
+    const { container } = wrap(<AuditTimeline {...props()} />);
+    expect(expectOnePrimary(/.+/, container)).toHaveAttribute('data-testid', 'audit-timeline-launch');
   });
 
   beforeEach(() => {

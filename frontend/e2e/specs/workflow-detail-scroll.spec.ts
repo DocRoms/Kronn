@@ -36,9 +36,9 @@ test.describe('Workflow detail scrolling', () => {
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
     await dashboard.navWorkflows.click();
-    const automationKinds = page.locator('[data-tour-id="automation-kinds"]');
-    await automationKinds.waitFor({ state: 'visible', timeout: 10_000 });
-    await expect(automationKinds).toBeVisible({ timeout: 10_000 });
+    const automationLibrary = page.locator('[data-tour-id="automation-library"]');
+    await automationLibrary.waitFor({ state: 'visible', timeout: 10_000 });
+    await expect(automationLibrary).toBeVisible({ timeout: 10_000 });
     await page.locator('.wf-card').filter({ hasText: name }).click();
 
     const detail = page.locator('.wf-workflow-detail-pane');

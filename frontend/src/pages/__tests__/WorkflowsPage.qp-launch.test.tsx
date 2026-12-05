@@ -5,11 +5,11 @@ import { WorkflowsPage } from '../WorkflowsPage';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import type { AgentsConfig, QuickPrompt } from '../../types/generated';
 
-/** Shows the Quick Prompts through the type chip of the sidebar (KT-916). */
+/** Shows the Quick Prompts through the Type choice of the Filter popover (KT-916, KT-1894). */
 const showQuickPrompts = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: /^Type d’automatisation : / }));
-  const list = screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
-  await act(async () => { fireEvent.click(within(list).getByRole('option', { name: /^Quick Prompts/ })); });
+  fireEvent.click(await screen.findByRole('button', { name: 'Filtres' }));
+  const type = within(screen.getByRole('dialog', { name: 'Filtres' })).getByRole('combobox', { name: 'Type' });
+  await act(async () => { fireEvent.change(type, { target: { value: 'quickPrompts' } }); });
 };
 
 
@@ -748,7 +748,7 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await act(async () => { fireEvent.click(compareBtn); });
 
     // Click the toggle-all link — when all selected, it flips to "none".
-    // Scoped to the link: the sidebar's "Grouper par" control also has an "Aucun" button (KT-916).
+    // Scoped to the link, the class names the one meant.
     const toggleAll = screen.getByText(/Aucun|None|Ninguno/, { selector: '.qp-compare-toggle-all' });
     await act(async () => { fireEvent.click(toggleAll); });
 

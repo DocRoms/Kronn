@@ -78,8 +78,29 @@ Release notes for 0.9.3 and earlier are available in the
 - Dependencies: `calamine` 0.39 for RUSTSEC-2026-0628: 0.38 panics or
   allocates without bound on a crafted `.xls`, `.xlsb` or `.ods` file. The
   spreadsheet reader is unchanged.
+- Dependencies: `dompurify` 3.5.0, pulled in by mermaid, for GHSA-hrxw-jjj6-2g2j
+  (high) and GHSA-qm7q-q8h9-jg8q (moderate): two ways around
+  `SAFE_FOR_TEMPLATES`, where a template expression reassembles when the
+  sanitized output is parsed again.
 ### Added
 
+- Workflows: a Claude Code Agent step can drive the owner's Chrome through
+  Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
+  step editor). Only a human grants it: an agent that gives it to a step, or
+  changes a browser step's prompt, agent, Quick Prompt, skills, profiles,
+  directives, MCPs, declared tools, read-only repositories or room, is refused,
+  and so is one that changes any step, variable, the trigger, project or workspace of a workflow that
+  holds a browser step, since its prompt can cite them.
+  The run must be at the Full trust level, one such step runs at a time, a
+  fallback never moves it off Claude Code, and it is refused under Docker. See
+  `docs/guides/owner-browser-step.md`.
+- Settings: "Agents read this machine's personal settings"
+  (`workers.agents_read_user_config`, Settings > Workers), on by default as
+  before, with a per-project override (follow, read, ignore). Off, Claude Code
+  starts with `--setting-sources project,local` and Codex with
+  `--ignore-user-config`, so a personal hook, skill or `CLAUDE.md` no longer
+  shapes a run. The direct Codex route (`KRONN_ACP_ADAPTER_CODEX=0`), Gemini CLI
+  and OpenCode keep reading them.
 - Artifacts: an Artifact that declares `<meta name="kronn-runs">` follows the
   unfinished workflow runs of its project live, Gates included. The host reads
   them once from `GET /api/workflows/active-runs`, then forwards each
@@ -97,6 +118,36 @@ Release notes for 0.9.3 and earlier are available in the
   missed push left; a waiting run with no named step is refused. An Artifact
   without the tag receives nothing.
 
+- KT-2135: the warm worker lane becomes its own crate, `kronn-lanes`, between
+  `kronn-l1` and `kronn-l2`, so `kronn-l1` stays under the 200 000-line size
+  gate; the Exec-step code analysis moves to `kronn-l2` for the same reason.
+  No source path changes for the code above.
+- KT-1887, KT-2016: ESLint design-system guards on a frozen baseline, and an
+  axe scan that opens one dialog and one form per page.
+- KT-2036: the autoCode loopback dry runs skip, with a message, under the macOS
+  validation sandbox, which refuses every loopback connection.
+- KT-2002: the per-crate ts-rs bindings folders are git-ignored.
+- Backend: the project audit and plugin clusters become their own crates,
+  `kronn-audit` and `kronn-plugins`, for the same size gate (KT-2135).
+- Tests: the Codex fixture reads `resume` only as an argument of its own, so a
+  bridge path holding the word keeps a fresh session (KT-2160); the launch
+  policy test reads every `allowed-tools` argument; the iframe tests wait for
+  the frame's own load before spying on its posts (KT-2147), and the routing
+  e2e spec waits for the Settings redirect (KT-2145).
+- Backend: the redaction of secrets becomes its own crate, `kronn-redact`,
+  below `kronn-l0`, which re-exports it; no path changes for the code above.
+- Tests: the integration binary reads a per-process scratch data directory,
+  never the developer's own (KT-2178), so an authenticator enrolled on the
+  machine no longer fails a quick-exec test locally only. The trust judge
+  property run is split in three tests of 500 cases, and the export linearity
+  check fails only when three measurements in a row cross its bound (#782).
+  The agent fallback tests announce a quota reset a few hours after their own
+  clock instead of a fixed « resets 11:59pm (UTC) », which made them fail on
+  a run started shortly before midnight UTC (KT-2218).
+- Site: the workflows screenshot shows an AI decision and three shadows, and
+  three gallery cards follow one run where four agents write the same game:
+  the side-by-side comparison, the run's Artifacts folder and the mosaic. The
+  demo seed script creates what the captures need.
 - Live Pages: a Page can dress its own action card with a `kronn-action-skin`
   JSON block of validated tokens (colours, radius, border width, one of three
   local fonts), one set per host theme (`light`, `dark`). Kronn drops any
@@ -108,6 +159,71 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Details: every detail screen (discussion, workflow, Quick Prompt, quick
+  action, quick exec, Artifact, project, task, plugin) shares one header. The
+  title is the page's h1; then one main action, up to two others, « Details »,
+  and a « … » menu whose last entry is Delete, behind a confirmation. A plugin
+  opens in the centre like the others. Under 640 px the header wraps and the
+  actions of a discussion show as icons (KT-1898).
+- Details: « Details » opens the same side panel everywhere. It sits beside
+  the page from 640 px and full screen below, and closes with Escape. The audit
+  history, a Quick Prompt's versions and a task's activity moved into it; the
+  four hand-made drawers are gone. Notes close with Escape too and keep their
+  unsent draft per discussion (KT-1900).
+- Tasks: the task header starts, finishes, unblocks or reopens the task, and
+  « Hand to an agent » opens the launch dialog through a linked discussion; with
+  none, it says why and offers to link one (KT-1901).
+- One solid button per screen: only the screen's main action is filled, and
+  green is used for a status only. A running workflow's Stop takes Launch's
+  place; Plugins' « Test all » becomes a plain button (KT-1899).
+- Lists: the six lists (Discussions, Artifacts, Projects, Tasks, Plugins,
+  Automation) search, filter and sort the same way. Typing filters the rows at
+  once; on Discussions, Enter also searches the messages, whose results open
+  as the list's first section. Every filter sits in one Filter popover, with
+  « Favourites only » on each page; set filters show as removable chips with
+  « Clear filters ». The sort is in the « … » menu and is kept per page, like
+  the filters; the Plugins sort and project saved before are carried over
+  once. Automation's « Active » and « Disabled » become one State choice
+  (KT-1894).
+- Lists: the six lists select several rows the same way (KT-1895). « … » >
+  Select shows a checkbox per row and a bar under the list with the count, the
+  page's actions and Cancel; Escape leaves, Shift+click selects a range. A
+  bulk archive or delete asks in a dialog that names the first rows, and so do
+  a row's own archive or delete; the browser's confirm box is gone from the
+  lists. Every bulk action is kept: Artifacts' mosaic layouts become a menu of
+  the bar.
+- Lists: an empty list says why and offers the way out, the same way on the
+  six pages (KT-1897). With nothing yet, one sentence and the page's create
+  button (Add a project, New discussion, Add a task, Import an Artifact,
+  Create or import, Add a plugin); with no match, « Clear filters » empties
+  the search and the filters. With nothing open, the detail area offers the
+  same create button as the screen's one solid action, and the list's + is
+  never solid; Plugins and Automation keep their overview under it. While the
+  list loads it shows a loader, and a failed load no longer reads as an empty
+  list. On Artifacts, Import becomes the list's +.
+- Lists: a favourite is stored one way on the six lists, as `pinned` on the
+  object (KT-1896). Projects, tasks and plugin configurations get the field
+  their API already shows for discussions, workflows, quick items and pages:
+  `PATCH /api/projects/{id}` (new), `PATCH /api/planning/tasks/{id}` and
+  `PATCH /api/mcps/configs/{id}` take `pinned`, and a pin alone changes
+  nothing else (no new `updated_at`, no task event, no plugin sync). The star
+  turns at once and turns back if the save fails. Favourites no longer live in
+  the browser or in the interface preferences, so they reach every browser and
+  agent, and leave with a deleted object. One-time import on upgrade:
+  migration `315_collection_favorites_pinned` turns the three
+  `kronn:collection-favorites:*` sets kept with the interface preferences into
+  pins of the objects that still exist, then removes the keys; a browser that
+  still holds a set the server never received sends it once at start and
+  forgets it. Skills keep their favourites in the browser
+  (`kronn:automationSkillFavorites`): a skill is a file, with no server record
+  to carry a pin; it is the one exception.
+- Workflows: a BatchApiCall item keeps its JSON type when it is the lone
+  placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
+  sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a
+  saved QuickApi batch that fed a number field as text now sends a number (Jira
+  answered 400 on it). A placeholder inside text still renders flat, and a
+  single QuickApi run still sends text. `batch.item.<k>`, `item.<k>` and `<k>`
+  are typed alike; a null field stays `""`.
 - Orchestration: a lane whose validations start no build is no longer warmed
   (KT-1980). When a launch declares at least one validation and none of them
   can start a build (`cargo`, `make` or the project's declared first-build
@@ -155,6 +271,48 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: a question waiting for your answer is drawn in the attention
+  colour (the card, the pinned banner and the list's decision badge), no longer
+  in red. Red stays for failures: a refused question fence is the one red card
+  (KT-1867).
+- Discussions: archiving a discussion, from its menu or with a swipe, shows a
+  toast with Undo. Undo restores it, and reopens it if it was the open one
+  (KT-1875).
+- Discussions: a message footer draws its tier with the header's icon (🎯 for
+  the default tier) and no longer repeats the model name (KT-1871).
+- Narrow and touch screens: a prompt variable's options keep their move and
+  delete buttons under 760 px, a diff line's comment button stays visible on a
+  touch screen, and a discussion title keeps at least ten characters under
+  640 px (KT-1870).
+- Lists: every list bar reads `+`, `…`, then the collapse control. On a phone,
+  Escape now closes the Discussions list like the other lists, except while the
+  message search or a batch menu is open (KT-1866).
+- Lists: an empty list says there is nothing yet and names the `+` button; "no
+  result for this search or these filters" shows only when a search or a filter
+  narrows it, on Tasks, Plugins, Automation, Projects and Discussions (KT-1868).
+- Plurals: counts use each language's own plural instead of a French "s"
+  (Chinese no longer shows a trailing "s"; English writes "1 AI file")
+  (KT-1869).
+- Text: the composer's Enter hint, its send button, the new-discussion shortcut
+  (Cmd on macOS, Ctrl elsewhere), the sidebar title, the Settings page title and
+  the French setup wizard now come from the locale files. The Config tab is
+  named Settings (« Réglages »), like its page, and every hint that pointed to
+  « Config › … » names it so (KT-1872).
+- Guided tour: it announces 5 to 7 minutes everywhere (KT-1874).
+- Busy spinners turn on Save in the workflow editor, Launch on a workflow, a
+  command activation card and media actions (KT-1873).
+- Dialogs: the test-mode dialog closes with Escape, keeps focus inside and shows
+  Cancel before its main action. In Add a plugin, « Retour » on the Custom API
+  step goes back to the catalogue and keeps what was typed (KT-1876).
+- Plugins: opening a plugin's detail no longer squeezes the overview into a
+  word-wide column; when they share less than 900 px the detail takes the full
+  width (KT-1877).
+- Docs audit: the post-step audit inspects only the lines the step added. A
+  line already in the document, or one the remote's tips hold (read from
+  Kronn's private upstream mirror, never from a ref of the checkout), no longer
+  fails `develop` or `relecture` when it overlaps a sensitive value.
+- Artifacts: a sub-workflow child stays out of an Artifact's run feed, as in
+  the bell: its Gate shows through its parent.
 - Docs audit: a committed `.env*` file no longer counts as a secret. Its
   public defaults (`URLS_BASE=local.euronews.com`) made the post-step audit
   reject any document citing them. A `.env*` file is skipped only when it is
@@ -162,6 +320,34 @@ Release notes for 0.9.3 and earlier are available in the
   assume-unchanged, untracked or ignored (`.env.local`), it is scanned, and
   outside a Git repository every sensitive file is.
 
+- Workflows: a TaskBoard step in a workflow with a project works in its run's
+  project (KT-2210). `add` creates the task there and `discuss` opens its
+  discussion there, so an Agent step joins it by `room_id` and that agent can
+  update the task. The board reads and changes only the tasks of the run's
+  project and of the projects the workflow's access lets it plan in. A workflow
+  without a project, « Ma Todo » included, stays the personal list wherever it
+  is launched from. An agent that copies a board row's tags into a task update
+  no longer takes the task off its board: an agent's tag update keeps the tag
+  of each board the open task is a card of, and its answer says so
+  (`kept_board_tags`, with a note in the `task_update` receipt). Any other tag
+  is removed as asked. The task leaves the board when it is done, or when a
+  human removes the tag. Deleting a board's workflow keeps its stored card
+  order, which is per tag and shared by every board of that tag. On update,
+  migration `313` moves the tasks a project workflow's board created without a
+  project into that workflow's project, unless a human changed them since or
+  a discussion of another project holds them. The discussions that board
+  opened for them, without a project, move into that project too (no worktree
+  is made), so an Agent step can join them; a discussion moves only when every
+  task linked to it moves to that same project, so no other task gains a
+  project. A moved discussion then reaches that project's checkout and
+  credentials: the history of each moved task names the discussions that
+  moved with it (`moved_rooms`).
+  Limits: the creating run is not recorded on the task, so a task is kept
+  personal only when a kept run of the workflow without that project was
+  running when it was created; otherwise the workflow's current home project
+  is taken. A templated tag or a TaskBoard nested in another step is not
+  recognised. A Page keeps the rows its board last published until the board
+  runs again, so moved tasks stay on « Ma Todo » until then.
 - Workflows: launching by hand a workflow whose steps use `{{refs.page}}` no
   longer asks for `refs.page`, then fails on « Le nom de variable `refs.page`
   est réservé à Kronn » (KT-2204, #804). The launch form skips every name Kronn

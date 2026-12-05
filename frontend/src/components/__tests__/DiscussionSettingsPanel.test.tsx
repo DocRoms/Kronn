@@ -13,7 +13,7 @@ import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string) => key }),
+  useT: () => ({ t: (key: string) => key, tp: (key: string) => key }),
 }));
 
 import { DiscussionSettingsPanel } from '../DiscussionSettingsPanel';

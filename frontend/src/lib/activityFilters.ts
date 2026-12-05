@@ -1,11 +1,10 @@
 // The panel's category filters (KT-1684): All / Discussions / Automations /
-// Kronn under each tab, the last choice remembered per tab.
+// Kronn, once above every section since KT-2247, the last choice remembered.
 
 import type { ActivityRow } from '../types/generated';
 import type { NotificationCategory } from './notifications';
 
 export type ActivityFilter = 'all' | NotificationCategory;
-export type ActivityTab = 'progress' | 'notifications';
 
 /** Chips in reading order; the sections of "All" follow the same order. */
 export const ACTIVITY_FILTERS: readonly ActivityFilter[] = ['all', 'discussions', 'automations', 'kronn'];
@@ -29,22 +28,20 @@ export function categoryOfRow(row: ActivityRow): NotificationCategory {
   }
 }
 
-export function filterStorageKey(tab: ActivityTab): string {
-  return `kronn:activity-panel:filter:${tab}`;
-}
+export const FILTER_STORAGE_KEY = 'kronn:activity-panel:filter';
 
-export function readFilter(tab: ActivityTab): ActivityFilter {
+export function readFilter(): ActivityFilter {
   try {
-    const stored = localStorage.getItem(filterStorageKey(tab));
+    const stored = localStorage.getItem(FILTER_STORAGE_KEY);
     return ACTIVITY_FILTERS.includes(stored as ActivityFilter) ? (stored as ActivityFilter) : 'all';
   } catch {
     return 'all';
   }
 }
 
-export function writeFilter(tab: ActivityTab, filter: ActivityFilter): void {
+export function writeFilter(filter: ActivityFilter): void {
   try {
-    localStorage.setItem(filterStorageKey(tab), filter);
+    localStorage.setItem(FILTER_STORAGE_KEY, filter);
   } catch {
     // Storage may be blocked: the filter still works for this visit.
   }

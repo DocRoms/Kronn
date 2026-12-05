@@ -88,7 +88,7 @@ export function DiscussionSettingsPanel({
   onShare,
   toast,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [expandedSection, setExpandedSection] = useState<ConfigSection>(null);
   const [mcpSearch, setMcpSearch] = useState('');
   const [handoffMode, setHandoffMode] = useState<DiscussionAgentHandoffMode | null>(null);
@@ -284,7 +284,7 @@ export function DiscussionSettingsPanel({
             <strong>{AGENT_LABELS[discussion.agent] ?? discussion.agent}</strong>
           </div>
           <div className="disc-settings-stats">
-            <span title={t('disc.introspectionPillTooltip', discussion.introspection_call_count ?? 0, (discussion.introspection_call_count ?? 0) > 1 ? 's' : '')}>
+            <span title={tp('disc.introspectionPillTooltip', discussion.introspection_call_count ?? 0)}>
               <Wrench size={11} /> {discussion.introspection_call_count ?? 0}
             </span>
             <span title={t('profiles.select')}><UserCircle size={11} /> {profileCount}</span>

@@ -58,7 +58,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:2638-2653#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs:2667-2682#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -173,8 +173,9 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
 | `validations_unconfined` | Full | same |
 | `code_write_other_project` | Full | `db::discussion_scope::file_request_with_trust` (a room's `code` request on a registered project, KT-1491: the checkout is opened writable; its credentials stay closed) |
 | `host_access` | Full | **no gate yet** |
+| `owner_browser` | Full | `workflows::steps::owner_browser_refusal`, asked by the run preflight (a run below Full is refused before its first step) and again when each step starts. How to use it: [`guides/owner-browser-step.md`](../guides/owner-browser-step.md) |
 
-`enforced: false` on the last one is returned to the panel, which says so
+`enforced: false` on `host_access` is returned to the panel, which says so
 instead of promising an effect that does not exist yet.
 
 ## What a level grants runs in a sandbox
@@ -224,7 +225,7 @@ reaches the route and is refused for want of a code (see below).
   directory or a parent as a volume is refused, `argv_reaches_protected`; every
   source is compared as written **and** with its symlinks resolved, so a worktree
   link to the data directory is caught).
-  [src: file: backend/src/api/orchestration.rs:8900-8923#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:9361-9384#launch_for_reach]
 - A human's approval is not marked and runs as before. A mark survives only on the
   very lines a level approved: an edit of the line, or a request that forges the
   mark, drops it (`mark_line_writers`, `update_as_in`).

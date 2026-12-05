@@ -102,6 +102,8 @@ vi.mock('../ProjectDockerPanel', () => ({
 }));
 
 import { ProjectCard } from '../ProjectCard';
+import { expectOnePrimary } from '../../test/onePrimary';
+import { visibleSolidButtons } from '../../lib/solidButtons';
 import { planning as planningApi, projects as projectsApi } from '../../lib/api';
 import type { Discussion, Project } from '../../types/generated';
 
@@ -121,7 +123,7 @@ const PROJECT: Project = {
   path_exists: true,
   write_access: { status: 'Writable' },
   mcp_sync_report: null,
-  created_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
 
@@ -204,7 +206,11 @@ describe('ProjectCard — repository overview', () => {
 
     const first = renderCard(PROJECT);
     expect(document.querySelector('.project-detail-header')).toHaveClass('collection-detail-header');
-    expect(screen.getByText('projects.master.dockerUp')).toBeInTheDocument();
+    // KT-1900 — the audit chips sit behind « Details », in the side panel.
+    expect(screen.queryByText('projects.master.dockerUp')).toBeNull();
+    fireEvent.click(screen.getByTestId('project-details-toggle'));
+    expect(screen.getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(within(screen.getByTestId('detail-panel-project')).getByText('projects.master.dockerUp')).toBeInTheDocument();
     const auditTab = screen.getByRole('button', { name: 'projects.master.tab.audit' });
     const docsTab = screen.getByRole('button', { name: 'projects.master.tab.docs' });
     const detailBody = document.querySelector('.dash-card-body');
@@ -326,9 +332,17 @@ describe('ProjectCard — repository overview', () => {
     fireEvent.click(mcpShortcut);
     expect(onNavigate).toHaveBeenCalledWith('mcps');
 
-    const deleteZone = screen.getByTestId('project-overview-delete-zone');
-    fireEvent.click(within(deleteZone).getByRole('button', { name: 'projects.delete' }));
-    fireEvent.click(within(deleteZone).getByRole('button', { name: 'projects.deleteSoft' }));
+    // KT-1898 — no delete zone at the bottom of the overview any more: Delete is the header menu's last item.
+    expect(screen.queryByRole('button', { name: /projects\.delete/ })).toBeNull();
+    fireEvent.click(screen.getByTestId('project-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['disc.newTitle', 'projects.master.deleteMenu']);
+    expect(items[1]).toHaveAttribute('data-destructive', 'true');
+    fireEvent.click(items[1]);
+    const dialog = screen.getByRole('alertdialog', { name: /projects\.master\.deleteTitle/ });
+    // The hard delete still waits for the typed name.
+    expect(within(dialog).getByRole('button', { name: 'projects.deleteHard' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'projects.deleteSoft' }));
     await waitFor(() => expect(projectsApi.delete).toHaveBeenCalledWith(PROJECT.id, false));
     expect(onRefetch).toHaveBeenCalled();
   });
@@ -744,7 +758,7 @@ describe('ProjectCard — repository overview', () => {
         tags: [],
         blocker_count: 0,
         assignees: [],
-        created_at: '2026-07-25T00:00:00Z',
+        pinned: false, created_at: '2026-07-25T00:00:00Z',
         updated_at: '2026-07-25T00:00:00Z',
       }],
       next_cursor: null,
@@ -882,5 +896,200 @@ describe('ProjectCard — repository overview', () => {
     );
     expect(onOpenDiscussion).not.toHaveBeenCalled();
     open.mockRestore();
+  });
+
+  it('KT-1898 — names the project in the page h1 and keeps every header action reachable, Delete last', async () => {
+    const onSetDiscPrefill = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <ProjectCard
+        project={PROJECT}
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={onNavigate}
+        onSetDiscPrefill={onSetDiscPrefill}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+      />,
+    );
+    const header = document.querySelector('.project-detail-header') as HTMLElement;
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent(PROJECT.name);
+    // The id chip, the next audit step, the doc state, Details and the menu: all in the header.
+    expect(within(header).getByRole('button', { name: /projects\.master\.copyId/ })).toBeInTheDocument();
+    expect(within(header).getByTestId('project-audit-next-action')).toBeInTheDocument();
+    expect(within(header).getByTestId('project-doc-state-summary')).toBeInTheDocument();
+    expect(within(header).getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(within(header).getByTestId('project-detail-menu'));
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    expect(items[items.length - 1]).toHaveTextContent('projects.master.deleteMenu');
+    expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
+    // « New discussion » left the folded chips for the menu.
+    fireEvent.click(items[0]);
+    expect(onSetDiscPrefill).toHaveBeenCalledWith({ projectId: PROJECT.id, title: '', prompt: '' });
+    expect(onNavigate).toHaveBeenCalledWith('discussions');
+  });
+  describe('KT-1900 — the side panel « Details » opens', () => {
+    const pastRun = {
+      id: 'run-old', project_id: PROJECT.id, kind: 'Full', agent_type: 'ClaudeCode',
+      started_at: '2026-05-15T10:00:00Z', ended_at: '2026-05-15T10:20:00Z',
+      duration_ms: 1_200_000, status: 'Completed', td_total: 3, health_score: 80,
+    };
+    const renderDetail = () => render(
+      <ProjectCard
+        project={PROJECT}
+        dockerRunning
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={noop}
+        onSetDiscPrefill={noop}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+      />,
+    );
+
+    it('holds the former strip and the former audit drawer; Escape closes it and the focus returns to Details', async () => {
+      vi.mocked(projectsApi.auditHistory).mockResolvedValue([pastRun] as never);
+      renderDetail();
+      const details = screen.getByTestId('project-details-toggle');
+      expect(details).toHaveAttribute('aria-controls', 'detail-panel-project');
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+
+      fireEvent.click(details);
+      expect(details).toHaveAttribute('aria-expanded', 'true');
+      const panel = screen.getByTestId('detail-panel-project');
+      expect(panel.id).toBe('detail-panel-project');
+      expect(panel).toHaveAttribute('role', 'dialog');
+      expect(panel).not.toHaveAttribute('aria-modal');
+      expect(within(panel).getAllByRole('heading')).toHaveLength(1);
+      expect(within(panel).getByRole('heading', { level: 2 })).toHaveTextContent(PROJECT.name);
+      // The state the header has no room for: the former KT-1898 strip.
+      expect(within(panel).getByRole('tab', { name: 'projects.panel.properties' })).toHaveAttribute('aria-selected', 'true');
+      expect(within(panel).getByText('projects.master.dockerUp')).toBeInTheDocument();
+
+      // The past runs the audit drawer listed.
+      fireEvent.click(within(panel).getByRole('tab', { name: 'projects.panel.audits' }));
+      fireEvent.click(await within(panel).findByTestId('audit-recap-chip-run-old'));
+      expect(within(panel).getByTestId('audit-recap-history-count')).toHaveTextContent('1');
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+      expect(details).toHaveAttribute('aria-expanded', 'false');
+      expect(details).toHaveFocus();
+    });
+
+    it('opens on the past audits from the Audit tab\'s « previous audits » button', async () => {
+      vi.mocked(projectsApi.auditHistory).mockResolvedValue([pastRun] as never);
+      renderDetail();
+      fireEvent.click(screen.getByRole('button', { name: 'projects.master.tab.audit' }));
+      fireEvent.click(await screen.findByTestId('audit-recap-toggle'));
+      const panel = screen.getByTestId('detail-panel-project');
+      expect(within(panel).getByRole('tab', { name: 'projects.panel.audits' })).toHaveAttribute('aria-selected', 'true');
+      expect(await within(panel).findByTestId('audit-recap-chip-run-old')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'projects.panel.close' }));
+      expect(screen.queryByTestId('detail-panel-project')).toBeNull();
+    });
+  });
+});
+
+// KT-1899 — one solid button per screen. jsdom applies no stylesheet, so the
+// sections the tab hides with CSS are marked hidden before counting.
+describe('ProjectCard — one solid action per tab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearCachedResources();
+    localStorage.removeItem('kronn:projectDetailView');
+    sessionStorage.clear();
+  });
+
+  const renderTab = (view: 'overview' | 'discussions' | 'audit' | 'docker' | 'docs', project: Project = PROJECT) => render(
+    <ProjectCard
+      project={project}
+      dockerRunning
+      detailMode
+      isOpen
+      onToggleOpen={noop}
+      discussions={[]}
+      driftStatus={undefined}
+      agents={[]}
+      allSkills={[]}
+      mcpConfigs={[]}
+      workflows={[]}
+      configLanguage="fr"
+      toast={vi.fn()}
+      onNavigate={noop}
+      onSetDiscPrefill={noop}
+      onAutoRunDiscussion={noop}
+      onOpenDiscussion={noop}
+      onRefetch={noop}
+      onRefetchDiscussions={noop}
+      onRefetchSkills={noop}
+      onRefetchDrift={noop}
+      location={{ view }}
+      onLocationChange={noop}
+    />,
+  );
+
+  /** What the reader sees on `view`: the header and that tab's section only. */
+  const shownTab = (container: HTMLElement, view: string): HTMLElement => {
+    container.querySelectorAll<HTMLElement>(`.project-detail-section:not([data-project-view="${view}"])`).forEach(el => { el.hidden = true; });
+    if (view !== 'overview') container.querySelectorAll<HTMLElement>('.project-detail-overview').forEach(el => { el.hidden = true; });
+    return container;
+  };
+
+  it('overview: the next audit step is the one solid button, a real Button', () => {
+    const { container } = renderTab('overview');
+    const primary = expectOnePrimary('docState.action.openAudit', shownTab(container, 'overview'));
+    expect(primary).toHaveClass('ui-button');
+    expect(primary).toHaveAttribute('data-testid', 'project-audit-next-action');
+  });
+
+  it('discussions tab: New discussion is the one solid button; the header step turns neutral', () => {
+    const { container } = renderTab('discussions');
+    expectOnePrimary('disc.newTitle', shownTab(container, 'discussions'));
+    expect(screen.getByTestId('project-audit-next-action')).toHaveAttribute('data-variant', 'neutral');
+  });
+
+  it('audit tab: launching the audit is the one solid button', async () => {
+    const { container } = renderTab('audit');
+    await screen.findByTestId('audit-timeline-launch');
+    const primary = expectOnePrimary(/.+/, shownTab(container, 'audit'));
+    expect(primary).toHaveAttribute('data-testid', 'audit-timeline-launch');
+  });
+
+  it('docker tab: the header step leaves the solid place to the panel\'s Start all', () => {
+    const { container } = renderTab('docker');
+    expect(screen.getByTestId('project-audit-next-action')).toHaveAttribute('data-variant', 'neutral');
+    expect(visibleSolidButtons(shownTab(container, 'docker'))).toHaveLength(0);
+  });
+
+  it('a tab without its own main action keeps the header step solid', () => {
+    const { container } = renderTab('docs');
+    expectOnePrimary('docState.action.openAudit', shownTab(container, 'docs'));
   });
 });

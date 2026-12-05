@@ -204,9 +204,10 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* KT-1899 — tinted, not solid: one per learning, so none is the modal's one primary. */
 .learning-btn-validate {
-  color: var(--kr-text-on-accent);
-  background: var(--kr-accent);
+  color: var(--kr-accent-ink);
+  background: var(--kr-accent-bg);
   border-color: var(--kr-accent-border);
 }
 .learning-btn-validate:hover:not(:disabled) {

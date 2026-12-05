@@ -15,9 +15,9 @@
 - **Scope**: KT-315 (objective), KT-316 (this ADR). Downstream: KT-317…KT-326.
 - **Upstream context**: `planning-and-discussion-plans.md` slice 7 ("Deferred delegation —
   task-to-discussion briefing and agent launch only after the task workflow is proven
-  manually") `[src: file: docs/design/planning-and-discussion-plans.md:252-253#Deferred]` and the
+  manually") `[src: file: docs/design/planning-and-discussion-plans.md:261-262#Deferred]` and the
   "Create only / Create and run" delegation decision
-  `[src: file: docs/design/planning-and-discussion-plans.md:211-213#delegation]`. This ADR turns that
+  `[src: file: docs/design/planning-and-discussion-plans.md:220-222#delegation]`. This ADR turns that
   deferred flow into a durable, backend-owned lifecycle.
 
 ---
@@ -419,18 +419,18 @@ The implemented recovery layer makes that decision durable rather than recomputi
 restart. Boot first quiesces due dispatches and moves non-terminal executions to `Interrupted` in the
 same SQLite boundary, then classifies the checkpoint against discussions, worker availability,
 workspace ownership and the real Git refs. A pending decision survives a second crash and is consumed
-only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:329-429#reconcile_at_boot]`
+only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:381-481#reconcile_at_boot]`
 `[src: file: backend/src/db/orchestration.rs:8920-8991#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
-dead worker `[src: file: backend/src/api/orchestration.rs:1665-1836#start_resilience_watchdog]`.
+dead worker `[src: file: backend/src/api/orchestration.rs:1722-1893#start_resilience_watchdog]`.
 
 Cancellation and reassignment preserve the same lineage. Cancellation first cancels live processes and
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven
 managed checkout and preserves its branch. Reassignment keeps the task, sub-discussion, worktree,
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
-`[src: file: backend/src/api/orchestration.rs:17620-17774#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:10062-10108#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:18272-18461#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:9719-10027#reassign_execution_worker]`. Boot also
+`[src: file: backend/src/api/orchestration.rs:18178-18332#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:10062-10108#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:18830-19019#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:9719-10027#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
-left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:388-485#list_orphaned_managed]`
+left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:440-542#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
 
 ---
@@ -463,7 +463,7 @@ and/or a `kronn-delivery` fence):
 ```
 
 **ReviewDecision v1** (principal → backend, via a new `task_exec_review` MCP tool; reuses the
-`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:4669-4692#GateDecision]`):
+`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:4705-4728#GateDecision]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "decision":"approve|request_changes",
   "comment":"<required when request_changes>",
@@ -514,7 +514,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:866-873#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
-  with its decide endpoint `[src: file: backend/src/api/workflows.rs:6902-7085#decide_run]`, but the
+  with its decide endpoint `[src: file: backend/src/api/workflows.rs:7667-7850#decide_run]`, but the
   execution's own state machine carries the decision: the user force-approves (→ `Approved`), hands back
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:309-309#Escalated]`, or abandons
   (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:274-283#can_transition_to]`.
@@ -559,10 +559,10 @@ Explicitly deferred, to keep V1 = *one task → one worker → one sub-discussio
 - **Coordinator / ready-task selection / policies** (`OrchestrationRun`) → **KT-321**.
 - **Reconcile of the TaskExecution tree at boot (incl. the §4bis integration-saga reconciliation),
   explicit resume/cancel/reassign, independent timeout clocks and orphan-managed-workspace collection**
-  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:324-424#reconcile_at_boot]`
-  `[src: file: backend/src/api/orchestration.rs:1663-1834#start_resilience_watchdog]`
-  `[src: file: backend/src/api/orchestration.rs:17620-17774#cancel_execution]`
-  `[src: file: backend/src/api/orchestration.rs:18272-18461#reassign_execution]`.
+  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:376-476#reconcile_at_boot]`
+  `[src: file: backend/src/api/orchestration.rs:1720-1891#start_resilience_watchdog]`
+  `[src: file: backend/src/api/orchestration.rs:18178-18332#cancel_execution]`
+  `[src: file: backend/src/api/orchestration.rs:18830-19019#reassign_execution]`.
 - **Actor-kind schema change** (`backend`/`system`) is a shared prerequisite, surfaced in KT-317.
 - The ADR began as a decision record; KT-317–KT-322 now implement its durable aggregate,
   provisioning, review, protected integration, coordination and recovery boundaries.

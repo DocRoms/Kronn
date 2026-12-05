@@ -7,6 +7,7 @@ import { useToast } from '../hooks/useToast';
 import { userError } from '../lib/userError';
 import { pluginKind } from '../lib/pluginKind';
 import { PluginScopeEditor } from './plugins/PluginScopeEditor';
+import { Button } from './ui/Button';
 import { hasAgentScope } from './plugins/mcpPageHelpers';
 import type {
   HostSyncMode,
@@ -370,14 +371,9 @@ export function PluginPortabilityModal({
               ))}
             </div>
             {!preview && (
-              <button
-                type="button"
-                className="mcp-btn-action mcp-btn-action-primary"
-                disabled={selected.size === 0 || busy}
-                onClick={loadPreview}
-              >
+              <Button variant="primary" disabled={selected.size === 0 || busy} onClick={loadPreview}>
                 {busy ? t('common.loading') : t('mcp.portability.review')}
-              </button>
+              </Button>
             )}
             {preview && (
               <>
@@ -450,15 +446,9 @@ export function PluginPortabilityModal({
                     </>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="mcp-btn-action mcp-btn-action-primary"
-                  disabled={exportDisabled}
-                  onClick={runExport}
-                >
-                  <Download size={13} />
+                <Button variant="primary" icon={<Download />} disabled={exportDisabled} onClick={runExport}>
                   {busy ? t('common.loading') : t('mcp.portability.download')}
-                </button>
+                </Button>
               </>
             )}
           </>
@@ -589,15 +579,15 @@ export function PluginPortabilityModal({
                 ))}
               </div>
             )}
-            <button
-              type="button"
-              className="mcp-btn-action mcp-btn-action-primary"
+            {/* KT-1899 — once imported, the scope step below holds the one solid action. */}
+            <Button
+              variant={report ? 'neutral' : 'primary'}
+              icon={<Upload />}
               disabled={!importContent || !importPreview || busy || (!!importHeader?.encrypted && !passphrase)}
               onClick={runImport}
             >
-              <Upload size={13} />
               {busy ? t('common.loading') : t('mcp.portability.importAction')}
-            </button>
+            </Button>
             {report && (
               <div className="mcp-portability-report">
                 <strong>{t('mcp.portability.report')}</strong>
@@ -655,15 +645,9 @@ export function PluginPortabilityModal({
                         );
                       })}
                     </div>
-                    <button
-                      type="button"
-                      className="mcp-btn-action mcp-btn-action-primary"
-                      disabled={busy}
-                      onClick={saveImportScopes}
-                    >
-                      <Check size={13} />
+                    <Button variant="primary" icon={<Check />} disabled={busy} onClick={saveImportScopes}>
                       {busy ? t('common.loading') : t('mcp.portability.applyScope')}
-                    </button>
+                    </Button>
                   </div>
                 )}
                 {report.warnings.map((warning, index) => (

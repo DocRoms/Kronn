@@ -24,6 +24,7 @@ const config = (overrides: Partial<McpConfigDisplay> = {}): McpConfigDisplay => 
   credential_source: 'stored',
   last_probes: [],
   token_probe: false,
+  pinned: false,
   ...overrides,
 });
 

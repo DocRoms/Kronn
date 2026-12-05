@@ -583,3 +583,21 @@ fn plan_get_reads_the_same_compact_plan_on_both_sides() {
         );
     }
 }
+
+/// KT-2210 — both `task_update` receipts say the same thing when an update
+/// kept a board tag: the bridge's copy of the note is the Rust one.
+#[test]
+fn kept_board_tag_note_is_the_same_on_both_sides() {
+    let script = include_str!("../../scripts/disc-introspection-mcp.py");
+    let start = script
+        .find("_KEPT_BOARD_TAGS_NOTE = (")
+        .expect("the kept board tag note in the bridge");
+    let end = start + script[start..].find("\n)\n").expect("end of the note");
+    let bridge = script[start..end]
+        .lines()
+        .skip(1)
+        .map(|line| line.trim().trim_matches('"'))
+        .collect::<String>();
+    let native = crate::db::planning::KEPT_BOARD_TAGS_NOTE;
+    assert_eq!(bridge, native);
+}

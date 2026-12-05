@@ -210,14 +210,21 @@
   background: var(--kr-bg-raised);
 }
 
+/* KT-1899 — tinted, not solid: it stands out from Cancel without competing
+   with Send, the discussion's one solid button. */
 .discussion-action-card__launch,
 .discussion-action-card__open {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--kr-text-on-accent);
-  background: var(--kr-accent);
-  border-color: var(--kr-accent) !important;
+  color: var(--kr-accent-ink);
+  background: var(--kr-accent-bg);
+  border-color: var(--kr-accent-border) !important;
+}
+
+.discussion-action-card__launch:hover:not(:disabled),
+.discussion-action-card__open:hover:not(:disabled) {
+  background: var(--kr-accent-bg-hover);
 }
 
 @media (max-width: 640px) {

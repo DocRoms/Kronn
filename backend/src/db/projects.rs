@@ -21,7 +21,7 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>> {
         "SELECT id, name, path, repo_url, token_override_json, ai_config_json,
                 created_at, updated_at, default_skill_ids_json, default_profile_id,
                 briefing_notes, linked_repos_json,
-                mcp_sync_status, mcp_sync_detail, mcp_synced_at, workspace_json
+                mcp_sync_status, mcp_sync_detail, mcp_synced_at, workspace_json, pinned
          FROM projects ORDER BY name",
     )?;
 
@@ -63,6 +63,7 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>> {
                     workspace: workspace_str
                         .as_deref()
                         .and_then(|value| serde_json::from_str(value).ok()),
+                    pinned: row.get::<_, i64>(16)? != 0,
                     created_at: parse_dt(row.get::<_, String>(6)?),
                     updated_at: parse_dt(row.get::<_, String>(7)?),
                 },
@@ -280,7 +281,7 @@ pub fn get_project(conn: &Connection, id: &str) -> Result<Option<Project>> {
         "SELECT id, name, path, repo_url, token_override_json, ai_config_json,
                 created_at, updated_at, default_skill_ids_json, default_profile_id,
                 briefing_notes, linked_repos_json,
-                mcp_sync_status, mcp_sync_detail, mcp_synced_at, workspace_json
+                mcp_sync_status, mcp_sync_detail, mcp_synced_at, workspace_json, pinned
          FROM projects WHERE id = ?1",
     )?;
 
@@ -319,6 +320,7 @@ pub fn get_project(conn: &Connection, id: &str) -> Result<Option<Project>> {
                 workspace: workspace_str
                     .as_deref()
                     .and_then(|value| serde_json::from_str(value).ok()),
+                pinned: row.get::<_, i64>(16)? != 0,
                 created_at: parse_dt(row.get::<_, String>(6)?),
                 updated_at: parse_dt(row.get::<_, String>(7)?),
             })
@@ -378,8 +380,8 @@ pub fn get_project_names(conn: &Connection) -> Result<std::collections::HashMap<
 
 pub fn insert_project(conn: &Connection, project: &Project) -> Result<()> {
     conn.execute(
-        "INSERT INTO projects (id, name, path, repo_url, token_override_json, ai_config_json, created_at, updated_at, default_skill_ids_json, briefing_notes, linked_repos_json, workspace_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO projects (id, name, path, repo_url, token_override_json, ai_config_json, created_at, updated_at, default_skill_ids_json, briefing_notes, linked_repos_json, workspace_json, pinned)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             project.id,
             project.name,
@@ -397,6 +399,7 @@ pub fn insert_project(conn: &Connection, project: &Project) -> Result<()> {
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?,
+            project.pinned,
         ],
     )?;
     Ok(())
@@ -672,6 +675,16 @@ pub fn update_project_default_skills(
             Utc::now().to_rfc3339(),
             id
         ],
+    )?;
+    Ok(affected > 0)
+}
+
+/// KT-1896 — pin or unpin as favourite. Not an edit of the project: its
+/// `updated_at` stays, like a quick item's pin.
+pub fn set_project_pinned(conn: &Connection, id: &str, pinned: bool) -> Result<bool> {
+    let affected = conn.execute(
+        "UPDATE projects SET pinned = ?1 WHERE id = ?2",
+        params![pinned, id],
     )?;
     Ok(affected > 0)
 }

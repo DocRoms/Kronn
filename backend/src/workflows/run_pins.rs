@@ -1422,6 +1422,7 @@ mod tests {
     fn test_project(id: &str, path: &str) -> crate::models::Project {
         let now = Utc::now();
         crate::models::Project {
+            pinned: false,
             id: id.into(),
             name: id.into(),
             path: path.into(),

@@ -223,10 +223,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:14283#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:14316-14340#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:11992-12016#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:23693-23803#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:14744#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:14777-14801#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:12453-12477#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:24215-24325#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -234,7 +234,7 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1192-1208#agent_handoff_paid_limit]
+[src: file: backend/src/models/setup.rs:1202-1218#agent_handoff_paid_limit]
 [src: file: backend/src/db/discussions.rs:1713-1714#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:1721-1756#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:1931-1971#cli_mention_targets]
@@ -399,7 +399,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:868-895#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/api/agent_workspace_tools.rs:992-1019#git_commit_payload_reanchoring_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:669-681#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be
@@ -692,7 +692,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:17987#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:18545#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

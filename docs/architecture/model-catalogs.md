@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3686-3705#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3730-3749#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -128,7 +128,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:6328-6382#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:6395-6449#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2037-2046#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2048-2079#select_model]
 
@@ -150,7 +150,7 @@ that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1288-1324#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:4645-4691#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
-[src: file: backend/src/workflows/steps.rs:1370-1423#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs:1473-1526#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
 that names a connection uses it; a row on another agent uses none, even when
@@ -187,7 +187,7 @@ alongside each tier's model (`economy_effort`/`default_effort`/
 deserializes every new field to `None`. Without an execution override or a
 preset, no effort flag is sent: the runtime's own default applies, never a
 silently assigned `high`/`max`.
-[src: file: backend/src/models/setup.rs:2156-2186#ModelTierConfig]
+[src: file: backend/src/models/setup.rs:2166-2196#ModelTierConfig]
 
 Resolution is a single precedence, mirrored on `effective_model_flag`:
 `runner::resolve_reasoning_effort` — explicit per-step/per-QP
@@ -212,17 +212,17 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:3840-4015#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:3863-4038#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:14607-14738#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:14854-14885#model_reasoning_effort]
-[src: file: backend/src/acp/claude_adapter.rs:358-371#reasoning_effort]
-[src: file: backend/src/acp/codex_adapter.rs:462-501#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:5664-5692#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:14674-14805#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:14921-14952#model_reasoning_effort]
+[src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
+[src: file: backend/src/acp/codex_adapter.rs:462-507#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:5731-5759#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is
@@ -277,9 +277,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:263-308#saveTierPreference]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:994-1020#renderEffortSelect]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:973-979#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:277-322#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1010-1036#renderEffortSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1000-1006#renderTierEfforts]
 
 ## Migration and test invariants
 
@@ -289,7 +289,7 @@ preceding registered migration (161, the ACP session migration). Tests pin manua
 disappearance/reappearance, refresh errors, cache staleness, provider media
 capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
-[src: file: backend/src/db/migrations.rs:2167-2201#model_catalog_upgrades_from_its_immediate_predecessor]
+[src: file: backend/src/db/migrations.rs:2179-2213#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
 [src: file: backend/src/db/model_catalog.rs:1101-1147#reconcile_live_promotes_manual_entry_preserving_overrides]
 [src: file: backend/src/db/model_catalog.rs:1149-1171#reconcile_live_is_idempotent]

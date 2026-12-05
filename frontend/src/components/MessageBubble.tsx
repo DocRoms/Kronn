@@ -1469,13 +1469,12 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 <AlertTriangle size={8} /> {fullAccessMigrated ? t('access.agent.migrated') : t('trust.level.full')}
               </span>
             )}
+            {/* KT-1871 — the model is written once, in the header; the icon is
+                the header's, from MODEL_TIER_ICONS. */}
             {msg.role === 'Agent' && msg.model_tier && (
-              <span
-                className="disc-model-tier-badge"
-                data-tier={msg.model_tier}
-                title={msg.model ? `${msg.model} (${t(`disc.tier.${msg.model_tier}`)})` : undefined}
-              >
-                {msg.model_tier === 'economy' ? '⚡' : '🧠'} {t(`disc.tier.${msg.model_tier}`)}
+              <span className="disc-model-tier-badge" data-tier={msg.model_tier}>
+                {messageTier && <span aria-hidden="true">{MODEL_TIER_ICONS[messageTier]} </span>}
+                {t(`disc.tier.${msg.model_tier}`)}
               </span>
             )}
             {replies.filter(reply => reply.role !== 'System').map(reply => {

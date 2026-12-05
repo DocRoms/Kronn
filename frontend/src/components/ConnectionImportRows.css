@@ -1,0 +1,23 @@
+/* KT-2203 — « Connexions à relier »: the layout of the import entry rows (text left, select right). */
+.conn-import { margin-top: 16px; padding: 12px; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-surface); }
+.conn-import-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.conn-import-chip { flex-shrink: 0; padding: 2px 8px; border-radius: var(--kr-radius-pill); font-size: var(--kr-type-sm); color: var(--kr-warning); background: rgba(var(--kr-warning-rgb), .14); }
+.conn-import-chip[data-complete="true"] { color: var(--kr-success); background: rgba(var(--kr-success-rgb), .14); }
+.conn-import > ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.conn-import-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--kr-border); }
+.conn-import-text { display: flex; gap: 10px; min-width: 0; }
+.conn-import-tile { flex-shrink: 0; display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-surface); background: var(--kr-bg-surface); color: var(--kr-text-secondary); }
+.conn-import-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.conn-import-id { font-family: var(--kr-font-mono, monospace); font-size: var(--kr-fs-sm); color: var(--kr-text-muted); }
+.conn-import-usage { font-size: var(--kr-type-sm); color: var(--kr-text-secondary); }
+.conn-import-usage summary { cursor: pointer; }
+.conn-import-usage ol { margin: 4px 0 0; padding-left: 20px; }
+.conn-import-hint { font-size: var(--kr-type-sm); color: var(--kr-text-muted); }
+.conn-import-hint a { display: inline-flex; align-items: center; gap: 3px; color: var(--kr-accent); }
+.conn-import-select { flex-shrink: 0; align-self: center; max-width: 45%; color: inherit; background: var(--kr-bg-surface); border: 1px solid var(--kr-border); border-radius: var(--kr-r-md); padding: 8px 12px; }
+.conn-import-select:focus-visible, .conn-import-usage summary:focus-visible, .conn-import-hint a:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
+@media (max-width: 639px) { .conn-import-row { flex-direction: column; } .conn-import-select { max-width: 100%; align-self: stretch; } }
+/* What an import left to configure: indented, at the size of the hints. */
+.conn-import-followups { margin-top: 16px; padding: 12px; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-surface); }
+.conn-import-followups ul { margin: 6px 0 0; padding-left: 20px; font-size: var(--kr-type-sm); }
+.conn-import-followups li { overflow-wrap: anywhere; }

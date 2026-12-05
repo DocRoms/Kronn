@@ -28,62 +28,7 @@
   scrollbar-gutter: stable;
 }
 
-.automation-sidebar-items .disc-sidebar-section {
-  order: initial;
-}
-
-.automation-kind-button {
-  color: var(--kr-text-secondary);
-  border-radius: var(--kr-r-sm);
-}
-
-.automation-kind-button:hover,
-.automation-kind-button:focus-visible,
-.automation-kind-button[data-active='true'] {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-
-.automation-kind-button[data-active='true'] {
-  color: var(--kr-accent-text);
-}
-
-.automation-kind-button > span:nth-last-child(2) {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.automation-resource-icon {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-secondary);
-  font-size: 13px;
-}
-
-.automation-resource-row .disc-item-meta-summary {
-  font-family: var(--kr-font-mono);
-}
-
-.automation-resource-row .disc-item-open {
-  min-width: 0;
-}
-
-/* ── Sidebar groups and rows (KT-916) ──────────────────────
-   A group header (dot, name, count, fold) and 44 px rows under it. */
-.automation-group {
-  min-width: 0;
-  margin-bottom: var(--kr-sp-2);
-}
-
+/* The fold header of the available skills, in the Skills view. */
 .automation-group-header {
   display: flex;
   align-items: center;
@@ -112,46 +57,12 @@
   outline-offset: -2px;
 }
 
-.automation-group-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: var(--kr-text-dim);
-}
-
-.automation-group-dot[data-kind='workflows'] { background: var(--kr-accent); }
-.automation-group-dot[data-kind='quickPrompts'] { background: var(--kr-info); }
-.automation-group-dot[data-kind='quickApis'] { background: var(--kr-purple); }
-.automation-group-dot[data-kind='quickExecs'] { background: var(--kr-warning); }
-.automation-group-dot[data-kind='skills'] { background: var(--kr-success); }
-
 .automation-group-name {
   min-width: 0;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.automation-group-count {
-  flex: 0 0 auto;
-  color: var(--kr-text-muted);
-  font-weight: 600;
-}
-
-.automation-group .disc-swipe-wrap {
-  margin: 2px 5px;
-  border-radius: 8px;
-}
-
-.automation-resource-row {
-  contain-intrinsic-size: auto 44px;
-}
-
-.automation-resource-row .disc-item-open {
-  min-height: 44px;
-  padding-block: 4px;
 }
 
 @media (max-width: 760px) {
@@ -170,6 +81,11 @@
     resize: none;
     border-right: 0;
     border-bottom: 1px solid var(--kr-border);
+  }
+
+  /* The list scrolls inside; its "…" menu and Filter popover may run past this short box. */
+  .automation-page > .collection-shell-sidebar.automation-sidebar {
+    overflow: visible;
   }
 
   .automation-viewer {
@@ -203,15 +119,6 @@
 }
 
 /* ── Empty state ───────────────────────────────────────── */
-.wf-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px;
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-md);
-}
 
 /* ── Workflow master/detail workspace ─────────────────── */
 .wf-workspace {
@@ -268,23 +175,6 @@
   font-family: inherit;
   font-weight: 600;
 }
-
-.wf-create-ai-btn {
-  padding: var(--kr-sp-4) var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  border: 1px solid var(--kr-accent-border);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
-  font-weight: 700;
-  transition: opacity 0.15s;
-}
-.wf-create-ai-btn:hover { opacity: 0.85; }
 
 .automation-action-modal {
   width: min(620px, 100%);
@@ -719,7 +609,8 @@
   min-width: 0;
 }
 
-.wf-detail-layout > .wf-detail-panel {
+.wf-detail-layout > .wf-detail-panel,
+.wf-detail-layout > .qp-list {
   flex: 1;
   min-width: 0;
 }
@@ -731,36 +622,9 @@
   border: 1px solid var(--kr-border-light);
 }
 
-.wf-detail-header {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--kr-sp-6);
+/* KT-1898 — the workflow's DetailHeader opens the panel, above its content. */
+.wf-detail-panel > .ui-detail-header {
   margin: calc(-1 * var(--kr-sp-8)) calc(-1 * var(--kr-sp-9)) var(--kr-sp-8);
-  padding: 18px 20px;
-  border-radius: var(--kr-r-xl) var(--kr-r-xl) 0 0;
-}
-
-.wf-detail-heading {
-  display: flex;
-  flex: 1 1 260px;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-  min-width: 0;
-}
-
-.wf-detail-heading h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.wf-detail-actions {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
 }
 
 .wf-info-row {
@@ -1287,22 +1151,6 @@
   text-align: left;
 }
 
-/* ── Back button (mobile) ──────────────────────────────── */
-.wf-back-btn {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-3) var(--kr-sp-5);
-  background: var(--kr-bg-hover-strong);
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-md);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-base);
-  cursor: pointer;
-  margin-bottom: var(--kr-sp-4);
-  font-family: inherit;
-}
-
 /* Copyable workflow-id pill — twin of .disc-id-pill (duplicated here:
    DiscussionsPage.css isn't guaranteed loaded on this page). */
 .wf-id-pill {
@@ -1768,6 +1616,10 @@
   color: rgba(var(--kr-warning-rgb), 0.95);
 }
 
+.wf-task-board-tag-reason {
+  margin-top: var(--kr-sp-2);
+}
+
 .wf-select {
   padding: 9px var(--kr-sp-6);
   background: var(--kr-bg-input);
@@ -1893,21 +1745,21 @@
   font-size: var(--kr-fs-sm);
   color: var(--kr-text-secondary);
 }
+/* KT-1899 — a step test is not the screen's action: neutral, Launch stays solid. */
 .wf-test-run-btn {
   font-size: var(--kr-fs-sm);
-  font-weight: 700;
+  font-weight: 600;
   padding: var(--kr-sp-3) var(--kr-sp-6);
   border-radius: var(--kr-r-md);
-  border: none;
+  border: 1px solid var(--kr-border-medium);
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  transition: opacity 0.15s;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
 }
-.wf-test-run-btn:hover { opacity: 0.85; }
+.wf-test-run-btn:hover:not(:disabled) { background: var(--kr-bg-hover); }
 .wf-test-run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .wf-test-cancel-btn {
   font-size: var(--kr-fs-sm);
@@ -3174,23 +3026,21 @@
 }
 
 /* 0.7.0 Phase 5b — actionable CTA inside the "Exec disabled" warning.
-   Inverts the surrounding warning's tint so the button stands out as
-   the primary action, not part of the message. */
+   KT-1899 — a stronger warning tint, not a solid fill: one solid per screen. */
 .wf-allowlist-cta {
   padding: 4px 10px;
   font-size: var(--kr-fs-xs);
   font-weight: 600;
-  color: var(--kr-bg-base);
-  background: var(--kr-warning);
-  border: 1px solid var(--kr-warning);
+  color: var(--kr-text-primary);
+  background: rgba(var(--kr-warning-rgb), 0.14);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.55);
   border-radius: var(--kr-r-sm);
   cursor: pointer;
   white-space: nowrap;
-  transition: filter 0.15s ease;
 }
 
 .wf-allowlist-cta:hover {
-  filter: brightness(1.1);
+  background: rgba(var(--kr-warning-rgb), 0.22);
 }
 
 .wf-gate-form {
@@ -3496,16 +3346,16 @@
   padding: 1px 6px;
   font-size: var(--kr-fs-2xs, 10px);
   font-weight: 600;
-  color: var(--kr-bg-base);
-  background: var(--kr-warning);
-  border: 1px solid var(--kr-warning);
+  color: var(--kr-text-primary);
+  background: rgba(var(--kr-warning-rgb), 0.14);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.55);
   border-radius: var(--kr-r-sm);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .wf-undeclared-add-btn:hover {
-  filter: brightness(1.1);
+  background: rgba(var(--kr-warning-rgb), 0.22);
 }
 
 /* B6 (0.7.0 UX pass) — matrice "rollback fire conditions" inline.
@@ -3878,6 +3728,13 @@
   font-size: var(--kr-fs-base);
   font-family: inherit;
   font-weight: 600;
+}
+
+/* Same disabled look as `.btn:disabled` (styles/components.css); the button has
+   no hover/active rule, so nothing can light up while it is disabled. */
+.wf-next-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* ── Checkbox label ────────────────────────────────────── */
@@ -4764,7 +4621,9 @@
 
 .wf-steps-overview {
   display: grid;
-  grid-template-columns: minmax(280px, 0.85fr) minmax(340px, 1.15fr);
+  /* Two columns while they fit, else one: beside an open side panel the
+     detail narrows, and a fixed minimum would run under the panel. */
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: stretch;
   gap: var(--kr-sp-4);
   min-width: 0;
@@ -5257,22 +5116,8 @@
     padding: var(--kr-sp-6);
   }
 
-  .wf-detail-header {
-    flex-direction: column;
-  }
-
-  .wf-detail-heading,
-  .wf-detail-actions {
-    width: 100%;
-  }
-
-  /* In a column its 260px basis became a height the wrapped lines spread over. */
-  .wf-detail-heading {
-    flex: none;
-  }
-
-  .wf-detail-actions {
-    justify-content: flex-start;
+    .wf-detail-panel > .ui-detail-header {
+    margin: calc(-1 * var(--kr-sp-6)) calc(-1 * var(--kr-sp-6)) var(--kr-sp-6);
   }
 
   .wf-steps-section {
@@ -5639,16 +5484,6 @@
 .wf-gate-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.wf-gate-btn--approve {
-  border-color: rgba(var(--kr-success-rgb), 0.5);
-  color: var(--kr-success);
-  background: rgba(var(--kr-success-rgb), 0.08);
-}
-
-.wf-gate-btn--approve:hover:not(:disabled) {
-  background: rgba(var(--kr-success-rgb), 0.15);
 }
 
 .wf-gate-btn--changes {
@@ -6140,26 +5975,6 @@
   margin-bottom: var(--kr-sp-5);
 }
 
-.wf-starter-template-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 20px;
-  border: 1px solid rgba(var(--kr-success-rgb), 0.35);
-  background: rgba(var(--kr-success-rgb), 0.08);
-  color: var(--kr-success);
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.wf-starter-template-btn:hover {
-  background: rgba(var(--kr-success-rgb), 0.16);
-  border-color: rgba(var(--kr-success-rgb), 0.55);
-}
-
 /* ── ApiCall step card (wizard) ──────────────────────────── */
 
 .wf-apicall-card {
@@ -6357,12 +6172,16 @@
   gap: 6px;
   padding: 6px 14px;
   border-radius: var(--kr-r-sm);
-  border: 1px solid var(--kr-accent);
-  background: var(--kr-accent);
-  color: var(--kr-bg-base);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   font-size: var(--kr-fs-sm);
   font-weight: 500;
   cursor: pointer;
+}
+
+.wf-apicall-test-btn:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .wf-apicall-test-btn:disabled {
@@ -6934,14 +6753,6 @@
   margin-bottom: var(--kr-sp-4);
 }
 
-.automation-filter-empty {
-  padding: var(--kr-sp-8);
-  border: 1px dashed var(--kr-border);
-  border-radius: var(--kr-r-lg);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-xs);
-  text-align: center;
-}
 
 .quick-api-group-heading {
   display: flex;
@@ -7010,6 +6821,13 @@
 
 .qp-card[data-detail='true'] > .qp-card-header {
   flex: 1 1 220px;
+}
+
+/* KT-1898 — the detail header fills the command bar; the card draws the frame. */
+.qp-card[data-detail='true'] > .ui-detail-header {
+  flex: 1 0 100%;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .qp-card[data-detail='true'] > .qp-card-desc {
@@ -7301,7 +7119,6 @@
   background: rgba(var(--kr-error-rgb), 0.07);
 }
 
-.qp-card-tools .qph-cta,
 .qp-card-secondary-btn {
   display: inline-flex;
   align-items: center;
@@ -7319,7 +7136,6 @@
   cursor: pointer;
 }
 
-.qp-card-tools .qph-cta:hover,
 .qp-card-secondary-btn:hover:not(:disabled) {
   color: var(--kr-text-primary);
   border-color: var(--kr-border-strong);
@@ -7398,19 +7214,7 @@
 }
 .qp-launch-go-btn {
   align-self: flex-end;
-  font-size: var(--kr-fs-sm);
-  font-weight: 700;
-  padding: var(--kr-sp-3) var(--kr-sp-8);
-  border-radius: var(--kr-r-md);
-  border: none;
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
-.qp-launch-go-btn:disabled { opacity: 0.5; }
 
 .qp-syntax-hint {
   font-size: var(--kr-fs-xs);
@@ -7758,19 +7562,19 @@
   display: flex;
   justify-content: flex-end;
 }
+/* KT-1899 — one Apply per row: neutral, none of them is the wizard's action. */
 .wf-quickstart-apply-btn {
   padding: var(--kr-sp-1) var(--kr-sp-3);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
-  border: none;
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-radius-sm);
   font-size: var(--kr-fs-xs);
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease, filter 120ms ease;
 }
 .wf-quickstart-apply-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+  background: var(--kr-bg-hover);
 }
 .wf-quickstart-apply-btn:disabled {
   opacity: 0.4;
@@ -8234,12 +8038,18 @@
     align-items: stretch;
   }
 
+  /* KT-1870 — two rows instead of hiding move and delete: label and value,
+     then the active switch and the three buttons. */
   .prompt-variable-option {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) repeat(3, 26px);
   }
 
-  .prompt-variable-option > .wf-icon-btn {
-    display: none;
+  .prompt-variable-option > .prompt-variable-option-value {
+    grid-column: 2 / -1;
+  }
+
+  .prompt-variable-option > .prompt-variable-option-enabled {
+    grid-column: 1 / 3;
   }
 }
 
@@ -8254,67 +8064,6 @@
   }
 }
 
-/* KT-561 — the picker only exists in selection mode, so it must not shift the
-   row when it is absent. */
-.automation-resource-select {
-  flex: 0 0 auto;
-  margin-left: var(--kr-sp-3);
-  accent-color: var(--kr-accent);
-}
-
-.automation-resource-row .disc-item[data-multi-selected='true'] {
-  background: var(--kr-bg-hover);
-}
-
-/* An automation that is working, told on the card itself.
-   Kronn already knew which runs were active, but only inside a popover you
-   had to open — so the sidebar answered "something is running" and never
-   "which one".
-
-   Around the icon, never instead of it. Replacing the icon with a spinner
-   would hide the one thing that identifies the card, which is exactly what
-   the ring is there to tell you. It is also why the ring is a separate
-   layer: the icon may be a circle, a bolt or a letter, and none of those
-   read as rotating on their own. */
-.automation-resource-icon[data-running] {
-  position: relative;
-  color: var(--kr-accent);
-}
-
-.automation-resource-icon[data-running]::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border: 2px solid transparent;
-  border-top-color: var(--kr-accent);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-
-/* The state matters, the motion does not. Under reduced motion the ring
-   stays — closed and still — rather than disappearing: removing it would
-   take away the information along with the animation. */
-@media (prefers-reduced-motion: reduce) {
-  .automation-resource-icon[data-running]::after {
-    animation: none;
-    border-color: var(--kr-accent);
-    opacity: 0.55;
-  }
-}
-
-/* The icon is aria-hidden, so the running state needs its own text for a
-   screen reader — the ring alone announces nothing. */
-.automation-resource-running-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
 
 /* KT-1017 — Exec steps refused at run time until their inline code is fixed. */
 .wf-unsafe-badge { color: var(--kr-error); }

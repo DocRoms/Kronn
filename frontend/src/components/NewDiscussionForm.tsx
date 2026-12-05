@@ -1,5 +1,6 @@
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { AppLink } from './AppLink';
+import { Button } from './ui/Button';
 import { PAGE_PATHS, settingsSectionPath } from '../lib/routes';
 import { useAccessLevel } from '../hooks/useAccessLevel';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
@@ -31,6 +32,7 @@ import { externalAgentTargets } from '../lib/externalAgentIdentity';
 import { loadDefaultDiscussionProject, saveDefaultDiscussionProject } from '../lib/new-discussion-preferences';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
+import { primaryModifierLabel } from '../lib/platformKeys';
 import {
   applyEmojiReplacement,
   findEmojiQuery,
@@ -1638,9 +1640,12 @@ export function NewDiscussionForm({
         {entryMode === 'conversation' && (
           <div className="disc-new-footer">
             <span className="disc-new-footer-hint">{t('disc.createHint')}</span>
-            <button
+            {/* KT-1899 — the new discussion dialog's one primary action. */}
+            <Button
+              variant="primary"
+              size="lg"
               className="disc-create-btn"
-              data-ready={launchAgentNow ? launchReady : (!!newDiscPrompt.trim() || !!newDiscTitle.trim())}
+              icon={<MessageSquare size={14} />}
               onClick={handleCreate}
               // 0.8.6 phase 2 — disc-first mode allows submitting WITHOUT a
               // prompt (just a title) since the agent will be invited later.
@@ -1652,9 +1657,9 @@ export function NewDiscussionForm({
                   : !newDiscPrompt.trim() && !newDiscTitle.trim())
               }
             >
-              <MessageSquare size={14} /> {launchAgentNow ? t('disc.start') : t('disc.createEmpty')}
-              <span className="disc-create-shortcut">Ctrl+Enter</span>
-            </button>
+              {launchAgentNow ? t('disc.start') : t('disc.createEmpty')}
+              <span className="disc-create-shortcut">{t('disc.createShortcut', primaryModifierLabel())}</span>
+            </Button>
           </div>
         )}
       </div>

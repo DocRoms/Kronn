@@ -7,6 +7,7 @@ import {
   GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
 } from 'lucide-react';
 import { KronnMark } from '../components/KronnMark';
+import { Button } from '../components/ui/Button';
 import { FolderPicker } from '../components/setup/FolderPicker';
 import { AccessLevelControl } from '../components/AccessLevel';
 import { isNativeAgent, supportsAccessLevel } from '../lib/agentFullAccess';
@@ -23,7 +24,7 @@ interface Props {
 }
 
 export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
 
   const STEPS = [
     { id: 'agents', label: t('setup.step.agents'), icon: Cpu },
@@ -266,7 +267,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 <>
               <p className="setup-desc">
                 {installedCount > 0
-                  ? t('setup.agentsDetected', installedCount, installedCount > 1 ? 's' : '', installedCount > 1 ? 's' : '')
+                  ? tp('setup.agentsDetected', installedCount)
                   : t('setup.noAgentDetected')}
               </p>
 
@@ -305,8 +306,8 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                         </div>
                       ) : agent.runtime_available ? (
                         <div className="setup-agent-meta">
-                          <span style={{ color: 'var(--kr-success)' }}>runtime OK</span>
-                          <span className="text-ghost text-xs"> — via npx</span>
+                          <span style={{ color: 'var(--kr-success)' }}>{t('setup.runtimeOk')}</span>
+                          <span className="text-ghost text-xs"> — {t('setup.viaNpx')}</span>
                         </div>
                       ) : (
                         <div className="setup-agent-meta">
@@ -384,14 +385,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 ))}
               </div>
 
-              <button
-                className="setup-btn-primary"
-                onClick={handleAfterAgents}
-              >
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleAfterAgents}>
                 {installedCount > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}
-              </button>
+              </Button>
                 </>
               )}
             </div>
@@ -416,9 +414,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 </p>
               )}
               <p className="setup-desc">{t('setup.accessDefaultOff')}</p>
-              <button className="setup-btn-primary" onClick={handleGoToRepos}>
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleGoToRepos}>
                 {t('setup.continue')} <ChevronRight size={16} />
-              </button>
+              </Button>
             </div>
           )}
 
@@ -444,9 +442,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
               ) : displayRepos.length > 0 ? (
                 <>
                   <p className="setup-desc">
-                    {t('setup.reposFound', visibleRepos.length, visibleRepos.length > 1 ? 's' : '', visibleRepos.length > 1 ? 's' : '')}
+                    {tp('setup.reposFound', visibleRepos.length)}
                     {hiddenRepos.length > 0 && !showHidden && (
-                      <span className="text-faint"> {t('setup.hiddenRepos', hiddenRepos.length, hiddenRepos.length > 1 ? 's' : '')}</span>
+                      <span className="text-faint"> {tp('setup.hiddenRepos', hiddenRepos.length)}</span>
                     )}
                   </p>
                   <div className="setup-repo-list">
@@ -462,7 +460,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                             <span>{repo.branch}</span>
                             {repo.ai_configs.length > 0 && (
                               <span className="setup-badge-ai-config">
-                                {repo.ai_configs.length} config{repo.ai_configs.length > 1 ? 's' : ''} AI
+                                {tp('setup.aiConfigCount', repo.ai_configs.length)}
                               </span>
                             )}
                           </div>
@@ -473,7 +471,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <div className="flex-row gap-6 mt-4">
                     {hiddenRepos.length > 0 && (
                       <button className="btn btn-ghost btn-sm" onClick={() => setShowHidden(!showHidden)}>
-                        <Eye size={12} /> {t('setup.hiddenReposToggle', showHidden ? t('setup.hide') : t('setup.show'), hiddenRepos.length, hiddenRepos.length > 1 ? 's' : '', hiddenRepos.length > 1 ? 's' : '')}
+                        <Eye size={12} /> {tp('setup.hiddenReposToggle', hiddenRepos.length, showHidden ? t('setup.hide') : t('setup.show'))}
                       </button>
                     )}
                     {!showManualPath && (
@@ -533,14 +531,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 />
               )}
 
-              <button
-                className="setup-btn-primary"
-                onClick={() => setStep(3)}
-              >
+              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={() => setStep(3)}>
                 {visibleRepos.length > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}
-              </button>
+              </Button>
             </div>
             );
           })()}
@@ -563,11 +558,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <div className="setup-done-icon">&#x2713;</div>
                   <h2 className="setup-h2">{t('setup.configDone')}</h2>
                   <p className="setup-desc">
-                    {t('setup.summary', installedCount, installedCount > 1 ? 's' : '', repos.length, repos.length > 1 ? 's' : '', repos.length > 1 ? 's' : '')}
+                    {t('setup.summary', tp('setup.summaryAgents', installedCount), tp('setup.summaryRepos', repos.length))}
                   </p>
-                  <button className="setup-btn-primary" onClick={handleComplete}>
+                  <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleComplete}>
                     {t('setup.goToDashboard')} <ChevronRight size={16} />
-                  </button>
+                  </Button>
                 </>
               )}
             </div>

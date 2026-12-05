@@ -63,6 +63,10 @@ struct ImportPlan {
     bundled_directives: Vec<Directive>,
     bundled_profiles: Vec<AgentProfile>,
     bindings: Vec<BindingImportDecision>,
+    /// The file's config → plugin map, and the connections the created
+    /// resources name that this Kronn lacks (KT-2203).
+    connection_plugins: BTreeMap<String, String>,
+    connections: Vec<ConnectionImportNeed>,
     preview: ArtifactImportPreview,
     /// Distinct origins the bundle's Pages embed from, sorted.
     embed_origins: Vec<String>,
@@ -123,6 +127,7 @@ struct BundledFiles {
     skills: Vec<BundledSkill>,
     directives: Vec<Directive>,
     profiles: Vec<AgentProfile>,
+    connection_plugins: BTreeMap<String, String>,
 }
 
 fn kind_key(kind: ResourceKind) -> String {
@@ -174,6 +179,18 @@ fn canonical(mut value: Value, kind: ResourceKind) -> Value {
         }
     }
     value
+}
+
+/// KT-2206 — the import-copy history kind of a local object of `kind`.
+fn copy_kind(kind: ResourceKind) -> crate::db::resource_identities::CopyKind {
+    use crate::db::resource_identities::CopyKind;
+    match kind {
+        ResourceKind::Artifact => CopyKind::Page,
+        ResourceKind::Workflow => CopyKind::Workflow,
+        ResourceKind::QuickPrompt => CopyKind::QuickPrompt,
+        ResourceKind::QuickApi => CopyKind::QuickApi,
+        ResourceKind::QuickExec => CopyKind::QuickExec,
+    }
 }
 
 fn load_existing(conn: &Connection, kind: ResourceKind, id: &str) -> Result<Option<Value>> {
@@ -276,6 +293,7 @@ fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, Bu
         bail!("Unsupported Artifact bundle kind or version");
     }
     let skills = bundle.referenced_skills;
+    let connection_plugins = bundle.connection_plugins;
     let (directives, profiles) = (bundle.referenced_directives, bundle.referenced_profiles);
     let bundled_skill_ids: BTreeSet<String> = skills.iter().map(|skill| skill.id.clone()).collect();
     let mut resources = Vec::new();
@@ -351,6 +369,7 @@ fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, Bu
             skills,
             directives,
             profiles,
+            connection_plugins,
         },
     ))
 }
@@ -426,6 +445,44 @@ fn remap_value(
     skills: &SkillRemap<'_>,
     project_id: Option<&str>,
 ) -> Result<Value> {
+    let index = remap_index(map);
+    remap_value_counted(resource, map, skills, project_id, &|id| {
+        index.get(id).cloned()
+    })
+    .map(|(value, _)| value)
+}
+
+/// What each bundled id pasted in a text becomes, by lowercase source id
+/// (KT-2206): a text may write an id in either case.
+fn pasted_index<'a>(
+    ids: impl IntoIterator<Item = (&'a String, &'a String)>,
+) -> HashMap<String, String> {
+    ids.into_iter()
+        .map(|(source, target)| (source.to_ascii_lowercase(), target.clone()))
+        .collect()
+}
+
+/// [`pasted_index`] of a [`Remap`].
+fn remap_index(map: &Remap) -> HashMap<String, String> {
+    pasted_index(map.values().flatten())
+}
+
+/// No pasted id is rewritten: what a reused object's typed fields point to
+/// decides whether it must be copied, as before KT-2206.
+fn keep_pasted(_: &str) -> Option<String> {
+    None
+}
+
+/// [`remap_value`], with how many ids of bundled objects pasted in a step's
+/// text or a Quick Prompt's template it rewrote as `pasted` says (KT-2206).
+fn remap_value_counted(
+    resource: &Resource,
+    map: &Remap,
+    skills: &SkillRemap<'_>,
+    project_id: Option<&str>,
+    pasted: crate::core::export_report::Replace<'_>,
+) -> Result<(Value, usize)> {
+    let mut pasted_ids = 0;
     let mut value = resource.value.clone();
     if resource.kind != ResourceKind::Artifact {
         value["project_id"] = json!(project_id);
@@ -467,6 +524,7 @@ fn remap_value(
                 if let Some(payload) = step.json_data_payload.as_mut() {
                     crate::core::skill_bundle::remap_payload(payload, skills.ids);
                 }
+                pasted_ids += crate::core::export_report::replace_pasted_ids(step, pasted)?;
             }
             let maps = crate::workflows::refs::RefRemaps {
                 pages: &map[&ResourceKind::Artifact],
@@ -488,6 +546,10 @@ fn remap_value(
         }
         ResourceKind::QuickPrompt => {
             let mut prompt: QuickPrompt = serde_json::from_value(value)?;
+            pasted_ids += crate::core::export_report::replace_pasted_ids_in_text(
+                &mut prompt.prompt_template,
+                pasted,
+            );
             crate::core::skill_bundle::remap_ids(&mut prompt.skill_ids, skills.ids);
             skills
                 .bindings
@@ -503,7 +565,7 @@ fn remap_value(
         }
         _ => {}
     }
-    Ok(value)
+    Ok((value, pasted_ids))
 }
 
 fn execution_requirements(
@@ -513,18 +575,26 @@ fn execution_requirements(
     project_id: Option<&str>,
 ) -> Result<Vec<ArtifactImportWarning>> {
     let mut references = BTreeSet::new();
-    let mut collect = |value: &Value| {
+    // A created resource's connections are listed, with what to bind them
+    // to, by `connection_import::needs` (KT-2203); a reused one stays as it is.
+    let mut collect = |value: &Value, connections: bool| {
         for field in [
             "skill_ids",
             "profile_ids",
             "directive_ids",
             "mcp_config_ids",
         ] {
+            if field == "mcp_config_ids" && !connections {
+                continue;
+            }
             if let Some(ids) = value[field].as_array() {
                 for id in ids.iter().filter_map(Value::as_str) {
                     references.insert((field.to_owned(), id.to_owned()));
                 }
             }
+        }
+        if !connections {
+            return;
         }
         for id in [
             value["connection_id"].as_str(),
@@ -547,14 +617,15 @@ fn execution_requirements(
         } else {
             &item.source.value
         };
+        let connections = item.entry.disposition != ArtifactImportDisposition::Create;
         if item.source.kind == ResourceKind::Workflow {
             for group in ["steps", "on_failure"] {
                 for step in value[group].as_array().into_iter().flatten() {
-                    collect(step);
+                    collect(step, connections);
                 }
             }
         } else if item.source.kind != ResourceKind::Artifact {
-            collect(value);
+            collect(value, connections);
         }
     }
     let mut warnings = Vec::new();
@@ -611,33 +682,48 @@ fn execution_requirements(
     Ok(warnings)
 }
 
+/// The connections the resources this import creates name that this Kronn
+/// lacks (KT-2203). A reused resource keeps what it has.
+fn created_connection_needs(
+    conn: &Connection,
+    planned: &[PlannedResource],
+    plugins: &BTreeMap<String, String>,
+    project_id: Option<&str>,
+) -> Result<Vec<ConnectionImportNeed>> {
+    let created = |kind: ResourceKind| {
+        planned.iter().filter(move |item| {
+            item.source.kind == kind && item.entry.disposition == ArtifactImportDisposition::Create
+        })
+    };
+    let workflows: Vec<Workflow> = created(ResourceKind::Workflow)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    let quick_prompts: Vec<QuickPrompt> = created(ResourceKind::QuickPrompt)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    let quick_apis: Vec<QuickApi> = created(ResourceKind::QuickApi)
+        .map(|item| serde_json::from_value(item.source.value.clone()))
+        .collect::<Result<_, _>>()?;
+    crate::core::connection_import::needs(
+        conn,
+        &crate::core::connection_import::Imported {
+            workflows: workflows.iter().collect(),
+            quick_prompts: quick_prompts.iter().collect(),
+            quick_apis: quick_apis.iter().collect(),
+            plugins,
+        },
+        project_id,
+    )
+}
+
 fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<ImportPlan> {
     let (resources, files) = parse_resources(request)?;
     let BundledFiles {
         skills: bundled_skills,
         directives: bundled_directives,
         profiles: bundled_profiles,
+        connection_plugins,
     } = files;
-    let bindings = crate::core::binding_bundle::plan(&bundled_directives, &bundled_profiles)
-        .map_err(anyhow::Error::msg)?;
-    // A preview knows only the ids of what it reuses.
-    let predicted_bindings = crate::core::binding_bundle::predicted_ids(&bindings);
-    let skills = crate::core::skill_bundle::plan(
-        &bundled_skills,
-        &request.skill_choices,
-        request.project_id.as_deref(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    let bundled_skill_ids: BTreeSet<String> = bundled_skills
-        .iter()
-        .map(|skill| skill.id.clone())
-        .collect();
-    let predicted_skill_ids = crate::core::skill_bundle::predicted_ids(&skills);
-    let skill_remap = SkillRemap {
-        bundled: &bundled_skill_ids,
-        ids: &predicted_skill_ids,
-        bindings: &predicted_bindings,
-    };
     let embed_origins = bundle_embed_origins(&resources);
     if let Some(project) = &request.project_id {
         if crate::db::projects::get_project(conn, project)?.is_none() {
@@ -671,6 +757,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         crate::db::resource_identities::project_key(conn, request.project_id.as_deref())?;
     let mut planned = Vec::new();
     let mut observations = Vec::new();
+    // KT-2206 — source id → the local object an earlier import made of it:
+    // that import pasted its id where the file pastes the source's.
+    let mut earlier_copies = HashMap::new();
     for source in resources {
         let key = (source.kind, source.id.clone());
         let choice = choices.get(&key);
@@ -687,6 +776,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                 &kind_key(source.kind),
                 source.slug(),
             )?;
+            if let Some(id) = &prior_identity {
+                earlier_copies.insert(source.id.to_ascii_lowercase(), id.clone());
+            }
             observations
                 .push(json!({"kind":source.kind,"id":source.id,"prior_identity":prior_identity}));
             planned.push(PlannedResource {
@@ -768,6 +860,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                 (ArtifactImportDisposition::Create, "missing")
             };
         let existing_id = candidate.as_ref().map(|(id, _)| id.clone());
+        if let Some(id) = &existing_id {
+            earlier_copies.insert(source.id.to_ascii_lowercase(), id.clone());
+        }
         let target_id = if disposition == ArtifactImportDisposition::Create {
             Uuid::new_v4().to_string()
         } else {
@@ -791,37 +886,119 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             explicit: choice.map(|c| c.action),
         });
     }
+    // KT-2206 — a skill, directive or profile an earlier import of this file
+    // wrote names, where the file pastes the id of an object it carries, a
+    // copy some earlier import made of that very object, and nothing else.
+    // The history keeps every copy: a text reused by a later import still
+    // names the copy it was first wired to — while that copy exists in the
+    // destination project. A deleted copy makes the text another text: a
+    // skill becomes a conflict, a directive or profile is created again.
+    let history = crate::db::resource_identities::import_copies(
+        conn,
+        &project_key,
+        request.project_id.as_deref(),
+        planned.iter().map(|item| item.source.id.as_str()),
+    )?;
+    // What this plan itself reuses is this import's target, whoever owns it
+    // (a global copy a project import falls back to, an explicit Reuse
+    // choice): a text naming it is wired right. A Reuse target is the
+    // candidate `earlier_copies` holds for that source (`target_id` =
+    // `existing_id`). Any other earlier copy counts only through `history`,
+    // which every Artifact import fills (`commit_plan`). An identity another
+    // writer made (repository sync, Quick API or Prompt routes) has no history
+    // row, so a text naming it shows as a conflict, never wired wrong. A copy
+    // found through the global fallback, or reached as a Conflict this plan
+    // does not reuse, does not count.
+    let reused: HashMap<String, &str> = planned
+        .iter()
+        .filter(|item| item.entry.disposition == ArtifactImportDisposition::Reuse)
+        .map(|item| (item.source.id.to_ascii_lowercase(), item.target_id.as_str()))
+        .collect();
+    let copy_of = |file: &str, local: &str| {
+        reused
+            .get(file)
+            .is_some_and(|target| target.eq_ignore_ascii_case(local))
+            || history.contains(&(file.to_owned(), local.to_owned()))
+    };
+    let bindings =
+        crate::core::binding_bundle::plan_pasted(&bundled_directives, &bundled_profiles, &copy_of)
+            .map_err(anyhow::Error::msg)?;
+    // A preview knows only the ids of what it reuses.
+    let predicted_bindings = crate::core::binding_bundle::predicted_ids(&bindings);
+    let skills = crate::core::skill_bundle::plan_pasted(
+        &bundled_skills,
+        &request.skill_choices,
+        request.project_id.as_deref(),
+        &copy_of,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let bundled_skill_ids: BTreeSet<String> = bundled_skills
+        .iter()
+        .map(|skill| skill.id.clone())
+        .collect();
+    let predicted_skill_ids = crate::core::skill_bundle::predicted_ids(&skills);
+    let skill_remap = SkillRemap {
+        bundled: &bundled_skill_ids,
+        ids: &predicted_skill_ids,
+        bindings: &predicted_bindings,
+    };
     let mut issues = Vec::new();
     // A reused publisher must not keep pointing at the old Artifact. Propagate
     // required copies through the graph until no retained definition changes.
     for _ in 0..=planned.len() {
         let map = remap_for(&planned);
+        let index = remap_index(&map);
         let mut changed = false;
         for item in &mut planned {
-            let remapped = remap_value(
-                &item.source,
-                &map,
-                &skill_remap,
-                request.project_id.as_deref(),
-            )?;
             if item.entry.disposition == ArtifactImportDisposition::Create {
                 continue;
             }
-            if item.explicit.is_none()
-                && item.candidate.as_ref().is_some_and(|candidate| {
-                    canonical(candidate.clone(), item.source.kind)
-                        == canonical(remapped.clone(), item.source.kind)
-                })
-            {
+            let remap = |pasted: crate::core::export_report::Replace<'_>| {
+                remap_value_counted(
+                    &item.source,
+                    &map,
+                    &skill_remap,
+                    request.project_id.as_deref(),
+                    pasted,
+                )
+                .map(|(value, _)| canonical(value, item.source.kind))
+            };
+            let remapped = remap(&keep_pasted)?;
+            // KT-2206 — what an earlier import of this file wrote is the
+            // file with its pasted ids rewritten to that import's copies. It
+            // is reused only when they are this import's copies too.
+            let (identical, rewired) = match &item.candidate {
+                Some(candidate) if item.explicit.is_none() => {
+                    let candidate = canonical(candidate.clone(), item.source.kind);
+                    let identical =
+                        candidate == remapped || candidate == remap(&|id| index.get(id).cloned())?;
+                    let rewired =
+                        !identical && candidate == remap(&|id| earlier_copies.get(id).cloned())?;
+                    (identical, rewired)
+                }
+                _ => (false, false),
+            };
+            if identical {
                 item.entry.disposition = ArtifactImportDisposition::Reuse;
                 item.entry.reason = "identical".into();
+                continue;
+            }
+            // It pastes the earlier copy of an object this import copies
+            // again (a root Artifact is new on each import): reused, the new
+            // copies would call or write into the old ones. Copied, as a
+            // typed dependency that moves is.
+            if rewired {
+                item.entry.disposition = ArtifactImportDisposition::Create;
+                item.entry.reason = "retargeted".into();
+                item.target_id = Uuid::new_v4().to_string();
+                changed = true;
                 continue;
             }
             let mut source_scoped = item.source.value.clone();
             if item.source.kind != ResourceKind::Artifact {
                 source_scoped["project_id"] = json!(request.project_id);
             }
-            if canonical(remapped, item.source.kind) != canonical(source_scoped, item.source.kind) {
+            if remapped != canonical(source_scoped, item.source.kind) {
                 if item.explicit == Some(ArtifactImportAction::Reuse) {
                     issues.push(format!(
                         "{} must be copied because its dependency destination changes",
@@ -841,6 +1018,32 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     }
     issues.sort();
     issues.dedup();
+    let map = remap_for(&planned);
+    let index = remap_index(&map);
+    let pasted = |id: &str| index.get(id).cloned();
+    let mut pasted_ids_replaced = 0;
+    for item in &planned {
+        if item.entry.disposition == ArtifactImportDisposition::Create {
+            pasted_ids_replaced += remap_value_counted(
+                &item.source,
+                &map,
+                &skill_remap,
+                request.project_id.as_deref(),
+                &pasted,
+            )?
+            .1;
+        }
+    }
+    pasted_ids_replaced += crate::core::export_report::replace_pasted_ids_in_files(
+        crate::core::export_report::BundledFiles {
+            skills: &mut bundled_skills.clone(),
+            skill_decisions: &skills,
+            directives: &mut bundled_directives.clone(),
+            profiles: &mut bundled_profiles.clone(),
+            binding_decisions: &bindings,
+        },
+        &pasted,
+    );
     for item in &mut planned {
         if item.entry.disposition != ArtifactImportDisposition::Create {
             continue;
@@ -871,8 +1074,17 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         &bundled_skill_ids,
         request.project_id.as_deref(),
     )?;
+    let connections = created_connection_needs(
+        conn,
+        &planned,
+        &connection_plugins,
+        request.project_id.as_deref(),
+    )?;
+    // The connections to bind are part of what was reviewed; the choices
+    // made for them are checked against this Kronn when the import commits.
+    let connection_keys: Vec<_> = connections.iter().map(|n| (&n.kind, &n.id)).collect();
     let digest = Sha256::digest(serde_json::to_vec(&json!({
-        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills
+        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills,"connections":connection_keys
     }))?).iter().fold(String::with_capacity(64), |mut result, byte| {
         write!(&mut result, "{byte:02x}").expect("writing to String"); result
     });
@@ -891,6 +1103,8 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         embed_origins: Vec::new(),
         skills: skills.clone(),
         bindings: bindings.clone(),
+        connections: connections.clone(),
+        pasted_ids_replaced: u32::try_from(pasted_ids_replaced).unwrap_or(u32::MAX),
     };
     Ok(ImportPlan {
         resources: planned,
@@ -899,6 +1113,8 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         bundled_directives,
         bundled_profiles,
         bindings,
+        connection_plugins,
+        connections,
         preview,
         embed_origins,
     })
@@ -1087,13 +1303,40 @@ fn commit_plan(
     request: &ArtifactImportRequest,
 ) -> Result<ArtifactImportResult> {
     let map = remap_for(&plan.resources);
+    let index = remap_index(&map);
     let now = Utc::now();
     let project_key =
         crate::db::resource_identities::project_key(tx, request.project_id.as_deref())?;
+    // KT-2203 — the connection choices are checked before any file below is
+    // written. What stays to configure (a pair of another agent, a Quick
+    // Prompt stored without its connection) goes through, in `notes`.
+    let connections = crate::core::connection_import::ConnectionRemap::new(
+        tx,
+        &plan.connections,
+        &request.connection_choices,
+    )?;
+    let mut connection_notes = Vec::new();
+    // KT-2206 — the skills, directives and profiles it creates name the
+    // copies the file brings, as the scripts do.
+    let (mut bundled_skills, mut bundled_directives, mut bundled_profiles) = (
+        plan.bundled_skills.clone(),
+        plan.bundled_directives.clone(),
+        plan.bundled_profiles.clone(),
+    );
+    crate::core::export_report::replace_pasted_ids_in_files(
+        crate::core::export_report::BundledFiles {
+            skills: &mut bundled_skills,
+            skill_decisions: &plan.skills,
+            directives: &mut bundled_directives,
+            profiles: &mut bundled_profiles,
+            binding_decisions: &plan.bindings,
+        },
+        &|id| index.get(id).cloned(),
+    );
     // Skills are files, written first: a later failure leaves them, and the
     // next import of this bundle reuses them.
     let mut skill_ids = crate::core::skill_bundle::apply(
-        &plan.bundled_skills,
+        &bundled_skills,
         &plan.skills,
         request.project_id.as_deref(),
     )
@@ -1113,9 +1356,12 @@ fn commit_plan(
         .iter()
         .map(|skill| skill.id.clone())
         .collect();
-    let binding_ids =
-        crate::core::binding_bundle::apply(&plan.bundled_directives, &plan.bundled_profiles)
-            .map_err(anyhow::Error::msg)?;
+    let binding_ids = crate::core::binding_bundle::apply_decided(
+        &bundled_directives,
+        &bundled_profiles,
+        &plan.bindings,
+    )
+    .map_err(anyhow::Error::msg)?;
     let skill_remap = SkillRemap {
         bundled: &bundled_skill_ids,
         ids: &skill_ids,
@@ -1142,7 +1388,14 @@ fn commit_plan(
         let mut shadowing: Option<(&str, &str, String)> = None;
         match item.source.kind {
             ResourceKind::QuickPrompt => {
-                let prompt: QuickPrompt = serde_json::from_value(value)?;
+                let mut prompt: QuickPrompt = serde_json::from_value(value)?;
+                connections.apply_to_quick_prompt(&mut prompt);
+                connection_notes.extend(
+                    crate::core::connection_import::clear_unusable_prompt_connection(
+                        tx,
+                        &mut prompt,
+                    )?,
+                );
                 crate::db::quick_prompts::insert_quick_prompt(tx, &prompt)?;
                 shadowing = Some(("prompt", "Quick Prompt", prompt.name));
             }
@@ -1150,11 +1403,14 @@ fn commit_plan(
                 // Retarget to a local API config for the same plugin, reusing
                 // the same rebind the legacy workflow-import endpoint uses.
                 let mut api: QuickApi = serde_json::from_value(value)?;
-                super::super::workflows::rebind_quick_api_config(
+                connections.apply_to_quick_api(&mut api);
+                super::super::workflows::rebind_quick_api_config_except(
                     tx,
                     &mut api,
                     request.project_id.as_deref(),
+                    &connections,
                 );
+                connection_notes.extend(crate::core::connection_import::quick_api_note(tx, &api)?);
                 crate::db::quick_apis::insert_quick_api(tx, &api)?;
                 shadowing = Some(("qa", "Quick API", api.name));
             }
@@ -1173,16 +1429,20 @@ fn commit_plan(
                     step.gate_notify_url = None;
                     resolve_step_requirements(step);
                 }
-                super::super::workflows::rebind_api_configs(
+                connections.apply_to_workflow(&mut workflow, &plan.connection_plugins);
+                for steps in [&mut workflow.steps, &mut workflow.on_failure] {
+                    super::super::workflows::rebind_api_configs_except(
+                        tx,
+                        steps,
+                        request.project_id.as_deref(),
+                        &connections,
+                    );
+                }
+                connection_notes.extend(crate::workflows::connection_pairs::import_notes(
                     tx,
-                    &mut workflow.steps,
-                    request.project_id.as_deref(),
-                );
-                super::super::workflows::rebind_api_configs(
-                    tx,
-                    &mut workflow.on_failure,
-                    request.project_id.as_deref(),
-                );
+                    &workflow,
+                    &plan.connection_plugins,
+                )?);
                 crate::db::workflows::insert_workflow(tx, &workflow)?;
                 crate::db::workflows::mark_auto_disabled(
                     tx,
@@ -1207,6 +1467,17 @@ fn commit_plan(
             )?;
         }
     }
+    // KT-2206 — the next imports of this file know what this one wired each
+    // object it carries to, copied or reused.
+    for item in &plan.resources {
+        crate::db::resource_identities::record_import_copy(
+            tx,
+            &project_key,
+            copy_kind(item.source.kind),
+            &item.source.id,
+            &item.target_id,
+        )?;
+    }
     let mut root = None;
     for (index, item) in plan.resources.iter().enumerate() {
         if item.source.kind != ResourceKind::Artifact
@@ -1229,6 +1500,7 @@ fn commit_plan(
         allowed_embed_origins: Vec::new(),
         not_allowed_embed_origins: Vec::new(),
         embed_origins_error: None,
+        connection_notes,
     })
 }
 
@@ -1247,6 +1519,7 @@ pub fn import_shipped_in_transaction(
         preview_digest: None,
         allow_embed_origins: Vec::new(),
         skill_choices: Vec::new(),
+        connection_choices: Vec::new(),
     };
     request.choices = parse_resources(&request)?
         .0
@@ -1389,6 +1662,7 @@ mod model_id_guard_tests {
                     preview_digest: None,
                     allow_embed_origins: vec![],
                     skill_choices: vec![],
+                    connection_choices: vec![],
                 }),
             )
             .await;
@@ -1415,6 +1689,7 @@ mod model_id_guard_tests {
             preview_digest: None,
             allow_embed_origins: vec![],
             skill_choices: vec![],
+            connection_choices: vec![],
         };
         parse_resources(&request).expect("a plain id is accepted");
     }

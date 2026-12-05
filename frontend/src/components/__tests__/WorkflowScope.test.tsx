@@ -105,7 +105,7 @@ describe('WorkflowAccessChip (KT-2185)', () => {
     const chip = await screen.findByTestId('wf-access-chip');
     expect(chip.textContent).toContain('trust.level.trusted');
     expect(chip.getAttribute('aria-expanded')).toBe('false');
-    expect(chip.getAttribute('aria-controls')).toBe('wf-access-panel');
+    expect(chip.getAttribute('aria-controls')).toBe('detail-panel-workflow');
     expect(screen.queryByTestId('wf-access-chip-attention')).toBeNull();
     fireEvent.click(chip);
     expect(onOpen).toHaveBeenCalledTimes(1);

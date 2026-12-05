@@ -60,7 +60,7 @@ describe('TechDebtTimelineEntry', () => {
     await screen.findByTestId('audit-timeline-td-open-review');
     const link = screen.getByTestId('audit-timeline-td-open-file');
     expect(link).toHaveClass('td-link-btn');
-    expect(screen.getByTestId('audit-timeline-td-open-review')).toHaveClass('td-primary-btn');
+    expect(screen.getByTestId('audit-timeline-td-open-review')).toHaveAttribute('data-variant', 'neutral');
     fireEvent.click(link);
     expect(onOpenFile).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('td-review')).toBeNull();

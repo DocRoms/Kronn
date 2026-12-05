@@ -93,10 +93,13 @@ pub enum TrustApproval {
     ValidationsUnconfined,
     /// Agents running with the host's rights.
     HostAccess,
+    /// A workflow step driving the owner's Chrome, with every session they
+    /// have logged in (`agent_settings.owner_browser`).
+    OwnerBrowser,
 }
 
 impl TrustApproval {
-    pub const ALL: [TrustApproval; 8] = [
+    pub const ALL: [TrustApproval; 9] = [
         Self::QuickExecLine,
         Self::ExecStepLine,
         Self::RoomScopeRead,
@@ -105,6 +108,7 @@ impl TrustApproval {
         Self::CodeWriteOtherProject,
         Self::ValidationsUnconfined,
         Self::HostAccess,
+        Self::OwnerBrowser,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -117,6 +121,7 @@ impl TrustApproval {
             Self::CodeWriteOtherProject => "code_write_other_project",
             Self::ValidationsUnconfined => "validations_unconfined",
             Self::HostAccess => "host_access",
+            Self::OwnerBrowser => "owner_browser",
         }
     }
 

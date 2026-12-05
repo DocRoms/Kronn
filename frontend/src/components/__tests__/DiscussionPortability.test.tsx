@@ -49,12 +49,9 @@ const discussion: Discussion = {
 };
 
 describe('discussion portability UI', () => {
-  // KT-581 — export left the header with the panel buttons: the header now
-  // describes the discussion, it no longer acts on it. The behaviour itself
-  // (call the API, hand the blob to the browser, report the outcome) moved to
-  // DiscussionsPage, which owns the strip that triggers it. Asserting it from
-  // a header that no longer carries the button would test nothing.
-  it('no longer exposes the export action from the header', () => {
+  // KT-1898 — export is an entry of the header's "…" menu, before Delete.
+  it('exports from the header\'s "…" menu', () => {
+    const onExport = vi.fn();
     render(
       <ChatHeader
         discussion={discussion}
@@ -63,6 +60,8 @@ describe('discussion portability UI', () => {
         sending={false}
         onOpenDetails={noop}
         onToggleSidebar={noop}
+        onExport={onExport}
+        onDelete={noop}
         onDiscussionUpdated={noop}
         onAgentSwitch={noop}
         toast={vi.fn()}
@@ -70,6 +69,9 @@ describe('discussion portability UI', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: 'disc.portability.export' })).toBeNull();
+    fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.portability.export' }));
+    expect(onExport).toHaveBeenCalledTimes(1);
   });
 
   it('passes the selected JSON bundle to the sidebar import action once', async () => {

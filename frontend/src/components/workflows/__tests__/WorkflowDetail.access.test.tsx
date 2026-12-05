@@ -54,14 +54,14 @@ describe('WorkflowDetail — Accès', () => {
     renderDetail();
     const chip = await screen.findByTestId('wf-access-chip');
     expect(chip.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(screen.queryByTestId('detail-panel-workflow')).toBeNull();
     expect(screen.queryByTestId('access-control-workflow')).toBeNull();
     expect(screen.queryByTestId('workflow-scope-editor')).toBeNull();
 
     fireEvent.click(chip);
     expect(chip.getAttribute('aria-expanded')).toBe('true');
-    const panel = screen.getByTestId('wf-access-panel');
-    expect(panel.id).toBe('wf-access-panel');
+    const panel = screen.getByTestId('detail-panel-workflow');
+    expect(panel.id).toBe('detail-panel-workflow');
     expect(within(panel).getByTestId('access-panel').getAttribute('data-kind')).toBe('workflow');
     const control = await within(panel).findByTestId('access-control-workflow');
     expect(within(control).getByTestId('access-origin').textContent).toBe('access.origin.inherited.instance');
@@ -75,11 +75,11 @@ describe('WorkflowDetail — Accès', () => {
     const chip = await screen.findByTestId('wf-access-chip');
     fireEvent.click(chip);
     fireEvent.click(chip);
-    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(screen.queryByTestId('detail-panel-workflow')).toBeNull();
     fireEvent.click(chip);
-    expect(screen.getByTestId('wf-access-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('detail-panel-workflow')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('wf-access-panel')).toBeNull();
+    expect(screen.queryByTestId('detail-panel-workflow')).toBeNull();
     expect(chip.getAttribute('aria-expanded')).toBe('false');
   });
 });

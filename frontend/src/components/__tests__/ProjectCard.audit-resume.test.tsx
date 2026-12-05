@@ -51,7 +51,7 @@ const PROJECT: Project = {
   ai_config: { detected: false, configs: [] },
   audit_status: 'NoTemplate',
   ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
-  created_at: '2026-01-01T00:00:00Z',
+  pinned: false, created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
 
@@ -261,6 +261,8 @@ describe('ProjectCard — audit resume after refresh (0.8.3 #280-fix)', () => {
     // resolved promise directly instead of using findBy*, which polls using
     // those frozen timers and can therefore time out.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // KT-1900 — the outcome chip sits in the side panel the header's « Details » opens.
+    fireEvent.click(screen.getByTestId('project-details-toggle'));
     const outcome = screen.getByTestId('project-audit-outcome');
     expect(outcome.textContent).toContain(label);
 

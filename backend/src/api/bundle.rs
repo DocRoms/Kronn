@@ -378,6 +378,18 @@ async fn create_bundle_as(
         });
     }
 
+    if writer == crate::api::workflows::WorkflowWriter::Agent
+        && (crate::api::workflows::grants_owner_browser(&wf_to_insert.steps, &[])
+            || crate::api::workflows::grants_owner_browser(&wf_to_insert.on_failure, &[])
+            || prepared_children.iter().any(|child| {
+                crate::api::workflows::grants_owner_browser(&child.steps, &[])
+                    || crate::api::workflows::grants_owner_browser(&child.on_failure, &[])
+            }))
+    {
+        return Json(ApiResponse::err(
+            crate::api::workflows::AGENT_OWNER_BROWSER_REFUSAL,
+        ));
+    }
     for child in &mut prepared_children {
         mark_bundle_lines(&mut child.steps, writer);
         mark_bundle_lines(&mut child.on_failure, writer);
@@ -690,6 +702,41 @@ fn mark_bundle_lines(
     }
     crate::api::workflows::mark_line_writers(steps, &[], writer);
     crate::api::workflows::clear_stale_approvals(steps);
+}
+
+#[cfg(test)]
+mod owner_browser_tests {
+    use super::*;
+
+    /// A bundle sent by an agent cannot give a step the owner's browser, on the
+    /// workflow or on a child; nothing is written.
+    #[tokio::test]
+    async fn an_agent_bundle_cannot_give_a_step_the_owner_browser() {
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().expect("db"));
+        let state = AppState::new_defaults(
+            std::sync::Arc::new(tokio::sync::RwLock::new(
+                crate::core::config::default_config(),
+            )),
+            db,
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let request: BundleRequest = serde_json::from_value(serde_json::json!({
+            "workflow": {
+                "name": "bundled", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [{
+                    "name": "browse", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                    "prompt_template": "go", "agent_settings": {"owner_browser": true},
+                }],
+            },
+        }))
+        .unwrap();
+        let Json(refused) =
+            create_bundle_as(state, request, crate::api::workflows::WorkflowWriter::Agent).await;
+        assert_eq!(
+            refused.error.as_deref(),
+            Some(crate::api::workflows::AGENT_OWNER_BROWSER_REFUSAL)
+        );
+    }
 }
 
 #[cfg(test)]

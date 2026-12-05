@@ -4,7 +4,7 @@ Kronn's **Settings → Agents → External API mode** manages named connections 
 OpenAI-compatible chat services. LiteLLM, NVIDIA and OpenRouter provide endpoint
 presets; `Other` uses the same contract for an operator-supplied service. Every
 connection owns a display name, a unique discussion alias, an endpoint and
-optional Economy, Default and Reasoning models. [src: file: frontend/src/components/settings/AgentsSection.tsx:1990-2006#ExternalApiSection]
+optional Economy, Default and Reasoning models. [src: file: frontend/src/components/settings/AgentsSection.tsx:2008-2024#ExternalApiSection]
 [src: file: backend/src/models/external_api_connection.rs:11-20#ExternalApiConnection]
 
 The required HTTP surface is `GET /v1/models` plus
@@ -46,7 +46,7 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:254#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:255#modelsUnlocked]
    [src: file: frontend/src/components/settings/ExternalApiSection.tsx:685-691#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
@@ -125,7 +125,7 @@ encrypted with the instance key in the `stored_credentials` table since 0.14.3
 `config.toml` without them. `#[ts(skip)]` only keeps the value out of the
 generated TypeScript model. See [key-management.md](key-management.md).
 [src: file: backend/src/core/credential_store.rs:347-350#sync_for_save]
-[src: file: backend/src/models/setup.rs:1360-1365#ApiKey]
+[src: file: backend/src/models/setup.rs:1370-1375#ApiKey]
 
 Deletion is not transactional across SQLite and the local configuration. Kronn
 deletes the connection row first, then removes the matching token entry from a
@@ -149,7 +149,7 @@ the shared selector, and creation persists the connection-qualified initial
 target rather than only the generic `Custom` wire type.
 [src: file: frontend/src/components/NewDiscussionForm.tsx:227-238#launchTargets]
 [src: file: frontend/src/lib/externalAgentIdentity.ts:63-79#externalAgentTargets]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:663-670#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:670-677#initialTargets]
 
 Discussion headers, messages and comparison views recover the provider name
 from that durable `MessageTarget.connection_id`; editable titles are not the
@@ -157,7 +157,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:16315-16346#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:16518-16549#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
@@ -196,7 +196,7 @@ At startup, Kronn backfills the former single LiteLLM and NVIDIA settings into
 stable named connections. The insertion is idempotent and preserves a
 connection already created or edited through the new workflow. The canonical
 NVIDIA legacy row also receives the hosted default endpoint when its former
-configuration did not contain one. [src: file: backend/src/lib.rs:446-469#bootstrap_external_api_connections]
+configuration did not contain one. [src: file: backend/src/lib.rs:449-472#bootstrap_external_api_connections]
 [src: file: backend/src/db/external_api_connections.rs:433-464#backfill_legacy_config]
 
 The canonical LiteLLM and NVIDIA named cards are now the source of truth for
@@ -206,7 +206,7 @@ previously saved connection values into the compatibility configuration still
 read by the runner. This prevents selector tooltips and executions from keeping
 stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2177-2181#sync_runtime_config]
 [src: file: backend/src/db/external_api_connections.rs:44-69#sync_runtime_config]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:2005-2010#onModelTiersChanged]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:2023-2028#onModelTiersChanged]
 
 The former standalone LiteLLM settings card (`LiteLlmCard`) and its frontend
 client were removed (KT-668): nothing mounted them, and the named connection
@@ -249,7 +249,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2323-2325#check_token]
+  [src: file: backend/src/lib.rs:2337-2339#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -260,7 +260,7 @@ those tokens ahead of the call.
   the heuristic redaction of stored run output, 240 characters at most) and the
   date of its last good probe or good call. The card shows them
   (`McpConfigDisplay.token_check`).
-  [src: file: backend/src/db/mcps.rs:670-690#record_token_check]
+  [src: file: backend/src/db/mcps.rs:686-706#record_token_check]
 - **A refused probe is a refused call.** The probe runs `track_outcome`, so a 401,
   a 403 that blames the credential or a refused OAuth refresh flags the
   connection exactly as in KT-1524 (`mcp_auth_failures`, the "token refused"
@@ -317,8 +317,8 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:19922-19931#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6221-6236#call_agent_list]
+  [src: file: backend/src/api/orchestration.rs:20480-20489#task_worker_catalogue]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6231-6246#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:452-481#usable_connections]

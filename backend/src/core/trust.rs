@@ -19,7 +19,8 @@ pub fn minimum_level(approval: TrustApproval) -> TrustLevel {
         | TrustApproval::ValidationsDocker => TrustLevel::Trusted,
         TrustApproval::CodeWriteOtherProject
         | TrustApproval::ValidationsUnconfined
-        | TrustApproval::HostAccess => TrustLevel::Full,
+        | TrustApproval::HostAccess
+        | TrustApproval::OwnerBrowser => TrustLevel::Full,
     }
 }
 
@@ -84,7 +85,12 @@ mod tests {
         ] {
             assert!(grants(TrustLevel::Trusted, approval), "{approval:?}");
         }
-        for approval in [CodeWriteOtherProject, ValidationsUnconfined, HostAccess] {
+        for approval in [
+            CodeWriteOtherProject,
+            ValidationsUnconfined,
+            HostAccess,
+            OwnerBrowser,
+        ] {
             assert!(
                 !grants(TrustLevel::Trusted, approval),
                 "{approval:?} is Full access only"
@@ -97,6 +103,20 @@ mod tests {
         for approval in TrustApproval::ALL {
             assert!(grants(TrustLevel::Full, approval), "{approval:?}");
         }
+    }
+
+    #[test]
+    fn the_owners_browser_is_asked_below_full_and_listed_as_enforced() {
+        let browser = TrustApproval::OwnerBrowser;
+        assert!(!grants(TrustLevel::Standard, browser));
+        assert!(!grants(TrustLevel::Trusted, browser));
+        assert!(grants(TrustLevel::Full, browser));
+        let row = effects()
+            .into_iter()
+            .find(|effect| effect.approval == browser)
+            .expect("the panel lists it");
+        assert_eq!(row.from_level, TrustLevel::Full);
+        assert!(row.enforced, "a gate asks the table for it");
     }
 
     #[test]

@@ -12,6 +12,7 @@ fn test_state() -> AppState {
 async fn seed_project(state: &AppState, id: &str, path: &std::path::Path) {
     let now = Utc::now();
     let project = crate::models::Project {
+        pinned: false,
         id: id.into(),
         name: "test".into(),
         path: path.display().to_string(),

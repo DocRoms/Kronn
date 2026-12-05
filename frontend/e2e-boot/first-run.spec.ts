@@ -121,7 +121,8 @@ async function openEveryPage(page: Page): Promise<void> {
 
   await page.locator(NAV.projects).click();
   await expect(page).toHaveURL(/\/projects/);
-  await expect(page.getByRole('button', { name: /Add a project|Ajouter un projet/i })).toBeVisible();
+  // KT-1897 — an empty list offers its create action in the bar, the list and the detail.
+  await expect(page.getByRole('button', { name: /Add a project|Ajouter un projet/i }).first()).toBeVisible();
   await expectNoErrorScreen(page);
 
   await page.locator(NAV.discussions).click();

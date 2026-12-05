@@ -210,16 +210,17 @@
   align-self: flex-start;
   padding: 4px 12px;
   border-radius: var(--kr-r-sm);
-  border: 1px solid var(--kr-accent);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   font-size: var(--kr-fs-2xs);
   font-weight: 600;
   cursor: pointer;
 }
 
+/* KT-1899 — the helper sits over a form whose own action is the solid one. */
 .wf-apicall-ai-apply-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+  background: var(--kr-bg-hover);
 }
 
 .wf-apicall-ai-apply-btn:disabled {
@@ -412,10 +413,14 @@
   width: 32px;
   height: 32px;
   border-radius: var(--kr-r-sm);
-  border: 1px solid var(--kr-accent);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   cursor: pointer;
+}
+
+.wf-apicall-ai-send-btn:not(.wf-apicall-ai-stop-btn):hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .wf-apicall-ai-send-btn:disabled {
@@ -437,9 +442,9 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid var(--kr-accent);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   cursor: pointer;
   display: inline-flex;
   align-items: center;

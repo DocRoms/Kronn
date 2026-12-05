@@ -6,7 +6,7 @@ settings. An empty or absent list retains the existing launch policy. This is
 an explicit per-step declaration; listing a companion project in documentation
 does not automatically grant access.
 [src: file: backend/src/models/workflows.rs:1280-1284#read_only_repos]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4688-4702#read_only_repos]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4769-4783#read_only_repos]
 
 ```json
 {
@@ -48,12 +48,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5011-5012#read_only_repos]
-[src: file: backend/src/agents/runner.rs:5160-5163#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5221-5223#launch_policy]
+[src: file: backend/src/agents/runner.rs:5069-5070#read_only_repos]
+[src: file: backend/src/agents/runner.rs:5902-5905#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5288-5290#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3368-3378#apply]
-[src: file: backend/src/agents/runner.rs:15575-15586#sandbox_required]
-[src: file: backend/src/agents/runner.rs:15836-15847#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:15778-15789#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16039-16050#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:464-478#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -61,8 +61,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:15400-15419#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:15577-15591#is_codex]
+[src: file: backend/src/agents/runner.rs:15603-15622#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:15780-15794#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -81,7 +81,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:190-201#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:224-235#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -225,7 +225,7 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
-[src: file: backend/src/workflows/steps.rs:145-166#artifacts_read_only_dirs]
+[src: file: backend/src/workflows/steps.rs:180-201#artifacts_read_only_dirs]
 [src: file: backend/src/agents/read_only_repos.rs:2769-2800#resolve_with_dirs]
 
 ```json

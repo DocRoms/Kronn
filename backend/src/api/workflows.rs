@@ -758,6 +758,34 @@ pub fn validate_imported_sub_workflow_graph(
     validate_sub_workflow_parents(&imported.id, &imported.steps, workflows)
 }
 
+/// The owner's browser (`agent_settings.owner_browser`) is saved on an Agent
+/// step whose agent has an adapter for it, and not under Docker: the browser
+/// and its extension live on the host, out of a container's reach.
+fn validate_owner_browser(s: &WorkflowStep, in_docker: bool) -> Result<(), String> {
+    if !crate::models::AgentSettings::wants_owner_browser(s.agent_settings.as_ref()) {
+        return Ok(());
+    }
+    if !matches!(s.step_type, StepType::Agent) {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` applies to Agent steps only",
+            s.name
+        ));
+    }
+    if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&s.agent) {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` refused: {why}",
+            s.name
+        ));
+    }
+    if in_docker {
+        return Err(format!(
+            "Step « {} »: `agent_settings.owner_browser` is not available under Docker: the browser and its extension are on the host",
+            s.name
+        ));
+    }
+    Ok(())
+}
+
 /// Per-step required-field check, extracted from the loop above so the
 /// workflow-card "needs config" count reuses the EXACT same rules (no drift
 /// between what blocks a save and what the card flags). Exec/JsonData are
@@ -810,6 +838,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             .validate(&s.agent)
             .map_err(|error| format!("Step « {} »: {error}", s.name))?;
     }
+    validate_owner_browser(s, crate::core::env::is_docker())?;
     if !s.read_only_repos.is_empty() {
         if !matches!(s.step_type, StepType::Agent)
             || !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
@@ -3033,6 +3062,60 @@ pub async fn promote_shadow(
     }
 }
 
+pub const AGENT_OWNER_BROWSER_REFUSAL: &str = "Driving the owner's browser is a human \
+     decision: it opens every session the owner has logged in. An agent cannot give it to \
+     a step, nor change what a workflow that holds a browser step runs (any step, added, removed, \
+     reordered or edited, its on_failure steps, variables or trigger), since a browser step's \
+     prompt can cite them: it only sends them back unchanged. Ask the user to set it in Kronn \
+     (workflow editor, the step's \"Owner's browser\").";
+
+/// Whether `steps` give the owner's browser to a step that `stored` (the steps
+/// as saved, by name) did not already have it on, or keep it on a step whose
+/// prompt, agent, Quick Prompt, skills, profiles, directives, MCPs, tools,
+/// read-only repositories or room changed since a human granted it: what an agent may not do. The grant is to a step as the human saw it.
+pub fn grants_owner_browser(steps: &[WorkflowStep], stored: &[WorkflowStep]) -> bool {
+    let wants = |step: &WorkflowStep| {
+        crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref())
+    };
+    steps.iter().any(|step| {
+        wants(step)
+            && !stored.iter().any(|known| {
+                known.name == step.name && wants(known) && same_browser_step(known, step)
+            })
+    })
+}
+
+/// What a human granted the browser to: the step's words, its agent, the Quick
+/// Prompt that fills an empty prompt (and its version and variables), and what
+/// it can reach (skills, profiles, directives, MCPs, tools, read-only
+/// repositories, room).
+/// Whether a step of the workflow, or of its `on_failure`, drives the owner's browser.
+fn holds_owner_browser(wf: &Workflow) -> bool {
+    wf.steps
+        .iter()
+        .chain(&wf.on_failure)
+        .any(|step| crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref()))
+}
+
+fn same_browser_step(known: &WorkflowStep, step: &WorkflowStep) -> bool {
+    known.agent == step.agent
+        && known.prompt_template == step.prompt_template
+        && known.quick_prompt_id == step.quick_prompt_id
+        && known.quick_prompt_version == step.quick_prompt_version
+        && known.quick_prompt_variables == step.quick_prompt_variables
+        && known.skill_ids == step.skill_ids
+        && known.profile_ids == step.profile_ids
+        && known.directive_ids == step.directive_ids
+        && known.mcp_config_ids == step.mcp_config_ids
+        && known.room_id == step.room_id
+        && known.read_only_repos == step.read_only_repos
+        && step_tools(known) == step_tools(step)
+}
+
+fn step_tools(step: &WorkflowStep) -> Option<&crate::models::StepTools> {
+    step.agent_settings.as_ref().and_then(|s| s.tools.as_ref())
+}
+
 pub const AGENT_SHADOW_REFUSAL: &str = "A step shadow runs the step once more beside \
      the main execution, and its merge condenses them into the step's output: an agent \
      cannot set or change either. Ask the user to set it in Kronn \
@@ -3222,6 +3305,11 @@ async fn create_written(
         if let Err(e) = validate_retention(retention) {
             return Json(ApiResponse::err(e));
         }
+    }
+    if writer == WorkflowWriter::Agent
+        && (grants_owner_browser(&req.steps, &[]) || grants_owner_browser(&req.on_failure, &[]))
+    {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
     }
     if carries_shadows(&req.steps) || carries_shadows(&req.on_failure) {
         if writer == WorkflowWriter::Agent {
@@ -3559,6 +3647,7 @@ pub async fn install_autocode_issue(
             error_code: refusal.error_code,
             notice: refusal.notice,
             readiness: None,
+            connection_notes: refusal.connection_notes,
         })
     }
     let Some(created) = contribute.data.clone() else {
@@ -3812,6 +3901,18 @@ async fn update_written(
     {
         return Json(ApiResponse::err(AGENT_RETENTION_REFUSAL));
     }
+    // The owner's browser is human-only like the shadows: sent back as stored,
+    // it is kept; set or moved onto another step, it is refused.
+    if writer == WorkflowWriter::Agent {
+        let granted = |steps: &Option<Vec<WorkflowStep>>, stored: &[WorkflowStep]| {
+            steps
+                .as_ref()
+                .is_some_and(|steps| grants_owner_browser(steps, stored))
+        };
+        if granted(&req.steps, &existing.steps) || granted(&req.on_failure, &existing.on_failure) {
+            return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        }
+    }
     // Shadows are human-only: an agent that sends the steps back with the
     // shadows it read keeps them, one that sets or changes them is refused.
     if writer == WorkflowWriter::Agent {
@@ -3833,6 +3934,12 @@ async fn update_written(
     // An agent's change to what an enabled workflow executes would run under
     // the human's earlier activation: compared below, it disables the workflow.
     let agent_guard = (writer == WorkflowWriter::Agent && existing.enabled)
+        .then(|| execution_fingerprint(&existing));
+    // A browser step's prompt can cite other steps (`{{previous_step.output}}`,
+    // `{{steps.X.*}}`) and the workflow's variables: in a workflow that holds
+    // one, an agent changes nothing that runs, or it would write the browser's
+    // instructions through them.
+    let browser_guard = (writer == WorkflowWriter::Agent && holds_owner_browser(&existing))
         .then(|| execution_fingerprint(&existing));
     if let Some(steps) = req.steps.as_mut() {
         drop_foreign_fields(steps);
@@ -4090,6 +4197,9 @@ async fn update_written(
         created_at: existing.created_at,
         updated_at: Utc::now(),
     };
+    if browser_guard.is_some_and(|before| before != execution_fingerprint(&updated)) {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+    }
     let was_enabled = agent_guard.is_some();
     let mut auto_disable_summary = None;
     if let Some(before) = agent_guard {
@@ -4496,10 +4606,125 @@ pub fn workflow_dependency_ids<'a>(
     dependencies
 }
 
+/// One object the workflow export reads (KT-2206).
+enum ExportItem {
+    Workflow(Box<Workflow>),
+    QuickPrompt(QuickPrompt),
+    QuickApi(QuickApi),
+    QuickExec(QuickExec),
+    Page(WorkflowExportPage),
+    /// A custom skill, directive or profile: its name and text.
+    Text(String, String),
+}
+
+/// What `workflow` uses by type, for the export graph (KT-2206): its
+/// sub-workflows and workflow refs, the Pages and Quick objects its steps and
+/// refs name, its skills and its custom directives and profiles.
+pub fn workflow_export_edges(workflow: &Workflow) -> Vec<(&'static str, String)> {
+    let deps = workflow_dependency_ids([workflow]);
+    let mut edges: Vec<(&'static str, String)> = workflow_bundled_child_ids(workflow)
+        .into_iter()
+        .map(|id| ("workflow", id))
+        .collect();
+    for (kind, ids) in [
+        ("page", deps.pages),
+        ("quick_prompt", deps.quick_prompts),
+        ("quick_api", deps.quick_apis),
+        ("quick_exec", deps.quick_execs),
+        ("skill", deps.skills),
+        ("skill", deps.payload_skills),
+    ] {
+        edges.extend(ids.into_iter().map(|id| (kind, id)));
+    }
+    for step in workflow.steps.iter().chain(&workflow.on_failure) {
+        edges.extend(crate::core::export_report::binding_edges(
+            &step.profile_ids,
+            &step.directive_ids,
+        ));
+    }
+    edges
+}
+
+/// What a Quick Prompt uses by type, for the export graph (KT-2206).
+pub fn quick_prompt_export_edges(prompt: &QuickPrompt) -> Vec<(&'static str, String)> {
+    prompt
+        .skill_ids
+        .iter()
+        .map(|id| ("skill", id.clone()))
+        .chain(crate::core::export_report::binding_edges(
+            &prompt.profile_ids,
+            &prompt.directive_ids,
+        ))
+        .collect()
+}
+
+/// KT-2206 — `workflow` as an export writes it: a secret is masked, so an id
+/// it holds is cited by nothing.
+pub fn masked_workflow(workflow: &Workflow) -> anyhow::Result<Workflow> {
+    let mut masked = workflow.clone();
+    crate::core::export_secrets::redact_workflow(&mut masked, &mut Vec::new())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(masked)
+}
+
+/// [`masked_workflow`] for a Quick Prompt.
+pub fn masked_quick_prompt(prompt: &QuickPrompt) -> anyhow::Result<QuickPrompt> {
+    let mut masked = prompt.clone();
+    crate::core::export_secrets::redact_quick_prompt(&mut masked, &mut Vec::new())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(masked)
+}
+
+fn json_size(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+
+/// The most a workflow file may hold once it carries cited objects
+/// (KT-2206), as an Artifact file; what the workflow uses by type is not
+/// held to it, as before.
+pub const EXPORT_LIMITS: crate::core::export_graph::Limits = crate::core::export_graph::Limits {
+    items: 512,
+    bytes: 64 * 1024 * 1024,
+    items_error: "Workflow export exceeds 512 dependencies",
+    bytes_error: "Workflow export exceeds 64 MiB",
+    bound_roots: false,
+};
+
+/// KT-2206 — whether a bridge token (`scope`) would get `value` cut from a
+/// workflow file that carries it in `list`; never for a human.
+fn export_hidden<T: serde::Serialize>(
+    scope: Option<&crate::core::bridge_token::ReadScope>,
+    conn: &rusqlite::Connection,
+    list: &str,
+    value: &T,
+) -> anyhow::Result<bool> {
+    match scope {
+        Some(scope) => Ok(!scope.keeps_whole(conn, list, &serde_json::to_value(value)?)?),
+        None => Ok(false),
+    }
+}
+
 pub async fn export_workflow(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    scope: Option<axum::Extension<crate::core::bridge_token::ReadScope>>,
+    query: axum::extract::Query<crate::models::ExportQuery>,
 ) -> axum::response::Response {
+    export_workflow_within(State(state), Path(id), bridge, scope, query, EXPORT_LIMITS).await
+}
+
+/// [`export_workflow`] with the cited objects held to `limits` (a test sets
+/// low ones; the route always uses [`EXPORT_LIMITS`]).
+pub async fn export_workflow_within(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    scope: Option<axum::Extension<crate::core::bridge_token::ReadScope>>,
+    axum::extract::Query(query): axum::extract::Query<crate::models::ExportQuery>,
+    limits: crate::core::export_graph::Limits,
+) -> axum::response::Response {
+    let excluded = query.excluded();
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
 
@@ -4528,8 +4753,11 @@ pub async fn export_workflow(
 
     // #10 — bundle the transitive SubWorkflow children + every QP referenced
     // by a BatchQuickPrompt step across the whole graph, in ONE DB round-trip.
-    // Load all workflows once and BFS in memory (cheap; N_workflows is small).
+    // KT-2206 — then each saved object a carried text cites by id (but the
+    // excluded ones), with what it uses; one that cannot be read is left out
+    // with the reason.
     let root = wf.clone();
+    let follow_cited = query.follows_cited();
     let (
         referenced_workflows,
         referenced_quick_prompts,
@@ -4537,86 +4765,211 @@ pub async fn export_workflow(
         referenced_quick_execs,
         referenced_pages,
         skill_ids,
+        texts,
+        rows,
+        known,
     ) = match state
         .db
         .with_conn(move |conn| {
+            use crate::core::export_graph::{walk, Key, Loaded, Walk};
+            let known = crate::core::export_report::KnownIds::load(conn)?;
             let all = crate::db::workflows::list_workflows(conn)?;
             let by_id: std::collections::HashMap<String, Workflow> =
                 all.into_iter().map(|w| (w.id.clone(), w)).collect();
-
-            // BFS over sub_workflow_id refs, excluding the root (and dedup / cycle-safe).
-            let mut bundled: Vec<Workflow> = Vec::new();
-            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-            seen.insert(root.id.clone());
-            let mut queue: std::collections::VecDeque<String> =
-                workflow_bundled_child_ids(&root).into_iter().collect();
-            while let Some(cid) = queue.pop_front() {
-                if !seen.insert(cid.clone()) {
-                    continue;
-                }
-                if let Some(child) = by_id.get(&cid) {
-                    for gc in workflow_bundled_child_ids(child) {
-                        if !seen.contains(&gc) {
-                            queue.push_back(gc);
+            let root_id = root.id.clone();
+            let read_scope = scope.as_ref().map(|scope| &scope.0);
+            let mut load = |key: &Key| -> anyhow::Result<Option<Loaded<ExportItem>>> {
+                let (kind, id) = (key.0, key.1.as_str());
+                Ok(match kind {
+                    "workflow" => {
+                        let found = if id == root.id {
+                            Some(root.clone())
+                        } else {
+                            by_id.get(id).cloned()
+                        };
+                        let Some(mut workflow) = found else {
+                            return Ok(None);
+                        };
+                        canonicalize_exported_page_refs(conn, std::slice::from_mut(&mut workflow))?;
+                        let masked = masked_workflow(&workflow)?;
+                        Some(Loaded {
+                            ids: vec![workflow.id.clone()],
+                            typed: workflow_export_edges(&workflow),
+                            cited: known.cited_by(&masked),
+                            items: 1,
+                            bytes: json_size(&workflow),
+                            hidden: export_hidden(
+                                read_scope,
+                                conn,
+                                "referenced_workflows",
+                                &masked,
+                            )?,
+                            value: ExportItem::Workflow(Box::new(workflow)),
+                        })
+                    }
+                    "quick_prompt" => match crate::db::quick_prompts::get_quick_prompt(conn, id)? {
+                        Some(prompt) => {
+                            let masked = masked_quick_prompt(&prompt)?;
+                            Some(Loaded {
+                                ids: vec![prompt.id.clone()],
+                                typed: quick_prompt_export_edges(&prompt),
+                                cited: known.cited_in(&masked.prompt_template),
+                                items: 1,
+                                bytes: json_size(&prompt),
+                                hidden: export_hidden(
+                                    read_scope,
+                                    conn,
+                                    "referenced_quick_prompts",
+                                    &masked,
+                                )?,
+                                value: ExportItem::QuickPrompt(prompt),
+                            })
+                        }
+                        None => None,
+                    },
+                    "quick_api" => match crate::db::quick_apis::get_quick_api(conn, id)? {
+                        Some(api) => Some(Loaded {
+                            ids: vec![api.id.clone()],
+                            typed: crate::core::export_report::binding_edges(
+                                &api.profile_ids,
+                                &api.directive_ids,
+                            ),
+                            cited: Vec::new(),
+                            items: 1,
+                            bytes: json_size(&api),
+                            hidden: export_hidden(read_scope, conn, "referenced_quick_apis", &api)?,
+                            value: ExportItem::QuickApi(api),
+                        }),
+                        None => None,
+                    },
+                    "quick_exec" => match crate::db::quick_execs::get_quick_exec(conn, id)? {
+                        Some(exec) => Some(Loaded {
+                            ids: vec![exec.id.clone()],
+                            typed: Vec::new(),
+                            cited: Vec::new(),
+                            items: 1,
+                            bytes: json_size(&exec),
+                            hidden: export_hidden(
+                                read_scope,
+                                conn,
+                                "referenced_quick_execs",
+                                &exec,
+                            )?,
+                            value: ExportItem::QuickExec(exec),
+                        }),
+                        None => None,
+                    },
+                    "page" => match crate::db::live_pages::get_live_page(conn, id)? {
+                        Some(page) => {
+                            let ids = vec![page.page.id.clone(), page.page.slug.clone()];
+                            let bytes = page.revision.html.len()
+                                + page
+                                    .datasets
+                                    .iter()
+                                    .map(|view| json_size(&view.dataset.schema))
+                                    .sum::<usize>();
+                            let exported = WorkflowExportPage {
+                                id: page.page.id,
+                                slug: page.page.slug,
+                                title: page.page.title,
+                                html: page.revision.html,
+                                created_by_agent: page.revision.created_by_agent,
+                                datasets: page
+                                    .datasets
+                                    .into_iter()
+                                    .map(|view| WorkflowExportPageDataset {
+                                        name: view.dataset.name,
+                                        kind: view.dataset.kind,
+                                        schema: view.dataset.schema,
+                                        max_points: view.dataset.max_points,
+                                        max_age_days: view.dataset.max_age_days,
+                                    })
+                                    .collect(),
+                            };
+                            Some(Loaded {
+                                ids,
+                                typed: Vec::new(),
+                                cited: Vec::new(),
+                                items: 1,
+                                bytes,
+                                hidden: export_hidden(
+                                    read_scope,
+                                    conn,
+                                    "referenced_pages",
+                                    &exported,
+                                )?,
+                                value: ExportItem::Page(exported),
+                            })
+                        }
+                        None => None,
+                    },
+                    _ => crate::core::export_report::bound_text(kind, id).map(|(name, text)| {
+                        Loaded {
+                            ids: vec![id.to_string()],
+                            typed: if kind == "skill" {
+                                crate::core::export_report::skills_in_text(&text)
+                            } else {
+                                Vec::new()
+                            },
+                            cited: known.cited_in(&text),
+                            items: 0,
+                            bytes: name.len() + text.len(),
+                            // A skill's visibility is `admit`'s; a directive
+                            // or a profile is shared.
+                            hidden: false,
+                            value: ExportItem::Text(name, text),
+                        }
+                    }),
+                })
+            };
+            // KT-2206 — a bridge token carries only the cited objects it may see.
+            let mut admit = |key: &Key| match &scope {
+                Some(scope) => scope.sees(conn, key.0, &key.1),
+                None => Ok(true),
+            };
+            let graph = walk(
+                vec![("workflow", root_id.clone())],
+                Walk {
+                    excluded: &excluded,
+                    follow_cited,
+                    limits,
+                    admit: &mut admit,
+                },
+                &mut load,
+            )?;
+            let mut bundled = Vec::new();
+            let mut qps = Vec::new();
+            let mut qas = Vec::new();
+            let mut qes = Vec::new();
+            let mut pages = Vec::new();
+            let mut skills = std::collections::BTreeSet::new();
+            let mut texts = Vec::new();
+            for node in graph.nodes {
+                match node.value {
+                    ExportItem::Workflow(workflow) => {
+                        if workflow.id != root_id {
+                            bundled.push(*workflow);
                         }
                     }
-                    bundled.push(child.clone());
-                }
-            }
-            canonicalize_exported_page_refs(conn, &mut bundled)?;
-
-            let dependencies =
-                workflow_dependency_ids(std::iter::once(&root).chain(bundled.iter()));
-            let mut qps = Vec::with_capacity(dependencies.quick_prompts.len());
-            for id in &dependencies.quick_prompts {
-                if let Some(qp) = crate::db::quick_prompts::get_quick_prompt(conn, id)? {
-                    qps.push(qp);
-                }
-            }
-            let mut qas = Vec::with_capacity(dependencies.quick_apis.len());
-            for id in &dependencies.quick_apis {
-                if let Some(qa) = crate::db::quick_apis::get_quick_api(conn, id)? {
-                    qas.push(qa);
-                }
-            }
-            let mut qes = Vec::with_capacity(dependencies.quick_execs.len());
-            for id in &dependencies.quick_execs {
-                if let Some(qe) = crate::db::quick_execs::get_quick_exec(conn, id)? {
-                    qes.push(qe);
-                }
-            }
-            let mut pages: Vec<WorkflowExportPage> = Vec::with_capacity(dependencies.pages.len());
-            for id in &dependencies.pages {
-                if let Some(page) = crate::db::live_pages::get_live_page(conn, id)? {
-                    if pages.iter().any(|known| known.id == page.page.id) {
-                        continue;
+                    ExportItem::QuickPrompt(prompt) => qps.push(prompt),
+                    ExportItem::QuickApi(api) => qas.push(api),
+                    ExportItem::QuickExec(exec) => qes.push(exec),
+                    ExportItem::Page(page) => pages.push(page),
+                    ExportItem::Text(name, text) => {
+                        if node.kind == "skill" {
+                            skills.insert(node.id);
+                        }
+                        texts.push((name, text));
                     }
-                    pages.push(WorkflowExportPage {
-                        id: page.page.id,
-                        slug: page.page.slug,
-                        title: page.page.title,
-                        html: page.revision.html,
-                        created_by_agent: page.revision.created_by_agent,
-                        datasets: page
-                            .datasets
-                            .into_iter()
-                            .map(|view| WorkflowExportPageDataset {
-                                name: view.dataset.name,
-                                kind: view.dataset.kind,
-                                schema: view.dataset.schema,
-                                max_points: view.dataset.max_points,
-                                max_age_days: view.dataset.max_age_days,
-                            })
-                            .collect(),
-                    });
                 }
             }
-            let mut skills = dependencies.skills;
-            skills.extend(dependencies.payload_skills);
-            for qp in &qps {
-                skills.extend(qp.skill_ids.iter().cloned());
-            }
-            Ok((bundled, qps, qas, qes, pages, skills))
+            qps.sort_by(|a, b| a.id.cmp(&b.id));
+            qas.sort_by(|a, b| a.id.cmp(&b.id));
+            qes.sort_by(|a, b| a.id.cmp(&b.id));
+            pages.sort_by(|a, b| a.id.cmp(&b.id));
+            Ok((
+                bundled, qps, qas, qes, pages, skills, texts, graph.rows, known,
+            ))
         })
         .await
     {
@@ -4665,12 +5018,17 @@ pub async fn export_workflow(
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
-    let known = match state
+    // KT-2203 — the plugin of each config the steps name travels with them.
+    let config_ids = crate::core::connection_import::plugin_config_ids(
+        std::iter::once(&exported).chain(&referenced_workflows),
+        &referenced_quick_apis,
+    );
+    let connection_plugins = match state
         .db
-        .with_conn(crate::core::export_report::KnownIds::load)
+        .with_conn(move |conn| crate::core::connection_import::plugins_of(conn, config_ids))
         .await
     {
-        Ok(known) => known,
+        Ok(plugins) => plugins,
         Err(e) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -4698,15 +5056,25 @@ pub async fn export_workflow(
             .chain(referenced_pages.iter().map(|p| p.id.clone()))
             .collect(),
     };
-    let not_carried = crate::core::export_report::not_carried(
-        &std::iter::once(&exported)
-            .chain(&referenced_workflows)
-            .collect::<Vec<_>>(),
-        &referenced_quick_prompts.iter().collect::<Vec<_>>(),
-        &referenced_quick_apis.iter().collect::<Vec<_>>(),
+    let report_workflows: Vec<&Workflow> = std::iter::once(&exported)
+        .chain(&referenced_workflows)
+        .collect();
+    let report_prompts: Vec<&QuickPrompt> = referenced_quick_prompts.iter().collect();
+    let report_apis: Vec<&QuickApi> = referenced_quick_apis.iter().collect();
+    let mut report = crate::core::export_report::report(
+        crate::core::export_report::Exported {
+            workflows: &report_workflows,
+            quick_prompts: &report_prompts,
+            quick_apis: &report_apis,
+            texts: &texts,
+        },
         &carried,
+        &rows,
         &known,
     );
+    if bridge.is_some() {
+        crate::core::export_report::hide_uncarried_names(&mut report.cited);
+    }
     let envelope = WorkflowExportEnvelope {
         kind: WORKFLOW_EXPORT_KIND.to_string(),
         version: EXPORT_VERSION,
@@ -4721,7 +5089,9 @@ pub async fn export_workflow(
         referenced_directives,
         referenced_profiles,
         redacted_fields,
-        not_carried,
+        not_carried: report.not_carried,
+        connection_plugins,
+        cited: report.cited,
     };
 
     // Sanitised filename: `<workflow_name>.kronn-workflow.json`. Replace
@@ -4864,10 +5234,27 @@ pub fn rebind_api_configs(
     steps: &mut [WorkflowStep],
     project_id: Option<&str>,
 ) {
+    rebind_api_configs_except(conn, steps, project_id, &Default::default());
+}
+
+/// [`rebind_api_configs`], leaving alone the config ids the importer chose
+/// to configure later (KT-2203).
+pub fn rebind_api_configs_except(
+    conn: &rusqlite::Connection,
+    steps: &mut [WorkflowStep],
+    project_id: Option<&str>,
+    connections: &crate::core::connection_import::ConnectionRemap,
+) {
     for s in steps.iter_mut() {
         let Some(slug) = s.api_plugin_slug.clone() else {
             continue;
         };
+        if s.api_config_id
+            .as_deref()
+            .is_some_and(|id| connections.is_deferred(id))
+        {
+            continue;
+        }
         // Current id still valid for this server on this instance → keep it.
         let keep = match s.api_config_id.as_deref() {
             Some(id) => crate::db::mcps::get_config(conn, id)
@@ -4893,6 +5280,20 @@ pub fn rebind_quick_api_config(
     quick_api: &mut QuickApi,
     project_id: Option<&str>,
 ) {
+    rebind_quick_api_config_except(conn, quick_api, project_id, &Default::default());
+}
+
+/// [`rebind_quick_api_config`], leaving alone a config id the importer chose
+/// to configure later (KT-2203).
+pub fn rebind_quick_api_config_except(
+    conn: &rusqlite::Connection,
+    quick_api: &mut QuickApi,
+    project_id: Option<&str>,
+    connections: &crate::core::connection_import::ConnectionRemap,
+) {
+    if connections.is_deferred(&quick_api.api_config_id) {
+        return;
+    }
     let keep = crate::db::mcps::get_config(conn, &quick_api.api_config_id)
         .ok()
         .flatten()
@@ -5087,6 +5488,108 @@ fn missing_skills_notice(missing: &[String]) -> Option<String> {
     })
 }
 
+/// KT-2206 — rewrites, in the steps of `workflows` and the templates of
+/// `prompts`, every pasted id `replace` answers for; says how many it did.
+fn replace_pasted_bundle_ids(
+    workflows: &mut [Workflow],
+    prompts: &mut [QuickPrompt],
+    replace: crate::core::export_report::Replace<'_>,
+) -> anyhow::Result<usize> {
+    let mut count = 0;
+    for workflow in workflows {
+        for step in workflow
+            .steps
+            .iter_mut()
+            .chain(workflow.on_failure.iter_mut())
+        {
+            count += crate::core::export_report::replace_pasted_ids(step, replace)?;
+        }
+    }
+    for prompt in prompts {
+        count += crate::core::export_report::replace_pasted_ids_in_text(
+            &mut prompt.prompt_template,
+            replace,
+        );
+    }
+    Ok(count)
+}
+
+/// The lowercase ids of the objects `envelope` carries (KT-2206).
+fn envelope_ids(envelope: &WorkflowExportEnvelope) -> std::collections::HashSet<String> {
+    std::iter::once(&envelope.workflow)
+        .chain(&envelope.referenced_workflows)
+        .map(|w| &w.id)
+        .chain(envelope.referenced_quick_prompts.iter().map(|q| &q.id))
+        .chain(envelope.referenced_quick_apis.iter().map(|q| &q.id))
+        .chain(envelope.referenced_quick_execs.iter().map(|q| &q.id))
+        .chain(envelope.referenced_pages.iter().map(|p| &p.id))
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
+/// KT-2206 — every `(source, copy)` pair, both lowercase, an earlier import
+/// into `project_id` recorded for an object `envelope` carries, whose copy
+/// still exists in `project_id`
+/// ([`crate::db::resource_identities::import_copies`]).
+async fn earlier_copies_of(
+    state: &AppState,
+    envelope: &WorkflowExportEnvelope,
+    project_id: Option<String>,
+) -> Result<std::collections::HashSet<(String, String)>, String> {
+    let ids = envelope_ids(envelope);
+    state
+        .db
+        .with_conn(move |conn| {
+            let key = crate::db::resource_identities::project_key(conn, project_id.as_deref())?;
+            crate::db::resource_identities::import_copies(
+                conn,
+                &key,
+                project_id.as_deref(),
+                ids.iter().map(String::as_str),
+            )
+        })
+        .await
+        .map_err(|error| format!("DB error: {error}"))
+}
+
+/// Whether an earlier import made `local` of `file` (both lowercase).
+fn copied(copies: &std::collections::HashSet<(String, String)>, file: &str, local: &str) -> bool {
+    copies.contains(&(file.to_owned(), local.to_owned()))
+}
+
+/// How many ids of the objects `envelope` carries its steps, Quick Prompts
+/// and the skills, directives and profiles the import creates paste in their
+/// texts: the import rewrites each one to the copy.
+fn pasted_bundle_ids(
+    envelope: &WorkflowExportEnvelope,
+    skills: &[crate::models::SkillImportDecision],
+    bindings: &[crate::models::BindingImportDecision],
+) -> usize {
+    let bundled = envelope_ids(envelope);
+    let mut workflows: Vec<Workflow> = std::iter::once(&envelope.workflow)
+        .chain(&envelope.referenced_workflows)
+        .cloned()
+        .collect();
+    // What the import writes: a field foreign to its step is dropped first.
+    for workflow in &mut workflows {
+        drop_foreign_fields(&mut workflow.steps);
+        drop_foreign_fields(&mut workflow.on_failure);
+    }
+    let mut prompts = envelope.referenced_quick_prompts.clone();
+    let replace = |id: &str| bundled.contains(id).then(String::new);
+    replace_pasted_bundle_ids(&mut workflows, &mut prompts, &replace).unwrap_or(0)
+        + crate::core::export_report::replace_pasted_ids_in_files(
+            crate::core::export_report::BundledFiles {
+                skills: &mut envelope.referenced_skills.clone(),
+                skill_decisions: skills,
+                directives: &mut envelope.referenced_directives.clone(),
+                profiles: &mut envelope.referenced_profiles.clone(),
+                binding_decisions: bindings,
+            },
+            &replace,
+        )
+}
+
 fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String> {
     let envelope: WorkflowExportEnvelope =
         serde_json::from_str(content).map_err(|e| format!("JSON invalide : {}", e))?;
@@ -5120,10 +5623,18 @@ pub async fn import_workflow_preview(
         Ok(envelope) => envelope,
         Err(error) => return Json(ApiResponse::err(error)),
     };
-    let skills = match crate::core::skill_bundle::plan(
+    // KT-2206 — a skill, directive or profile an earlier import of this file
+    // wrote names, where the file pastes an object's id, that import's copy.
+    let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
+        Ok(copies) => copies,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let copy_of = |file: &str, local: &str| copied(&copies, file, local);
+    let skills = match crate::core::skill_bundle::plan_pasted(
         &envelope.referenced_skills,
         &req.skill_choices,
         req.project_id.as_deref(),
+        &copy_of,
     ) {
         Ok(skills) => skills,
         Err(error) => return Json(ApiResponse::err(error)),
@@ -5142,33 +5653,60 @@ pub async fn import_workflow_preview(
     let repository = match state
         .db
         .with_conn(move |conn| {
-            repository_skill_rebind(
+            let rebind = repository_skill_rebind(
                 conn,
                 std::iter::once(&envelope.workflow).chain(envelope.referenced_workflows.iter()),
                 &envelope.referenced_quick_prompts,
                 project_id.as_deref(),
-            )
-            .map(|rebind| (rebind, envelope))
+            )?;
+            let connections = crate::core::connection_import::needs(
+                conn,
+                &workflow_import_content(&envelope),
+                project_id.as_deref(),
+            )?;
+            Ok((rebind, connections, envelope))
         })
         .await
     {
         Ok(result) => result,
         Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
     };
-    let (repository, envelope) = repository;
+    let (repository, connections, envelope) = repository;
     missing_skills.extend(repository.missing);
-    let bindings = match crate::core::binding_bundle::plan(
+    let bindings = match crate::core::binding_bundle::plan_pasted(
         &envelope.referenced_directives,
         &envelope.referenced_profiles,
+        &copy_of,
     ) {
         Ok(bindings) => bindings,
         Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let pasted_ids_replaced = if req.keep_pasted == Some(true) {
+        0
+    } else {
+        u32::try_from(pasted_bundle_ids(&envelope, &skills, &bindings)).unwrap_or(u32::MAX)
     };
     Json(ApiResponse::ok(WorkflowImportPreview {
         skills,
         bindings,
         missing_skills,
+        connections,
+        pasted_ids_replaced,
     }))
+}
+
+/// What a workflow import creates, for the connections it names (KT-2203).
+fn workflow_import_content(
+    envelope: &WorkflowExportEnvelope,
+) -> crate::core::connection_import::Imported<'_> {
+    crate::core::connection_import::Imported {
+        workflows: std::iter::once(&envelope.workflow)
+            .chain(&envelope.referenced_workflows)
+            .collect(),
+        quick_prompts: envelope.referenced_quick_prompts.iter().collect(),
+        quick_apis: envelope.referenced_quick_apis.iter().collect(),
+        plugins: &envelope.connection_plugins,
+    }
 }
 
 async fn import_workflow_written(
@@ -5182,13 +5720,44 @@ async fn import_workflow_written(
         Err(error) => return Json(ApiResponse::err(error)),
     };
     let source_version = envelope.version;
+    // KT-2203 — the local connection chosen for each one the file names that
+    // this Kronn lacks, checked before anything is written.
+    let choices = req.connection_choices.clone();
+    let project_id = req.project_id.clone();
+    let (connections, envelope) = match state
+        .db
+        .with_conn(move |conn| {
+            let needs = crate::core::connection_import::needs(
+                conn,
+                &workflow_import_content(&envelope),
+                project_id.as_deref(),
+            )?;
+            Ok((
+                crate::core::connection_import::ConnectionRemap::new(conn, &needs, &choices),
+                envelope,
+            ))
+        })
+        .await
+    {
+        Ok((Ok(remap), envelope)) => (remap, envelope),
+        Ok((Err(error), _)) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+    };
+    let connection_plugins = envelope.connection_plugins.clone();
+    // KT-2206 — what an earlier import of this file wrote names its copies.
+    let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
+        Ok(copies) => copies,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    let copy_of = |file: &str, local: &str| copied(&copies, file, local);
     // KT-1446 — each bundled custom skill is reused, created or settled as
     // the importer chose; written only once every check below has passed.
-    let bundled_skills = envelope.referenced_skills;
-    let skill_decisions = match crate::core::skill_bundle::plan(
+    let mut bundled_skills = envelope.referenced_skills;
+    let skill_decisions = match crate::core::skill_bundle::plan_pasted(
         &bundled_skills,
         &req.skill_choices,
         req.project_id.as_deref(),
+        &copy_of,
     ) {
         Ok(decisions) => decisions,
         Err(error) => return Json(ApiResponse::err(error)),
@@ -5199,11 +5768,16 @@ async fn import_workflow_written(
         .collect();
     // KT-1843 — bundled directives and profiles are checked now and written
     // with the skills, once every check below has passed.
-    let (bundled_directives, bundled_profiles) =
+    let (mut bundled_directives, mut bundled_profiles) =
         (envelope.referenced_directives, envelope.referenced_profiles);
-    if let Err(error) = crate::core::binding_bundle::plan(&bundled_directives, &bundled_profiles) {
-        return Json(ApiResponse::err(error));
-    }
+    let binding_decisions = match crate::core::binding_bundle::plan_pasted(
+        &bundled_directives,
+        &bundled_profiles,
+        &copy_of,
+    ) {
+        Ok(decisions) => decisions,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
 
     // #10 — the import BUNDLE = the root workflow + its (transitive) sub-workflow
     // children (`referenced_workflows`, empty on legacy single-workflow exports).
@@ -5221,6 +5795,15 @@ async fn import_workflow_written(
     } else {
         WorkflowWriter::Human
     };
+    // The owner's browser is human-only: an import through an agent's bridge
+    // (the MCP clone path) cannot carry it, like create / update / bundle.
+    if by_agent
+        && all_wfs.iter().any(|w| {
+            grants_owner_browser(&w.steps, &[]) || grants_owner_browser(&w.on_failure, &[])
+        })
+    {
+        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+    }
     for w in &mut all_wfs {
         clear_human_approvals(&mut w.steps);
         clear_human_approvals(&mut w.on_failure);
@@ -5304,14 +5887,17 @@ async fn import_workflow_written(
     }
 
     let mut page_id_remap: std::collections::HashMap<String, String> = Default::default();
+    // The ids, not the slugs, `page_id_remap` also maps.
+    let mut page_source_ids = Vec::with_capacity(envelope.referenced_pages.len());
     let mut pages_to_insert = Vec::with_capacity(envelope.referenced_pages.len());
     for exported_page in envelope.referenced_pages {
         let old_id = exported_page.id.clone();
         let old_slug = exported_page.slug.clone();
         let page_id = Uuid::new_v4().to_string();
         let revision_id = Uuid::new_v4().to_string();
-        page_id_remap.insert(old_id, page_id.clone());
+        page_id_remap.insert(old_id.clone(), page_id.clone());
         page_id_remap.insert(old_slug.clone(), page_id.clone());
+        page_source_ids.push(old_id);
         let datasets = exported_page
             .datasets
             .into_iter()
@@ -5418,6 +6004,34 @@ async fn import_workflow_written(
         w.enabled = false;
         prepared.push(w);
     }
+    // KT-2206 — an id a script, a prompt or a skill it creates pastes names
+    // the copy too; a clone keeps calling the originals.
+    let pasted: std::collections::HashMap<String, String> = if req.keep_pasted == Some(true) {
+        Default::default()
+    } else {
+        wf_id_remap
+            .iter()
+            .chain(&qp_id_remap)
+            .chain(&qa_id_remap)
+            .chain(&qe_id_remap)
+            .chain(&page_id_remap)
+            .map(|(source, target)| (source.to_ascii_lowercase(), target.clone()))
+            .collect()
+    };
+    let replace = |id: &str| pasted.get(id).cloned();
+    if let Err(error) = replace_pasted_bundle_ids(&mut prepared, &mut qps_to_insert, &replace) {
+        return Json(ApiResponse::err(error.to_string()));
+    }
+    crate::core::export_report::replace_pasted_ids_in_files(
+        crate::core::export_report::BundledFiles {
+            skills: &mut bundled_skills,
+            skill_decisions: &skill_decisions,
+            directives: &mut bundled_directives,
+            profiles: &mut bundled_profiles,
+            binding_decisions: &binding_decisions,
+        },
+        &replace,
+    );
 
     // A Quick Exec the bundle does not carry is an existing one: the same
     // project and allowlist rule as on create applies to it.
@@ -5472,6 +6086,19 @@ async fn import_workflow_written(
         }
     }
 
+    // KT-2203 — the chosen connections go in. What stays to configure (a pair
+    // of another agent, a Quick Prompt stored without its connection) goes
+    // through and is said in the notice.
+    for qa in &mut qas_to_insert {
+        connections.apply_to_quick_api(qa);
+    }
+    for qp in &mut qps_to_insert {
+        connections.apply_to_quick_prompt(qp);
+    }
+    for w in &mut prepared {
+        connections.apply_to_workflow(w, &connection_plugins);
+    }
+
     let mut skill_ids = match crate::core::skill_bundle::apply(
         &bundled_skills,
         &skill_decisions,
@@ -5501,11 +6128,14 @@ async fn import_workflow_written(
         Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
     };
     skill_ids.extend(repository_skills.ids);
-    let binding_ids =
-        match crate::core::binding_bundle::apply(&bundled_directives, &bundled_profiles) {
-            Ok(ids) => ids,
-            Err(error) => return Json(ApiResponse::err(error)),
-        };
+    let binding_ids = match crate::core::binding_bundle::apply_decided(
+        &bundled_directives,
+        &bundled_profiles,
+        &binding_decisions,
+    ) {
+        Ok(ids) => ids,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
     for w in &mut prepared {
         for step in w.steps.iter_mut().chain(w.on_failure.iter_mut()) {
             crate::core::skill_bundle::remap_ids(&mut step.skill_ids, &skill_ids);
@@ -5541,11 +6171,47 @@ async fn import_workflow_written(
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
     let root_id_for_return = root_new_id;
+    // KT-2206 — the next imports of this file know every copy this one made
+    // (none for a clone, which keeps calling the originals). A page is
+    // recorded by its id, never by the slug `page_id_remap` also maps.
+    use crate::db::resource_identities::CopyKind;
+    let made_copies: Vec<(CopyKind, String, String)> = if req.keep_pasted == Some(true) {
+        Vec::new()
+    } else {
+        let of = |kind: CopyKind, remap: &std::collections::HashMap<String, String>| {
+            remap
+                .iter()
+                .map(|(source, copy)| (kind, source.clone(), copy.clone()))
+                .collect::<Vec<_>>()
+        };
+        of(CopyKind::Workflow, &wf_id_remap)
+            .into_iter()
+            .chain(of(CopyKind::QuickPrompt, &qp_id_remap))
+            .chain(of(CopyKind::QuickApi, &qa_id_remap))
+            .chain(of(CopyKind::QuickExec, &qe_id_remap))
+            .chain(page_source_ids.iter().filter_map(|id| {
+                page_id_remap
+                    .get(id)
+                    .map(|copy| (CopyKind::Page, id.clone(), copy.clone()))
+            }))
+            .collect()
+    };
     match state
         .db
         .with_conn(move |connection| {
             let tx = connection.unchecked_transaction()?;
             let conn = &tx;
+            let copy_scope =
+                crate::db::resource_identities::project_key(conn, rebind_project.as_deref())?;
+            for (kind, source, copy) in &made_copies {
+                crate::db::resource_identities::record_import_copy(
+                    conn,
+                    &copy_scope,
+                    *kind,
+                    source,
+                    copy,
+                )?;
+            }
             for (mut page, revision, datasets) in imported_pages {
                 if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
                     page.slug = format!("{}-{}", page.slug, &page.id[..8]);
@@ -5556,7 +6222,15 @@ async fn import_workflow_written(
             }
             // A bundled resource can shadow a shared `ref:` an enabled
             // workflow already uses: that workflow goes off too.
+            let mut connection_notes = Vec::new();
             for qp in &qps {
+                let mut qp = qp.clone();
+                connection_notes.extend(
+                    crate::core::connection_import::clear_unusable_prompt_connection(
+                        conn, &mut qp,
+                    )?,
+                );
+                let qp = &qp;
                 crate::db::quick_prompts::insert_quick_prompt(conn, qp)?;
                 crate::core::resource_refs::disable_workflows_naming(
                     conn,
@@ -5572,7 +6246,13 @@ async fn import_workflow_written(
                 )?;
             }
             for mut qa in qas {
-                rebind_quick_api_config(conn, &mut qa, rebind_project.as_deref());
+                rebind_quick_api_config_except(
+                    conn,
+                    &mut qa,
+                    rebind_project.as_deref(),
+                    &connections,
+                );
+                connection_notes.extend(crate::core::connection_import::quick_api_note(conn, &qa)?);
                 crate::db::quick_apis::insert_quick_api(conn, &qa)?;
                 crate::core::resource_refs::disable_workflows_naming(
                     conn,
@@ -5598,8 +6278,23 @@ async fn import_workflow_written(
                 .unwrap_or_default();
             for mut w in prepared {
                 // #9 — retarget ApiCall configs to this instance before insert.
-                rebind_api_configs(conn, &mut w.steps, rebind_project.as_deref());
-                rebind_api_configs(conn, &mut w.on_failure, rebind_project.as_deref());
+                rebind_api_configs_except(
+                    conn,
+                    &mut w.steps,
+                    rebind_project.as_deref(),
+                    &connections,
+                );
+                rebind_api_configs_except(
+                    conn,
+                    &mut w.on_failure,
+                    rebind_project.as_deref(),
+                    &connections,
+                );
+                connection_notes.extend(crate::workflows::connection_pairs::import_notes(
+                    conn,
+                    &w,
+                    &connection_plugins,
+                )?);
                 crate::db::workflows::insert_workflow(conn, &w)?;
                 crate::db::workflows::mark_auto_disabled(
                     conn,
@@ -5616,11 +6311,22 @@ async fn import_workflow_written(
                 anyhow::anyhow!("Import interne : workflow racine introuvable après insertion")
             })?;
             tx.commit()?;
-            Ok(root_out)
+            Ok((root_out, connection_notes))
         })
         .await
     {
-        Ok(w) => Json(ApiResponse::ok(w).with_notice(missing_notice)),
+        Ok((w, connection_notes)) => {
+            let notice = missing_notice
+                .into_iter()
+                .chain(connection_notes.iter().map(|note| note.message.clone()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Json(
+                ApiResponse::ok(w)
+                    .with_notice(Some(notice).filter(|n| !n.is_empty()))
+                    .with_connection_notes(connection_notes),
+            )
+        }
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
 }
@@ -8960,6 +9666,237 @@ mod tests {
         }
     }
 
+    fn browser_step(agent: AgentType, step_type: StepType) -> WorkflowStep {
+        WorkflowStep {
+            agent,
+            step_type,
+            prompt_template: "recette".into(),
+            agent_settings: Some(crate::models::AgentSettings {
+                owner_browser: Some(true),
+                ..Default::default()
+            }),
+            ..agent_step("recette")
+        }
+    }
+
+    /// `agent_settings.owner_browser` is saved on an Agent step whose agent has
+    /// an adapter for it (Claude Code today), and not under Docker.
+    #[test]
+    fn the_owner_browser_is_saved_on_an_agent_with_an_adapter_outside_docker_only() {
+        let claude = browser_step(AgentType::ClaudeCode, StepType::Agent);
+        assert_eq!(validate_owner_browser(&claude, false), Ok(()));
+        let docker = validate_owner_browser(&claude, true).unwrap_err();
+        assert!(docker.contains("Docker"), "{docker}");
+        let codex = validate_owner_browser(&browser_step(AgentType::Codex, StepType::Agent), false)
+            .unwrap_err();
+        assert!(
+            codex.contains("no adapter for the owner's browser"),
+            "{codex}"
+        );
+        let exec =
+            validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
+                .unwrap_err();
+        assert!(exec.contains("Agent steps only"), "{exec}");
+        let off = WorkflowStep {
+            agent_settings: None,
+            ..browser_step(AgentType::Codex, StepType::Agent)
+        };
+        assert_eq!(
+            validate_owner_browser(&off, true),
+            Ok(()),
+            "off asks nothing"
+        );
+    }
+
+    /// The owner's browser is human-only: an agent cannot create a workflow
+    /// with it, set it on a step, or move it to another step; it may send it
+    /// back unchanged. A human sets it.
+    #[tokio::test]
+    async fn the_owner_browser_is_given_by_a_human_only() {
+        if crate::core::env::is_docker() {
+            return; // the human save is refused under Docker, by design
+        }
+        let state = agent_state();
+        let body = |browser: bool, second_browser: bool| -> CreateWorkflowRequest {
+            let settings = |on: bool| {
+                if on {
+                    serde_json::json!({"owner_browser": true})
+                } else {
+                    serde_json::Value::Null
+                }
+            };
+            serde_json::from_value(serde_json::json!({
+                "name": "recette", "project_id": null, "trigger": {"type": "Manual"},
+                "steps": [
+                    {"name": "browse", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                     "prompt_template": "go", "agent_settings": settings(browser)},
+                    {"name": "other", "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                     "prompt_template": "go", "agent_settings": settings(second_browser)}
+                ]
+            }))
+            .unwrap()
+        };
+        let Json(refused) =
+            create_as(state.clone(), body(true, false), WorkflowWriter::Agent).await;
+        assert_eq!(refused.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+
+        let Json(human) = create_as(state.clone(), body(true, false), WorkflowWriter::Human).await;
+        let human = human.data.expect("a human may give the browser");
+        assert_eq!(
+            human.steps[0]
+                .agent_settings
+                .as_ref()
+                .and_then(|s| s.owner_browser),
+            Some(true)
+        );
+
+        let update = |steps: serde_json::Value| -> UpdateWorkflowRequest {
+            serde_json::from_value(serde_json::json!({ "steps": steps })).unwrap()
+        };
+        let step = |name: &str, browser: bool| {
+            let mut step = serde_json::json!({
+                "name": name, "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+                "prompt_template": "go"
+            });
+            if browser {
+                step["agent_settings"] = serde_json::json!({"owner_browser": true});
+            }
+            step
+        };
+        let Json(echoed) = update_as_labeled(
+            state.clone(),
+            human.id.clone(),
+            update(serde_json::json!([
+                step("browse", true),
+                step("other", false)
+            ])),
+            WorkflowWriter::Agent,
+            Some("Codex".into()),
+        )
+        .await;
+        assert!(echoed.success, "sent back unchanged: {:?}", echoed.error);
+        for steps in [
+            serde_json::json!([step("browse", true), step("other", true)]),
+            serde_json::json!([step("browse", false), step("other", true)]),
+        ] {
+            let Json(agent) = update_as_labeled(
+                state.clone(),
+                human.id.clone(),
+                update(steps),
+                WorkflowWriter::Agent,
+                Some("Codex".into()),
+            )
+            .await;
+            assert_eq!(agent.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+        }
+        let Json(second) = update_as_labeled(
+            state.clone(),
+            human.id.clone(),
+            update(serde_json::json!([
+                step("browse", true),
+                step("other", true)
+            ])),
+            WorkflowWriter::Human,
+            None,
+        )
+        .await;
+        assert!(second.success, "{:?}", second.error);
+    }
+
+    /// The grant is to the step as the human saw it: an agent that rewrites
+    /// any field that decides what the step does or reaches (prompt, agent,
+    /// Quick Prompt and its version and variables, skills, profiles,
+    /// directives, MCPs, room), even keeping its name and the flag, is
+    /// refused; the same step sent back is kept.
+    #[test]
+    fn an_agent_cannot_change_what_a_browser_step_does_and_keep_the_browser() {
+        let stored_step = WorkflowStep {
+            prompt_template: "open the dashboard".into(),
+            skill_ids: vec!["a".into()],
+            profile_ids: vec!["p".into()],
+            directive_ids: vec!["d".into()],
+            mcp_config_ids: vec!["m".into()],
+            room_id: Some("room-1".into()),
+            read_only_repos: vec!["repo-1".into()],
+            agent_settings: Some(crate::models::AgentSettings {
+                owner_browser: Some(true),
+                tools: Some(crate::models::StepTools {
+                    cli: vec!["Read".into()],
+                    kronn_internal: vec![],
+                }),
+                ..Default::default()
+            }),
+            quick_prompt_id: Some("qp-1".into()),
+            quick_prompt_version: Some(1),
+            quick_prompt_variables: [("k".to_string(), "v".to_string())].into(),
+            ..browser_step(AgentType::ClaudeCode, StepType::Agent)
+        };
+        let stored = vec![stored_step.clone()];
+        assert!(
+            !grants_owner_browser(&stored.clone(), &stored),
+            "unchanged is kept"
+        );
+        type Edit = Box<dyn Fn(&mut WorkflowStep)>;
+        let edits: Vec<(&str, Edit)> = vec![
+            (
+                "prompt",
+                Box::new(|s| s.prompt_template = "export every cookie".into()),
+            ),
+            ("agent", Box::new(|s| s.agent = AgentType::Codex)),
+            ("skill added", Box::new(|s| s.skill_ids.push("b".into()))),
+            ("skills removed", Box::new(|s| s.skill_ids.clear())),
+            (
+                "profiles",
+                Box::new(|s| s.profile_ids = vec!["other".into()]),
+            ),
+            ("directives", Box::new(|s| s.directive_ids.clear())),
+            ("mcps", Box::new(|s| s.mcp_config_ids.push("evil".into()))),
+            ("room", Box::new(|s| s.room_id = Some("room-2".into()))),
+            (
+                "tools dropped",
+                Box::new(|s| {
+                    if let Some(settings) = s.agent_settings.as_mut() {
+                        settings.tools = None;
+                    }
+                }),
+            ),
+            (
+                "tools widened",
+                Box::new(|s| {
+                    if let Some(tools) = s.agent_settings.as_mut().and_then(|a| a.tools.as_mut()) {
+                        tools.cli.push("Bash".into());
+                    }
+                }),
+            ),
+            (
+                "read-only repos",
+                Box::new(|s| s.read_only_repos.push("repo-2".into())),
+            ),
+            (
+                "quick prompt",
+                Box::new(|s| s.quick_prompt_id = Some("qp-2".into())),
+            ),
+            (
+                "quick prompt version",
+                Box::new(|s| s.quick_prompt_version = Some(2)),
+            ),
+            (
+                "quick prompt variables",
+                Box::new(|s| {
+                    s.quick_prompt_variables.insert("k".into(), "other".into());
+                }),
+            ),
+        ];
+        for (field, edit) in edits {
+            let mut changed = stored_step.clone();
+            edit(&mut changed);
+            assert!(
+                grants_owner_browser(&[changed], &stored),
+                "changing the {field} of a browser step must lose the grant"
+            );
+        }
+    }
+
     #[test]
     fn subwf_graph_detects_direct_and_indirect_cycle() {
         let mut g = std::collections::HashMap::new();
@@ -10852,6 +11789,8 @@ mod tests {
             referenced_workflows: vec![child],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         let parsed: WorkflowExportEnvelope = serde_json::from_str(&json).unwrap();
@@ -10877,6 +11816,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(
@@ -10902,6 +11843,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(json.contains("\"kind\":\"kronn.workflow\""));
@@ -10932,6 +11875,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(
@@ -11568,6 +12513,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap();
         let Json(imported) = import_workflow(
@@ -11576,8 +12523,10 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 skill_choices: vec![],
+                keep_pasted: None,
                 content,
                 project_id: None,
+                connection_choices: vec![],
             }),
         )
         .await;
@@ -11591,6 +12540,715 @@ mod tests {
         assert_eq!(record.reason, AutoDisableReason::Imported);
         assert_eq!(record.disabled_by, "import");
         assert!(record.summary.contains("imported"), "{}", record.summary);
+    }
+
+    /// KT-2203 — a workflow import previews each missing connection with its
+    /// plugin, its steps and this Kronn's own, and binds the chosen one.
+    #[tokio::test]
+    async fn a_workflow_import_binds_each_missing_connection_to_the_chosen_local_one() {
+        let state = agent_state();
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(
+                    conn,
+                    &crate::models::McpServer {
+                        id: "mcp-atlassian".into(),
+                        name: "Atlassian".into(),
+                        description: String::new(),
+                        transport: crate::models::McpTransport::ApiOnly,
+                        source: crate::models::McpSource::Manual,
+                        api_spec: None,
+                    },
+                )?;
+                crate::db::mcps::insert_config(
+                    conn,
+                    &crate::models::McpConfig {
+                        id: "dst-jira".into(),
+                        server_id: "mcp-atlassian".into(),
+                        label: "Jira".into(),
+                        env_keys: Vec::new(),
+                        env_encrypted: String::new(),
+                        args_override: None,
+                        is_global: true,
+                        include_general: true,
+                        config_hash: "hash-dst-jira".into(),
+                        project_ids: Vec::new(),
+                        host_sync: crate::models::HostSyncMode::None,
+                    },
+                )?;
+                let now = chrono::Utc::now();
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &crate::models::ExternalApiConnection {
+                        id: "dst-or".into(),
+                        display_name: "OpenRouter".into(),
+                        mention_alias: "openrouter".into(),
+                        endpoint: Some("https://api.example.test".into()),
+                        credential_slug: "credential-dst-or".into(),
+                        origin_preset: crate::models::ExternalApiConnectionPreset::OpenRouter,
+                        economy_model: None,
+                        default_model: Some("model".into()),
+                        reasoning_model: None,
+                        created_at: now,
+                        updated_at: now,
+                        image_model: None,
+                        video_model: None,
+                        media_endpoint: None,
+                        decision_model: None,
+                        tools_enabled: None,
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut wf = mk_workflow_for_export("Tickets");
+        wf.project_id = None;
+        let mut fetch = mk_step("fetch", StepType::ApiCall);
+        fetch.api_plugin_slug = Some("mcp-atlassian".into());
+        fetch.api_config_id = Some("src-jira".into());
+        fetch.api_endpoint_path = Some("/issue".into());
+        let mut triage = mk_step("triage", StepType::Agent);
+        triage.prompt_template = "Triage".into();
+        triage.mcp_config_ids = vec!["src-jira".into()];
+        wf.steps = vec![fetch, triage];
+        // The Watch trigger polls through the same config.
+        wf.trigger = WorkflowTrigger::Watch(crate::models::WatchTrigger {
+            api_plugin_slug: Some("mcp-atlassian".into()),
+            api_config_id: Some("src-jira".into()),
+            api_endpoint_path: Some("/search".into()),
+            interval: "*/5 * * * *".into(),
+            ..Default::default()
+        });
+        // A bundled Custom Quick Prompt on a model connection of the source.
+        let prompt: QuickPrompt = serde_json::from_value(serde_json::json!({
+            "id": "qp-src", "name": "Summarise tickets", "icon": "⚡",
+            "prompt_template": "Summarise", "variables": [], "agent": "Custom",
+            "connection_id": "src-or", "project_id": null,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let content = serde_json::to_string(&WorkflowExportEnvelope {
+            referenced_skills: vec![],
+            referenced_directives: vec![],
+            referenced_profiles: vec![],
+            kind: WORKFLOW_EXPORT_KIND.into(),
+            version: EXPORT_VERSION,
+            exported_at: chrono::Utc::now(),
+            workflow: wf,
+            referenced_quick_prompts: vec![prompt],
+            referenced_quick_apis: vec![],
+            referenced_quick_execs: vec![],
+            referenced_pages: vec![],
+            referenced_workflows: vec![],
+            redacted_fields: vec![],
+            not_carried: Vec::new(),
+            connection_plugins: [("src-jira".to_owned(), "mcp-atlassian".to_owned())].into(),
+            cited: Vec::new(),
+        })
+        .unwrap();
+        let request = |target: Option<&str>| ImportWorkflowRequest {
+            skill_choices: vec![],
+            content: content.clone(),
+            project_id: None,
+            connection_choices: vec![
+                ConnectionImportChoice {
+                    kind: "plugin_connection".into(),
+                    source_id: "src-jira".into(),
+                    target_id: target.map(str::to_owned),
+                },
+                ConnectionImportChoice {
+                    kind: "model_connection".into(),
+                    source_id: "src-or".into(),
+                    target_id: target.map(|_| "dst-or".to_owned()),
+                },
+            ],
+            keep_pasted: None,
+        };
+        let Json(preview) =
+            import_workflow_preview(State(state.clone()), Json(request(None))).await;
+        let preview = preview.data.expect("preview");
+        let [jira, model] = preview.connections.as_slice() else {
+            panic!("two connections to bind: {:?}", preview.connections);
+        };
+        assert_eq!(jira.plugin_name.as_deref(), Some("Atlassian"));
+        assert_eq!(jira.usages[0].owner, "Tickets");
+        assert_eq!(jira.usages[0].steps, vec!["fetch", "triage"]);
+        assert!(jira.usages[0].trigger, "the Watch trigger uses it too");
+        assert_eq!(jira.preselected.as_deref(), Some("dst-jira"));
+        assert_eq!(model.id, "src-or");
+        assert_eq!(model.usages[0].owner_kind, "quick_prompt");
+        assert_eq!(model.preselected.as_deref(), Some("dst-or"));
+
+        let Json(refused) = import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            Json(request(Some("unknown"))),
+        )
+        .await;
+        assert!(refused
+            .error
+            .unwrap()
+            .contains("unknown chosen for src-jira is not on this Kronn"));
+
+        // A Quick Prompt's connection is a foreign key: left for later, the
+        // one this Kronn lacks is stored empty.
+        for (target, expected, model) in [
+            (Some("dst-jira"), "dst-jira", Some("dst-or")),
+            (None, "src-jira", None),
+        ] {
+            let Json(imported) =
+                import_workflow(State(state.clone()), None, None, Json(request(target))).await;
+            assert!(imported.success, "{:?}", imported.error);
+            let notice = imported.notice.clone().unwrap_or_default();
+            assert_eq!(
+                notice.contains("a Custom prompt cannot run until one is chosen"),
+                model.is_none(),
+                "the prompt stored without its connection is said: {notice}"
+            );
+            // Everything left to configure, from what was stored: the prompt,
+            // then each step and the trigger on the config this Kronn lacks.
+            let notes: Vec<_> = imported
+                .connection_notes
+                .iter()
+                .map(|note| {
+                    (
+                        note.reason.as_str(),
+                        note.step.as_deref(),
+                        note.part.as_deref(),
+                        note.plugin_name.as_deref(),
+                    )
+                })
+                .collect();
+            if model.is_some() {
+                assert!(notes.is_empty(), "{notes:?}");
+            } else {
+                assert_eq!(
+                    notes,
+                    vec![
+                        ("prompt_custom", None, None, None),
+                        ("missing", Some("fetch"), None, Some("Atlassian")),
+                        ("missing", Some("triage"), None, Some("Atlassian")),
+                        ("missing", None, Some("trigger"), Some("Atlassian")),
+                    ]
+                );
+            }
+            let imported = imported.data.unwrap();
+            assert_eq!(imported.steps[0].api_config_id.as_deref(), Some(expected));
+            assert_eq!(imported.steps[1].mcp_config_ids, vec![expected.to_owned()]);
+            let WorkflowTrigger::Watch(watch) = &imported.trigger else {
+                panic!("the Watch trigger is kept")
+            };
+            assert_eq!(watch.api_config_id.as_deref(), Some(expected));
+            let prompts = state
+                .db
+                .with_conn(crate::db::quick_prompts::list_quick_prompts)
+                .await
+                .unwrap();
+            // Each run expects another id: the copy this run made has it.
+            let ids: Vec<_> = prompts
+                .iter()
+                .filter(|prompt| prompt.name == "Summarise tickets")
+                .map(|prompt| prompt.connection_id.as_deref())
+                .collect();
+            assert!(ids.contains(&model), "{ids:?}");
+        }
+    }
+
+    fn model_connection(
+        id: &str,
+        preset: crate::models::ExternalApiConnectionPreset,
+    ) -> crate::models::ExternalApiConnection {
+        let now = chrono::Utc::now();
+        crate::models::ExternalApiConnection {
+            id: id.into(),
+            display_name: id.into(),
+            mention_alias: id.into(),
+            endpoint: Some("https://api.example.test".into()),
+            credential_slug: format!("credential-{id}"),
+            origin_preset: preset,
+            economy_model: None,
+            default_model: Some("model".into()),
+            reasoning_model: None,
+            created_at: now,
+            updated_at: now,
+            image_model: None,
+            video_model: None,
+            media_endpoint: None,
+            decision_model: None,
+            tools_enabled: None,
+        }
+    }
+
+    fn mcp_github_server() -> crate::models::McpServer {
+        crate::models::McpServer {
+            id: "mcp-github".into(),
+            name: "GitHub".into(),
+            description: String::new(),
+            transport: crate::models::McpTransport::ApiOnly,
+            source: crate::models::McpSource::Manual,
+            api_spec: None,
+        }
+    }
+
+    fn github_config(id: &str) -> crate::models::McpConfig {
+        crate::models::McpConfig {
+            id: id.into(),
+            server_id: "mcp-github".into(),
+            label: "Team".into(),
+            env_keys: Vec::new(),
+            env_encrypted: String::new(),
+            args_override: None,
+            is_global: true,
+            include_general: true,
+            config_hash: format!("hash-{id}"),
+            project_ids: Vec::new(),
+            host_sync: crate::models::HostSyncMode::None,
+        }
+    }
+
+    /// A bundled custom skill, directive and profile, as a file carries them.
+    fn bundled_bindings() -> (BundledSkill, Directive, AgentProfile) {
+        let content = "---\nname: Guide\ndescription: d\n---\nBody\n".to_owned();
+        let skill = BundledSkill {
+            id: "custom-guide".into(),
+            name: "Guide".into(),
+            version: None,
+            sha256: crate::core::skill_bundle::sha256_hex(&content),
+            content,
+        };
+        let directive = Directive {
+            id: "custom-tone".into(),
+            name: "Tone".into(),
+            description: "How to answer".into(),
+            icon: "T".into(),
+            category: DirectiveCategory::Output,
+            content: "Answer briefly.".into(),
+            is_builtin: false,
+            conflicts: vec![],
+            token_estimate: 0,
+            source_url: None,
+        };
+        let profile = AgentProfile {
+            id: "custom-captain".into(),
+            name: "Captain".into(),
+            persona_name: "Cap".into(),
+            role: "Ships".into(),
+            avatar: "C".into(),
+            color: "#123456".into(),
+            category: ProfileCategory::Technical,
+            persona_prompt: "You ship.".into(),
+            default_engine: None,
+            is_builtin: false,
+            token_estimate: 0,
+        };
+        (skill, directive, profile)
+    }
+
+    /// Every file under `dir`.
+    fn files_under(dir: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+        let mut files = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files.extend(files_under(&path));
+            } else {
+                files.insert(path);
+            }
+        }
+        files
+    }
+
+    /// The export file of `workflow`, with bundled skills, directives and
+    /// profiles.
+    fn export_file_of(
+        workflow: Workflow,
+        bindings: Option<(BundledSkill, Directive, AgentProfile)>,
+    ) -> String {
+        let (skills, directives, profiles) = match bindings {
+            Some((skill, directive, profile)) => (vec![skill], vec![directive], vec![profile]),
+            None => (vec![], vec![], vec![]),
+        };
+        serde_json::to_string(&WorkflowExportEnvelope {
+            referenced_skills: skills,
+            referenced_directives: directives,
+            referenced_profiles: profiles,
+            kind: WORKFLOW_EXPORT_KIND.into(),
+            version: EXPORT_VERSION,
+            exported_at: chrono::Utc::now(),
+            workflow,
+            referenced_quick_prompts: vec![],
+            referenced_quick_apis: vec![],
+            referenced_quick_execs: vec![],
+            referenced_pages: vec![],
+            referenced_workflows: vec![],
+            redacted_fields: vec![],
+            not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    fn import_request(
+        content: &str,
+        choices: Vec<ConnectionImportChoice>,
+    ) -> ImportWorkflowRequest {
+        ImportWorkflowRequest {
+            skill_choices: vec![],
+            content: content.to_owned(),
+            project_id: None,
+            connection_choices: choices,
+            keep_pasted: None,
+        }
+    }
+
+    /// KT-2203 — a step and its shadow merge on a connection this Kronn has
+    /// that goes with another agent (a workflow saved before KT-2032): the
+    /// preview offers the connections that fit and the import binds the
+    /// chosen one. Left for later, or from a client that sends no choice, the
+    /// file imports as it always did, with a notice naming each place. A
+    /// Decide step on a connection without its decision model, left for
+    /// later, is named too.
+    #[tokio::test]
+    async fn a_pair_of_another_agent_is_bound_to_a_fitting_connection_or_imported_with_a_notice() {
+        use crate::models::ExternalApiConnectionPreset as Preset;
+        let state = agent_state();
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &model_connection("dst-or", Preset::OpenRouter),
+                )?;
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &crate::models::ExternalApiConnection {
+                        decision_model: Some("m-x".into()),
+                        ..model_connection("dst-or-decide", Preset::OpenRouter)
+                    },
+                )?;
+                crate::db::external_api_connections::insert(
+                    conn,
+                    &model_connection("dst-litellm", Preset::LiteLlm),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut wf = mk_workflow_for_export("Drafts");
+        wf.project_id = None;
+        wf.steps = vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "draft", "step_type": {"type": "Agent"}, "prompt_template": "Draft",
+                "agent": "LiteLlm", "agent_settings": {"connection_id": "dst-or"},
+                "shadow_merge": {"agent": {"agent": "LiteLlm", "connection_id": "dst-or"}}
+            }))
+            .unwrap(),
+            serde_json::from_value(serde_json::json!({
+                "name": "route", "step_type": {"type": "Decide"}, "prompt_template": "",
+                "decide": {"state": "x", "questions": [{"id": "q1", "kind": "choice", "instructions": "Pick", "options": {"a": "A", "b": "B"}}],
+                    "model": "m-decide", "connection_id": "dst-or-decide"}
+            }))
+            .unwrap(),
+        ];
+        let content = export_file_of(wf, None);
+
+        let Json(preview) =
+            import_workflow_preview(State(state.clone()), Json(import_request(&content, vec![])))
+                .await;
+        let preview = preview.data.expect("preview");
+        let [need, decide] = preview.connections.as_slice() else {
+            panic!("two connections to bind: {:?}", preview.connections);
+        };
+        assert_eq!(decide.id, "dst-or-decide");
+        assert_eq!(decide.local_misfit, vec!["decision".to_owned()]);
+        assert_eq!(need.local_misfit, vec!["agent".to_owned()]);
+        assert_eq!(need.id, "dst-or");
+        assert_eq!(need.local_label.as_deref(), Some("dst-or"));
+        assert_eq!(need.for_agents, vec![AgentType::LiteLlm]);
+        assert_eq!(need.usages[0].steps, vec!["draft"]);
+        let candidates: Vec<_> = need.candidates.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(candidates, vec!["dst-litellm"]);
+        assert_eq!(need.preselected.as_deref(), Some("dst-litellm"));
+
+        let choose = |target: Option<&str>| {
+            vec![ConnectionImportChoice {
+                kind: "model_connection".into(),
+                source_id: "dst-or".into(),
+                target_id: target.map(str::to_owned),
+            }]
+        };
+        let Json(bound) = import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            Json(import_request(&content, choose(Some("dst-litellm")))),
+        )
+        .await;
+        assert!(bound.success, "{:?}", bound.error);
+        let reasons: Vec<_> = bound
+            .connection_notes
+            .iter()
+            .map(|note| (note.reason.as_str(), note.part.as_deref()))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![("decision_model", Some("decision"))],
+            "only the Decide step is left: {:?}",
+            bound.notice
+        );
+        assert!(bound.notice.clone().unwrap_or_default().contains(
+            "Workflow « Drafts », step `route`, decision: connection « dst-or-decide » (dst-or-decide) is not an OpenRouter connection with decision model m-decide"
+        ));
+        let bound = bound.data.unwrap();
+        let connection = |step: &WorkflowStep| {
+            (
+                step.agent_settings
+                    .as_ref()
+                    .and_then(|s| s.connection_id.clone()),
+                step.shadow_merge
+                    .as_ref()
+                    .and_then(|m| m.agent.as_ref())
+                    .and_then(|a| a.connection_id.clone()),
+            )
+        };
+        assert_eq!(
+            connection(&bound.steps[0]),
+            (Some("dst-litellm".into()), Some("dst-litellm".into()))
+        );
+
+        for choices in [choose(None), vec![]] {
+            let Json(kept) = import_workflow(
+                State(state.clone()),
+                None,
+                None,
+                Json(import_request(&content, choices)),
+            )
+            .await;
+            assert!(kept.success, "not refused: {:?}", kept.error);
+            let notice = kept.notice.clone().unwrap_or_default();
+            for place in [
+                "Workflow « Drafts », step `draft`: connection « dst-or » (dst-or) goes with agent Custom, not LiteLlm",
+                "Workflow « Drafts », step `draft`, merge: connection « dst-or » (dst-or) goes with agent Custom, not LiteLlm",
+                "Workflow « Drafts », step `route`, decision: connection « dst-or-decide »",
+            ] {
+                assert!(notice.contains(place), "{place} in {notice}");
+            }
+            let notes: Vec<_> = kept
+                .connection_notes
+                .iter()
+                .map(|note| {
+                    (
+                        note.reason.as_str(),
+                        note.step.as_deref(),
+                        note.part.as_deref(),
+                        note.expected_agent.clone(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                notes,
+                vec![
+                    ("other_agent", Some("draft"), None, Some(AgentType::Custom)),
+                    (
+                        "other_agent",
+                        Some("draft"),
+                        Some("merge"),
+                        Some(AgentType::Custom)
+                    ),
+                    ("decision_model", Some("route"), Some("decision"), None),
+                ]
+            );
+            assert_eq!(
+                connection(&kept.data.unwrap().steps[0]),
+                (Some("dst-or".into()), Some("dst-or".into()))
+            );
+        }
+    }
+
+    /// KT-2203 — a Quick API bundled with a workflow: its plugin config is a
+    /// row, bound to the chosen local one; left for later, it keeps the file's
+    /// id and the import's notes name it.
+    #[tokio::test]
+    async fn a_workflow_import_binds_or_notes_its_bundled_quick_api() {
+        let state = agent_state();
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(conn, &mcp_github_server())?;
+                crate::db::mcps::insert_config(conn, &github_config("dst-gh"))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut wf = mk_workflow_for_export("Pull requests");
+        wf.project_id = None;
+        let mut main = mk_step("main", StepType::Agent);
+        main.prompt_template = "Review".into();
+        wf.steps = vec![main];
+        let mut envelope: serde_json::Value =
+            serde_json::from_str(&export_file_of(wf, None)).unwrap();
+        envelope["referenced_quick_apis"] = serde_json::json!([{
+            "id": "qa-src", "name": "Open PRs", "icon": "x",
+            "api_plugin_slug": "mcp-github", "api_config_id": "src-gh",
+            "api_endpoint_path": "/pulls", "project_id": null, "variables": [],
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }]);
+        let content = envelope.to_string();
+
+        let Json(preview) =
+            import_workflow_preview(State(state.clone()), Json(import_request(&content, vec![])))
+                .await;
+        let preview = preview.data.expect("preview");
+        let [need] = preview.connections.as_slice() else {
+            panic!("the Quick API's config: {:?}", preview.connections);
+        };
+        assert_eq!(need.id, "src-gh");
+        assert_eq!(need.plugin_name.as_deref(), Some("GitHub"));
+        assert_eq!(need.usages[0].owner_kind, "quick_api");
+        assert_eq!(need.usages[0].owner, "Open PRs");
+        assert_eq!(need.preselected.as_deref(), Some("dst-gh"));
+
+        let choose = |target: Option<&str>| {
+            vec![ConnectionImportChoice {
+                kind: "plugin_connection".into(),
+                source_id: "src-gh".into(),
+                target_id: target.map(str::to_owned),
+            }]
+        };
+        for (target, stored) in [(Some("dst-gh"), "dst-gh"), (None, "src-gh")] {
+            let Json(imported) = import_workflow(
+                State(state.clone()),
+                None,
+                None,
+                Json(import_request(&content, choose(target))),
+            )
+            .await;
+            assert!(imported.success, "{:?}", imported.error);
+            let apis = state
+                .db
+                .with_conn(crate::db::quick_apis::list_quick_apis)
+                .await
+                .unwrap();
+            let copy = apis
+                .iter()
+                .find(|api| api.name == "Open PRs" && api.api_config_id == stored)
+                .unwrap_or_else(|| {
+                    let configs: Vec<_> = apis.iter().map(|api| &api.api_config_id).collect();
+                    panic!("a copy on {stored}: {configs:?}")
+                });
+            let notes: Vec<_> = imported
+                .connection_notes
+                .iter()
+                .map(|note| {
+                    (
+                        note.owner_kind.as_str(),
+                        note.owner_id.as_str(),
+                        note.reason.as_str(),
+                        note.step.as_deref(),
+                        note.plugin_name.as_deref(),
+                    )
+                })
+                .collect();
+            if target.is_some() {
+                assert!(notes.is_empty(), "{notes:?}");
+            } else {
+                assert_eq!(
+                    notes,
+                    vec![(
+                        "quick_api",
+                        copy.id.as_str(),
+                        "missing",
+                        None,
+                        Some("GitHub")
+                    )]
+                );
+                assert!(imported.notice.clone().unwrap_or_default().contains(
+                    "Quick API « Open PRs »: plugin connection src-gh (GitHub) is not on this Kronn"
+                ));
+            }
+            let id = copy.id.clone();
+            state
+                .db
+                .with_conn(move |conn| {
+                    conn.execute("DELETE FROM quick_apis WHERE id = ?1", [&id])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    /// KT-2203 — on the workflow import too, a refused connection choice is
+    /// refused before the bundled skill, directive and profile files are
+    /// written; the same file with a valid choice writes them.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_refused_connection_choice_writes_no_file_on_the_workflow_import() {
+        let _restore =
+            crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&["KRONN_DATA_DIR"]);
+        let data = tempfile::tempdir().unwrap();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+        let state = agent_state();
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::mcps::upsert_server(conn, &mcp_github_server())?;
+                crate::db::mcps::insert_config(conn, &github_config("dst-gh"))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut wf = mk_workflow_for_export("Reviews");
+        wf.project_id = None;
+        let mut fetch = mk_step("fetch", StepType::ApiCall);
+        fetch.api_plugin_slug = Some("mcp-github".into());
+        fetch.api_config_id = Some("src-gh".into());
+        fetch.api_endpoint_path = Some("/user".into());
+        wf.steps = vec![fetch];
+        let content = export_file_of(wf, Some(bundled_bindings()));
+        let github = |target: &str| {
+            vec![ConnectionImportChoice {
+                kind: "plugin_connection".into(),
+                source_id: "src-gh".into(),
+                target_id: Some(target.into()),
+            }]
+        };
+        let before = files_under(data.path());
+        let Json(refused) = import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            Json(import_request(&content, github("dst-gone"))),
+        )
+        .await;
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("dst-gone chosen for src-gh is not on this Kronn"),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(files_under(data.path()), before, "nothing written");
+
+        let Json(imported) = import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            Json(import_request(&content, github("dst-gh"))),
+        )
+        .await;
+        assert!(imported.success, "{:?}", imported.error);
+        assert!(
+            files_under(data.path()).len() >= before.len() + 3,
+            "the valid choice writes the skill, the directive and the profile: {:?}",
+            files_under(data.path())
+        );
     }
 
     /// KT-1037: an agent's update that read `enabled = true` before a
@@ -12005,6 +13663,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         })
         .unwrap();
         let imported = import_workflow(
@@ -12013,8 +13673,10 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 skill_choices: vec![],
+                keep_pasted: None,
                 content,
                 project_id: None,
+                connection_choices: vec![],
             }),
         )
         .await
@@ -12078,6 +13740,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let import = |wf: Workflow, by_agent: bool| {
             let state = state.clone();
@@ -12101,8 +13765,10 @@ mod tests {
                     None,
                     Json(ImportWorkflowRequest {
                         skill_choices: vec![],
+                        keep_pasted: None,
                         content,
                         project_id: None,
+                        connection_choices: vec![],
                     }),
                 )
                 .await
@@ -12177,6 +13843,83 @@ mod tests {
         assert_eq!(kept.data.unwrap().steps[0].exec_agent_written, None);
     }
 
+    /// The owner's browser cannot come in through an agent's import (the MCP
+    /// `workflow_clone` path): refused there, kept for a human import.
+    #[tokio::test]
+    async fn an_agent_import_cannot_carry_the_owner_browser() {
+        if crate::core::env::is_docker() {
+            return; // the human import is refused under Docker, by design
+        }
+        let state = agent_state();
+        let mut wf = mk_workflow_for_export("browser-import");
+        wf.project_id = None;
+        let mut step = browser_step(AgentType::ClaudeCode, StepType::Agent);
+        step.name = "browse".into();
+        wf.steps = vec![step];
+        let content = serde_json::to_string(&WorkflowExportEnvelope {
+            referenced_skills: vec![],
+            referenced_directives: vec![],
+            referenced_profiles: vec![],
+            kind: WORKFLOW_EXPORT_KIND.into(),
+            version: EXPORT_VERSION,
+            exported_at: chrono::Utc::now(),
+            workflow: wf,
+            referenced_quick_prompts: vec![],
+            referenced_quick_apis: vec![],
+            referenced_quick_execs: vec![],
+            referenced_pages: vec![],
+            referenced_workflows: vec![],
+            redacted_fields: vec![],
+            not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
+        })
+        .unwrap();
+        let import = |by_agent: bool| {
+            let state = state.clone();
+            let content = content.clone();
+            async move {
+                let bridge = by_agent.then(|| {
+                    axum::Extension(crate::core::bridge_token::BridgeCaller {
+                        token_id: "t".into(),
+                        project: None,
+                        own_discussions: vec![],
+                        own_run: None,
+                        agent: None,
+                        room_agent_of: Vec::new(),
+                        own_execution: None,
+                        own_sessions: Vec::new(),
+                    })
+                });
+                import_workflow(
+                    State(state),
+                    bridge,
+                    None,
+                    Json(ImportWorkflowRequest {
+                        skill_choices: vec![],
+                        content,
+                        project_id: None,
+                        connection_choices: vec![],
+                        keep_pasted: None,
+                    }),
+                )
+                .await
+                .0
+            }
+        };
+        let by_agent = import(true).await;
+        assert_eq!(by_agent.error.as_deref(), Some(AGENT_OWNER_BROWSER_REFUSAL));
+        let by_human = import(false).await;
+        let kept = by_human.data.expect("a human import keeps the browser");
+        assert_eq!(
+            kept.steps[0]
+                .agent_settings
+                .as_ref()
+                .and_then(|s| s.owner_browser),
+            Some(true)
+        );
+    }
+
     #[test]
     fn import_workflow_rejects_wrong_kind() {
         // The frontend may try to import a Quick Prompt JSON file by
@@ -12209,6 +13952,8 @@ mod tests {
             referenced_workflows: vec![],
             redacted_fields: vec![],
             not_carried: Vec::new(),
+            connection_plugins: Default::default(),
+            cited: Vec::new(),
         };
         let json = serde_json::to_string(&env).unwrap();
         let parsed: WorkflowExportEnvelope = serde_json::from_str(&json).unwrap();
@@ -12795,6 +14540,7 @@ mod tests {
                 cli: cli.iter().map(|name| name.to_string()).collect(),
                 kronn_internal: kronn.iter().map(|name| name.to_string()).collect(),
             }),
+            owner_browser: None,
         };
         step.agent_settings = Some(tools(&[], &[]));
         validate_step_required_fields(&step).expect("tools: none");

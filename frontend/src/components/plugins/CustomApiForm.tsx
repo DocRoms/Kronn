@@ -4,6 +4,7 @@ import { CustomApiAiHelper } from '../CustomApiAiHelper';
 import { Dropdown } from '../Dropdown';
 import { SecretField } from '../SecretField';
 import { Trash2, Plus, X, Check } from 'lucide-react';
+import { Button } from '../ui/Button';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import { effectiveTestEndpoint, isTestableEndpoint } from './testEndpoint';
 import type { McpPageState } from './useMcpPageState';
@@ -451,14 +452,17 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
         />
       </div>
       <div className="flex-row gap-4">
-        <button
-          className="mcp-btn-action mcp-btn-action-primary"
+        {/* KT-1899 — the Add dialog's one solid action; in the plugin detail Test keeps it. */}
+        <Button
+          variant={isEditing ? 'neutral' : 'primary'}
+          icon={<Check />}
           onClick={handleAddMcpFromRegistry}
           disabled={!customName.trim() || !customBaseUrl.trim()}
         >
-          <Check size={14} /> {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
-        </button>
-        <button className="mcp-btn-action" onClick={() => { setAddMcpSelected(null); resetAddMcp(); }}>
+          {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
+        </Button>
+        {/* Adding: back to the catalogue, as from a registry plugin's step. Editing: leave the edit. */}
+        <button className="mcp-btn-action" onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
           {t('mcp.back')}
         </button>
         {/* AI helper bubble: pre-fills the form from a curl, a docs link

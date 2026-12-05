@@ -59,11 +59,16 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  border: 0;
+  /* KT-1899 — neutral: Launch with an agent is the panel's one solid button. */
+  border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-sm);
-  background: var(--kr-accent);
-  color: var(--kr-text-on-accent);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
   cursor: pointer;
+}
+
+.plan-quick-create button:hover:not(:disabled) {
+  background: var(--kr-bg-hover);
 }
 
 .plan-quick-create button:disabled {

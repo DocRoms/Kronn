@@ -660,7 +660,7 @@ export function MessageAttachments({
                   title={t('disc.media.lastFrame.action')}
                   data-testid="attachment-last-frame"
                 >
-                  {extracting ? <Loader2 size={18} /> : <Scissors size={18} />}
+                  {extracting ? <Loader2 size={18} className="spin" /> : <Scissors size={18} />}
                 </button>
               )}
               {isImageFile(selectedFile) && onGenerateFromImage && (
@@ -779,7 +779,7 @@ export function MessageAttachments({
                         // Fetched on selection, so a brief placeholder is expected
                         // rather than an empty frame.
                         : <span className="disc-image-lightbox-empty" data-testid="lightbox-loading">
-                            <Loader2 size={20} />
+                            <Loader2 size={20} className="spin" />
                           </span>
                     : <img src={urls[selectedFile.id]} alt={selectedFile.filename} />}
                 </div>

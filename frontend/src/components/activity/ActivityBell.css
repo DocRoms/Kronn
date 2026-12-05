@@ -1,7 +1,7 @@
 /* The permanent bell (KT-1658). The button reuses `.dash-nav-activity-btn`
  * (its size, border, hover and Euronews recolouring live in Dashboard.css);
  * this file adds what is the bell's own: it moves while something runs and
- * carries a counter when something waits for the owner. Tokens only. */
+ * its one counter is what waits for the owner (KT-2247). Tokens only. */
 
 .activity-bell {
   position: relative;
@@ -41,14 +41,6 @@
     border-radius: var(--kr-r-full);
     background: var(--kr-accent);
   }
-}
-
-.activity-bell-count {
-  margin: 0 var(--kr-sp-2) 0 var(--kr-sp-3);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .activity-bell-badge {

@@ -320,7 +320,6 @@ describe('Projects route', () => {
 
     expect(props.expandedId).toBeNull();
     expect(props.loading).toBe(true);
-    expect(props.favoritesReady).toBe(false);
     expect(props.modelTiers).toBeNull();
     props.onAddProject?.();
     expect(ctx.openAddProject).toHaveBeenCalledOnce();

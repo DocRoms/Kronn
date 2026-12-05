@@ -11,6 +11,16 @@
   justify-content: center;
 }
 
+/* KT-1900 — a panel beside the page: the page under the empty part of the
+   layer stays usable. */
+.ui-overlay[data-modal="false"] {
+  pointer-events: none;
+}
+
+.ui-overlay[data-modal="false"] > .ui-overlay-panel {
+  pointer-events: auto;
+}
+
 .ui-overlay[data-layer="drawer"] {
   z-index: var(--kr-z-drawer);
 }
