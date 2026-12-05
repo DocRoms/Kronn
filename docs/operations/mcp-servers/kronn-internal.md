@@ -612,7 +612,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:21312-21317#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:21324-21329#extend_execution_review_rounds]`
 
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
@@ -634,7 +634,7 @@ returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
 [src: file: backend/src/api/orchestration.rs:20303-20397#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:16812-16920#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:20902-20946#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:20914-20958#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6338-6416#call_task_exec_status]
 
 An approved delivery the integration sends back (a red validation, a merge
@@ -848,7 +848,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:9599-9970#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:9751-9755#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:21536-21537#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:21548-21549#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6472-6518#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -866,7 +866,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:21536-21537#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:21548-21549#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6460-6485#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
