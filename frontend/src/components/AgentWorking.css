@@ -1,0 +1,89 @@
+/* KT-1906 — AgentWorking: one line (state, model, time, Details), the run's
+   phases panel folded under it. Design tokens only. */
+
+.agent-working {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  min-width: 0;
+}
+
+.agent-working-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-1) var(--kr-space-3);
+  min-width: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-muted);
+}
+
+.agent-working-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+  min-width: 0;
+}
+
+/* The sentence is prose in the UI font, as the queued line: the loader's own
+   text is monospace. */
+.agent-working-status .ui-loading-text {
+  font-family: inherit;
+}
+
+.agent-working-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.agent-working-icon svg {
+  width: var(--kr-space-4);
+  height: var(--kr-space-4);
+}
+
+.agent-working-meta {
+  color: var(--kr-text-tertiary);
+}
+
+.agent-working-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-working-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.agent-working-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  min-height: var(--kr-control-h-sm);
+  padding: 0 var(--kr-space-1);
+  font-family: inherit;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--kr-radius-control);
+  cursor: pointer;
+}
+
+.agent-working-details-toggle:hover,
+.agent-working-details-toggle:focus-visible {
+  color: var(--kr-text-primary);
+  background-color: var(--kr-bg-hover);
+}
+
+.agent-working-details-toggle svg {
+  width: 1em;
+  height: 1em;
+}
+
+@media (pointer: coarse) {
+  .agent-working-details-toggle {
+    min-height: var(--kr-control-h-touch);
+  }
+}

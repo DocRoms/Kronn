@@ -550,7 +550,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     const onSend = vi.fn();
     const { rerender } = await mount(onSend, /* sending */ false);
     expect(screen.queryByLabelText('disc.sendMessage')).not.toBeNull();
-    expect(screen.queryByLabelText('disc.stopThinking')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'disc.stopReply' })).toBeNull();
 
     // Parent simulates the round-trip: sets sending=true.
     rerender(
@@ -569,7 +569,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
 
     // After the prop flip, the send button disappears, stop button appears.
     expect(screen.queryByLabelText('disc.sendMessage')).toBeNull();
-    expect(screen.queryByLabelText('disc.stopThinking')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'disc.stopReply' })).not.toBeNull();
     // And no further onSend was triggered by the re-render.
     expect(onSend).not.toHaveBeenCalled();
   });

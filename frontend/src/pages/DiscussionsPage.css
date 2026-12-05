@@ -2523,52 +2523,6 @@ button.disc-contact-open {
   font-weight: 600;
 }
 
-.disc-pending-agent-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kr-sp-4);
-}
-
-.disc-pending-agent-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-.disc-pending-agent-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  padding: 4px 8px;
-  border: 1px solid rgba(var(--kr-error-rgb), 0.28);
-  border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-error-rgb), 0.08);
-  color: var(--kr-error);
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-
-.disc-pending-agent-stop:hover:not(:disabled) {
-  border-color: rgba(var(--kr-error-rgb), 0.48);
-  background: rgba(var(--kr-error-rgb), 0.15);
-}
-
-.disc-pending-agent-stop:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
-
-.disc-streaming-elapsed {
-  font-size: var(--kr-fs-2xs);
-  color: var(--kr-text-faint);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-}
-
 .disc-pulse-dot {
   width: 6px;
   height: 6px;
@@ -2607,12 +2561,6 @@ button.disc-contact-open {
      unreadable. Code blocks on this same background already use the token that
      means "text on a dark ground". */
   color: var(--kr-text-on-dark);
-}
-
-.disc-streaming-log-hint {
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-text-faint);
-  margin-left: 4px;
 }
 
 /* ── Orchestration / debate ───────────────────────────── */
@@ -3222,29 +3170,13 @@ button.disc-contact-open {
   color: var(--kr-text-secondary);
 }
 
-/* ── Send / stop buttons ──────────────────────────────── */
-.disc-stop-btn {
-  background: rgba(var(--kr-error-rgb), 0.15);
-  border: 1px solid rgba(var(--kr-error-rgb), 0.3);
-  border-radius: var(--kr-r-lg);
-  padding: 6px 10px;
-  cursor: pointer;
-  color: var(--kr-error);
-  display: flex;
-  align-items: center;
-}
-
-/* The idle Send is an IconButton (primary). Queue-send, next to Stop while the
-   agent streams, stays tinted and dashed: it enqueues, it does not send now. */
-.disc-send-btn[data-variant="queue"] {
-  border-radius: var(--kr-r-lg);
-  padding: 6px 10px;
-  display: flex;
-  align-items: center;
-  background: rgba(var(--kr-accent-rgb), 0.15);
-  border: 1px dashed rgba(var(--kr-accent-rgb), 0.5);
-  cursor: pointer;
+/* ── Queue-send ───────────────────────────────────────── */
+/* While an agent works, a message with text can be queued by mouse: tinted
+   and dashed, it enqueues rather than sends now. Stop is a plain Button. */
+.ui-icon-button.disc-queue-btn {
   color: var(--kr-accent);
+  background-color: rgba(var(--kr-accent-rgb), 0.15);
+  border: 1px dashed rgba(var(--kr-accent-rgb), 0.5);
 }
 
 /* ── Context files (attach) ────────────────────────────── */

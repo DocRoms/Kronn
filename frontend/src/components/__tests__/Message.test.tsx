@@ -273,7 +273,7 @@ describe('KT-1902 — a long message folds', () => {
         <StreamingAgentReplyMessage
           replyId="r-1" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="ClaudeCode" triggerMessageId="u-1"
           elapsed={3} text={'long '.repeat(400)} logs={[]} showLogs={false} onToggleLogs={() => {}}
-          stopping={false} onStop={() => {}} recovering={false} recoveryLabel={null}
+          recovering={false} recoveryLabel={null}
           waitingUpstream={false} model={{ kind: 'providerDefault' }}
         />
       </I18nProvider>,
@@ -398,11 +398,11 @@ describe('KT-1902 — the page variants are Message, no bubble is written by han
       <I18nProvider>
         <PendingAgentReplyMessage
           replyId="p-1" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="Codex" triggerMessageId="u-1"
-          status="Pending" stopping={false} onStop={() => {}} model={{ kind: 'providerDefault' }}
+          status="Pending" model={{ kind: 'providerDefault' }}
         />
         <PendingAgentReplyMessage
           replyId="p-2" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="Ollama" triggerMessageId="u-1"
-          status="Failed" lastError="no model" stopping={false} onStop={() => {}} model={{ kind: 'providerDefault' }}
+          status="Failed" lastError="no model" model={{ kind: 'providerDefault' }}
         />
         <DebateLaunchingMessage systemMessages={['round 1']} />
         <DebateStreamMessage agent="Codex" agentType="Codex" round={1} text="" done />
@@ -413,10 +413,40 @@ describe('KT-1902 — the page variants are Message, no bubble is written by han
       .map(row => row.getAttribute('data-message-variant'));
     expect(variants).toEqual(['streaming', 'error', 'streaming', 'streaming', 'queued']);
     expect(screen.getByTestId('pending-agent-Codex')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Arrêter uniquement/ })).toBeInTheDocument();
+    // KT-1906 — no Stop in a bubble: the composer's is the only one.
+    expect(screen.queryByRole('button', { name: /Arrêter/ })).toBeNull();
     expect(screen.getByTestId('failed-agent-Ollama')).toHaveTextContent('no model');
     expect(screen.getByTestId('queued-messages')).toHaveAttribute('role', 'group');
     expect(screen.getByTestId('queued-messages')).toHaveAccessibleName(/.+/);
+  });
+
+  it.each([
+    ['queued', 'Pending', false],
+    ['running', 'Running', false],
+    ['waiting', 'Running', true],
+  ] as const)('a %s reply shows the one working block', (state, status, upstream) => {
+    render(
+      <I18nProvider>
+        {upstream ? (
+          <StreamingAgentReplyMessage
+            replyId="s-1" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="ClaudeCode" triggerMessageId="u-1"
+            elapsed={65} text="" logs={[]} showLogs={false} onToggleLogs={() => {}}
+            recovering={false} recoveryLabel={null} waitingUpstream model={{ kind: 'providerDefault' }}
+          />
+        ) : (
+          <PendingAgentReplyMessage
+            replyId="p-1" discussionId="disc-1" replyIds={NO_REPLY_IDS} agent="Codex" triggerMessageId="u-1"
+            status={status} model={{ kind: 'id', id: 'gpt-5.1-codex' }}
+          />
+        )}
+      </I18nProvider>,
+    );
+    const blocks = screen.getAllByTestId('agent-working');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toHaveAttribute('data-state', state);
+    expect(document.querySelector('.disc-pulse-dot, .disc-streaming-waiting')).toBeNull();
+    if (upstream) expect(screen.getByTestId('agent-working-elapsed')).toHaveTextContent('1 min 05 s');
+    else expect(screen.getByTestId('agent-working-model')).toHaveTextContent('gpt-5.1-codex');
   });
 
   it('DiscussionsPage and the bubble components write no bubble markup of their own', () => {
