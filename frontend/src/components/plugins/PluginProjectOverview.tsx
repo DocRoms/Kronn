@@ -1,4 +1,4 @@
-import { KeyRound, RefreshCw, Star } from 'lucide-react';
+import { KeyRound, Plus, RefreshCw, Star } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
 import { accessHealth, isAvailableLocally } from './pluginHealth';
@@ -17,6 +17,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
     syncing, handlePreviewRescan,
     rescanPreview, setRescanPreview, handleApplyRescan,
     checkingAllTokens, handleCheckAllTokens,
+    setShowAddMcp, setAddMcpSelected, setAddMcpSearch,
   } = state;
   const selectedProject = projects.find(project => project.id === selectedProjectId);
   const scopeLabel = selectedProjectId === '__all__'
@@ -51,7 +52,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
         </div>
       </div>
       <div className="mcp-project-actions">
-        {/* KT-1893 — Test all lives in the list bar; KT-1899 — the list's Add is this screen's one solid action. */}
+        {/* KT-1893 — Test all lives in the list bar; KT-1899 / KT-2262 — Add is this screen's one solid action. */}
         {configs.some(config => config.token_probe) && (
           <Button
             icon={<KeyRound className={checkingAllTokens ? 'spin' : undefined} />}
@@ -69,6 +70,14 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
           data-testid="mcp-rescan-preview-button"
         >
           {t('mcp.rescan')}
+        </Button>
+        <Button
+          variant="primary"
+          icon={<Plus />}
+          onClick={() => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); }}
+          data-testid="mcp-overview-add"
+        >
+          {t('mcp.addTitle')}
         </Button>
       </div>
     </header>

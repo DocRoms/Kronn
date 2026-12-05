@@ -93,7 +93,9 @@ export interface CollectionEmptyStates {
    *  `onClear` resets a filter the page keeps outside `filters`. */
   noResult: CollectionEmptyText & { onClear?: () => void };
   /** The detail area while nothing is open, `createAction` its one solid
-   *  button. A `sidebarOnly` page draws it itself, with the same EmptyState. */
+   *  button. A `sidebarOnly` page draws it itself, with the same EmptyState.
+   *  A page whose detail has its own no-selection view (an overview) leaves
+   *  it out: « nothing open » above a full overview reads as empty (KT-2262). */
   nothingSelected?: CollectionEmptyText;
 }
 

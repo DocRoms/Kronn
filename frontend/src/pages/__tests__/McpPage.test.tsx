@@ -151,13 +151,24 @@ describe('McpPage', () => {
     expect(first).toHaveAttribute('data-kind', 'firstUse');
     expect(within(first).getByRole('button', { name: 'Ajouter un plugin' })).toHaveAttribute('data-variant', 'neutral');
     expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
-    // KT-1897 — nothing open: the detail offers Add a plugin, the one solid button, above the overview.
-    const nothing = screen.getByText('Aucun plugin ouvert').closest('.ui-empty-state') as HTMLElement;
-    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
-    expect(expectOnePrimary('Ajouter un plugin')).toBe(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
-    expect(nothing.nextElementSibling?.querySelector('[data-testid="mcp-project-overview"]')).not.toBeNull();
-    fireEvent.click(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
+    // KT-2262 — nothing open: the detail is the overview alone, its Add the one solid button.
+    expect(document.querySelector('.ui-empty-state[data-kind="nothingSelected"]')).toBeNull();
+    const overviewSection = screen.getByTestId('mcp-project-overview');
+    expect(expectOnePrimary('Ajouter un plugin')).toBe(within(overviewSection).getByRole('button', { name: 'Ajouter un plugin' }));
+    fireEvent.click(within(overviewSection).getByRole('button', { name: 'Ajouter un plugin' }));
     expect(screen.getByRole('dialog', { name: 'Ajouter un plugin' })).toBeInTheDocument();
+  });
+
+  it('never says « no plugin open » over the overview when plugins exist (KT-2262)', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [makeConfig('c1', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    expect(screen.queryByText('Aucun plugin ouvert')).toBeNull();
+    expect(document.querySelector('.ui-empty-state[data-kind="nothingSelected"]')).toBeNull();
+    expect(screen.getByTestId('mcp-project-overview')).toBeInTheDocument();
   });
 
   it('says "no result" only when a search hides the plugins there are (KT-1868)', () => {

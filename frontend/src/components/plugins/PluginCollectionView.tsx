@@ -182,11 +182,10 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         tourId: 'add-plugin-btn',
         onSelect: () => { setShowAddMcp(true); setAddMcpSelected(null); setAddMcpSearch(''); },
       }}
-      // KT-1897 — with nothing open, the overview stays under the empty state.
+      // KT-2262 — no nothing-selected state: with nothing open the detail is the overview.
       empty={{
         firstUse: { title: t('mcp.empty.title'), description: t('mcp.empty.description') },
         noResult: { title: t('mcp.filter.empty') },
-        nothingSelected: { title: t('mcp.select.title'), description: t('mcp.select.description') },
       }}
       createActionRef={addMcpTriggerRef}
       menuActions={menuActions}

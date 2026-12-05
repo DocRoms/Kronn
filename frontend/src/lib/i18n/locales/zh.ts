@@ -7630,8 +7630,6 @@ const zh: TranslationDict = {
   "planning.selectTitle": "未打开任务",
   "mcp.empty.title": "还没有插件",
   "mcp.empty.description": "插件为代理提供工具：服务器、API 或命令行。",
-  "mcp.select.title": "未打开插件",
-  "mcp.select.description": "从列表中打开一个插件进行设置和测试，或添加一个。下方是项目概览。",
   "disc.empty.title": "还没有讨论",
   "disc.empty.description": "在讨论中，您与一个或多个代理协作，可关联项目，也可不关联。",
   "disc.noResult": "没有讨论符合此搜索或这些筛选条件。",
