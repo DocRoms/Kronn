@@ -767,11 +767,7 @@ fn finish_child(
     } else {
         super::steps::evaluate_conditions(&step.on_result, &output)
     };
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        crate::models::ConditionAction::Stop => "Stop".to_string(),
-        crate::models::ConditionAction::Skip => "Skip".to_string(),
-        crate::models::ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     StepOutcome {
         result: StepResult {
@@ -1977,11 +1973,7 @@ async fn execute_foreach(
     let output =
         super::step_output_format::format_step_output(data, status_str, &summary, None, &signals);
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        crate::models::ConditionAction::Stop => "Stop".to_string(),
-        crate::models::ConditionAction::Skip => "Skip".to_string(),
-        crate::models::ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     StepOutcome {
         result: StepResult {

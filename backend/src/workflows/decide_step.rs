@@ -565,11 +565,9 @@ pub async fn run_decide_step(
     // Provider-supplied values (probabilities) reach the output: no token in it.
     let output = scrubbed(route, output);
     let condition_action = action_for(&step.on_result, &decision.signals);
-    let condition_result = condition_action.as_ref().map(|action| match action {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action
+        .as_ref()
+        .map(|action| action.result_label());
     StepOutcome {
         result: result(
             step,

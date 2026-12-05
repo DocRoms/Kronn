@@ -58,8 +58,13 @@ fn resolve_url(cfg_url: Option<String>) -> Option<String> {
 
 /// Fire the failure webhook if the run failed and a URL is configured.
 pub async fn notify_if_failed(state: &AppState, workflow: &Workflow, run: &WorkflowRun) {
-    // A shadow run is a trial: its failure is read in Kronn, never paged.
-    if !should_notify(&run.status) || crate::workflows::shadow::is_shadow(run) {
+    // A shadow run is a trial: its failure is read in Kronn, never paged. A
+    // declared `on_result` Guard is a gate saying "not yet": a scheduled
+    // workflow would page on every tick.
+    if !should_notify(&run.status)
+        || crate::workflows::shadow::is_shadow(run)
+        || crate::workflows::runner::stopped_by_on_result_guard(run)
+    {
         return;
     }
     notify_terminal(
