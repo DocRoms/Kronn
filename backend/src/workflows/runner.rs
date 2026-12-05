@@ -37,8 +37,30 @@ fn failure_is_routed(
             workflow.steps.iter().any(|s| s.name == *target)
                 && max_iterations.is_none_or(|cap| fired < cap)
         }
-        Some(ConditionAction::Stop) | None => false,
+        Some(ConditionAction::Stop) | Some(ConditionAction::Guard) | None => false,
     }
+}
+
+/// `on_result` Guard: a declared gate stopped the run on purpose. The step
+/// and the run read `StoppedByGuard`, not `Failed`, even when the step
+/// itself failed (an Exec `exit 2` emits `[SIGNAL: exit_2]`): the step
+/// output stays as the reason. Never overrides a pause, a cancellation or
+/// an engine stop. Returns whether the run must stop here.
+pub fn apply_guard_stop(outcome: &mut StepOutcome) -> bool {
+    if !matches!(outcome.condition_action, Some(ConditionAction::Guard)) {
+        return false;
+    }
+    if !matches!(
+        outcome.result.status,
+        RunStatus::Success | RunStatus::Partial | RunStatus::Failed
+    ) || outcome.result.terminal_stop.is_some()
+    {
+        return false;
+    }
+    outcome.result.status = RunStatus::StoppedByGuard;
+    // A quota wait would replay a step whose gate already closed.
+    outcome.result.quota_wait = None;
+    true
 }
 
 pub fn fail_document_audit(outcome: &mut StepOutcome, reason: &str) {
@@ -3712,9 +3734,14 @@ async fn execute_run_body(
             }
         }
 
-        // KT-2175 — a failure the step's own rule routes on is not a failure:
-        // stored and emitted as Routed, it then takes the ordinary routing below.
-        if outcome.result.status == RunStatus::Failed
+        if apply_guard_stop(&mut outcome) {
+            tracing::info!(
+                target: "kronn::workflow_guard",
+                run_id = %run.id, kind = "OnResult", step = %step.name,
+                "Workflow run stopped by an on_result Guard rule"
+            );
+            stopped_by_guard = true;
+        } else if outcome.result.status == RunStatus::Failed
             && failure_is_routed(
                 workflow,
                 &step.name,
@@ -4108,6 +4135,11 @@ async fn execute_run_body(
                 } else {
                     tracing::info!("Step '{}' triggered Stop condition", step.name);
                 }
+                break;
+            }
+            Some(ConditionAction::Guard) => {
+                // Normally handled by `apply_guard_stop` above; a Guard on a
+                // paused or engine-stopped step leaves the verdict untouched.
                 break;
             }
             Some(ConditionAction::Skip) => {

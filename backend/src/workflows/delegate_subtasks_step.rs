@@ -20,11 +20,11 @@ use crate::api::orchestration::{
 use crate::core::worktree;
 use crate::db::Database;
 use crate::models::{
-    AgentType, CampaignWorkerSelection, ConditionAction, DelegateSubtasksConfig, DelegateWorker,
-    Discussion, DiscussionMessage, MessageChannel, MessageRole, MessageTarget,
-    OrchestrationControlState, OrchestrationRun, OrchestrationRunKind, PlanningActor,
-    PlanningActorKind, PlanningTaskStatus, QuotaWait, RunStatus, StepResult, SummaryStrategy,
-    TaskExecution, TaskExecutionStatus, WorkflowStep,
+    AgentType, CampaignWorkerSelection, DelegateSubtasksConfig, DelegateWorker, Discussion,
+    DiscussionMessage, MessageChannel, MessageRole, MessageTarget, OrchestrationControlState,
+    OrchestrationRun, OrchestrationRunKind, PlanningActor, PlanningActorKind, PlanningTaskStatus,
+    QuotaWait, RunStatus, StepResult, SummaryStrategy, TaskExecution, TaskExecutionStatus,
+    WorkflowStep,
 };
 use crate::AppState;
 
@@ -1931,11 +1931,9 @@ pub fn finish(step: &WorkflowStep, start: Instant, report: DelegationReport) -> 
         &[signal],
     );
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|action| match action {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action
+        .as_ref()
+        .map(|action| action.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),

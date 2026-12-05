@@ -4947,12 +4947,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                               value={cond.action.type}
                               aria-label={t('wiz.conditions')}
                               onChange={e => {
-                                const type = e.target.value as 'Stop' | 'Skip' | 'Goto';
+                                const type = e.target.value as 'Stop' | 'Guard' | 'Skip' | 'Goto';
                                 const action = type === 'Goto' ? { type: 'Goto' as const, step_name: '', max_iterations: null } : { type };
                                 updateCondition(i, j, { action: action as StepConditionRule['action'] });
                               }}
                             >
                               <option value="Stop">{t('wiz.condActionStop')}</option>
+                              <option value="Guard">{t('wiz.condActionGuard')}</option>
                               <option value="Skip">{t('wiz.condActionSkip')}</option>
                               <option value="Goto">{t('wiz.condActionGoto')}</option>
                             </select>

@@ -5029,3 +5029,154 @@ async fn a_base_ref_run_refuses_rather_than_fall_back_when_the_fetch_fails() {
     );
     assert_eq!(run.workspace_path, None);
 }
+
+// ─── on_result Guard: a deliberate stop is not a failure ─────────────
+
+/// A gate step that exits 1, followed by a step and a rollback that must
+/// both stay untouched when the gate stops the run on purpose.
+async fn gate_fixture(
+    state: &crate::AppState,
+    suffix: &str,
+    guard: bool,
+) -> (tempfile::TempDir, Workflow) {
+    let (repo, mut workflow) = main_tree_fixture(state, suffix, false).await;
+    workflow.exec_allowlist = vec!["false".into(), "sleep".into()];
+    let mut gate = fake_step("etat_final");
+    gate.step_type = StepType::Exec;
+    gate.exec_command = Some("false".into());
+    if guard {
+        gate.on_result = vec![StepConditionRule {
+            contains: "exit_1".into(),
+            action: ConditionAction::Guard,
+        }];
+    }
+    let mut after = workflow.steps[0].clone();
+    after.name = "merge".into();
+    let mut rollback = workflow.steps[0].clone();
+    rollback.name = "rollback".into();
+    workflow.steps = vec![gate, after];
+    workflow.on_failure = vec![rollback];
+    (repo, workflow)
+}
+
+#[cfg(unix)] // `false` and `sleep` run as programs, which Windows lacks
+#[tokio::test]
+async fn a_guard_rule_on_a_failed_exec_step_stops_the_run_by_guard_not_failed() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let (_repo, workflow) = gate_fixture(&state, "guard", true).await;
+    let mut run = pending_run("run-guard", &workflow.id);
+    insert_wf_and_run(&state, &workflow, &run).await;
+
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(run.status, RunStatus::StoppedByGuard);
+    let names: Vec<_> = run
+        .step_results
+        .iter()
+        .map(|r| r.step_name.as_str())
+        .collect();
+    assert_eq!(names, ["etat_final"], "no later step, no rollback");
+    let gate = &run.step_results[0];
+    assert_eq!(gate.status, RunStatus::StoppedByGuard);
+    assert_eq!(gate.condition_result.as_deref(), Some("Guard"));
+    assert!(
+        gate.output.contains("[SIGNAL: exit_1]"),
+        "the reason stays: {}",
+        gate.output
+    );
+    let persisted = state
+        .db
+        .with_conn(|conn| crate::db::workflows::get_run(conn, "run-guard"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.status, RunStatus::StoppedByGuard);
+    assert_eq!(persisted.step_results[0].status, RunStatus::StoppedByGuard);
+}
+
+#[cfg(unix)] // `false` runs as a program, which Windows lacks
+#[tokio::test]
+async fn without_a_guard_rule_the_same_failed_gate_still_fails_and_rolls_back() {
+    let (state, tokens, agents) = test_state_and_configs();
+    let (_repo, workflow) = gate_fixture(&state, "no-guard", false).await;
+    let mut run = pending_run("run-no-guard", &workflow.id);
+    insert_wf_and_run(&state, &workflow, &run).await;
+
+    execute_run(
+        state.clone(),
+        &workflow,
+        &mut run,
+        &tokens,
+        &agents,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.step_results[0].status, RunStatus::Failed);
+    assert!(
+        run.step_results.iter().any(|r| r.is_rollback),
+        "rollback ran"
+    );
+}
+
+#[test]
+fn a_guard_rule_never_overrides_a_pause_or_an_engine_stop() {
+    let outcome_with = |status: RunStatus| StepOutcome {
+        result: StepResult {
+            status,
+            ..fake_result("gate")
+        },
+        condition_action: Some(ConditionAction::Guard),
+    };
+    for status in [RunStatus::Success, RunStatus::Failed, RunStatus::Partial] {
+        let mut outcome = outcome_with(status);
+        assert!(apply_guard_stop(&mut outcome));
+        assert_eq!(outcome.result.status, RunStatus::StoppedByGuard);
+    }
+    for status in [
+        RunStatus::WaitingApproval,
+        RunStatus::WaitingQuota,
+        RunStatus::Cancelled,
+    ] {
+        let mut outcome = outcome_with(status.clone());
+        assert!(!apply_guard_stop(&mut outcome));
+        assert_eq!(outcome.result.status, status);
+    }
+    let mut stopped = outcome_with(RunStatus::Failed);
+    stopped.result.terminal_stop = Some("budget not recorded".into());
+    assert!(!apply_guard_stop(&mut stopped));
+    assert_eq!(stopped.result.status, RunStatus::Failed);
+
+    let mut stop = outcome_with(RunStatus::Failed);
+    stop.condition_action = Some(ConditionAction::Stop);
+    assert!(!apply_guard_stop(&mut stop), "plain Stop keeps its verdict");
+}
+
+#[test]
+fn a_guard_action_reads_and_writes_as_its_own_type() {
+    let rule: StepConditionRule = serde_json::from_value(
+        serde_json::json!({"contains": "exit_2", "action": {"type": "Guard"}}),
+    )
+    .unwrap();
+    assert!(matches!(rule.action, ConditionAction::Guard));
+    assert_eq!(rule.action.result_label(), "Guard");
+    assert_eq!(
+        serde_json::to_value(&rule.action).unwrap(),
+        serde_json::json!({"type": "Guard"})
+    );
+}

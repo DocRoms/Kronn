@@ -1354,6 +1354,33 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     expect(screen.getByText('wiz.gotoMaxIterLabel')).toBeInTheDocument();
   });
 
+  it('a condition can stop the run on purpose with the Guard action', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    fireEvent.click(screen.getAllByText('wiz.conditionCustom')[0]);
+    const actionSelect = screen.getByDisplayValue('wiz.condActionStop') as HTMLSelectElement;
+    fireEvent.change(actionSelect, { target: { value: 'Guard' } });
+    expect(actionSelect.value).toBe('Guard');
+    expect(screen.getByDisplayValue('wiz.condActionGuard')).toBe(actionSelect);
+    // Guard takes no target, unlike Goto.
+    expect(screen.queryByText('wiz.gotoMaxIterLabel')).not.toBeInTheDocument();
+  });
+
+  it('a saved Guard condition reopens with the Guard action selected', () => {
+    renderWizard({
+      editWorkflow: mkWorkflow({ steps: [
+        mkStep({ name: 'etat_final', on_result: [{ contains: 'exit_2', action: { type: 'Guard' } }] }),
+        mkStep({ name: 'merge' }),
+      ] }),
+    });
+    fireEvent.click(screen.getByText('wiz.next')); // → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // → Steps
+    // The step's toggle reads « wiz.advanced * »: it holds a condition.
+    fireEvent.click(screen.getByText('wiz.advanced *'));
+    expect(screen.getByDisplayValue('exit_2')).toBeInTheDocument();
+    expect((screen.getByDisplayValue('wiz.condActionGuard') as HTMLSelectElement).value).toBe('Guard');
+  });
+
   it('the "no-results stop" preset adds a NO_RESULTS condition in one click', () => {
     toSteps();
     fireEvent.click(screen.getAllByText('wiz.advanced')[0]);

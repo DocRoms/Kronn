@@ -2972,7 +2972,7 @@ export type CompareImprovementAvailability = "available" | "different_prompts" |
 
 export type ComparePromptCompatibility = "identical" | "different" | "missing";
 
-export type ConditionAction = { "type": "Stop" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
+export type ConditionAction = { "type": "Stop" } | { "type": "Guard" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
 
 export type ConfirmDocsRequest = {
 /**

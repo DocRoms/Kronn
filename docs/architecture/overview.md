@@ -428,7 +428,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   variables with `sub_workflow_variables`; a triggered run records
   `triggered_by_run_id` and its parent's step keeps `child_run_id`.
   `[src: file: backend/src/workflows/trigger_workflow_step.rs:15-20#MAX_TRIGGER_CHAIN]`
-- **Conditional branching**: `on_result` rules per step — e.g. `{ contains: "NO_RESULTS", action: stop }`. Actions: `Stop`, `Skip`, `Goto(step_name)`.
+- **Conditional branching**: `on_result` rules per step — e.g. `{ contains: "NO_RESULTS", action: stop }`. Actions: `Stop`, `Guard` (deliberate stop: the run ends `StoppedByGuard`, never `Failed`), `Skip`, `Goto(step_name)`.
 - **Per-step agent config**: optional `AgentSettings { model, reasoning_effort, max_tokens }` override.
 - **Stall detection**: configurable timeout — kill step if no agent output for N seconds.
 - **Retry**: exponential backoff for failed steps (`max_retries`, `backoff: exponential`).

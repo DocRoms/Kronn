@@ -975,11 +975,7 @@ async fn execute_exec_step_under(
     // honors the resulting condition_action even when status == Failed
     // (a Goto/Skip overrides the rollback chain).
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &envelope_str);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     StepOutcome {
         result: StepResult {
