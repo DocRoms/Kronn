@@ -167,7 +167,7 @@ pub fn resolve_model<'a>(
     own_model(config)
         .or(configured.map(str::trim).filter(|model| !model.is_empty()))
         .ok_or_else(|| {
-            "No decision model is configured: choose one in Config › Agents › Ollama (row « Décision »)."
+            "No decision model is configured: choose one in Settings › Agents and models › Ollama (row « Décision »)."
                 .to_string()
         })
 }
@@ -196,7 +196,7 @@ pub fn launch_refusal(
         .is_some_and(|model| !model.trim().is_empty());
     (uses_decide && !configured).then(|| {
         "This workflow has a Decide step but no decision model is configured: choose one in \
-         Config › Agents › Ollama (row « Décision »)."
+         Settings › Agents and models › Ollama (row « Décision »)."
             .to_string()
     })
 }

@@ -204,7 +204,7 @@ pub fn brief_section(limit: Duration, local_agent: bool, spawned_cli: bool, fr: 
         format!(
             "## Limite de temps\n\
              Ce run peut durer {budget} min, comptées à partir du démarrage de votre processus \
-             (Config > Serveur > {setting}). Kronn arrête alors le processus, et une commande \
+             (Réglages › Agents et modèles › {setting}). Kronn arrête alors le processus, et une commande \
              encore en cours est tuée avec lui."
         )
     } else {
@@ -687,7 +687,7 @@ pub fn stop_diagnostic(stop: &LimitStop) -> String {
     if stop.kind == StopKind::Inactivity {
         return format!(
             "task worker stopped by Kronn: failure_kind=inactivity_timeout; {} min without output \
-             after {} min of run (Config > Server, Agent inactivity timeout). The worker reported \
+             after {} min of run (Settings › Agents and models, Agent inactivity timeout). The worker reported \
              no failure and had not delivered. {} Use `task_exec_resume`, or `task_exec_reassign` \
              with a `reason` that says what was running when the output stopped.",
             minutes(stop.limit),
@@ -697,7 +697,7 @@ pub fn stop_diagnostic(stop: &LimitStop) -> String {
     }
     format!(
         "task worker stopped by Kronn: failure_kind=execution_time_limit; ran {} of {} min, the \
-         limit of one run of its agent (Config > Server). The worker reported no failure and \
+         limit of one run of its agent (Settings › Agents and models). The worker reported no failure and \
          had not delivered. {} A resumed worker gets the same limit again: use \
          `task_exec_resume`, or `task_exec_reassign` with a `reason` that tells it which long \
          command not to run again.",

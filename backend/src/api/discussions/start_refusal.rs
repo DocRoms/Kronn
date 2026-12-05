@@ -241,13 +241,13 @@ pub fn preflight_refusal_summary(
     let why = refusal_phrase(language, failure.reason);
     let since = stamp(failure.last_checked_at);
     let settings = match (language, agent_type) {
-        ("fr", AgentType::LiteLlm) => "Config › Agents › LiteLLM",
-        ("es", AgentType::LiteLlm) => "Config › Agentes › LiteLLM",
-        ("zh", AgentType::LiteLlm) => "配置 › 智能体 › LiteLLM",
-        (_, AgentType::LiteLlm) => "Config › Agents › LiteLLM",
-        ("es", _) => "Config › Agentes",
-        ("zh", _) => "配置 › 智能体",
-        _ => "Config › Agents",
+        ("fr", AgentType::LiteLlm) => "Réglages › Agents et modèles › LiteLLM",
+        ("es", AgentType::LiteLlm) => "Ajustes › Agentes y modelos › LiteLLM",
+        ("zh", AgentType::LiteLlm) => "设置 › 代理与模型 › LiteLLM",
+        (_, AgentType::LiteLlm) => "Settings › Agents and models › LiteLLM",
+        ("es", _) => "Ajustes › Agentes y modelos",
+        ("zh", _) => "设置 › 代理与模型",
+        _ => "Settings › Agents and models",
     };
     let next = remedy(language, &failure.recommended_action, settings);
     match language {

@@ -51,17 +51,17 @@ pub fn bootstrap_agent_refusal(agent: &AgentType, detected: &[AgentDetection]) -
     }
     if !detection.enabled {
         return Some(format!(
-            "{agent:?} is disabled. Enable it in Config › Agents or choose another agent."
+            "{agent:?} is disabled. Enable it in Settings › Agents and models or choose another agent."
         ));
     }
     if detection.auth_ready == Some(false) {
         if detection.auth_reason.as_deref() == Some(crate::agents::AUTH_REASON_API_KEY_MISSING) {
             return Some(format!(
-                "{agent:?} has no API key. Add it to its connection in Config › Agents or choose another agent."
+                "{agent:?} has no API key. Add it to its connection in Settings › Agents and models or choose another agent."
             ));
         }
         return Some(format!(
-            "{agent:?} is not signed in. Finish its setup in Config › Agents or choose another agent."
+            "{agent:?} is not signed in. Finish its setup in Settings › Agents and models or choose another agent."
         ));
     }
     None

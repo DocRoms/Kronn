@@ -85,7 +85,7 @@ pub enum ModelUnavailableReason {
 #[ts(export)]
 pub enum CatalogReasonCode {
     /// A native ACP agent runs only with its full-access setting on.
-    /// `agent` is the agent's name as Settings › Agents shows it.
+    /// `agent` is the agent's name as Settings › Agents and models shows it.
     NativeFullAccessRequired { agent: String },
     /// The runtime's catalogue could not be refreshed (no detail recorded).
     CatalogNotRefreshed,
@@ -96,7 +96,7 @@ pub enum CatalogReasonCode {
     /// Model discovery did not complete within its bound.
     DiscoveryTimeout,
     /// The agent's CLI is not installed or cannot be started. `agent` is the
-    /// agent's name as Settings › Agents shows it (as for every `agent` below).
+    /// agent's name as Settings › Agents and models shows it (as for every `agent` below).
     AgentCliMissing { agent: String },
     /// The agent's CLI must be signed in before it lists its models.
     AgentAuthRequired { agent: String },

@@ -49,7 +49,7 @@ async fn a_native_step_that_is_not_enabled_fails_typed_without_retry_or_quota() 
     assert_eq!(
         refused.output,
         "native_full_access_required: GitHub Copilot runs only once enabled (native_not_enabled). \
-         Enable it in Config › Agents › GitHub Copilot, or choose another agent."
+         Enable it in Settings › Agents and models › GitHub Copilot, or choose another agent."
     );
     assert_eq!(refused.quota_wait, None, "not a quota refusal");
     assert_eq!(refused.terminal_stop, None, "an ordinary failure");
@@ -113,7 +113,7 @@ async fn a_native_debate_reviewer_that_is_not_enabled_fails_the_step_typed_witho
     assert_eq!(
         refused.output,
         "native_full_access_required: GitHub Copilot runs only once enabled (native_not_enabled). \
-         Enable it in Config › Agents › GitHub Copilot, or choose another agent."
+         Enable it in Settings › Agents and models › GitHub Copilot, or choose another agent."
     );
     assert_eq!(refused.quota_wait, None, "not a quota refusal");
     assert_eq!(refused.terminal_stop, None, "an ordinary failure");

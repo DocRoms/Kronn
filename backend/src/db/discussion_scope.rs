@@ -397,7 +397,7 @@ fn cannot_edit_because(agent: &AgentType, edit: CodeEdit) -> Option<String> {
     match edit {
         CodeEdit::Opened | CodeEdit::Unconfined => None,
         CodeEdit::CodexSandbox => Some(format!(
-            "its full access is off; enable Config › Agents › {label} › Full access"
+            "its full access is off; enable Settings › Agents and models › {label} › Full access"
         )),
         CodeEdit::NativeBroker | CodeEdit::HttpTools => {
             Some("it reaches this room's own project only".to_string())

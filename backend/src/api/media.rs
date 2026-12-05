@@ -473,7 +473,7 @@ fn usable_connections(
         .collect::<Vec<_>>();
     if usable.is_empty() {
         format!(
-            "No connection has a {} model configured; a human sets one in Config > Agents.",
+            "No connection has a {} model configured; a human sets one in Settings › Agents and models.",
             modality.as_str()
         )
     } else {
@@ -1185,7 +1185,7 @@ mod tests {
             generate(State(state), None, Json(ask_without_a_connection("video"))).await;
         let error = refused.error.expect("refused");
         assert!(error.contains("No connection has a video model"), "{error}");
-        assert!(error.contains("Config > Agents"), "{error}");
+        assert!(error.contains("Settings › Agents and models"), "{error}");
     }
 
     /// The money test: omitting the connection and naming it are the same

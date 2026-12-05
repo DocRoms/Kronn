@@ -443,7 +443,7 @@ pub async fn orchestrate(
         .await;
         if !missing.is_empty() {
             let msg = format!(
-                "Agent(s) not installed or disabled: {}. Install or enable them in Config before starting a debate.",
+                "Agent(s) not installed or disabled: {}. Install or enable them in Settings › Agents and models before starting a debate.",
                 missing.join(", ")
             );
             let stream: SseStream = Box::pin(futures::stream::once(async move {
@@ -1334,7 +1334,7 @@ pub fn detect_agent_error_hint(
         return Some(
             "⚠️ **Expired session or invalid API key.**\n\
              Re-authenticate by running `/login` in the agent's CLI.\n\
-             Also check your API keys in Config > Tokens."
+             Also check your API keys in Settings › Agents and models."
                 .to_string(),
         );
     }

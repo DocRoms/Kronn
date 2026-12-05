@@ -771,7 +771,7 @@ fn timeout_notice(reason: AgentTimeoutReason) -> String {
     match reason {
         AgentTimeoutReason::Stall(_) => format!(
             "⚠️ **Agent interrupted by Kronn after {minutes} min without output.** \
-             Retry the turn, or increase **Config > Server > Agent inactivity timeout** \
+             Retry the turn, or increase **Settings › Agents and models › Agent inactivity timeout** \
              before retrying. Non-streaming agents keep a 15-minute safety floor."
         ),
         AgentTimeoutReason::Global(_) => format!(
@@ -1529,19 +1529,19 @@ fn lite_llm_model_unreachable_summary(language: &str, model: &str, status: Optio
     };
     match language {
         "fr" => format!(
-            "Le modèle « {model} » n'est pas accessible via ce proxy ({}introuvable ou accès refusé). Choisissez un autre modèle dans Config › Agents › LiteLLM.",
+            "Le modèle « {model} » n'est pas accessible via ce proxy ({}introuvable ou accès refusé). Choisissez un autre modèle dans Réglages › Agents et modèles › LiteLLM.",
             code(" : ")
         ),
         "es" => format!(
-            "El modelo «{model}» no es accesible a través de este proxy ({}no encontrado o acceso denegado). Elige otro modelo en Config › Agentes › LiteLLM.",
+            "El modelo «{model}» no es accesible a través de este proxy ({}no encontrado o acceso denegado). Elige otro modelo en Ajustes › Agentes y modelos › LiteLLM.",
             code(": ")
         ),
         "zh" => format!(
-            "此代理无法访问模型“{model}”（{}未找到或访问被拒绝）。请在 配置 › 智能体 › LiteLLM 中选择其他模型。",
+            "此代理无法访问模型“{model}”（{}未找到或访问被拒绝）。请在 设置 › 代理与模型 › LiteLLM 中选择其他模型。",
             code("：")
         ),
         _ => format!(
-            "Model “{model}” is not accessible through this proxy ({}not found or access denied). Choose another model in Config › Agents › LiteLLM.",
+            "Model “{model}” is not accessible through this proxy ({}not found or access denied). Choose another model in Settings › Agents and models › LiteLLM.",
             code(": ")
         ),
     }
@@ -5903,7 +5903,7 @@ pub(super) async fn make_agent_stream_inner(
                             "[Agent exited with error] ({})\n\n\
                             ⚠️ **No output captured.** Possible causes:\n\
                             - Expired session → run `/login` in the terminal\n\
-                            - Invalid API key → check Config > Tokens\n\
+                            - Invalid API key → check Settings › Agents and models\n\
                             - Agent not installed or not found",
                             exit_info
                         );
@@ -7071,13 +7071,13 @@ fn auth_required_system_message(
         .unwrap_or_default();
     let content = match language {
         "fr" => format!(
-            "Configuration requise : {agent} est installé, mais son authentification n’est pas prête. Lancez{setup} ou ajoutez sa clé dans Config → Agents, puis réessayez."
+            "Configuration requise : {agent} est installé, mais son authentification n’est pas prête. Lancez{setup} ou ajoutez sa clé dans Réglages › Agents et modèles, puis réessayez."
         ),
         "es" => format!(
-            "Configuración necesaria: {agent} está instalado, pero su autenticación no está lista. Ejecuta{setup} o añade su clave en Config → Agentes y vuelve a intentarlo."
+            "Configuración necesaria: {agent} está instalado, pero su autenticación no está lista. Ejecuta{setup} o añade su clave en Ajustes › Agentes y modelos y vuelve a intentarlo."
         ),
         _ => format!(
-            "Configuration required: {agent} is installed, but its authentication is not ready. Run{setup} or add its key in Config → Agents, then try again."
+            "Configuration required: {agent} is installed, but its authentication is not ready. Run{setup} or add its key in Settings › Agents and models, then try again."
         ),
     };
     DiscussionMessage {
@@ -8360,7 +8360,7 @@ mod agent_lifecycle_tests {
         let summary = event["summary"].as_str().unwrap();
         assert_eq!(
             summary,
-            "Model “vertex_ai/claude-sonnet-5” is not accessible through this proxy (HTTP 404: not found or access denied). Choose another model in Config › Agents › LiteLLM."
+            "Model “vertex_ai/claude-sonnet-5” is not accessible through this proxy (HTTP 404: not found or access denied). Choose another model in Settings › Agents and models › LiteLLM."
         );
         // What the user reads is the sentence, never the proxy's JSON …
         assert!(!summary.contains("Publisher"));
@@ -8380,7 +8380,7 @@ mod agent_lifecycle_tests {
         .unwrap();
         assert_eq!(
             fr["summary"],
-            "Le modèle « vertex_ai/claude-sonnet-5 » n'est pas accessible via ce proxy (HTTP 404 : introuvable ou accès refusé). Choisissez un autre modèle dans Config › Agents › LiteLLM."
+            "Le modèle « vertex_ai/claude-sonnet-5 » n'est pas accessible via ce proxy (HTTP 404 : introuvable ou accès refusé). Choisissez un autre modèle dans Réglages › Agents et modèles › LiteLLM."
         );
         for language in ["es", "zh"] {
             let event = error_event(
@@ -8411,7 +8411,7 @@ mod agent_lifecycle_tests {
         assert!(denied["summary"]
             .as_str()
             .unwrap()
-            .contains("Choose another model in Config › Agents › LiteLLM"));
+            .contains("Choose another model in Settings › Agents and models › LiteLLM"));
 
         // A rejected key is not the model's fault: it must not tell the user
         // to swap models.

@@ -36,7 +36,10 @@ fn a_stored_access_denial_names_the_model_the_reason_and_its_date() {
     );
     assert!(summary.contains("accès refusé"), "{summary}");
     assert!(summary.contains("2026-10-06 08:15 UTC"), "{summary}");
-    assert!(summary.contains("Config › Agents › LiteLLM"), "{summary}");
+    assert!(
+        summary.contains("Réglages › Agents et modèles › LiteLLM"),
+        "{summary}"
+    );
     // The old sentence merged two causes into one guess.
     assert!(
         !summary.contains("introuvable ou accès refusé"),

@@ -1725,7 +1725,7 @@ async fn an_audit_on_opencode_that_is_not_enabled_is_refused_before_spawn() {
             .await
             .unwrap();
         assert!(
-            body.contains("Config › Agents › OpenCode, or choose another agent"),
+            body.contains("Settings › Agents and models › OpenCode, or choose another agent"),
             "{body}"
         );
     }

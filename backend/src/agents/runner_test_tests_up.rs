@@ -540,7 +540,7 @@ async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
             );
             assert!(
                 error.contains(&format!(
-                    "Config › Agents › {}, or choose another agent",
+                    "Settings › Agents and models › {}, or choose another agent",
                     agent_settings_label(&agent)
                 )) && error.contains("native_not_enabled"),
                 "{error}"
@@ -596,10 +596,13 @@ async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
 #[test]
 fn the_refusal_names_the_setting_in_the_user_s_language() {
     for (language, path) in [
-        ("en", "Config › Agents › OpenCode, or choose"),
-        ("fr", "Config › Agents › OpenCode, ou choisissez"),
-        ("es", "Config › Agentes › OpenCode, o elige"),
-        ("zh", "配置 › 智能体 › OpenCode 中启用"),
+        ("en", "Settings › Agents and models › OpenCode, or choose"),
+        (
+            "fr",
+            "Réglages › Agents et modèles › OpenCode, ou choisissez",
+        ),
+        ("es", "Ajustes › Agentes y modelos › OpenCode, o elige"),
+        ("zh", "设置 › 代理与模型 › OpenCode 中启用"),
     ] {
         let message = native_full_access_refusal_in(&AgentType::OpenCode, language);
         assert!(message.contains(path), "{language}: {message}");

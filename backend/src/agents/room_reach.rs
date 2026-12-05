@@ -475,7 +475,7 @@ impl PlannedProject {
             Blocked(EditBlock::CodexSandbox) => format!(
                 "files: {path} (readable, not editable in this run: with its full access off, \
                  Codex reads the disk as it is and edits nothing, its own project included. To \
-                 edit it, a human enables Config › Agents › Codex › Full access, or asks \
+                 edit it, a human enables Settings › Agents and models › Codex › Full access, or asks \
                  another agent. {NO_COPY})"
             ),
             Blocked(EditBlock::NativeBroker) => format!(
@@ -1103,7 +1103,8 @@ mod tests {
         // It is told which setting stops it, and not to work on a copy instead.
         let told = codex.prompt();
         assert!(
-            told.contains("Config › Agents › Codex › Full access") && told.contains(NO_COPY),
+            told.contains("Settings › Agents and models › Codex › Full access")
+                && told.contains(NO_COPY),
             "{told}"
         );
         assert!(!told.contains("Claude Code only"), "{told}");

@@ -65,14 +65,14 @@ describe('serverReasonText (KT-2003)', () => {
     const t = translator(locale);
     const dict = dictionaries[locale] as Record<string, string>;
     const path = fullAccessSettingsPath(t, 'GitHub Copilot');
-    expect(path).toBe(`${dict['nav.config']} › ${dict['config.agents']} › GitHub Copilot › ${dict['config.fullAccessName']}`);
+    expect(path).toBe(`${dict['nav.config']} › ${dict['settings.pages.agents.title']} › GitHub Copilot › ${dict['config.fullAccessName']}`);
     expect(serverReasonText(t, { code: EVERY_CODE[0] })).toContain(path);
   });
 
   it('follows a rename of the tab without touching the sentence', () => {
     const base = translator('fr');
     const renamed = (key: string, ...args: (string | number)[]) => key === 'nav.config' ? 'Réglages' : base(key, ...args);
-    expect(serverReasonText(renamed, { code: EVERY_CODE[0] })).toContain('Activez-le dans Réglages › Agents › GitHub Copilot › Activé');
+    expect(serverReasonText(renamed, { code: EVERY_CODE[0] })).toContain('Activez-le dans Réglages › Agents et modèles › GitHub Copilot › Activé');
   });
 
   it('quotes a third-party text as received under the sentence of its reason', () => {
@@ -113,7 +113,7 @@ describe('serverReasonText (KT-2003)', () => {
     const t = translator(locale);
     const dict = dictionaries[locale] as Record<string, string>;
     expect(fullAccessRequiredText(t, 'GitHub Copilot')).toBe(serverReasonText(t, { code: EVERY_CODE[0] }));
-    expect(agentsSettingsLinkLabel(t)).toContain(`${dict['nav.config']} › ${dict['config.agents']}`);
+    expect(agentsSettingsLinkLabel(t)).toContain(`${dict['nav.config']} › ${dict['settings.pages.agents.title']}`);
     expect(agentsSettingsLinkLabel(t)).not.toMatch(/\{\d\}/);
     if (locale === 'zh') {
       // KT-2103 — the sentence was rewritten, so it takes the glossary's word
@@ -125,8 +125,8 @@ describe('serverReasonText (KT-2003)', () => {
   it('follows a rename of the tab in the link that opens the Agents section', () => {
     const base = translator('fr');
     const renamed = (key: string, ...args: (string | number)[]) => key === 'nav.config' ? 'Réglages' : base(key, ...args);
-    expect(agentsSettingsLinkLabel(renamed)).toBe('Ouvrir Réglages › Agents');
-    expect(fullAccessRequiredText(renamed, 'OpenCode')).toContain('Activez-le dans Réglages › Agents › OpenCode › Activé');
+    expect(agentsSettingsLinkLabel(renamed)).toBe('Ouvrir Réglages › Agents et modèles');
+    expect(fullAccessRequiredText(renamed, 'OpenCode')).toContain('Activez-le dans Réglages › Agents et modèles › OpenCode › Activé');
   });
 
   it('falls back to the English sentence for an unknown code, and says nothing when the server said nothing', () => {
