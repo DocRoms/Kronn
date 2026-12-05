@@ -119,15 +119,6 @@
 }
 
 /* ── Empty state ───────────────────────────────────────── */
-.wf-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px;
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-md);
-}
 
 /* ── Workflow master/detail workspace ─────────────────── */
 .wf-workspace {
@@ -6762,14 +6753,6 @@
   margin-bottom: var(--kr-sp-4);
 }
 
-.automation-filter-empty {
-  padding: var(--kr-sp-8);
-  border: 1px dashed var(--kr-border);
-  border-radius: var(--kr-r-lg);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-xs);
-  text-align: center;
-}
 
 .quick-api-group-heading {
   display: flex;

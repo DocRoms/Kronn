@@ -88,7 +88,7 @@ describe('DiscussionSidebar — bulk selection', () => {
       const view = render(<DiscussionSidebar {...makeProps()} isMobile={isMobile} onCollapse={vi.fn()} />);
       const bar = view.container.querySelector('.collection-shell-title-actions') as HTMLElement;
       const labels = Array.from(bar.querySelectorAll('button'), button => button.getAttribute('aria-label'));
-      expect(labels).toEqual(['disc.new', 'disc.sidebar.moreActions', 'disc.closeSidebar']);
+      expect(labels).toEqual(['disc.newTitle', 'disc.sidebar.moreActions', 'disc.closeSidebar']);
       view.unmount();
     }
   });
@@ -112,7 +112,14 @@ describe('DiscussionSidebar — bulk selection', () => {
     const view = render(<DiscussionSidebar {...props} discussions={[]} />);
 
     expect(screen.getByRole('complementary', { name: 'nav.discussions' })).toHaveClass('collection-shell-sidebar');
-    expect(screen.getByText('disc.empty')).toBeInTheDocument();
+    // KT-1897 — the first use offers its create action, neutral: the page's own empty state leads.
+    const first = screen.getByText('disc.empty.title').closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('disc.empty.description');
+    const create = within(first).getByRole('button', { name: 'disc.newTitle' });
+    expect(create).toHaveAttribute('data-variant', 'neutral');
+    fireEvent.click(create);
+    expect(props.onNewDiscussion).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'disc.closeSidebar' }));
     expect(onClose).toHaveBeenCalledOnce();
 

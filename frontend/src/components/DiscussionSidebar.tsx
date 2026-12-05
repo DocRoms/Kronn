@@ -1141,7 +1141,11 @@ export function DiscussionSidebar({
         onSearchSubmit={onOpenGlobalSearchResult ? () => { if (searching) setMessageQuery(discSearchFilter.trim()); } : undefined}
         title={t('nav.discussions')}
         titleCount={discussions.length}
-        createAction={{ label: t('disc.new'), onSelect: onNewDiscussion, tourId: 'new-disc-btn' }}
+        createAction={{ label: t('disc.newTitle'), onSelect: onNewDiscussion, tourId: 'new-disc-btn' }}
+        empty={{
+          firstUse: { title: t('disc.empty.title'), description: t('disc.empty.description') },
+          noResult: { title: t('disc.noResult') },
+        }}
         menuActions={menuActions}
         searchResults={messageQuery && onOpenGlobalSearchResult ? (
           <GlobalSearchPanel
@@ -1241,7 +1245,6 @@ export function DiscussionSidebar({
         }}
         slots={{
           renderDetail: () => null,
-          renderEmpty: () => <span className="disc-empty">{t('disc.empty')}</span>,
           sidebarFooter: <CollectionSidebarFooter
             label={t('disc.sidebar.compact')}
             navigateLabel={t('disc.sidebar.navigate')}

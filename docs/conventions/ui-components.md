@@ -37,7 +37,7 @@ fails if a component lacks one of the three.
 | `Switch` | An on/off setting that applies at once: a checkbox with `role="switch"`, named by its visible `label` (`hideLabel` keeps it for assistive technology only), `description` under it. | Space; a click on the label |
 | `FormFooter` | The end of a form: `blockers` (what still holds the action), then Cancel (`onCancel`), then the action (`submitLabel`, `tone` primary / danger, `busy`), on the right, `pinned` to the bottom of what scrolls (default). Without `onSubmit` the action submits the form around it. | a held action stays focusable |
 | `Notice` | A message inside the page it concerns (see [feedback-channels.md](feedback-channels.md)): `tone` info / warning / danger / success, optional `title`, one `action` (`{ label, onClick }`), `onDismiss` adds a cross named "Dismiss". Tone on the icon, the inline-start border and the tint; text in `--kr-text-primary`. `role="alert"` for danger only, `status` otherwise. | native |
-| `EmptyState` | `kind` firstUse (its `action`, the primary button, is required), noResult (`onClear`, required, "Clear the filters" unless `clearLabel`), nothingSelected (no action); `title`, `description`, `icon`. The type refuses a case without its way out. | native |
+| `EmptyState` | `kind` firstUse (its `action`, the primary button, is required), noResult (`onClear`, required, "Clear the filters" unless `clearLabel`), nothingSelected (an optional `action`, KT-1897); an action with `primary: false` is drawn neutral; `title`, `description`, `icon`. The type refuses a case without its way out. | native |
 | `LoadingState` | `size` sm (a ring beside the text, inline) / md (the mark over its sentence, a panel; default) / lg (a whole page); `fullscreen` (the window, lg), `phase`, `onRetry`. md and lg keep the cold-start screen of `index.html` instead of drawing a second one, unless `holdsBootScreen={false}` (a loader shown as content); the hold follows the current props, so a loader that turns sm or stops holding releases that screen and draws itself. Same file: `Skeleton`, `kind` list (`rows`) / detail, one named status (not marked busy, so its label is read), shapes hidden from assistive technology. | — |
 | `CopyButton` | `text` or `getText` (read at the click), required `label`; `form` icon (an `IconButton`) / text (a `Button`). A copy shows a check for 1.5 s and says "Copied" in a polite live region; a refused clipboard turns danger and says "Copy failed". | native |
 | `Table` | Required `caption` (`hideCaption`); `columns` (`header`, `align`, `numeric`, `sortable`, `truncate` ellipsis / wrap, `rowHeader`); controlled `sort` / `onSortChange`; `stickyHeader`, `maxHeight` sm / md / lg, `density` compact / normal, `rowTone`, `hover`, `selection`, `actions`, `onRowOpen`, `empty`, `loading`, `footer`, `narrow` scroll / cards. | sort and open buttons, checkboxes; the bounded area is a Tab stop |
@@ -180,7 +180,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/components/ui/Notice.test.tsx:49]`.
 - **An empty state always has its way out.** `EmptyState` is a union on
   `kind`: a first use without `action`, a no-result without `onClear`, or a
-  nothing-selected with an action do not compile (`@ts-expect-error` lines
+  nothing-selected with an `onClear` do not compile (`@ts-expect-error` lines
   in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:44#EmptyStateProps]`.
 - **One LoadingState.** `components/LoadingState.tsx` re-exports
   `ui/LoadingState` (and `BootHold`) for its ten users; the sizes replace the
@@ -386,7 +386,9 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
 - **One solid action per screen (KT-1899).** Only `Button` / `IconButton`
   `variant="primary"` is solid, and a screen shows one: an open modal dialog
   is a screen of its own, and each section of a Settings sub-page too
-  (`data-solid-scope`). A list's "+" is the primary while nothing is open.
+  (`data-solid-scope`). While nothing is open, the create button of the
+  detail's nothing-selected state is the primary; a list's "+" is never
+  solid (KT-1897).
   Green marks a status, never a button. `solidButtons.test.ts` scans the
   stylesheets for another solid or green button; in development,
   `useSolidButtonCheck` warns in the console when a screen shows more than one.

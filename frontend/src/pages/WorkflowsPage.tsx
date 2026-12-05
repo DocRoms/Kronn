@@ -26,7 +26,7 @@ import { connectionChoices, connectionsPending, type ConnectionPicks } from '../
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 import {
   Play, Loader2, ChevronRight, ChevronDown,
-  Clock, GitBranch, Zap, Eye, Layers, X, Square,
+  Clock, GitBranch, Zap, Eye, Layers, X, Square, Plus,
   ToggleLeft, ToggleRight, Star, Trash2,
   Upload, Download, AlertTriangle, Workflow as WorkflowIcon,
   PlugZap, MessageSquareText, TerminalSquare, Sparkles, History, Copy, Circle,
@@ -81,6 +81,7 @@ import { useConfirm } from '../components/ui/useConfirm';
 import { registerLayer } from '../hooks/useDialogFocus';
 import { DetailHeader } from '../components/ui/DetailHeader';
 import { Button } from '../components/ui/Button';
+import { EmptyState } from '../components/ui/EmptyState';
 import { IconButton } from '../components/ui/IconButton';
 import { deleteAllRunsConfirmation, deleteRunConfirmation, workflowDeleteImpact } from '../lib/stepArtifacts';
 import { ContextHelp } from '../components/ContextHelp';
@@ -103,8 +104,6 @@ import {
   AUTOMATION_KIND_FILTERS,
   AUTOMATION_KIND_LABEL_KEYS,
   AUTOMATION_NO_PROJECT,
-  NO_AUTOMATION_FILTERS,
-  activeAutomationFilterCount,
   countAutomationKinds,
   countAutomationProjects,
   groupAutomations,
@@ -2562,10 +2561,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     if (id === 'kind') selectAutomationKindFilter((value || 'all') as AutomationKindFilter);
     else automationView.setFilter(id, value);
   };
-  const clearAutomationFilters = () => {
-    setAutomationKindFilter(NO_AUTOMATION_FILTERS.kind);
-    automationView.clearFilters();
-  };
   // Project groups are listed by name; the resources are already sorted.
   const automationProjectOrder = [...projects]
     .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base', numeric: true }))
@@ -2575,11 +2570,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
         : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
           : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null;
-  // KT-1899 — "Create or import" is the screen's one solid action until an
-  // item or an editor opens in the viewer, which then owns it.
-  const automationViewerBusy = openAutomationId !== null || showCreate || editingWorkflow !== null
-    || showCreateQP || editingQP !== null || showCreateQA || editingQA !== null
-    || showCreateQE || editingQE !== null || showCreateSkill || editingSkill !== null;
   const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
   const refetchAutomations = () => {
     refetch();
@@ -2691,7 +2681,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     })),
   ];
   const automationSorts = AUTOMATION_SORT_LABEL_KEYS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
-  const automationFilterCount = activeAutomationFilterCount(automationFilters);
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
       <CollectionShell<AutomationResource>
@@ -2781,8 +2770,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           label: t('tour.automationActions.title'),
           tourId: 'automation-actions',
           onSelect: () => setShowAutomationActions(true),
-          primary: !automationViewerBusy,
         }}
+        empty={{
+          firstUse: { title: t('automation.empty.title'), description: t('automation.empty.description') },
+          noResult: { title: t('automation.noSearchResults') },
+        }}
+        loadState={automationResources.length > 0 ? undefined : workflowListPending ? 'loading' : workflowListError ? 'failed' : undefined}
         createActionRef={automationActionsTriggerRef}
         menuActions={automationMenuActions}
         row={automationRow}
@@ -2800,14 +2793,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           </ContextHelp>
         </>}
         slots={{
-          renderEmpty: () => <>
-            {t(automationResources.length > 0 ? 'automation.noSearchResults' : 'automation.emptyList')}
-            {automationFilterCount > 0 && (
-              <Button variant="ghost" size="sm" className="collection-shell-empty-action" onClick={clearAutomationFilters}>
-                {t('collection.clearFilters')}
-              </Button>
-            )}
-          </>,
           sidebarFooter: <CollectionSidebarFooter
             label={t('automation.sidebarHint')}
             navigateLabel={t('disc.sidebar.navigate')}
@@ -2818,6 +2803,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       />
 
       <section className="automation-viewer">
+      {/* KT-1897 — with nothing open, creating is the viewer's one primary; the gallery of the kind stays under it. */}
+      {!automationHasSelection && !showCreateSkill && !editingSkill && <EmptyState
+        kind="nothingSelected"
+        title={t('automation.select.title')}
+        description={t('automation.select.description')}
+        action={{ label: t('tour.automationActions.title'), icon: <Plus />, onClick: () => setShowAutomationActions(true) }}
+      />}
       {showAutomationActions && (
         <div
           className="wf-import-modal-backdrop"
@@ -3005,16 +2997,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       {/* Workflow list */}
       {!showCreate && !editingWorkflow && workflowListPending && (
         <LoadingState message={t('common.loading')} />
-      )}
-
-      {!showCreate && !editingWorkflow && !workflowListPending && workflows.length === 0 && (
-        <div className="wf-empty">
-          <Zap size={32} className="text-ghost mb-4" />
-          <p>{t('wf.empty')}</p>
-          <p className="text-sm text-muted mt-2">
-            {t('wf.emptyHint')}
-          </p>
-        </div>
       )}
 
       {!showCreate && !editingWorkflow && workflows.length > 0 && (
@@ -3383,12 +3365,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           {/* Quick prompt list */}
           {!showCreateQP && !editingQP && (
             <>
-              {(!quickPromptList || quickPromptList.length === 0) ? (
-                <div className="wf-empty">
-                  <p className="wf-empty-title">{t('qp.empty')}</p>
-                  <p className="wf-empty-hint">{t('qp.emptyHint')}</p>
-                </div>
-              ) : (
+              {(!quickPromptList || quickPromptList.length === 0) ? null : (
                 <>
                   {!selectedQuickPromptId && <div className="automation-list-toolbar">
                     <ListControls
@@ -3428,7 +3405,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   <div className="wf-detail-layout">
                   <div className="qp-list">
                   {visibleQuickPrompts.length === 0 && (
-                    <div className="automation-filter-empty">{t('automation.filter.empty')}</div>
+                    <EmptyState kind="noResult" title={t('automation.filter.empty')} clearLabel={t('collection.clearFilters')} onClear={() => setQuickPromptAgentFilter('all')} />
                   )}
                   {visibleQuickPrompts.map(qp => {
                     const isDetail = selectedQuickPromptId === qp.id;
@@ -3927,12 +3904,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 </div>
               )}
 
-              {(!quickApiList || quickApiList.length === 0) ? (
-                <div className="wf-empty">
-                  <p className="wf-empty-title">{t('qa.empty')}</p>
-                  <p className="wf-empty-hint">{t('qa.emptyHint')}</p>
-                </div>
-              ) : (
+              {(!quickApiList || quickApiList.length === 0) ? null : (
                 <>
                   {!selectedQuickApiId && <div className="automation-list-toolbar">
                     <ListControls
@@ -3965,7 +3937,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   </div>}
                   <div className="qp-list">
                   {visibleQuickApis.length === 0 && (
-                    <div className="automation-filter-empty">{t('automation.filter.empty')}</div>
+                    <EmptyState kind="noResult" title={t('automation.filter.empty')} clearLabel={t('collection.clearFilters')} onClear={() => setQuickApiPluginFilter('all')} />
                   )}
                   {visibleQuickApis.map((qa, index) => {
                     const startsApiGroup = quickApiSort === 'endpoint'
@@ -4423,12 +4395,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             />
           )}
           {!showCreateQE && !editingQE && (
-            !quickExecList || quickExecList.length === 0 ? (
-              <div className="wf-empty">
-                <p className="wf-empty-title">{t('qe.empty')}</p>
-                <p className="wf-empty-hint">{t('qe.emptyHint')}</p>
-              </div>
-            ) : (
+            !quickExecList || quickExecList.length === 0 ? null : (
               <div className="qp-list">
                 {visibleQuickExecs.map(quickExec => {
                   const project = projects.find(item => item.id === quickExec.project_id);
@@ -4675,12 +4642,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 }}
               />
             )
-          ) : skillEntries.length === 0 ? (
-            <div className="wf-empty">
-              <p className="wf-empty-title">{t('automation.skill.empty')}</p>
-              <p className="wf-empty-hint">{t('automation.skill.emptyHint')}</p>
-            </div>
-          ) : (
+          ) : skillEntries.length === 0 ? null : (
             <div className="qp-list">
               {skillGroups.map(({ group, items }) => (
                 <section key={group} className="skill-group" data-skill-group={group} aria-label={t(skillGroupLabelKey(group))}>

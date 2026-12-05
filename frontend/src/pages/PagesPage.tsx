@@ -18,6 +18,7 @@ import { replayQueue } from '../lib/live-page-replay';
 import { HtmlWeightBadge } from '../components/HtmlWeightBadge';
 import { DatasetWeightBadge } from '../components/DatasetWeightBadge';
 import { DetailHeader } from '../components/ui/DetailHeader';
+import { EmptyState } from '../components/ui/EmptyState';
 import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -289,6 +290,7 @@ export function PagesPage({
   const [importOpen, setImportOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<{ pageId: string; text: string } | null>(null);
   const closeImport = useCallback(() => setImportOpen(false), []);
+  const openImport = useCallback(() => setImportOpen(true), []);
   const artifactExportInFlight = useRef(false);
   type ArtifactExportFile = { pageId: string; filename: string; blob: Blob };
   const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { cited: CitedObject[]; excluded: string[] }) | null>(null);
@@ -1272,14 +1274,13 @@ export function PagesPage({
         onSidebarOpenChange={setSidebarOpen}
         title={t('pages.title')}
         titleCount={pages.length}
-        headerActions={<Button
-          size="sm"
-          // KT-1899 — Import is the list's one solid action until an Artifact opens.
-          variant={detail ? 'neutral' : 'primary'}
-          icon={<Upload size={13} />}
-          data-testid="live-pages-import-trigger"
-          onClick={() => setImportOpen(true)}
-        >{t('pages.import.title')}</Button>}
+        // KT-1897 — importing is how a person adds an Artifact: the list's +.
+        createAction={{ label: t('pages.import.title'), onSelect: openImport }}
+        empty={{
+          firstUse: { title: t('pages.empty'), description: t('pages.emptyDescription') },
+          noResult: { title: t('pages.noSearchResults') },
+        }}
+        loadState={pages.length > 0 ? undefined : loading ? 'loading' : error ? 'failed' : undefined}
         menuActions={[{
           id: 'refresh',
           label: t('pages.refresh'),
@@ -1365,7 +1366,6 @@ export function PagesPage({
               searchLabel={t('pages.sidebar.search')}
             />
           </>,
-          renderEmpty: () => <span className="disc-empty">{t(query ? 'pages.noSearchResults' : 'pages.empty')}</span>,
           renderDetail: () => null,
         }}
       />
@@ -1668,7 +1668,12 @@ export function PagesPage({
             )}
           </>
         ) : !loading && (
-          <div className="live-pages-empty">{t('pages.empty')}</div>
+          <EmptyState
+            kind="nothingSelected"
+            title={t('pages.selectTitle')}
+            description={t('pages.selectDescription')}
+            action={{ label: t('pages.import.title'), icon: <Upload />, onClick: openImport }}
+          />
         )}
       </section>
       {detail && sidePanel && (

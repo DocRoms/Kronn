@@ -671,10 +671,10 @@
       "count": 1
     },
     "ui-guards/no-literal-ui-string": {
-      "count": 6
+      "count": 5
     },
     "ui-guards/no-off-scale-style": {
-      "count": 2
+      "count": 1
     }
   },
   "src/pages/McpPage.tsx": {

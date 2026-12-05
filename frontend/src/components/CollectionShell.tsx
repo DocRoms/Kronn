@@ -4,8 +4,10 @@ import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } fro
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { EmptyState } from './ui/EmptyState';
 import { Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
+import { LoadingState } from './ui/LoadingState';
 import { Menu as ActionMenu, type MenuItem } from './ui/Menu';
 import { SearchField } from './ui/SearchField';
 import { Select } from './ui/Select';
@@ -73,9 +75,25 @@ export interface CollectionCreateAction {
   label: string;
   onSelect: () => void;
   tourId?: string;
-  /** KT-1899 — solid only while it is the screen's one primary action
-   *  (typically while nothing is open); neutral otherwise. */
-  primary?: boolean;
+}
+
+/** KT-1897 — the words of an empty state; the shell draws it with EmptyState. */
+export interface CollectionEmptyText {
+  title: string;
+  description?: string;
+}
+
+/** KT-1897 — the list's three empty cases. Each action is the shell's: the
+ *  first use and the detail create with `createAction`, the no-result clears. */
+export interface CollectionEmptyStates {
+  /** Nothing yet: `createAction` as a button, neutral since the detail's is solid. */
+  firstUse: CollectionEmptyText;
+  /** Nothing matches: « Clear filters » empties the search and the filters;
+   *  `onClear` resets a filter the page keeps outside `filters`. */
+  noResult: CollectionEmptyText & { onClear?: () => void };
+  /** The detail area while nothing is open, `createAction` its one solid
+   *  button. A `sidebarOnly` page draws it itself, with the same EmptyState. */
+  nothingSelected?: CollectionEmptyText;
 }
 
 /** KT-1892 — a page entry of the bar's "…" menu. */
@@ -162,7 +180,6 @@ function sameCollectionSelection(
 
 export interface CollectionShellSlots<TItem> {
   renderDetail: (item: TItem | null) => React.ReactNode;
-  renderEmpty?: () => React.ReactNode;
   sidebarHeaderEnd?: React.ReactNode;
   /** Rendered below the list, inside the sidebar (hints, shortcuts…). */
   sidebarFooter?: React.ReactNode;
@@ -215,6 +232,10 @@ export interface CollectionShellProps<TItem> {
    *  repositories", "Test all"). */
   headerActions?: React.ReactNode;
   slots: CollectionShellSlots<TItem>;
+  empty: CollectionEmptyStates;
+  /** KT-1897 — while loading the list shows a loader; once failed, no empty
+   *  state (the page says what failed). Absent: loaded. */
+  loadState?: 'loading' | 'failed';
   /** KT-1892 — the row the shell draws from data. */
   row?: CollectionRowModel<TItem>;
   /** KT-1892 — the list as sections (favourites, recent, all, page groups),
@@ -339,7 +360,7 @@ function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLab
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = NO_FILTERS, sorts = NO_SORTS, itemFilter, filterQuery = true, getSearchText, searchHint,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, slots, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, slots, empty, loadState, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
   const { t, tp, locale } = useT();
   const sidebarRef = useRef<HTMLElement>(null);
@@ -374,6 +395,13 @@ export function CollectionShell<TItem>({
   const clearFilters = () => {
     persistence.onFavoritesOnlyChange(false);
     for (const filter of activeFilters) setFilterValue?.(filter.id, filter.defaultValue ?? '');
+  };
+  // KT-1897 — the no-result's way out empties the search too, then goes back to it.
+  const clearSearchAndFilters = () => {
+    persistence.onQueryChange('');
+    clearFilters();
+    empty.noResult.onClear?.();
+    focusSearch();
   };
   // A removed chip takes its button away: the focus goes to the Filter button.
   const thenFocusFilters = (apply: () => void) => () => {
@@ -730,6 +758,19 @@ export function CollectionShell<TItem>({
     return confirmRequest.message ? `${names}\n${confirmRequest.message}` : names;
   })();
 
+  // KT-1897 — an empty list says why: still loading, nothing yet, or nothing
+  // matching. A failed load shows none of them.
+  const emptyList = visibleItems.length > 0 || loadState === 'failed' ? null
+    : loadState === 'loading' ? <LoadingState size="sm" message={t('common.loading')} />
+      : items.length > 0 || persistence.query.trim() !== '' || activeFilterCount > 0
+        ? <EmptyState kind="noResult" title={empty.noResult.title} description={empty.noResult.description} clearLabel={t('collection.clearFilters')} onClear={clearSearchAndFilters} />
+        : createAction && <EmptyState
+          kind="firstUse"
+          title={empty.firstUse.title}
+          description={empty.firstUse.description}
+          action={{ label: createAction.label, onClick: createAction.onSelect, icon: <Plus />, primary: false }}
+        />;
+
   const sidebar = (
     <aside ref={sidebarRef} className={`collection-shell-sidebar ${sidebarClassName}`.trim()} data-mobile={isMobile} data-selecting={selectionMode || undefined} aria-label={ariaLabel} onKeyDown={onSidebarKeyDown}>
       <div className="collection-shell-titlebar">
@@ -741,7 +782,7 @@ export function CollectionShell<TItem>({
           {createAction && <IconButton
             label={createAction.label}
             icon={<Plus />}
-            variant={createAction.primary ? 'primary' : 'neutral'}
+            variant="neutral"
             className="collection-shell-create"
             data-tour-id={createAction.tourId}
             ref={createActionRef}
@@ -846,13 +887,13 @@ export function CollectionShell<TItem>({
           showMoreLabel={showMoreLabel}
           renderRow={renderRow}
         />)}
-        {visibleItems.length === 0 && slots.renderEmpty && <div className="collection-shell-empty">{slots.renderEmpty()}</div>}
+        {emptyList}
       </div> : <>
         {searchResults}
-        <ul className="collection-shell-list">
+        {visibleItems.length > 0 && <ul className="collection-shell-list">
           {visibleItems.map(item => renderRow(item, null))}
-          {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
-        </ul>
+        </ul>}
+        {emptyList}
       </>}
       {selectionMode && <div className="collection-shell-selection-bar" role="group" aria-label={t('collection.selection.label')}>
         <span className="collection-shell-selection-count" role="status">{tp('collection.selectedCount', selectedItems.length)}</span>
@@ -887,6 +928,12 @@ export function CollectionShell<TItem>({
       : !isMobile && <CollectionSidebarRail label={labels.openCollection} onOpen={openSidebar} focusOnMount={focusRailOnMount} />}
     <div className="collection-shell-detail">
       {!sidebarOpen && isMobile && <button type="button" className="collection-shell-open" onClick={openSidebar} aria-label={labels.openCollection} autoFocus={focusRailOnMount}><Menu size={18} /></button>}
+      {selectedId == null && !loadState && empty.nothingSelected && <EmptyState
+        kind="nothingSelected"
+        title={empty.nothingSelected.title}
+        description={empty.nothingSelected.description}
+        action={createAction && { label: createAction.label, onClick: createAction.onSelect, icon: <Plus /> }}
+      />}
       {slots.renderDetail(selectedId == null ? null : items.find(item => getId(item) === selectedId) ?? null)}
     </div>
   </section>;

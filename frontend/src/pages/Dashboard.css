@@ -1272,11 +1272,6 @@ button.dash-badge-tech-debt {
   padding: 40px;
 }
 
-.dash-empty-text {
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-md);
-}
-
 /* ── Modal overlay ─────────────────────────────────────── */
 .dash-modal-overlay {
   position: fixed;
@@ -2445,16 +2440,11 @@ button.dash-badge-tech-debt {
   overflow: hidden;
 }
 
-.project-sidebar-loading,
 .project-detail-loading {
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--kr-text-muted);
-}
-
-.project-sidebar-loading {
-  min-height: 160px;
 }
 
 .project-detail-loading {
@@ -2502,19 +2492,6 @@ button.dash-badge-tech-debt {
 
 .project-alert-chip[data-tone='error'] {
   color: var(--kr-error);
-}
-
-.project-list-empty,
-.project-detail-empty {
-  display: flex;
-  min-height: 240px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: var(--kr-sp-4);
-  border: 1px dashed var(--kr-border-light);
-  border-radius: var(--kr-r-xl);
-  color: var(--kr-text-faint);
 }
 
 .project-detail-card {

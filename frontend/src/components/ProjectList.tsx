@@ -276,7 +276,6 @@ export function ProjectList({
     }
   }, [expandedId, isMobile, onSetExpandedId, selectedProject]);
 
-  const showsProject = !loading && selectedProject !== null;
 
   const selectProject = (projectId: string) => {
     onSetExpandedId(projectId);
@@ -447,9 +446,13 @@ export function ProjectList({
           )}
           createAction={onAddProject ? {
             label: t('projects.bootstrap'), onSelect: onAddProject, tourId: 'new-project-btn',
-            // KT-1899 — the screen's one solid action while no project is open; an open project's detail takes it over.
-            primary: !showsProject,
           } : undefined}
+          empty={{
+            firstUse: { title: t('projects.empty.title'), description: t('projects.empty.description') },
+            noResult: { title: t('projects.emptySearch') },
+            nothingSelected: { title: t('projects.master.title'), description: t('projects.master.select') },
+          }}
+          loadState={loading ? 'loading' : undefined}
           row={row}
           sections={sections}
           actions={[{
@@ -517,19 +520,8 @@ export function ProjectList({
                   location={projectLocation}
                   onLocationChange={onProjectLocationChange}
                 />
-              ) : (
-                <div className="project-detail-empty">
-                  <Folder size={32} />
-                  <p>{t('projects.master.select')}</p>
-                </div>
-              )
+              ) : null
             ),
-            renderEmpty: () => (loading
-              ? <div className="project-sidebar-loading" aria-hidden="true"><Loader2 size={16} className="spin" /></div>
-              : <div className="project-list-empty">
-                <Folder size={30} />
-                <p className="dash-empty-text">{projects.length > 0 ? t('projects.emptySearch') : t('projects.emptyHint')}</p>
-              </div>),
             sidebarFooter: <CollectionSidebarFooter
               label={t('projects.sidebar.hint')}
               navigateLabel={t('disc.sidebar.navigate')}

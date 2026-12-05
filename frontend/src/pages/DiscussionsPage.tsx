@@ -100,7 +100,7 @@ import {
   Copy,
   Plus,
 } from 'lucide-react';
-import { Button } from '../components/ui/Button';
+import { EmptyState } from '../components/ui/EmptyState';
 import { useConfirm } from '../components/ui/useConfirm';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import {
@@ -5596,25 +5596,25 @@ export function DiscussionsPage({
             )}
             </div>{/* end flex row (messages + utility panel) */}
           </>
-        ) : !showNewDiscussion && (
-          <div className="disc-placeholder">
-            {isMobile && (
-              <button
-                className="disc-placeholder-menu-btn"
-                onClick={() => setSidebarOpen(true)}
-                aria-label="Open sidebar"
-              >
-                <Menu size={20} />
-              </button>
-            )}
-            <MessageSquare size={48} style={{ marginBottom: 16, opacity: 0.3 }} />
-            <p style={{ fontSize: 14 }}>{t('disc.selectOrCreate')}</p>
-            {/* KT-1899 — with nothing open, starting a discussion is the page's one primary. */}
-            <Button variant="primary" icon={<Plus />} onClick={() => setShowNewDiscussion(true)}>
-              {t('disc.newTitle')}
-            </Button>
-          </div>
-        )}
+        ) : !showNewDiscussion && <>
+          {isMobile && (
+            <button
+              className="disc-placeholder-menu-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label={t('collection.openCollection')}
+            >
+              <Menu size={20} />
+            </button>
+          )}
+          {/* KT-1897 — with nothing open, starting a discussion is the page's one primary (KT-1899). */}
+          <EmptyState
+            kind="nothingSelected"
+            icon={<MessageSquare />}
+            title={t('disc.selectTitle')}
+            description={t('disc.selectOrCreate')}
+            action={{ label: t('disc.newTitle'), icon: <Plus />, onClick: () => setShowNewDiscussion(true) }}
+          />
+        </>}
       </div>
     </div>
   );

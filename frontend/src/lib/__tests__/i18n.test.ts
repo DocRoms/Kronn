@@ -23,12 +23,16 @@ describe('i18n', () => {
       expect(t(locale, 'pages.open', 'Report')).toContain('Report');
     });
 
-    // KT-1868 — an empty list names its create control as drawn: a "+" button.
-    it.each(['fr', 'en', 'es', 'zh'] as const)('names the + button in the "nothing yet" texts in %s', locale => {
-      for (const key of ['disc.empty', 'wf.emptyHint', 'planning.emptyBacklog', 'mcp.emptyList', 'automation.emptyList', 'projects.emptyHint']) {
-        expect(t(locale, key)).toContain('+');
+    // KT-1897 — a first use draws its own create button: its words no longer
+    // point at the "+" (KT-1868) nor name a button.
+    it.each(['fr', 'en', 'es', 'zh'] as const)('keeps the "nothing yet" texts free of a button name in %s', locale => {
+      for (const key of ['disc.empty', 'planning.empty', 'mcp.empty', 'automation.empty', 'projects.empty']) {
+        for (const part of ['title', 'description']) {
+          const text = t(locale, `${key}.${part}`);
+          expect(text).not.toBe(`${key}.${part}`);
+          expect(text).not.toMatch(/\+|"|New|Nouvelle|Nueva|新建/);
+        }
       }
-      expect(t(locale, 'disc.empty')).not.toMatch(/"|New|Nouvelle|Nueva|新建/);
     });
 
     // KT-1874 — every text that announces the tour's length gives the same range.

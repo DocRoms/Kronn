@@ -71,7 +71,7 @@ async function projectsSettle(request: APIRequestContext): Promise<{ address: Re
   const body = await response.json();
   return Array.isArray(body?.data) && body.data.length > 0
     ? { address: /\/projects\/[^/]+$/, view: '.project-detail-header' }
-    : { address: /\/projects$/, view: '.project-detail-empty' };
+    : { address: /\/projects$/, view: '.collection-shell-detail .ui-empty-state[data-kind="nothingSelected"]' };
 }
 
 /** Waits for another tab's document request, not `waitForEvent('page')`: Playwright can

@@ -145,9 +145,18 @@ describe('McpPage', () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     expect(screen.getByTestId('mcp-kronn-internal-card')).toHaveTextContent('Intégré');
-    // KT-1868 — no plugin and no filter: the "nothing yet" text, not a filter miss.
-    expect(screen.getByText('Aucun plugin ajouté pour le moment. Ajoutez-en un avec le bouton + en haut.')).toBeInTheDocument();
+    // KT-1868 — no plugin and no filter: the "nothing yet" state, not a filter miss.
+    const first = screen.getByText('Aucun plugin pour l’instant').closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(within(first).getByRole('button', { name: 'Ajouter un plugin' })).toHaveAttribute('data-variant', 'neutral');
     expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
+    // KT-1897 — nothing open: the detail offers Add a plugin, the one solid button, above the overview.
+    const nothing = screen.getByText('Aucun plugin ouvert').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(expectOnePrimary('Ajouter un plugin')).toBe(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
+    expect(nothing.nextElementSibling?.querySelector('[data-testid="mcp-project-overview"]')).not.toBeNull();
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Ajouter un plugin' }));
+    expect(screen.getByRole('dialog', { name: 'Ajouter un plugin' })).toBeInTheDocument();
   });
 
   it('says "no result" only when a search hides the plugins there are (KT-1868)', () => {
@@ -160,7 +169,7 @@ describe('McpPage', () => {
     expect(screen.queryByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher un plugin ou un projet...' }), { target: { value: 'missing' } });
     expect(screen.getByText('Aucun plugin ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
-    expect(screen.queryByText(/Aucun plugin ajouté/)).toBeNull();
+    expect(screen.queryByText('Aucun plugin pour l’instant')).toBeNull();
   });
 
   it('flags an endpoint that keeps failing, and says which kind of fault it is', async () => {
@@ -405,7 +414,9 @@ describe('McpPage', () => {
     await act(async () => {});
     expect(screen.getByText('Plugins').closest('.collection-shell-title')).toHaveTextContent('Plugins · 2');
     const addPluginButton = document.querySelector('[data-tour-id="add-plugin-btn"]');
-    expect(addPluginButton).toHaveAttribute('data-variant', 'primary');
+    // KT-1897 — the + is never solid: with nothing open, the detail's Add leads.
+    expect(addPluginButton).toHaveAttribute('data-variant', 'neutral');
+    expectOnePrimary('Ajouter un plugin');
     expect(addPluginButton).toHaveAccessibleName('Ajouter un plugin');
     expect(addPluginButton).toHaveTextContent(/^$/);
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter aux favoris · GitHub Main' }));
@@ -641,7 +652,7 @@ describe('McpPage', () => {
     expect(trigger).toHaveAttribute('data-active', 'true');
 
     // Clearing from the empty state resets every filter.
-    fireEvent.click(within(container.querySelector('.collection-shell-empty') as HTMLElement)
+    fireEvent.click(within(container.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement)
       .getByRole('button', { name: 'Effacer les filtres' }));
     expect(ids()).toEqual(['alpha-config', 'beta-config', 'shared-config']);
     expect(trigger).not.toHaveAttribute('data-active');
@@ -3183,7 +3194,8 @@ describe('Plugins list row (KT-1893 inventory)', () => {
     expect(testAll).toHaveAccessibleName('Tester tout');
     await act(async () => { fireEvent.click(testAll); });
     expect(mcpsApi.testAll).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Ajouter un plugin' })).toHaveAttribute('data-variant', 'primary');
+    expect(document.querySelector('[data-tour-id="add-plugin-btn"]')).toHaveAttribute('data-variant', 'neutral');
+    expect(expectOnePrimary('Ajouter un plugin').closest('.collection-shell-detail')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Filtres' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
     const menu = screen.getByRole('menu');

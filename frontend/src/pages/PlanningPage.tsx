@@ -186,8 +186,6 @@ function PlanningPageView({
     tasksLoaded,
     false,
   );
-  const activeFilterCount = [status, priorityFilter, projectId, withDiscussion, tag, planningView.view.favoritesOnly]
-    .filter(Boolean).length;
 
   useEffect(() => {
     try {
@@ -557,9 +555,13 @@ function PlanningPageView({
           </ContextHelp>}
           createAction={{
             label: t('planning.quickCreate'), onSelect: () => setCreateModalOpen(true),
-            // KT-1899 — the list's one solid action until a task opens and its header takes over.
-            primary: !selectedId,
           }}
+          empty={{
+            firstUse: { title: t('planning.empty.title'), description: t('planning.empty.description') },
+            noResult: { title: t('planning.emptyBacklogFiltered') },
+            nothingSelected: { title: t('planning.selectTitle'), description: t('planning.selectHint') },
+          }}
+          loadState={!tasksSettled ? 'loading' : !tasksLoaded ? 'failed' : undefined}
           createActionRef={createTriggerRef}
           filters={planningFilters}
           items={tasks}
@@ -609,9 +611,6 @@ function PlanningPageView({
             removeFavorite: t('wf.unpin'),
           }}
           slots={{
-            renderEmpty: () => (tasksSettled
-              ? <><Target size={24} /> {t(search.trim() || activeFilterCount > 0 ? 'planning.emptyBacklogFiltered' : 'planning.emptyBacklog')}</>
-              : <LoadingState message={t('common.loading')} />),
             // A truncated list says so under its last row, above the shortcuts.
             sidebarFooter: <>
               {tasksTruncated && <p className="planning-truncated" role="status">{t('planning.truncated', tasks.length, counts.total)}</p>}
@@ -622,9 +621,7 @@ function PlanningPageView({
               />
             </>,
             renderDetail: () => {
-              if (!selectedId) {
-                return <div className="collection-shell-detail-empty-hint">{t('planning.selectHint')}</div>;
-              }
+              if (!selectedId) return null;
               return (
                 <aside className="planning-detail" aria-label={t('planning.taskActions')}>
                   {/* KT-1898 — the shared detail header; no cross: Escape leaves the task.

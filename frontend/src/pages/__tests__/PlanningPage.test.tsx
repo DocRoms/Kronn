@@ -107,6 +107,10 @@ async function findCanonicalTaskRow(title: string): Promise<HTMLButtonElement> {
   return row;
 }
 
+/** The list's + (KT-1897: the empty states offer the same action). */
+const quickCreate = () => within(document.querySelector('.collection-shell-titlebar') as HTMLElement)
+  .getByRole('button', { name: 'planning.quickCreate' });
+
 describe('PlanningPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -240,22 +244,32 @@ describe('PlanningPage', () => {
     expect(within(row).getByTestId('planning-row-status')).toHaveTextContent(/^planning\.status\./);
   });
 
-  it('renders the planning empty state through the real page adapter', async () => {
+  it('renders the planning empty states through the real page adapter', async () => {
     mocks.list.mockResolvedValueOnce(listPage([]));
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    // KT-1897 — an empty store: the list offers its create, the detail holds the solid one.
+    const first = (await screen.findByText('planning.empty.title')).closest('.ui-empty-state') as HTMLElement;
+    expect(first).toHaveAttribute('data-kind', 'firstUse');
+    expect(first).toHaveTextContent('planning.empty.description');
+    fireEvent.click(within(first).getByRole('button', { name: 'planning.quickCreate' }));
+    expect(screen.getByRole('dialog', { name: 'planning.createTitle' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    const nothing = screen.getByText('planning.selectTitle').closest('.ui-empty-state') as HTMLElement;
+    expect(nothing).toHaveAttribute('data-kind', 'nothingSelected');
+    expect(nothing).toHaveTextContent('planning.selectHint');
+    expect(expectOnePrimary('planning.quickCreate')).toBe(within(nothing).getByRole('button', { name: 'planning.quickCreate' }));
   });
 
   // KT-1868 — "no result" only once a search or a filter narrows the list.
   it('says "nothing yet" with no filter and "no result" under a search or a filter', async () => {
     mocks.list.mockResolvedValue(listPage([]));
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
     expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: 'nothing' } });
     expect(await screen.findByText('planning.emptyBacklogFiltered')).toBeInTheDocument();
-    expect(screen.queryByText('planning.emptyBacklog')).toBeNull();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'planning.search' }), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
@@ -268,7 +282,7 @@ describe('PlanningPage', () => {
     mocks.list.mockResolvedValueOnce(listPage([]));
     const props = { projects: [], discussions: [], toast: vi.fn(), onNavigateDiscussion: vi.fn() };
     const view = render(<PlanningPage {...props} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
 
     mocks.list.mockReset();
     mocks.list.mockResolvedValue(listPage([summary()]));
@@ -608,7 +622,7 @@ describe('PlanningPage', () => {
       .querySelector(':scope > .collection-section-header .collection-section-count')?.textContent;
 
     async function createFromDialog(title: string) {
-      fireEvent.click(screen.getByRole('button', { name: 'planning.quickCreate' }));
+      fireEvent.click(quickCreate());
       fireEvent.change(screen.getByRole('textbox', { name: 'planning.taskTitle' }), { target: { value: title } });
       fireEvent.click(screen.getByRole('button', { name: 'planning.createAction' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -740,7 +754,7 @@ describe('PlanningPage', () => {
 
         render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
         await findCanonicalTaskRow('Alpha task');
-        fireEvent.click(screen.getByRole('button', { name: 'planning.quickCreate' }));
+        fireEvent.click(quickCreate());
         fireEvent.change(screen.getByRole('textbox', { name: 'planning.taskTitle' }), { target: { value: 'Gamma task' } });
         fireEvent.click(screen.getByRole('button', { name: 'planning.createAction' }));
         await waitFor(() => expect(mocks.create).toHaveBeenCalled());
@@ -790,8 +804,10 @@ describe('PlanningPage', () => {
     await findCanonicalTaskRow('Upgrade PHP');
     expect(screen.queryByPlaceholderText('planning.newIdea')).toBeNull();
 
-    const trigger = screen.getByRole('button', { name: 'planning.quickCreate' });
-    expect(trigger).toHaveAttribute('data-variant', 'primary');
+    const trigger = quickCreate();
+    // KT-1897 — with no task open, the detail's create is the solid one, the + stays neutral.
+    expect(trigger).toHaveAttribute('data-variant', 'neutral');
+    expect(expectOnePrimary('planning.quickCreate').closest('.collection-shell-detail')).not.toBeNull();
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('dialog', { name: 'planning.createTitle' });
@@ -825,7 +841,7 @@ describe('PlanningPage', () => {
       />,
     );
     await findCanonicalTaskRow('Upgrade PHP');
-    const trigger = screen.getByRole('button', { name: 'planning.quickCreate' });
+    const trigger = quickCreate();
 
     fireEvent.click(trigger);
     const input = screen.getByRole('textbox', { name: 'planning.taskTitle' });
@@ -1380,10 +1396,10 @@ describe('PlanningPage', () => {
     );
     expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('common.loading');
-    expect(screen.queryByText('planning.emptyBacklog')).toBeNull();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
 
     answer(listPage([]));
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
+    expect(await screen.findByText('planning.empty.title')).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -1391,8 +1407,11 @@ describe('PlanningPage', () => {
     const toast = vi.fn();
     mocks.list.mockRejectedValueOnce(new Error('down'));
     render(<PlanningPage projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText('planning.emptyBacklog')).toBeInTheDocument();
-    expect(toast).toHaveBeenCalledWith(expect.any(String), 'error');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.any(String), 'error'));
+    // KT-1897 — a failed load is never read as an empty backlog.
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('planning.empty.title')).toBeNull();
+    expect(screen.queryByText('planning.emptyBacklogFiltered')).toBeNull();
   });
 
   it('still debounces the loads that follow a filter change', async () => {
@@ -1562,7 +1581,7 @@ describe('PlanningPage', () => {
       expect(document.querySelector('.collection-shell-title')).toHaveTextContent('planning.title · 3');
       const bar = document.querySelector('.collection-shell-title-actions') as HTMLElement;
       expect(bar.querySelector('.kr-context-help-trigger')).not.toBeNull();
-      expect(within(bar).getByRole('button', { name: 'planning.quickCreate' })).toHaveAttribute('data-variant', 'primary');
+      expect(within(bar).getByRole('button', { name: 'planning.quickCreate' })).toHaveAttribute('data-variant', 'neutral');
       expect(screen.getByRole('button', { name: 'collection.filters' })).toHaveClass('collection-shell-filter-action');
       fireEvent.click(within(bar).getByRole('button', { name: 'collection.moreActions' }));
       expect(screen.getByRole('menuitemcheckbox', { name: 'collection.select' })).toBeInTheDocument();

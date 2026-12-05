@@ -1199,7 +1199,7 @@ describe('DiscussionSidebar — empty + archives', () => {
   it('shows the empty placeholder when there are no discussions', async () => {
     render(<DiscussionSidebar {...baseProps} discussions={[]} />);
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
-    expect(screen.getByText('disc.empty')).toBeInTheDocument();
+    expect(screen.getByText('disc.empty.title').closest('.ui-empty-state')).toHaveAttribute('data-kind', 'firstUse');
   });
 
   it('archives section toggles open to reveal archived discs', async () => {
