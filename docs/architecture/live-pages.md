@@ -934,10 +934,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1230-1253#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:19095-19284#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:20508-20550#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:20745-20787#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:20789-20859#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:19653-19842#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:21066-21108#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:21303-21345#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:21347-21417#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for

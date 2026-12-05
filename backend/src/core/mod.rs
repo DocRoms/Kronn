@@ -76,6 +76,7 @@ pub mod generated_paths;
 pub mod git_global_config;
 pub mod github_connection;
 pub mod host_mcp_discovery;
+pub mod integration_drivers;
 pub mod keystore;
 pub mod keyvault;
 pub mod kronn_state;

@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:9257-9314#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:9209-9305#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:9144-9161#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:9460-9522#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:9718-9775#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:9777-9873#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:9605-9622#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:10028-10090#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -512,11 +512,11 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_env.rs:1602-1644#drain_output]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1446-1458#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2597-2609#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:14473-14504#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:14934-14965#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -952,7 +952,7 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `.kronn-warm.json` in the lane target.
 
 [src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1446-1458#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1270-1272#warm_units]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2618-2621#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
@@ -1093,8 +1093,8 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2657-2665#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:631-633#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:13801-13806#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:14653-14656#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:14262-14267#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:15114-15117#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8511#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
