@@ -118,6 +118,6 @@ The audit and import ledger are introduced by migration 094.
 [src: file: backend/src/db/sql/094_plugin_bundle_audit.sql:1-24#plugin_bundle_events]
 [src: file: frontend/src/components/PluginPortabilityModal.tsx:72-80#scopeFor]
 [src: file: frontend/src/components/PluginPortabilityModal.tsx:83-86#supportsHostSync]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:232-254#saveImportScopes]
-[src: file: frontend/src/components/PluginPortabilityModal.tsx:256-293#handleClose]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:238-260#saveImportScopes]
+[src: file: frontend/src/components/PluginPortabilityModal.tsx:262-299#handleClose]
 [src: file: frontend/src/components/plugins/PluginScopeEditor.tsx:38-176#PluginScopeEditor]

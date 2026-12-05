@@ -67,7 +67,7 @@ a scrim, then a panel with `role`, `aria-modal="true"`, `aria-labelledby` on
 its heading, `aria-describedby` on its description, and one cross (an
 `IconButton` named "Close") at the top end, at the same size and place on
 every dialog and drawer
-`[src: file: frontend/src/components/ui/overlay.tsx:61#OverlayFrame]`.
+`[src: file: frontend/src/components/ui/overlay.tsx:59-63#OverlayFrame]`.
 Focus, Tab trap, Escape and focus return come from `useDialogFocus`: one
 Escape closes one layer, the innermost first; when the focus is lost to
 `body` (its control was removed) the top layer of the stack answers, modal or

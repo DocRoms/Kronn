@@ -18,7 +18,7 @@ The required `copyable-ids` guided-tour step therefore opens nothing: the anchor
 is already on screen, and `revealCopyableIds` only brings the latest message id
 into view for the second spotlight. Keep the step required — the tour provider
 records a missing required selector as skipped, not as content that was shown.
-[src: file: frontend/src/components/tour/tourSteps.ts:273-290#revealCopyableIds] [src: file: frontend/src/components/tour/tourSteps.ts:523-534#copyable-ids]
+[src: file: frontend/src/components/tour/tourSteps.ts:279-296#revealCopyableIds] [src: file: frontend/src/components/tour/tourSteps.ts:523-534#copyable-ids]
 
 Do not move the id back into the « Détails » panel: `DiscussionDetailsSection`
 and the Artifact « Détails » tab deliberately do not render it.

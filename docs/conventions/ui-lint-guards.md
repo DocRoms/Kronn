@@ -219,8 +219,8 @@ Planning and Settings, the dialog is the `?` help popover (`ContextHelp`,
 
 Each state opens on a fresh backend, with no project, discussion or plugin (the
 state CI runs on). On Plugins, that is why the spec opens the import dialog:
-the export button only renders once a plugin is configured
-`[src: file: frontend/src/components/plugins/PluginToolbar.tsx:112]`.
+the export action only joins the list menu once a plugin is configured
+`[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:146]`.
 
 The principal measured the open surfaces on 2026-11-22 on a fresh sandbox
 backend (`scripts/e2e-sandbox-backend.sh`). Two held existing serious debt,

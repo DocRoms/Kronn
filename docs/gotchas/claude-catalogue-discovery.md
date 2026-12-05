@@ -43,7 +43,7 @@ choice is labelled accordingly and is never automatically assigned to a tier.
 The same warning is shown in the Settings catalogue table, not just in pickers.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: backend/src/db/model_catalog.rs:597-742#reconcile_listing]
-[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:447-449#cliDefault]
+[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:450-452#cliDefault]
 
 Opening a selector serves its saved snapshot first, then refreshes stale CLI
 targets without clearing visible options or user choices. Browser requests are

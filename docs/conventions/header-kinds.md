@@ -65,7 +65,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 ## The side panel (KT-1884, KT-1900)
 
 « Details » always opens the same side panel, `SidePanelShell`, built on
-`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:66#SidePanelShell]`.
+`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:73#SidePanelShell]`.
 
 - **What goes in it.** The panel holds what describes the object: its
   properties, its history, its links. What the user works on stays in the
