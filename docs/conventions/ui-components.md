@@ -181,7 +181,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
 - **An empty state always has its way out.** `EmptyState` is a union on
   `kind`: a first use without `action`, a no-result without `onClear`, or a
   nothing-selected with an `onClear` do not compile (`@ts-expect-error` lines
-  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:44#EmptyStateProps]`.
+  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:48#EmptyStateProps]`.
 - **One LoadingState.** `components/LoadingState.tsx` re-exports
   `ui/LoadingState` (and `BootHold`) for its ten users; the sizes replace the
   14 sizes of `<Loader2>` as screens move (lots 2-5). Every animation stops
@@ -781,7 +781,7 @@ trims, it never re-validates.
 (agent, connection, mode or exact model), most recent first, hidden while
 searching. They are written when a choice is applied, in localStorage under
 `kronn:agentPicker:recents`, a synced UI preference mirrored server-side like
-the collection favourites. A recent row is disabled exactly when the row of
+the collection lists' filters and sort. A recent row is disabled exactly when the row of
 the same choice in its group is, with that row's title: its mode (an
 unavailable mode; in the shadow picker the step's own run, which is its
 explicit model, else the mode it runs on), or the catalogue entry of its exact
