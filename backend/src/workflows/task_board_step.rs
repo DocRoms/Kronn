@@ -651,11 +651,9 @@ pub async fn execute_task_board_step(
 fn succeed(step: &WorkflowStep, started: Instant, payload: Value, summary: String) -> StepOutcome {
     let output = super::step_output_format::format_step_output_simple(payload, "OK", &summary);
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|action| match action {
-        crate::models::ConditionAction::Stop => "Stop".to_string(),
-        crate::models::ConditionAction::Skip => "Skip".to_string(),
-        crate::models::ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action
+        .as_ref()
+        .map(|action| action.result_label());
     StepOutcome {
         result: result(step, started, RunStatus::Success, output, condition_result),
         condition_action,

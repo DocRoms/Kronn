@@ -326,11 +326,7 @@ pub async fn execute_batch_apicall_step_with_policy(
     );
 
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     let run_status = if failed == 0 {
         RunStatus::Success
@@ -546,11 +542,7 @@ fn empty_success(step: &WorkflowStep, start: Instant) -> StepOutcome {
         &["OK"],
     );
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
     tracing::info!(
         target: "kronn::batch_apicall",
         step = %step.name,

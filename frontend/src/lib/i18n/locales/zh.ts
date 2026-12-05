@@ -7179,6 +7179,7 @@ const zh: TranslationDict = {
   "wiz.gotoMaxIterUnit": "次迭代",
   "wiz.gotoTargetSelect": "选择一个步骤",
   "wiz.condActionStop": "停止 — 结束运行",
+  "wiz.condActionGuard": "守卫 — 主动停止，不计为失败",
   "wiz.condActionSkip": "跳过 — 跳过下一步",
   "wiz.condActionGoto": "跳转 — 回到较早的步骤",
   "wiz.rollbackFiresFailed": "失败（运行时错误）",

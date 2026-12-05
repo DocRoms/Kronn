@@ -200,11 +200,9 @@ fn outcome(
     child_run_id: Option<String>,
 ) -> StepOutcome {
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|action| match action {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action
+        .as_ref()
+        .map(|action| action.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),
