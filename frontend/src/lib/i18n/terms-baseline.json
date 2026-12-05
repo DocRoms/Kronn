@@ -28,7 +28,7 @@
         "planning": 13
       },
       "workflow": {
-        "automations?": 18
+        "automations?": 17
       },
       "worktree": {
         "workspaces?": 24
@@ -73,7 +73,7 @@
         "jetons?": 61
       },
       "workflow": {
-        "automatisations?": 21
+        "automatisations?": 20
       },
       "worktree": {
         "espaces? de travail": 8
@@ -110,7 +110,7 @@
         "planificaci(?:ón|ones)": 15
       },
       "workflow": {
-        "automatizaci(?:ón|ones)": 22,
+        "automatizaci(?:ón|ones)": 21,
         "flujos? de trabajo": 1
       },
       "worktree": {
@@ -176,7 +176,6 @@
       "automation.projectFilter": ["70d3dbd5","term:workflow:automations?"],
       "automation.search": ["f8bb9d71","term:workflow:automations?"],
       "automation.sort.qaLabel": ["5c2ad01f","term:quick-action:Quick APIs?"],
-      "automation.sortLabel": ["e4bca365","term:workflow:automations?"],
       "bootstrap.devKickoffPrompt": ["337643ab","term:plugin:MCPs?"],
       "briefing.existingSite": ["5df4bdb2","term:settings:configs?"],
       "config.agentHandoffCliHint": ["31728bac","term:plugin:MCPs?"],
@@ -589,7 +588,6 @@
       "automation.projectFilter": ["5d30ee87","term:workflow:automatisations?"],
       "automation.search": ["8a1d61cc","term:workflow:automatisations?"],
       "automation.sort.qaLabel": ["5b112bb7","term:quick-action:Quick APIs?"],
-      "automation.sortLabel": ["d15daf9c","term:workflow:automatisations?"],
       "automation.typeFilter": ["175147f9","term:workflow:automatisations?"],
       "bootstrap.devKickoffPrompt": ["f2094e77","term:plugin:MCPs?"],
       "briefing.crossAudit.estimateFactor": ["a4633f05","term:run:exécutions?"],
@@ -1216,7 +1214,6 @@
       "automation.projectFilter": ["11a3a94b","term:workflow:automatizaci(?:ón|ones)"],
       "automation.search": ["cf95b205","term:workflow:automatizaci(?:ón|ones)"],
       "automation.sort.qaLabel": ["88846068","term:quick-action:Quick APIs?"],
-      "automation.sortLabel": ["83efa3a6","term:workflow:automatizaci(?:ón|ones)"],
       "automation.typeFilter": ["b6a795f7","term:workflow:automatizaci(?:ón|ones)"],
       "bootstrap.devKickoffPrompt": ["a520422f","term:plugin:MCPs?"],
       "briefing.existingSite": ["49937e35","term:settings:configuraci(?:ón|ones)"],

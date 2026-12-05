@@ -28,62 +28,7 @@
   scrollbar-gutter: stable;
 }
 
-.automation-sidebar-items .disc-sidebar-section {
-  order: initial;
-}
-
-.automation-kind-button {
-  color: var(--kr-text-secondary);
-  border-radius: var(--kr-r-sm);
-}
-
-.automation-kind-button:hover,
-.automation-kind-button:focus-visible,
-.automation-kind-button[data-active='true'] {
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-
-.automation-kind-button[data-active='true'] {
-  color: var(--kr-accent-text);
-}
-
-.automation-kind-button > span:nth-last-child(2) {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.automation-resource-icon {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-secondary);
-  font-size: 13px;
-}
-
-.automation-resource-row .disc-item-meta-summary {
-  font-family: var(--kr-font-mono);
-}
-
-.automation-resource-row .disc-item-open {
-  min-width: 0;
-}
-
-/* ── Sidebar groups and rows (KT-916) ──────────────────────
-   A group header (dot, name, count, fold) and 44 px rows under it. */
-.automation-group {
-  min-width: 0;
-  margin-bottom: var(--kr-sp-2);
-}
-
+/* The fold header of the available skills, in the Skills view. */
 .automation-group-header {
   display: flex;
   align-items: center;
@@ -112,46 +57,12 @@
   outline-offset: -2px;
 }
 
-.automation-group-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: var(--kr-text-dim);
-}
-
-.automation-group-dot[data-kind='workflows'] { background: var(--kr-accent); }
-.automation-group-dot[data-kind='quickPrompts'] { background: var(--kr-info); }
-.automation-group-dot[data-kind='quickApis'] { background: var(--kr-purple); }
-.automation-group-dot[data-kind='quickExecs'] { background: var(--kr-warning); }
-.automation-group-dot[data-kind='skills'] { background: var(--kr-success); }
-
 .automation-group-name {
   min-width: 0;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.automation-group-count {
-  flex: 0 0 auto;
-  color: var(--kr-text-muted);
-  font-weight: 600;
-}
-
-.automation-group .disc-swipe-wrap {
-  margin: 2px 5px;
-  border-radius: 8px;
-}
-
-.automation-resource-row {
-  contain-intrinsic-size: auto 44px;
-}
-
-.automation-resource-row .disc-item-open {
-  min-height: 44px;
-  padding-block: 4px;
 }
 
 @media (max-width: 760px) {
@@ -170,6 +81,11 @@
     resize: none;
     border-right: 0;
     border-bottom: 1px solid var(--kr-border);
+  }
+
+  /* The list scrolls inside; its "…" menu and Filter popover may run past this short box. */
+  .automation-page > .collection-shell-sidebar.automation-sidebar {
+    overflow: visible;
   }
 
   .automation-viewer {
@@ -8165,67 +8081,6 @@
   }
 }
 
-/* KT-561 — the picker only exists in selection mode, so it must not shift the
-   row when it is absent. */
-.automation-resource-select {
-  flex: 0 0 auto;
-  margin-left: var(--kr-sp-3);
-  accent-color: var(--kr-accent);
-}
-
-.automation-resource-row .disc-item[data-multi-selected='true'] {
-  background: var(--kr-bg-hover);
-}
-
-/* An automation that is working, told on the card itself.
-   Kronn already knew which runs were active, but only inside a popover you
-   had to open — so the sidebar answered "something is running" and never
-   "which one".
-
-   Around the icon, never instead of it. Replacing the icon with a spinner
-   would hide the one thing that identifies the card, which is exactly what
-   the ring is there to tell you. It is also why the ring is a separate
-   layer: the icon may be a circle, a bolt or a letter, and none of those
-   read as rotating on their own. */
-.automation-resource-icon[data-running] {
-  position: relative;
-  color: var(--kr-accent);
-}
-
-.automation-resource-icon[data-running]::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  border: 2px solid transparent;
-  border-top-color: var(--kr-accent);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-
-/* The state matters, the motion does not. Under reduced motion the ring
-   stays — closed and still — rather than disappearing: removing it would
-   take away the information along with the animation. */
-@media (prefers-reduced-motion: reduce) {
-  .automation-resource-icon[data-running]::after {
-    animation: none;
-    border-color: var(--kr-accent);
-    opacity: 0.55;
-  }
-}
-
-/* The icon is aria-hidden, so the running state needs its own text for a
-   screen reader — the ring alone announces nothing. */
-.automation-resource-running-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
 
 /* KT-1017 — Exec steps refused at run time until their inline code is fixed. */
 .wf-unsafe-badge { color: var(--kr-error); }

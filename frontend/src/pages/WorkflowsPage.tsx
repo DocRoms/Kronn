@@ -25,11 +25,11 @@ import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/C
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 import {
-  Plus, Play, Loader2, ChevronRight, ChevronDown,
+  Play, Loader2, ChevronRight, ChevronDown,
   Clock, GitBranch, Zap, Eye, Layers, X, Square,
   ToggleLeft, ToggleRight, Star, Trash2,
   Upload, Download, AlertTriangle, Workflow as WorkflowIcon,
-  PlugZap, MessageSquareText, TerminalSquare, Sparkles, History,
+  PlugZap, MessageSquareText, TerminalSquare, Sparkles, History, Copy, Circle,
 } from 'lucide-react';
 import { WatchStatusLine } from '../components/workflows/WatchStatusLine';
 import { QuotaPauseNotice } from '../components/workflows/QuotaPauseControls';
@@ -74,7 +74,6 @@ import type { AgentSwitchTarget } from '../components/AgentSwitchPicker';
 import type { ShadowEdit } from '../lib/shadowMerge';
 import { AgentCompareSelector } from '../components/AgentCompareSelector';
 import { defaultCompareTargets, type CompareTarget } from '../lib/compareTargets';
-import { CollectionRowActions } from '../components/CollectionRowActions';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { ListControls } from '../components/ListControls';
 import { CopyIdPill } from '../components/CopyIdPill';
@@ -85,10 +84,12 @@ import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { deleteAllRunsConfirmation, deleteRunConfirmation, workflowDeleteImpact } from '../lib/stepArtifacts';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell } from '../components/CollectionShell';
+import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from '../components/CollectionShell';
+import type { CollectionRowModel } from '../components/CollectionRow';
+import type { CollectionSection } from '../components/CollectionSection';
 import {
+  AUTOMATION_FILTER_PANEL_ID,
   AutomationSidebarControls,
-  AutomationSortMenuItems,
   type AutomationControlsState,
 } from '../components/AutomationSidebarControls';
 import {
@@ -102,6 +103,7 @@ import {
 } from '../lib/automationSkills';
 import { catalogSkillTraits, groupSkills, skillGroupLabelKey } from '../lib/skillGroups';
 import {
+  AUTOMATION_GROUP_BYS,
   AUTOMATION_KIND_LABEL_KEYS,
   NO_AUTOMATION_FILTERS,
   activeAutomationFilterCount,
@@ -110,7 +112,6 @@ import {
   groupAutomations,
   matchesAutomationFilters,
   type AutomationFilters,
-  type AutomationGroup,
   type AutomationGroupBy,
   type AutomationKindFilter,
   withAutomationStatus,
@@ -178,103 +179,27 @@ type AutomationResource = {
 };
 
 const AUTOMATION_COLLAPSED_STORAGE_KEY = 'kronn:automationCollapsedSections';
+const AVAILABLE_SKILLS_SECTION = 'skills:available';
 
-interface AutomationResourceRowProps {
-  resourceId: string;
-  name: string;
-  meta: string;
-  icon: string;
-  /** Draws the working ring around the icon. Around it, never instead of it:
-   *  replacing the icon would hide which automation is running — the one thing
-   *  the ring exists to tell you. */
-  running?: boolean;
-  active: boolean;
-  pinned: boolean;
-  openLabel: string;
-  pinLabel: string;
-  unpinLabel: string;
-  actionItemName?: string;
-  onOpen: () => void;
-  onTogglePinned: () => void;
-  rowProps?: { className: string; 'aria-current'?: 'true'; onClick: () => void };
-  /** Present only in selection mode: a row that cannot be picked shows no box. */
-  selection?: { checked: boolean; onToggle: () => void; label: string };
-  /** Deletes this one from the row's own menu, where the eye already looks —
-   *  the per-card control sits at the bottom of a card in a grid. */
-  onDelete?: () => Promise<void>;
-}
+const AUTOMATION_GROUP_BY_LABEL_KEYS = {
+  kind: 'automation.groupBy.kind',
+  project: 'automation.groupBy.project',
+  none: 'automation.groupBy.none',
+} as const satisfies Record<AutomationGroupBy, string>;
 
-function AutomationResourceRow({
-  resourceId,
-  name,
-  meta,
-  icon,
-  running,
-  active,
-  pinned,
-  openLabel,
-  pinLabel,
-  unpinLabel,
-  actionItemName,
-  onOpen,
-  onTogglePinned,
-  rowProps,
-  selection,
-  onDelete,
-}: AutomationResourceRowProps) {
-  const { t } = useT();
-  return (
-    <div className="disc-swipe-wrap automation-resource-row">
-      <div className="disc-item" data-active={active} data-multi-selected={selection?.checked || undefined}>
-        {selection && (
-          <input
-            type="checkbox"
-            className="automation-resource-select"
-            checked={selection.checked}
-            onChange={selection.onToggle}
-            aria-label={selection.label}
-          />
-        )}
-        <button
-          type="button"
-          {...rowProps}
-          className={`${rowProps?.className ?? ''} disc-item-open`.trim()}
-          onClick={rowProps?.onClick ?? onOpen}
-          aria-label={openLabel}
-        >
-          <span
-            className="automation-resource-icon"
-            data-running={running || undefined}
-            aria-hidden="true"
-          >{icon}</span>
-          {running && <span className="automation-resource-running-label">{t('wf.rowRunning')}</span>}
-          <span className="disc-item-content">
-            <span className="disc-item-title">
-              <span className="disc-item-title-text">{name}</span>
-            </span>
-            <span className="disc-item-meta">
-              <span className="disc-item-meta-summary">{meta}</span>
-            </span>
-          </span>
-        </button>
-        <CollectionRowActions
-          itemName={actionItemName ?? name}
-          favorite={{ active: pinned, onToggle: onTogglePinned, activeLabel: unpinLabel, inactiveLabel: pinLabel }}
-          menuLabel={t('collection.moreActions')}
-          copyId={resourceId}
-          copyLabel={t('disc.copyId')}
-          actions={onDelete ? [{
-            id: 'delete',
-            label: t('disc.delete'),
-            icon: <Trash2 size={12} />,
-            danger: true,
-            onSelect: onDelete,
-          }] : []}
-        />
-      </div>
-    </div>
-  );
-}
+const AUTOMATION_SORT_LABEL_KEYS = [
+  ['name', 'automation.sort.name'],
+  ['updated', 'automation.sort.updated'],
+  ['opened', 'automation.sort.opened'],
+] as const satisfies ReadonlyArray<readonly [AutomationSort, string]>;
+
+const AUTOMATION_KIND_ICONS = {
+  workflows: WorkflowIcon,
+  quickPrompts: MessageSquareText,
+  quickApis: PlugZap,
+  quickExecs: TerminalSquare,
+  skills: Sparkles,
+} as const satisfies Record<AutomationTab, unknown>;
 
 function readCollapsedAutomationSections(): Set<string> {
   try {
@@ -731,19 +656,26 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const [editingQE, setEditingQE] = useState<QuickExec | null>(null);
   const [showAutomationActions, setShowAutomationActions] = useState(false);
   const automationActionsRef = useRef<HTMLDivElement>(null);
+  const automationActionsTriggerRef = useRef<HTMLButtonElement>(null);
+  // Dismissing the chooser gives focus back to the + it was opened from.
+  const dismissAutomationActions = useCallback(() => {
+    setShowAutomationActions(false);
+    automationActionsTriggerRef.current?.focus();
+  }, []);
+  const [automationFiltersOpen, setAutomationFiltersOpen] = useState(false);
   useEffect(() => {
     if (!showAutomationActions) return;
     // KT-1898 — on the layer stack: its Escape does not also leave the open detail.
     const unregister = automationActionsRef.current ? registerLayer(automationActionsRef.current) : undefined;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowAutomationActions(false);
+      if (event.key === 'Escape') dismissAutomationActions();
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => {
       unregister?.();
       window.removeEventListener('keydown', closeOnEscape);
     };
-  }, [showAutomationActions]);
+  }, [dismissAutomationActions, showAutomationActions]);
   const [runningQE, setRunningQE] = useState<QuickExec | null>(null);
   const [runVarsQE, setRunVarsQE] = useState<Record<string, string>>({});
   const [runQEState, setRunQEState] = useState<{ runId: string | null; busy: boolean; data: unknown | null; error: string | null; durationMs: number | null }>({ runId: null, busy: false, data: null, error: null, durationMs: null });
@@ -2517,7 +2449,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   const toggleAutomationSection = (section: string) => {
-    if (automationQuery.trim()) return;
     setCollapsedAutomationSections(current => {
       const next = new Set(current);
       if (next.has(section)) next.delete(section);
@@ -2527,7 +2458,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   const toggleAvailableSkills = () => {
-    // A search lays the section open (see `renderList`).
+    // A search lays the section open (see `automationSections`).
     if (automationQuery.trim()) return;
     setAvailableSkillsOpen(open => !open);
   };
@@ -2578,7 +2509,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   };
 
   // What the list shows on its own: the skills no project uses are counted
-  // only once a search brings them in (see `renderList`).
+  // only once a search brings them in (see `automationSections`).
   const searching = Boolean(automationQuery.trim());
   const listedAutomationResources = searching
     ? automationResources
@@ -2617,8 +2548,6 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setAutomationRecentFilter(NO_AUTOMATION_FILTERS.recent);
   };
   const automationControls: AutomationControlsState = {
-    groupBy: automationGroupBy,
-    onGroupByChange: setAutomationGroupBy,
     filters: automationFilters,
     kindCounts: countAutomationKinds(listedAutomationResources, automationFilters),
     projectCounts: countAutomationProjects(listedAutomationResources, automationFilters),
@@ -2645,6 +2574,119 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const automationViewerBusy = openAutomationId !== null || showCreate || editingWorkflow !== null
     || showCreateQP || editingQP !== null || showCreateQA || editingQA !== null
     || showCreateQE || editingQE !== null || showCreateSkill || editingSkill !== null;
+  const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
+  const refetchAutomations = () => {
+    refetch();
+    refetchQP();
+    refetchQA();
+    refetchQE();
+    refetchSkills();
+  };
+  const deleteOneAutomation = async (resource: AutomationResource) => {
+    if (!confirm(t('collection.deleteConfirm', 1))) return;
+    try {
+      await deleteAutomationResource(resource);
+    } catch (e) {
+      // Reported where the operator is looking; the row stays until the
+      // server actually removed it.
+      toastProp?.(userError(e), 'error');
+      return;
+    }
+    refetchAutomations();
+  };
+  const toggleAutomationPinned = (resource: AutomationResource) => {
+    if (resource.workflow) void handleTogglePin(resource.workflow);
+    else if (resource.quickApi) void toggleQuickFavorite('quickApis', resource.quickApi.id, resource.quickApi.pinned, quickApisApi.setPinned, refetchQA);
+    else if (resource.quickPrompt) void toggleQuickFavorite('quickPrompts', resource.quickPrompt.id, resource.quickPrompt.pinned, quickPromptsApi.setPinned, refetchQP);
+    else if (resource.quickExec) void toggleQuickFavorite('quickExecs', resource.quickExec.id, resource.quickExec.pinned, quickExecsApi.setPinned, refetchQE);
+    else if (resource.skill) toggleSkillFavorite(resource.skill.id);
+  };
+  const copyAutomationId = (id: string) => {
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(id))
+      .then(() => toastProp?.(t('disc.idCopied'), 'success'), () => toastProp?.(t('disc.idCopyFailed'), 'error'));
+  };
+  // Every former row feature: the type icon, the run in progress and the
+  // disabled state as the status, the star, Copy ID, Delete when allowed.
+  const automationRow: CollectionRowModel<AutomationResource> = {
+    getAccessibleLabel: resource => t('automation.openResource', resource.name),
+    getMarkers: resource => (resource.icon ? [{ id: 'icon', icon: resource.icon }] : []),
+    // A type section already says the type: the row keeps the rest.
+    getMeta: (resource, { sectionId }) => (
+      sectionId?.startsWith('kind:') || sectionId === AVAILABLE_SKILLS_SECTION
+        ? resource.meta
+        : `${kindName(resource.kind)} · ${resource.meta}`
+    ),
+    getStatus: resource => {
+      if (!resource.workflow) return null;
+      if (isWorkflowRunning(resource.workflow.last_run?.status)) {
+        return { tone: 'info', label: t('wf.rowRunning'), icon: <Loader2 size={11} className="spin" />, testId: 'automation-row-running' };
+      }
+      return resource.workflow.enabled ? null : { tone: 'neutral', label: t('wf.disabledChip'), testId: 'automation-row-disabled' };
+    },
+    rowActions: resource => [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyAutomationId(resource.resourceId) }],
+    destructiveRowAction: resource => (deletable(resource)
+      ? { id: 'delete', label: t('disc.delete'), icon: <Trash2 />, onSelect: () => { void deleteOneAutomation(resource); } }
+      : null),
+    // Built-in and repository skills cannot be deleted, so they take no box.
+    isSelectable: deletable,
+  };
+  const automationSections = ({ visibleItems, selectionMode }: CollectionSectionsContext<AutomationResource>) => {
+    // A search or a selection shows every row; any other fold is the user's,
+    // the section of the open automation included.
+    const unfolded = selectionMode || searching;
+    const sections: CollectionSection<AutomationResource>[] = groupAutomations(
+      visibleItems.filter(resource => !resource.available),
+      automationGroupBy,
+      automationProjectOrder,
+    ).map(group => {
+      const KindIcon = group.by === 'kind' ? AUTOMATION_KIND_ICONS[group.id as AutomationTab] : Layers;
+      return {
+        id: group.key,
+        label: group.by === 'kind' ? kindName(group.id as AutomationTab)
+          : group.by === 'none' ? t('automation.allTypes')
+            : group.id === null ? t('disc.noProject')
+              : projects.find(project => project.id === group.id)?.name ?? group.id,
+        icon: group.by === 'project'
+          ? <Circle size={8} fill="currentColor" style={{ color: projectDotColor(group.id) }} />
+          : <KindIcon size={12} />,
+        items: group.items,
+        collapsed: !unfolded && collapsedAutomationSections.has(group.key),
+        onToggle: () => { if (!unfolded) toggleAutomationSection(group.key); },
+      };
+    });
+    // The skills no project uses wait below the groups, folded, in the three
+    // groupings; a search (which found them) lays them open.
+    const available = visibleItems.filter(resource => resource.available);
+    if (available.length > 0) sections.push({
+      id: AVAILABLE_SKILLS_SECTION,
+      label: t('automation.skill.availableToggle', available.length),
+      count: '',
+      icon: <Sparkles size={12} />,
+      items: available,
+      collapsed: !unfolded && !availableSkillsOpen,
+      onToggle: () => { if (!unfolded) toggleAvailableSkills(); },
+    });
+    return sections;
+  };
+  const groupByLabel = t('automation.groupBy.label');
+  const sortLabel = t('automation.sort.label');
+  const automationMenuActions: CollectionMenuAction[] = [
+    ...AUTOMATION_GROUP_BYS.map(by => ({
+      id: `group-${by}`, group: groupByLabel, label: t(AUTOMATION_GROUP_BY_LABEL_KEYS[by]),
+      checked: automationGroupBy === by, onSelect: () => setAutomationGroupBy(by),
+    })),
+    ...AUTOMATION_SORT_LABEL_KEYS.map(([value, labelKey]) => ({
+      id: `sort-${value}`, group: sortLabel, label: t(labelKey),
+      checked: automationSort === value, onSelect: () => setAutomationSort(value),
+    })),
+    {
+      id: 'sort-reverse', group: sortLabel, toggle: true, checked: automationSortReversed,
+      label: t(automationSortReversed ? 'automation.sort.restoreDirection' : 'automation.sort.reverseDirection'),
+      onSelect: () => setAutomationSortReversed(reversed => !reversed),
+    },
+  ];
+  const automationFilterCount = activeAutomationFilterCount(automationFilters);
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
       <CollectionShell<AutomationResource>
@@ -2654,9 +2696,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         items={automationResources}
         getId={resource => resource.id}
         getItemPath={resource => automationPath({ tab: resource.kind, resourceId: resource.resourceId })}
-        getLabel={resource => resource.searchText}
-        // The search is applied by the shell; the chips own the rest.
-        itemFilter={resource => matchesAutomationFilters(resource, automationFilters, ['query'])}
+        getLabel={resource => resource.name}
+        // The search reads the description, project and endpoint too; a
+        // selected row a search hides stays selected (`items` is never shrunk).
+        itemFilter={resource => matchesAutomationFilters(resource, automationFilters)}
+        filterQuery={false}
+        isFavorite={resource => resource.pinned}
+        onToggleFavorite={toggleAutomationPinned}
         persistence={{
           query: automationQuery,
           onQueryChange: setAutomationQuery,
@@ -2687,11 +2733,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 failures.push(`${resource.name}: ${userError(e)}`);
               }
             }
-            refetch();
-            refetchQP();
-            refetchQA();
-            refetchQE();
-            refetchSkills();
+            refetchAutomations();
             if (failures.length) {
               toastProp?.(t('automation.bulkDeleteFailed', failures.length, failures[0]), 'error');
               // Thrown so the shell keeps the selection: the operator can see
@@ -2719,20 +2761,34 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           moreActions: t('automation.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),
-          selectItem: t('automation.openResource', ''),
+          selectItem: t('collection.selectItem'),
           selectMultiple: t('automation.selectMultiple'),
           cancelSelection: t('automation.cancelSelection'),
           selectedCount: count => t('automation.selectedCount', count),
+          rowActions: t('collection.moreActions'),
+          addFavorite: t('wf.pin'),
+          removeFavorite: t('wf.unpin'),
         }}
+        createAction={{
+          label: t('tour.automationActions.title'),
+          tourId: 'automation-actions',
+          onSelect: () => setShowAutomationActions(true),
+          primary: !automationViewerBusy,
+        }}
+        createActionRef={automationActionsTriggerRef}
+        menuActions={automationMenuActions}
+        filterAction={{
+          label: t('automation.filters'),
+          onSelect: () => setAutomationFiltersOpen(open => !open),
+          active: automationFilterCount > 0,
+          expanded: automationFiltersOpen,
+          controls: AUTOMATION_FILTER_PANEL_ID,
+          tourId: 'automation-filters',
+        }}
+        filterPanel={automationFiltersOpen ? <AutomationSidebarControls controls={automationControls} /> : null}
+        row={automationRow}
+        sections={automationSections}
         headerActions={<>
-          <IconButton
-            className="disc-icon-btn disc-sidebar-new-btn collection-shell-primary-action"
-            variant={automationViewerBusy ? 'neutral' : 'primary'}
-            data-tour-id="automation-actions"
-            onClick={() => setShowAutomationActions(true)}
-            label={t('tour.automationActions.title')}
-            icon={<Plus size={16} />}
-          />
           <ContextHelp title={t('contextHelp.automation.title')}>
             <p>{t('contextHelp.automation.intro')}</p>
             <ul>
@@ -2745,162 +2801,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           </ContextHelp>
         </>}
         slots={{
-          // Under the search: the "Group by" control and the filter chips (KT-916).
-          afterSidebarHeader: <AutomationSidebarControls controls={automationControls} />,
-          // The order of the list is set from the ⋯ menu of the header.
-          moreActionsMenuExtra: () => (
-            <AutomationSortMenuItems
-              sort={automationSort}
-              onSortChange={setAutomationSort}
-              reversed={automationSortReversed}
-              onReversedChange={setAutomationSortReversed}
-            />
-          ),
-          renderList: ({ visibleItems, getRowProps, canMultiSelect, isMultiSelected, toggleMultiSelection }) => {
-            const deleteFor = (resource: AutomationResource) => async () => {
-              if (!confirm(t('collection.deleteConfirm', 1))) return;
-              try {
-                await deleteAutomationResource(resource);
-              } catch (e) {
-                // Reported where the operator is looking; the row stays until
-                // the server actually removed it.
-                toastProp?.(userError(e), 'error');
-                return;
-              }
-              refetch();
-              refetchQP();
-              refetchQA();
-              refetchQE();
-              refetchSkills();
-            };
-            const selectionFor = (resource: AutomationResource) => {
-              if (!canMultiSelect || !deletable(resource)) return undefined;
-              return {
-                checked: isMultiSelected(resource),
-                onToggle: () => toggleMultiSelection(resource.id),
-                label: t('automation.selectResource', resource.name),
-              };
-            };
-            const activeResource = (resource: AutomationResource) => (
-              resource.kind === 'workflows' ? tab === 'workflows' && selectedId === resource.resourceId
-                : resource.kind === 'quickApis' ? tab === 'quickApis' && selectedQuickApiId === resource.resourceId
-                  : resource.kind === 'quickPrompts' ? tab === 'quickPrompts' && selectedQuickPromptId === resource.resourceId
-                    : resource.kind === 'skills' ? tab === 'skills' && selectedSkillId === resource.resourceId
-                      : tab === 'quickExecs' && selectedQuickExecId === resource.resourceId
-            );
-            const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
-            const togglePinned = (resource: AutomationResource) => {
-              if (resource.workflow) void handleTogglePin(resource.workflow);
-              else if (resource.quickApi) void toggleQuickFavorite('quickApis', resource.quickApi.id, resource.quickApi.pinned, quickApisApi.setPinned, refetchQA);
-              else if (resource.quickPrompt) void toggleQuickFavorite('quickPrompts', resource.quickPrompt.id, resource.quickPrompt.pinned, quickPromptsApi.setPinned, refetchQP);
-              else if (resource.quickExec) void toggleQuickFavorite('quickExecs', resource.quickExec.id, resource.quickExec.pinned, quickExecsApi.setPinned, refetchQE);
-              else if (resource.skill) toggleSkillFavorite(resource.skill.id);
-            };
-            // A type group already says the type: the row keeps the rest.
-            const rowMeta = (resource: AutomationResource, typeGroup: boolean) => (
-              typeGroup ? resource.meta : `${kindName(resource.kind)} · ${resource.meta}`
-            );
-            const renderResource = (resource: AutomationResource, groupKey: string, typeGroup = automationGroupBy === 'kind') => (
-              <AutomationResourceRow
-                key={`${groupKey}-${resource.id}`}
-                resourceId={resource.resourceId}
-                name={resource.name}
-                meta={rowMeta(resource, typeGroup)}
-                icon={resource.icon}
-                running={resource.workflow ? isWorkflowRunning(resource.workflow.last_run?.status) : false}
-                active={activeResource(resource)}
-                pinned={resource.pinned}
-                openLabel={t('automation.openResource', resource.name)}
-                pinLabel={t('wf.pin')}
-                unpinLabel={t('wf.unpin')}
-                onOpen={() => openAutomationResource(resource)}
-                onTogglePinned={() => togglePinned(resource)}
-                rowProps={getRowProps(resource)}
-                selection={selectionFor(resource)}
-                onDelete={deletable(resource) ? deleteFor(resource) : undefined}
-              />
-            );
-            // The skills no project uses are not part of the groups: they wait
-            // below them, folded, for "Voir les skills disponibles". The same
-            // in the three groupings.
-            const availableSkills = visibleItems.filter(resource => resource.available);
-            const groups = groupAutomations(
-              visibleItems.filter(resource => !resource.available),
-              automationGroupBy,
-              automationProjectOrder,
-            );
-            const groupName = (group: AutomationGroup<AutomationResource>) => (
-              group.by === 'kind' ? kindName(group.id as AutomationTab)
-                : group.id === null ? t('disc.noProject')
-                  : projects.find(project => project.id === group.id)?.name ?? group.id
-            );
-            // A group stays open while searching and while selecting several
-            // rows. Any other fold is the user's, the group of the automation
-            // that is open included: it must fold like the others.
-            const isGroupCollapsed = (group: AutomationGroup<AutomationResource>) => (
-              !canMultiSelect && !searching && collapsedAutomationSections.has(group.key)
-            );
-            // Closed unless asked for; a search (which found them) lays it open.
-            const availableCollapsed = !canMultiSelect && !searching && !availableSkillsOpen;
-            const availableLabel = t('automation.skill.availableToggle', availableSkills.length);
-            return (
-              <div className="disc-sidebar-list automation-sidebar-items" data-tour-id="automation-kinds">
-                {groups.map(group => {
-                  const collapsed = isGroupCollapsed(group);
-                  return (
-                    <div key={group.key} className="automation-group" data-group={group.key}>
-                      {group.by !== 'none' && (
-                        <button
-                          type="button"
-                          className="automation-group-header"
-                          aria-expanded={!collapsed}
-                          aria-label={`${groupName(group)} ${group.items.length}`}
-                          onClick={() => toggleAutomationSection(group.key)}
-                        >
-                          <ChevronRight size={10} className="disc-chevron" data-expanded={!collapsed} aria-hidden="true" />
-                          <span
-                            className="automation-group-dot"
-                            data-kind={group.by === 'kind' ? group.id ?? undefined : undefined}
-                            style={group.by === 'project' ? { background: projectDotColor(group.id) } : undefined}
-                            aria-hidden="true"
-                          />
-                          <span className="automation-group-name">{groupName(group)}</span>
-                          <span className="automation-group-count">{group.items.length}</span>
-                        </button>
-                      )}
-                      {!collapsed && group.items.map(resource => renderResource(resource, group.key))}
-                    </div>
-                  );
-                })}
-                {availableSkills.length > 0 && (
-                  <div className="automation-group" data-group="skills:available">
-                    <button
-                      type="button"
-                      className="automation-group-header"
-                      aria-expanded={!availableCollapsed}
-                      aria-label={availableLabel}
-                      onClick={toggleAvailableSkills}
-                    >
-                      <ChevronRight size={10} className="disc-chevron" data-expanded={!availableCollapsed} aria-hidden="true" />
-                      <span className="automation-group-dot" data-kind="skills" aria-hidden="true" />
-                      <span className="automation-group-name">{availableLabel}</span>
-                    </button>
-                    {!availableCollapsed && availableSkills.map(resource => renderResource(resource, 'skills:available', true))}
-                  </div>
-                )}
-                {groups.length === 0 && availableSkills.length === 0 && (
-                  <div className="disc-empty">
-                    {t(automationResources.length > 0 ? 'automation.noSearchResults' : 'automation.emptyList')}
-                    {activeAutomationFilterCount(automationFilters) > 0 && (
-                      <button type="button" className="automation-chip-clear" onClick={clearAutomationFilters}>
-                        {t('collection.clearFilters')}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          },
+          renderEmpty: () => <>
+            {t(automationResources.length > 0 ? 'automation.noSearchResults' : 'automation.emptyList')}
+            {automationFilterCount > 0 && (
+              <button type="button" className="automation-chip-clear" onClick={clearAutomationFilters}>
+                {t('collection.clearFilters')}
+              </button>
+            )}
+          </>,
           sidebarFooter: <CollectionSidebarFooter
             label={t('automation.sidebarHint')}
             navigateLabel={t('disc.sidebar.navigate')}
@@ -2914,7 +2822,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       {showAutomationActions && (
         <div
           className="wf-import-modal-backdrop"
-          onClick={() => setShowAutomationActions(false)}
+          onClick={dismissAutomationActions}
         >
           <div
             ref={automationActionsRef}
@@ -2932,7 +2840,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               <button
                 type="button"
                 className="disc-icon-btn"
-                onClick={() => setShowAutomationActions(false)}
+                onClick={dismissAutomationActions}
                 aria-label={t('imp.cancel')}
                 title={t('imp.cancel')}
               >

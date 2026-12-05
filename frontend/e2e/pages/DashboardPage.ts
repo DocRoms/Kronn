@@ -78,8 +78,8 @@ export class DashboardPage {
 
   async openWorkflows() {
     await this.navWorkflows.click();
-    const automationKinds = this.page.locator('[data-tour-id="automation-kinds"]');
-    await automationKinds.waitFor({ state: 'visible', timeout: 10_000 });
+    const automationLibrary = this.page.locator('[data-tour-id="automation-library"]');
+    await automationLibrary.waitFor({ state: 'visible', timeout: 10_000 });
   }
 
   /** Select one concrete discussion without assuming it appears only once.

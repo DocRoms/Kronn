@@ -9,12 +9,10 @@ import {
   NO_AUTOMATION_FILTERS,
   withAutomationStatus,
   type AutomationFilters,
-  type AutomationGroupBy,
 } from '../../lib/automationFilters';
-import type { AutomationSort } from '../../lib/automationSort';
 import {
+  AUTOMATION_FILTER_PANEL_ID,
   AutomationSidebarControls,
-  AutomationSortMenuItems,
   type AutomationControlsState,
 } from '../AutomationSidebarControls';
 
@@ -33,13 +31,10 @@ const projects = [
 
 function Harness({ initial = NO_AUTOMATION_FILTERS, spies }: {
   initial?: AutomationFilters;
-  spies: { onKind: (kind: string) => void; onGroupBy: (groupBy: string) => void; onClear: () => void; onSidebarKey: () => void };
+  spies: { onKind: (kind: string) => void; onClear: () => void; onSidebarKey: () => void };
 }) {
   const [filters, setFilters] = useState(initial);
-  const [groupBy, setGroupBy] = useState<AutomationGroupBy>('kind');
   const controls: AutomationControlsState = {
-    groupBy,
-    onGroupByChange: next => { spies.onGroupBy(next); setGroupBy(next); },
     filters,
     kindCounts: counts.kinds,
     projectCounts: counts.projects,
@@ -61,7 +56,7 @@ function Harness({ initial = NO_AUTOMATION_FILTERS, spies }: {
 }
 
 function renderControls(initial?: AutomationFilters) {
-  const spies = { onKind: vi.fn(), onGroupBy: vi.fn(), onClear: vi.fn(), onSidebarKey: vi.fn() };
+  const spies = { onKind: vi.fn(), onClear: vi.fn(), onSidebarKey: vi.fn() };
   render(<Harness initial={initial} spies={spies} />);
   const root = screen.getByTestId('controls');
   return {
@@ -76,29 +71,11 @@ function renderControls(initial?: AutomationFilters) {
 
 afterEach(cleanup);
 
-describe('AutomationSidebarControls — Group by', () => {
-  it('offers Type, Project and None in one segmented control, Type pressed first', () => {
-    const { root, spies } = renderControls();
-    const segmented = within(root).getByRole('group', { name: 'Grouper par' });
-    expect(within(segmented).getAllByRole('button').map(button => button.textContent)).toEqual(['Type', 'Projet', 'Aucun']);
-    expect(within(segmented).getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(segmented).getByRole('button', { name: 'Projet' })).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(within(segmented).getByRole('button', { name: 'Projet' }));
-    expect(spies.onGroupBy).toHaveBeenCalledWith('project');
-    expect(within(segmented).getByRole('button', { name: 'Projet' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(segmented).getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(within(segmented).getByRole('button', { name: 'Aucun' }));
-    expect(spies.onGroupBy).toHaveBeenLastCalledWith('none');
-    expect(within(segmented).getByRole('button', { name: 'Aucun' })).toHaveAttribute('aria-pressed', 'true');
-  });
-});
-
 describe('AutomationSidebarControls — chips', () => {
   it('starts on "Tout", with the toggles off, "+ Projet" offered and nothing to clear', () => {
     const { root, kindChip, projectChip, toggle, clear } = renderControls();
-    const chips = root.querySelector('.automation-chips') as HTMLElement;
-    expect(chips).toHaveAttribute('data-tour-id', 'automation-filters');
+    // The filter button names the panel through aria-controls (KT-1893).
+    expect(root.querySelector('.automation-controls')).toHaveAttribute('id', AUTOMATION_FILTER_PANEL_ID);
     expect(kindChip()).toHaveTextContent('Tout');
     expect(kindChip()).toHaveAttribute('data-tour-id', 'automation-filter-type');
     expect(kindChip()).toHaveAttribute('data-value', 'all');
@@ -272,51 +249,13 @@ describe('AutomationSidebarControls — project chip', () => {
   });
 });
 
-describe('AutomationSortMenuItems', () => {
-  function SortHarness({ onSort }: { onSort: (sort: AutomationSort) => void }) {
-    const [sort, setSort] = useState<AutomationSort>('name');
-    const [reversed, setReversed] = useState(false);
-    return (
-      <I18nProvider>
-        <AutomationSortMenuItems
-          sort={sort}
-          onSortChange={next => { onSort(next); setSort(next); }}
-          reversed={reversed}
-          onReversedChange={setReversed}
-        />
-      </I18nProvider>
-    );
-  }
-
-  it('sorts by name, last modification or last opening, and reverses the order', () => {
-    const onSort = vi.fn();
-    render(<SortHarness onSort={onSort} />);
-    const group = screen.getByRole('group', { name: 'Trier les automatisations' });
-    const radios = within(group).getAllByRole('menuitemradio');
-    expect(radios.map(radio => radio.textContent)).toEqual(['Nom', 'Dernière modification', 'Dernière ouverture']);
-    expect(radios.map(radio => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
-
-    fireEvent.click(within(group).getByRole('menuitemradio', { name: 'Dernière ouverture' }));
-    expect(onSort).toHaveBeenCalledWith('opened');
-    expect(within(group).getByRole('menuitemradio', { name: 'Dernière ouverture' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(group).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'false');
-
-    const reverse = within(group).getByRole('menuitemcheckbox', { name: 'Inverser l’ordre' });
-    expect(reverse).toHaveAttribute('aria-checked', 'false');
-    fireEvent.click(reverse);
-    expect(within(group).getByRole('menuitemcheckbox', { name: 'Rétablir l’ordre par défaut' })).toHaveAttribute('aria-checked', 'true');
-  });
-});
-
 describe('400 px stylesheet', () => {
   it('keeps the block of controls in one shrinkable column, so a wide child cannot widen it', () => {
     expect(controlsCss).toMatch(/\.automation-controls \{[^}]*position: relative[^}]*display: grid[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*min-width: 0/);
   });
 
-  it('wraps the chips and gives the segmented control the full width', () => {
+  it('wraps the chips', () => {
     expect(controlsCss).toMatch(/\.automation-chips \{[^}]*display: flex[^}]*flex-wrap: wrap[^}]*min-width: 0/);
-    expect(controlsCss).toMatch(/\.automation-segmented \{[^}]*display: grid[^}]*flex: 1[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)[^}]*min-width: 0/);
-    expect(controlsCss).toMatch(/\.automation-groupby \{[^}]*display: flex[^}]*min-width: 0/);
     // The line break between the Type / Project chips and the four toggles.
     expect(controlsCss).toMatch(/\.automation-chips-break \{[^}]*flex-basis: 100%[^}]*height: 0/);
   });

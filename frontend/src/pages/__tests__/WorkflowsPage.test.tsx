@@ -282,9 +282,38 @@ const chooseAutomationAction = (name: string) => {
   fireEvent.click(within(dialog).getByRole('button', { name }));
 };
 
-/** The type chip of the sidebar (KT-916): it reads the chosen type
+/** Opens the list's filter panel (KT-1893), where the chips live. */
+const openAutomationFilters = () => {
+  const button = screen.getByRole('button', { name: 'Filtrer les automatisations' });
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+};
+
+/** The type chip of the filter panel (KT-916): it reads the chosen type
  *  (`data-value`, "Tout" by default) and opens the list of types. */
-const automationTypeChip = () => screen.getByRole('button', { name: /^Type d’automatisation : / });
+const automationTypeChip = () => {
+  openAutomationFilters();
+  return screen.getByRole('button', { name: /^Type d’automatisation : / });
+};
+
+/** Chooses a "Grouper par" entry of the bar's "…" menu (KT-1893). */
+const chooseAutomationGroupBy = (name: string) => {
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  fireEvent.click(within(screen.getByRole('group', { name: 'Grouper par' })).getByRole('menuitemradio', { name }));
+};
+
+/** The checked "Grouper par" entries, read from the menu then closed again. */
+const checkedAutomationGroupBy = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  const checked = within(screen.getByRole('group', { name: 'Grouper par' })).getAllByRole('menuitemradio')
+    .filter(item => item.getAttribute('aria-checked') === 'true')
+    .map(item => item.textContent);
+  fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+  return checked;
+};
+
+/** A section of the list (KT-1893), by its id: `kind:workflows`, `project:p-alpha`. */
+const automationSection = (id: string) => document.querySelector<HTMLElement>(`.collection-shell-sections [data-section-id="${id}"]`)!;
+const automationSectionToggle = (id: string) => automationSection(id).querySelector<HTMLElement>('.collection-section-toggle')!;
 
 /** The list of types, opened from the chip on demand. */
 const automationTypeList = () => {
@@ -420,7 +449,8 @@ describe('WorkflowsPage', () => {
     await wrap(<WorkflowsPage projects={[]} onNavigateDiscussion={vi.fn()} />);
 
     const primaryAction = screen.getByRole('button', { name: 'Créer ou importer' });
-    expect(primaryAction).toHaveClass('collection-shell-primary-action', 'disc-sidebar-new-btn');
+    expect(primaryAction).toHaveClass('collection-shell-create');
+    expect(primaryAction).toHaveAttribute('data-tour-id', 'automation-actions');
     expect(screen.queryByRole('button', { name: 'Importer' })).toBeNull();
 
     const dialog = openAutomationActions();
@@ -433,16 +463,19 @@ describe('WorkflowsPage', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Créer ou importer' })).toBeNull();
+    // Dismissed, the chooser gives focus back to the + it came from.
+    expect(primaryAction).toHaveFocus();
 
     openAutomationActions();
     fireEvent.click(document.querySelector('.wf-import-modal-backdrop') as HTMLElement);
     expect(screen.queryByRole('dialog', { name: 'Créer ou importer' })).toBeNull();
+    expect(primaryAction).toHaveFocus();
 
     chooseAutomationAction('Nouveau prompt');
     expect(screen.getByRole('heading', { name: 'Nouveau prompt' })).toBeInTheDocument();
   });
 
-  it('puts the search, "Group by" and the filter chips in the sidebar under the title, and no bar above the list', async () => {
+  it('puts the search and its filter button under the title, the chips in a panel it opens, and no bar above the list', async () => {
     const alpha = {
       id: 'wf-alpha', name: 'Alpha report', project_id: 'p-alpha', project_name: 'Alpha',
       trigger_type: 'manual', step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0,
@@ -464,25 +497,33 @@ describe('WorkflowsPage', () => {
     await wrap(<WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} />);
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    // Top to bottom: title row, search, "Group by" and the chips, then the list.
+    // Top to bottom: title row, search with its filter button, then the list;
+    // the chips wait in a closed panel, so the list gains their lines (KT-1893).
     const titlebar = sidebar.querySelector('.collection-shell-titlebar') as HTMLElement;
     const header = sidebar.querySelector('.collection-shell-header') as HTMLElement;
-    const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
     expect(titlebar.nextElementSibling).toBe(header);
-    expect(header.nextElementSibling).toBe(controls);
-    expect(controls.nextElementSibling).toBe(sidebar.querySelector('.automation-sidebar-items'));
+    expect(header.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
+    expect(sidebar.querySelector('.automation-controls')).toBeNull();
     const search = within(header).getByRole('textbox', { name: 'Rechercher une automatisation…' });
     expect(search).toHaveAttribute('aria-keyshortcuts', '/');
-    // The search is alone on its row, full width: no Filter / Sort icon beside it.
-    expect(within(header).queryByRole('button', { name: 'Filtrer les automatisations' })).toBeNull();
-    expect(within(header).queryByRole('button', { name: 'Trier les automatisations' })).toBeNull();
-    expect(within(header).queryAllByRole('button')).toHaveLength(0);
+    // One filter button beside the search; the order is in the "…" menu.
+    const filterButton = within(header).getByRole('button', { name: 'Filtrer les automatisations' });
+    expect(within(header).getAllByRole('button')).toEqual([filterButton]);
+    expect(filterButton).toHaveAttribute('data-tour-id', 'automation-filters');
+    expect(filterButton).toHaveAttribute('aria-expanded', 'false');
+    expect(filterButton).not.toHaveAttribute('aria-controls');
 
-    // The panel of three selects (KT-912) and the separate Sort button are gone.
-    expect(sidebar.querySelector('select, #automation-filter-options, #automation-sort-options')).toBeNull();
+    fireEvent.click(filterButton);
+    const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
+    expect(header.nextElementSibling).toBe(controls);
+    expect(controls.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
+    expect(filterButton).toHaveAttribute('aria-expanded', 'true');
+    expect(filterButton).toHaveAttribute('aria-controls', 'automation-filter-options');
+    expect(controls).toHaveAttribute('id', 'automation-filter-options');
+    // The panel of three selects (KT-912) is gone; "Grouper par" left for the menu.
+    expect(sidebar.querySelector('select')).toBeNull();
     expect(within(sidebar).queryAllByRole('combobox')).toHaveLength(0);
-    expect(within(controls).getByRole('group', { name: 'Grouper par' })).toBeInTheDocument();
-    expect(controls.querySelector('.automation-chips')).toHaveAttribute('data-tour-id', 'automation-filters');
+    expect(within(controls).queryByRole('group', { name: 'Grouper par' })).toBeNull();
 
     // Nothing is left above the list: the main column is the viewer only.
     expect(screen.queryByRole('search', { name: 'Filtres des automatisations' })).toBeNull();
@@ -490,7 +531,7 @@ describe('WorkflowsPage', () => {
     expect(document.querySelector('.automation-page')?.children).toHaveLength(2);
     expect(document.querySelector('.automation-page > .automation-viewer')).not.toBeNull();
     // Grouped by type at first.
-    expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toBeInTheDocument();
+    expect(automationSectionToggle('kind:workflows')).toHaveTextContent('Workflows2');
 
     fireEvent.change(search, { target: { value: 'Alpha' } });
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' })).toBeInTheDocument();
@@ -571,6 +612,7 @@ describe('WorkflowsPage', () => {
         />,
       );
       const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
+      openAutomationFilters();
       const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
       return {
         sidebar,
@@ -579,16 +621,18 @@ describe('WorkflowsPage', () => {
         toggle: (name: string) => within(controls).getByRole('button', { name }),
         /** The "Effacer les filtres" of the chips (the empty list has its own). */
         clear: () => within(controls).queryByRole('button', { name: 'Effacer les filtres' }),
-        groupBy: (name: string) => within(within(controls).getByRole('group', { name: 'Grouper par' })).getByRole('button', { name }),
         typeOptions: () => within(automationTypeList()).getAllByRole('option').map(option => option.getAttribute('aria-label')),
       };
     }
     // The open buttons of the list, in the order they are listed.
-    const rows = (sidebar: HTMLElement) => within(sidebar.querySelector('.automation-sidebar-items') as HTMLElement)
+    const rows = (sidebar: HTMLElement) => within(sidebar.querySelector('.collection-shell-sections') as HTMLElement)
       .queryAllByRole('button', { name: /^Ouvrir / })
       .map(button => button.getAttribute('aria-label'));
-    const groupHeaders = (sidebar: HTMLElement) => Array.from(sidebar.querySelectorAll('.automation-group-header'))
-      .map(header => header.getAttribute('aria-label'));
+    // Each section as "label count", in the order they are listed.
+    const groupHeaders = (sidebar: HTMLElement) => Array.from(sidebar.querySelectorAll('.collection-section'), section => [
+      section.querySelector('.collection-section-label')?.textContent,
+      section.querySelector('.collection-section-count')?.textContent,
+    ].filter(Boolean).join(' '));
 
     it('opens a workflow or a Quick Prompt row in a new tab on a Ctrl-click, without selecting it', async () => {
       const open = vi.spyOn(window, 'open').mockImplementation(() => null);
@@ -606,63 +650,59 @@ describe('WorkflowsPage', () => {
       open.mockRestore();
     });
 
-    it('groups by type at first, with a dot and a count per group, then by project, then flat', async () => {
-      const { sidebar, groupBy } = await showLibrary();
-      expect(groupBy('Type')).toHaveAttribute('aria-pressed', 'true');
+    it('groups by type at first, with an icon and a count per group, then by project, then flat', async () => {
+      const { sidebar } = await showLibrary();
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
       expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Quick Execs (CLI) 1']);
-      expect(sidebar.querySelector('.automation-group-dot[data-kind="workflows"]')).not.toBeNull();
-      expect(sidebar.querySelector('.automation-group-dot[data-kind="quickPrompts"]')).not.toBeNull();
+      expect(automationSection('kind:workflows').querySelector('.collection-section-icon svg')).not.toBeNull();
+      expect(automationSection('kind:quickPrompts').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(rows(sidebar)).toEqual([
         'Ouvrir Alpha flow', 'Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Alpha prompt', 'Ouvrir Delta exec',
       ]);
       // A row says the rest of what it is; the group already says its type.
-      expect(within(sidebar.querySelector('[data-group="kind:workflows"]') as HTMLElement).getAllByText(/^Manuel · 1 step$/)).toHaveLength(2);
+      expect(within(automationSection('kind:workflows')).getAllByText(/^Manuel · 1 step$/)).toHaveLength(2);
 
-      fireEvent.click(groupBy('Projet'));
-      expect(groupBy('Projet')).toHaveAttribute('aria-pressed', 'true');
+      chooseAutomationGroupBy('Projet');
+      expect(checkedAutomationGroupBy()).toEqual(['Projet']);
       expect(groupHeaders(sidebar)).toEqual(['Alpha 2', 'Sans projet 3']);
-      const alphaGroup = sidebar.querySelector('[data-group="project:p-alpha"]') as HTMLElement;
+      const alphaGroup = automationSection('project:p-alpha');
       expect(within(alphaGroup).getAllByRole('button', { name: /^Ouvrir / }).map(button => button.getAttribute('aria-label')))
         .toEqual(['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
       // Out of a type group the row names its type.
       expect(within(alphaGroup).getByText('Workflows · Manuel · 1 step')).toBeInTheDocument();
 
-      fireEvent.click(groupBy('Aucun'));
-      expect(sidebar.querySelector('.automation-group-header')).toBeNull();
+      // Flat: one section of every automation, still foldable.
+      chooseAutomationGroupBy('Aucun');
+      expect(groupHeaders(sidebar)).toEqual(['Tout 5']);
       expect(rows(sidebar)).toHaveLength(5);
+      expect(within(automationSection('none:all')).getAllByText('Workflows · Manuel · 1 step')).toHaveLength(2);
     });
 
     it('remembers the grouping between visits, and starts on Type when nothing is remembered', async () => {
-      const { groupBy } = await showLibrary();
+      await showLibrary();
       expect(localStorage.getItem('kronn:automationGroupBy')).toBeNull();
-      fireEvent.click(groupBy('Projet'));
+      chooseAutomationGroupBy('Projet');
       expect(localStorage.getItem('kronn:automationGroupBy')).toBe('project');
       cleanup();
 
       await wrap(<WorkflowsPage projects={[]} />);
-      const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      const segmented = within(sidebar).getByRole('group', { name: 'Grouper par' });
-      expect(within(segmented).getByRole('button', { name: 'Projet' })).toHaveAttribute('aria-pressed', 'true');
-      expect(within(segmented).getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'false');
+      expect(checkedAutomationGroupBy()).toEqual(['Projet']);
       localStorage.removeItem('kronn:automationGroupBy');
       cleanup();
 
       await wrap(<WorkflowsPage projects={[]} />);
-      expect(within(within(screen.getByRole('complementary', { name: 'Automatisation' })).getByRole('group', { name: 'Grouper par' }))
-        .getByRole('button', { name: 'Type' })).toHaveAttribute('aria-pressed', 'true');
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
     });
 
     it('falls back to Type when the remembered grouping is unreadable', async () => {
       localStorage.setItem('kronn:automationGroupBy', 'folders');
       await wrap(<WorkflowsPage projects={[]} />);
-      const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      expect(within(within(sidebar).getByRole('group', { name: 'Grouper par' })).getByRole('button', { name: 'Type' }))
-        .toHaveAttribute('aria-pressed', 'true');
+      expect(checkedAutomationGroupBy()).toEqual(['Type']);
     });
 
     it('folds a group from its header, which a search or a selection lifts', async () => {
       const { sidebar, search } = await showLibrary();
-      const workflows = within(sidebar).getByRole('button', { name: 'Workflows 2' });
+      const workflows = automationSectionToggle('kind:workflows');
       expect(workflows).toHaveAttribute('aria-expanded', 'true');
       fireEvent.click(workflows);
       expect(workflows).toHaveAttribute('aria-expanded', 'false');
@@ -671,10 +711,10 @@ describe('WorkflowsPage', () => {
 
       // A search looks inside every group.
       fireEvent.change(search, { target: { value: 'flow' } });
-      expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toHaveAttribute('aria-expanded', 'true');
+      expect(automationSectionToggle('kind:workflows')).toHaveAttribute('aria-expanded', 'true');
       expect(rows(sidebar)).toEqual(['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
       fireEvent.change(search, { target: { value: '' } });
-      expect(within(sidebar).getByRole('button', { name: 'Workflows 2' })).toHaveAttribute('aria-expanded', 'false');
+      expect(automationSectionToggle('kind:workflows')).toHaveAttribute('aria-expanded', 'false');
     });
 
     // KT-921 — "Je ne peux pas plier la première catégorie (Workflows)": the
@@ -687,7 +727,7 @@ describe('WorkflowsPage', () => {
         workspace_config: null, concurrency_limit: null, enabled: true, pinned: false,
         created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
       } as Workflow);
-      const { sidebar, groupBy } = await showLibrary();
+      const { sidebar } = await showLibrary();
       await act(async () => {
         fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha flow' }));
       });
@@ -708,17 +748,17 @@ describe('WorkflowsPage', () => {
 
       // By type: the first group is Workflows, and it holds the open workflow.
       expect(groupHeaders(sidebar)[0]).toBe('Workflows 2');
-      foldsAndUnfolds(within(sidebar).getByRole('button', { name: 'Workflows 2' }), ['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
+      foldsAndUnfolds(automationSectionToggle('kind:workflows'), ['Ouvrir Alpha flow', 'Ouvrir Beta flow']);
 
       // By project: the first group is Alpha, which holds it too.
-      fireEvent.click(groupBy('Projet'));
+      chooseAutomationGroupBy('Projet');
       expect(groupHeaders(sidebar)[0]).toBe('Alpha 2');
-      foldsAndUnfolds(within(sidebar).getByRole('button', { name: 'Alpha 2' }), ['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
+      foldsAndUnfolds(automationSectionToggle('project:p-alpha'), ['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']);
 
-      // Flat: there is no group, hence no header to fold — and no row is lost.
-      fireEvent.click(groupBy('Aucun'));
-      expect(sidebar.querySelector('.automation-group-header')).toBeNull();
+      // Flat: the one section folds too — and no row is lost.
+      chooseAutomationGroupBy('Aucun');
       expect(rows(sidebar)).toHaveLength(5);
+      foldsAndUnfolds(automationSectionToggle('none:all'), ['Ouvrir Alpha flow', 'Ouvrir Delta exec']);
     });
 
     it('counts each type in the type list, "Tout" first, and narrows the list to the chosen one', async () => {
@@ -763,7 +803,7 @@ describe('WorkflowsPage', () => {
       expect(rows(sidebar)).toEqual([]);
       expect(within(sidebar).getByText('Rien ne correspond à cette recherche ou à ces filtres.')).toBeInTheDocument();
       // The empty list offers the way out as well.
-      expect(within(sidebar.querySelector('.disc-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
+      expect(within(sidebar.querySelector('.collection-shell-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
       // Clearing the filters leaves the search in force.
       fireEvent.click(clear() as HTMLElement);
@@ -792,7 +832,7 @@ describe('WorkflowsPage', () => {
       // + a type with no automation left in that project: the empty list clears it.
       await chooseAutomationType('Quick APIs (0)');
       expect(rows(sidebar)).toEqual([]);
-      fireEvent.click(within(sidebar.querySelector('.disc-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
+      fireEvent.click(within(sidebar.querySelector('.collection-shell-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
       expect(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' })).toBeInTheDocument();
       expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
       expect(rows(sidebar)).toHaveLength(5);
@@ -879,9 +919,9 @@ describe('WorkflowsPage', () => {
     });
 
     it('sets the order from the ⋯ menu, favorites staying on top', async () => {
-      const { sidebar, groupBy } = await showLibrary();
+      const { sidebar } = await showLibrary();
       // Flat, so the whole order can be read at once.
-      fireEvent.click(groupBy('Aucun'));
+      chooseAutomationGroupBy('Aucun');
       expect(rows(sidebar)).toEqual([
         'Ouvrir Alpha flow', 'Ouvrir Gamma prompt', 'Ouvrir Alpha prompt', 'Ouvrir Beta flow', 'Ouvrir Delta exec',
       ]);
@@ -890,7 +930,7 @@ describe('WorkflowsPage', () => {
 
       fireEvent.click(screen.getByLabelText('Autres actions'));
       const menu = screen.getByRole('menu', { name: 'Autres actions' });
-      expect(within(menu).getAllByRole('menuitemradio').map(item => item.textContent))
+      expect(within(within(menu).getByRole('group', { name: 'Trier par' })).getAllByRole('menuitemradio').map(item => item.textContent))
         .toEqual(['Nom', 'Dernière modification', 'Dernière ouverture']);
       expect(within(menu).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'true');
       expect(within(menu).getByRole('menuitem', { name: /Sélection multiple/ })).toBeInTheDocument();
@@ -907,8 +947,8 @@ describe('WorkflowsPage', () => {
     });
 
     it('lists what was opened, latest first, from the Récents chip, and sorts by last opening', async () => {
-      const { sidebar, groupBy, toggle, clear } = await showLibrary();
-      fireEvent.click(groupBy('Aucun'));
+      const { sidebar, toggle, clear } = await showLibrary();
+      chooseAutomationGroupBy('Aucun');
       expect(localStorage.getItem('kronn:automationLastOpened')).toBeNull();
 
       // Nothing opened yet: Récents shows nothing, and offers the way out.
@@ -942,8 +982,8 @@ describe('WorkflowsPage', () => {
     });
 
     it('combines Récents with the other chips and the search', async () => {
-      const { sidebar, search, groupBy, toggle } = await showLibrary();
-      fireEvent.click(groupBy('Aucun'));
+      const { sidebar, search, toggle } = await showLibrary();
+      chooseAutomationGroupBy('Aucun');
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Delta exec' })); });
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Gamma prompt' })); });
       fireEvent.click(toggle('Récents'));
@@ -975,14 +1015,14 @@ describe('WorkflowsPage', () => {
 
     it('lists a group in full while selecting several rows, even a folded one', async () => {
       const { sidebar } = await showLibrary();
-      fireEvent.click(within(sidebar).getByRole('button', { name: 'Workflows 2' }));
+      fireEvent.click(automationSectionToggle('kind:workflows'));
       expect(rows(sidebar)).toHaveLength(3);
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
       await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
       expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
     });
 
-    it('keeps the drawer at 400 px in one column: full-width "Group by", chips that wrap, no select', async () => {
+    it('keeps the drawer at 400 px in one column: chips that wrap, no select', async () => {
       vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
       const { sidebar, controls, search } = await showLibrary();
 
@@ -991,11 +1031,128 @@ describe('WorkflowsPage', () => {
       // Nothing to overflow: no chip row of the shell, no select, one block of controls.
       expect(sidebar.querySelector('.collection-shell-filter')).toBeNull();
       expect(sidebar.querySelector('select')).toBeNull();
-      expect(controls.querySelectorAll('.automation-groupby > .automation-segmented > button')).toHaveLength(3);
       expect(controls.querySelectorAll('.automation-chips > .automation-chip').length).toBeGreaterThanOrEqual(5);
       // The type list opens inside the drawer, over the width of the controls.
       fireEvent.click(automationTypeChip());
       expect(controls.querySelector('.automation-chip-menu')).not.toBeNull();
+    });
+
+    // KT-1893 inventory — every feature the Automation rows and groups had
+    // before CollectionShell drew them, for the four kinds of the library:
+    //  - Workflow: icon (⚡ on, ○ off), « Manuel · 1 step » plus the last run,
+    //    the run in progress as « En cours », the disabled state as « Désactivé ».
+    //  - Quick Prompt: icon, the agent; Quick API: icon, method and endpoint;
+    //    Quick Exec: icon, command and output format.
+    //  - Every kind: the star (pinned on the server), Copy ID and a confirmed
+    //    Delete in the row's menu, a box in selection mode; the type prefix of
+    //    the meta outside a type section.
+    //  - Groups: by type (Workflows, Quick Prompts, Quick APIs, Quick Execs,
+    //    Skills), by project, or one flat section, chosen in the menu's
+    //    « Grouper par », remembered; each foldable and counted. The built-in
+    //    and repository skills (no Delete, no box) are in WorkflowsPage.skills.
+    describe('row and group inventory (KT-1893)', () => {
+      const apiOf = (id: string, name: string): QuickApi => ({
+        id, name, icon: '🔌', description: '', project_id: null,
+        api_plugin_slug: 'demo', api_config_id: 'cfg', api_endpoint_path: '/items',
+        variables: [], profile_ids: [], directive_ids: [], pinned: false,
+        created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+      } as QuickApi);
+      const row = (name: string) => screen.getByRole('button', { name: `Ouvrir ${name}` }).closest('.collection-row') as HTMLElement;
+
+      async function showFourKinds() {
+        mockWorkflowsApi.list.mockResolvedValueOnce([
+          summary('wf-run', 'Running flow', { last_run: { id: 'r1', status: 'Running', started_at: '2026-01-01T00:00:00Z', finished_at: null, tokens_used: 0 } } as Partial<WorkflowSummary>),
+          summary('wf-off', 'Off flow', { enabled: false }),
+        ]);
+        vi.mocked(quickPromptsApi.list).mockResolvedValueOnce([promptOf('qp-one', 'One prompt')]);
+        vi.mocked(quickApisApi.list).mockResolvedValueOnce([apiOf('qa-one', 'One api')]);
+        vi.mocked(quickExecsApi.list).mockResolvedValueOnce([execOf('qe-one', 'One exec')]);
+        await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
+        return screen.getByRole('complementary', { name: 'Automatisation' });
+      }
+
+      it('draws each kind with its icon, its meta line and its status, under its type section', async () => {
+        const sidebar = await showFourKinds();
+        expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+          .toEqual(['kind:workflows', 'kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
+        const icon = (name: string) => row(name).querySelector('[data-marker="icon"]');
+        expect(icon('Running flow')).toHaveTextContent('⚡');
+        expect(icon('Off flow')).toHaveTextContent('○');
+        expect(icon('One prompt')).toHaveTextContent('💬');
+        expect(icon('One api')).toHaveTextContent('🔌');
+        expect(icon('One exec')).toHaveTextContent('⌘');
+        expect(within(row('Off flow')).getByText('Manuel · 1 step')).toBeInTheDocument();
+        expect(within(row('One api')).getByText('GET · /items')).toBeInTheDocument();
+        expect(within(row('One exec')).getByText('aws · JSON')).toBeInTheDocument();
+        // The run in progress and the switched-off workflow say so in words.
+        expect(within(row('Running flow')).getByTestId('automation-row-running')).toHaveTextContent('En cours');
+        expect(within(row('Off flow')).getByTestId('automation-row-disabled')).toHaveTextContent('Désactivé');
+        expect(row('One prompt').querySelector('.collection-row-status')).toBeNull();
+      });
+
+      it('stars a row of each kind, on the server', async () => {
+        mockWorkflowsApi.update.mockResolvedValue({});
+        await showFourKinds();
+
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ajouter aux favoris · Off flow' })); });
+        expect(mockWorkflowsApi.update).toHaveBeenCalledWith('wf-off', { pinned: true });
+        for (const [name, api, id] of [
+          ['One prompt', quickPromptsApi, 'qp-one'], ['One api', quickApisApi, 'qa-one'], ['One exec', quickExecsApi, 'qe-one'],
+        ] as const) {
+          await act(async () => { fireEvent.click(screen.getByRole('button', { name: `Ajouter aux favoris · ${name}` })); });
+          await waitFor(() => expect(api.setPinned).toHaveBeenCalledWith(id, true));
+        }
+      });
+
+      it('copies the id of a row and deletes it, confirmed, from its menu', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+        vi.stubGlobal('confirm', vi.fn(() => true));
+        await showFourKinds();
+
+        fireEvent.click(within(row('One exec')).getByRole('button', { name: 'Plus d’actions · One exec' }));
+        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' })); });
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('qe-one'));
+
+        fireEvent.click(within(row('One api')).getByRole('button', { name: 'Plus d’actions · One api' }));
+        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' })); });
+        expect(confirm).toHaveBeenCalled();
+        expect(quickApisApi.delete).toHaveBeenCalledWith('qa-one');
+      });
+
+      it('names the type of a row outside a type section, and keeps a box per row while selecting', async () => {
+        const sidebar = await showFourKinds();
+        chooseAutomationGroupBy('Aucun');
+        expect(within(row('One prompt')).getByText('Quick Prompts · Claude Code')).toBeInTheDocument();
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Autres actions' })); });
+        await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
+        expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
+        expect(within(sidebar).getByRole('checkbox', { name: 'One api sélectionné' })).toBeInTheDocument();
+      });
+
+      it('offers « Grouper par » as a radio group of the menu, before « Trier par » and the selection, reached with the arrows', async () => {
+        const { sidebar } = await showLibrary();
+        fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }));
+        const menu = screen.getByRole('menu', { name: 'Autres actions' });
+        expect(Array.from(menu.querySelectorAll('[role="group"]'), group => group.getAttribute('aria-label')))
+          .toEqual(['Grouper par', 'Trier par']);
+        const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+        expect(items.slice(0, 3).map(item => [item.getAttribute('role'), item.textContent, item.getAttribute('aria-checked')]))
+          .toEqual([['menuitemradio', 'Type', 'true'], ['menuitemradio', 'Projet', 'false'], ['menuitemradio', 'Aucun', 'false']]);
+        expect(items[items.length - 1]).toHaveTextContent('Sélection multiple');
+
+        // The menu opens on its first entry, and the arrows walk it without
+        // moving the list's row focus.
+        expect(items[0]).toHaveFocus();
+        fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+        expect(within(menu).getByRole('menuitemradio', { name: 'Projet' })).toHaveFocus();
+        fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Projet' }));
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+          .toEqual(['project:p-alpha', 'project:__global__']);
+        expect(localStorage.getItem('kronn:automationGroupBy')).toBe('project');
+        expect(checkedAutomationGroupBy()).toEqual(['Projet']);
+      });
     });
   });
 
@@ -1032,7 +1189,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    fireEvent.click(within(sidebar).getByRole('button', { name: /^Type d’automatisation : / }));
+    fireEvent.click(automationTypeChip());
     expect(within(sidebar).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await act(async () => {
@@ -1380,7 +1537,8 @@ describe('WorkflowsPage', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     const row = within(sidebar).getByRole('button', { name: 'Ouvrir Pinned detail' });
-    expect(row.closest('.disc-item')).toHaveAttribute('data-active', 'true');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(row.closest('.collection-row')).toHaveAttribute('data-selected', 'true');
     expect(within(sidebar).getByRole('button', { name: 'Retirer des favoris · Pinned detail' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('workflow-detail-pane')).toBeInTheDocument();
   });
@@ -1413,8 +1571,9 @@ describe('WorkflowsPage', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     // One group per type, each pinned resource starred in its row.
-    expect(Array.from(sidebar.querySelectorAll('.automation-group-header')).map(header => header.getAttribute('aria-label')))
-      .toEqual(['Quick Prompts 1', 'Quick APIs 1', 'Quick Execs (CLI) 1']);
+    expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
+      .toEqual(['kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
+    openAutomationFilters();
     const pinned = within(sidebar).getByRole('button', { name: 'Épinglés' });
     fireEvent.click(pinned);
     expect(pinned).toHaveAttribute('aria-pressed', 'true');
@@ -1459,7 +1618,7 @@ describe('WorkflowsPage', () => {
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Plus d’actions · Regular WF' }));
-    fireEvent.click(within(sidebar).getByRole('menuitem', { name: 'Copier l’ID' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copier l’ID' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('wf-reg'));
 
     const footer = sidebar.querySelector('.disc-sidebar-footer') as HTMLElement;
@@ -2674,7 +2833,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig} />);
 
-    const listPane = document.querySelector<HTMLElement>('.automation-sidebar-items')!;
+    const listPane = document.querySelector<HTMLElement>('.collection-shell-sections')!;
     listPane.scrollTop = 700;
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir PR Review LAB' })); });

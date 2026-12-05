@@ -134,15 +134,19 @@ const page = (props: Partial<React.ComponentProps<typeof WorkflowsPage>> = {}) =
 const skillSelection = (skillId: string) => ({ tab: 'skills' as const, resourceId: skillId, runId: null });
 
 const sidebar = () => screen.getByRole('complementary', { name: 'Automatisation' });
-const list = () => sidebar().querySelector('.automation-sidebar-items') as HTMLElement;
-/** A group of the sidebar list, by key: `kind:skills`, `project:p-alpha`… */
-const group = (key: string) => sidebar().querySelector(`[data-group="${key}"]`) as HTMLElement;
+const list = () => sidebar().querySelector('.collection-shell-sections') as HTMLElement;
+/** A section of the sidebar list, by id: `kind:skills`, `project:p-alpha`… */
+const group = (key: string) => list().querySelector(`[data-section-id="${key}"]`) as HTMLElement;
 const PROJECT_GROUPS: Record<string, string> = { Alpha: 'project:p-alpha', Beta: 'project:p-beta', 'Sans projet': 'project:__global__' };
 const projectGroup = (name: string) => group(PROJECT_GROUPS[name]);
 const openButtons = (scope: HTMLElement) => (
   within(scope).queryAllByRole('button', { name: /Ouvrir /i }).map(button => button.getAttribute('aria-label'))
 );
-const headers = () => Array.from(sidebar().querySelectorAll('.automation-group-header')).map(header => header.getAttribute('aria-label'));
+// Each section as "label count", in the order they are listed.
+const headers = () => Array.from(list().querySelectorAll('.collection-section'), section => [
+  section.querySelector('.collection-section-label')?.textContent,
+  section.querySelector('.collection-section-count')?.textContent,
+].filter(Boolean).join(' '));
 
 /** The fold under the list: « Voir les skills disponibles (N) ». */
 const AVAILABLE_GROUP = 'skills:available';
@@ -153,11 +157,21 @@ const openAvailable = async (count: number) => {
   await act(async () => { fireEvent.click(availableToggle(count)); });
 };
 
+/** "Grouper par" is a radio group of the bar's "…" menu (KT-1893). */
 const groupBy = async (name: 'Type' | 'Projet' | 'Aucun') => {
-  const segmented = within(sidebar()).getByRole('group', { name: 'Grouper par' });
-  await act(async () => { fireEvent.click(within(segmented).getByRole('button', { name })); });
+  fireEvent.click(within(sidebar()).getByRole('button', { name: 'Autres actions' }));
+  const group = within(sidebar()).getByRole('group', { name: 'Grouper par' });
+  await act(async () => { fireEvent.click(within(group).getByRole('menuitemradio', { name })); });
 };
-const typeChip = () => screen.getByRole('button', { name: /^Type d’automatisation : / });
+/** The chips are in the panel the filter button opens (KT-1893). */
+const openFilters = () => {
+  const filters = within(sidebar()).getByRole('button', { name: 'Filtrer les automatisations' });
+  if (filters.getAttribute('aria-expanded') !== 'true') fireEvent.click(filters);
+};
+const typeChip = () => {
+  openFilters();
+  return screen.getByRole('button', { name: /^Type d’automatisation : / });
+};
 const typeList = () => {
   if (!screen.queryByRole('listbox', { name: 'Filtre par type d’automatisation' })) fireEvent.click(typeChip());
   return screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
@@ -219,6 +233,7 @@ describe('WorkflowsPage — skills (KT-914)', () => {
 
   it('keeps the same rows under the project chip, by project and by "No project"', async () => {
     await wrap(page());
+    openFilters();
     fireEvent.click(screen.getByRole('button', { name: 'Filtrer les automatisations par projet' }));
     expect(within(screen.getByRole('listbox', { name: 'Filtrer les automatisations par projet' }))
       .getAllByRole('option').map(option => option.getAttribute('aria-label')))
@@ -236,6 +251,7 @@ describe('WorkflowsPage — skills (KT-914)', () => {
   it('lists a starred skill from the Épinglés chip, and keeps the star in this browser', async () => {
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(['rust']));
     await wrap(page());
+    openFilters();
     const pinned = within(sidebar()).getByRole('button', { name: 'Épinglés' });
     fireEvent.click(pinned);
     expect(openButtons(list())).toEqual(['Ouvrir Rust']);
@@ -425,10 +441,14 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     const menu = async (name: string) => {
       const skills = group('kind:skills');
       await act(async () => { fireEvent.click(within(skills).getByRole('button', { name: `Plus d’actions · ${name}` })); });
-      return within(skills).getByRole('menu');
+      return screen.getByRole('menu');
     };
-    expect(within(await menu('Rust')).queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
-    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
+    // A built-in skill keeps Copy ID only.
+    const builtIn = await menu('Rust');
+    expect(within(builtIn).getByRole('menuitem', { name: 'Copier l’ID' })).toBeInTheDocument();
+    expect(within(builtIn).queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
+    await act(async () => { fireEvent.keyDown(builtIn, { key: 'Escape' }); });
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(within(await menu('Review')).getByRole('menuitem', { name: 'Supprimer' })).toBeInTheDocument();
   });
 });

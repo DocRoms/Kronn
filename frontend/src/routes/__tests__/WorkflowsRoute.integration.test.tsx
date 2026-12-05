@@ -96,6 +96,8 @@ describe('Automation route — the last visit', () => {
     await waitFor(() => expect(openQuickPrompt()).toHaveTextContent('Release notes'));
     const depth = window.history.length;
 
+    // KT-1893 — the type chip sits in the filter panel the list bar opens.
+    fireEvent.click(document.querySelector<HTMLElement>('[data-tour-id="automation-filters"]')!);
     fireEvent.click(document.querySelector<HTMLElement>('[data-tour-id="automation-filter-type"]')!);
     await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[data-kind-option="quickPrompts"]')!); });
     await waitFor(() => expect(window.location.pathname).toBe('/workflows/qp'));
