@@ -648,6 +648,7 @@ mod rebind_tests {
     fn project(id: &str, path: &str) -> crate::models::Project {
         let now = chrono::Utc::now();
         crate::models::Project {
+            pinned: false,
             id: id.into(),
             name: id.into(),
             path: path.into(),

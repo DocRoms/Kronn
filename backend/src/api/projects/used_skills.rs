@@ -384,6 +384,7 @@ mod tests {
         let state = AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
         let now = chrono::Utc::now();
         let project = crate::models::Project {
+            pinned: false,
             id: "p1".into(),
             name: "front_euronews".into(),
             path: root.display().to_string(),

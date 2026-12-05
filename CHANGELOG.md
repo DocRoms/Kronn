@@ -201,6 +201,22 @@ Release notes for 0.9.3 and earlier are available in the
   never solid; Plugins and Automation keep their overview under it. While the
   list loads it shows a loader, and a failed load no longer reads as an empty
   list. On Artifacts, Import becomes the list's +.
+- Lists: a favourite is stored one way on the six lists, as `pinned` on the
+  object (KT-1896). Projects, tasks and plugin configurations get the field
+  their API already shows for discussions, workflows, quick items and pages:
+  `PATCH /api/projects/{id}` (new), `PATCH /api/planning/tasks/{id}` and
+  `PATCH /api/mcps/configs/{id}` take `pinned`, and a pin alone changes
+  nothing else (no new `updated_at`, no task event, no plugin sync). The star
+  turns at once and turns back if the save fails. Favourites no longer live in
+  the browser or in the interface preferences, so they reach every browser and
+  agent, and leave with a deleted object. One-time import on upgrade:
+  migration `315_collection_favorites_pinned` turns the three
+  `kronn:collection-favorites:*` sets kept with the interface preferences into
+  pins of the objects that still exist, then removes the keys; a browser that
+  still holds a set the server never received sends it once at start and
+  forgets it. Skills keep their favourites in the browser
+  (`kronn:automationSkillFavorites`): a skill is a file, with no server record
+  to carry a pin; it is the one exception.
 - Workflows: a BatchApiCall item keeps its JSON type when it is the lone
   placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
   sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a

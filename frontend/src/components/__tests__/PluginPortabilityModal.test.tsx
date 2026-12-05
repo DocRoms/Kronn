@@ -57,7 +57,7 @@ const config: McpConfigDisplay = {
   effective_preferred_interface: 'api',
   credential_source: 'cli_token',
   last_probes: [],
-  token_probe: false,
+  token_probe: false, pinned: false
 };
 
 const preview: PluginBundlePreview = {

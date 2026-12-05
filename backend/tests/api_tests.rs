@@ -1559,6 +1559,114 @@ async fn discussion_action_invalid_proposals_are_actionable_through_the_real_mes
             .contains("aucune cible")));
 }
 
+/// KT-1896 — Projects, Tasks and Plugins keep their favourite on the object,
+/// like the other lists: each update payload takes `pinned`, the list reads it
+/// back, and a pin alone is not an edit.
+#[tokio::test]
+async fn projects_tasks_and_plugin_configs_take_their_favourite_on_the_object() {
+    let state = test_state();
+    let app = build_router_with_auth(state.clone(), false);
+    let created_at = "2026-11-01T09:00:00+00:00";
+    state
+        .db
+        .with_conn(move |connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at)
+                 VALUES ('fav-project', 'Favourite', '/fixture/fav', ?1, ?1)",
+                [created_at],
+            )?;
+            connection.execute_batch(
+                "INSERT INTO mcp_servers (id, name, transport) VALUES ('fav-server', 'Server', 'stdio');
+                 INSERT INTO mcp_configs (id, server_id, label) VALUES ('fav-config', 'fav-server', 'Config');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, task) = post_json(
+        app.clone(),
+        "/api/planning/tasks",
+        serde_json::json!({"title": "Favourite task", "status": "todo"}),
+    )
+    .await;
+    assert_eq!(task["success"], true, "{task}");
+    let task_id = task["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(task["data"]["pinned"], false, "{task}");
+    let task_updated_at = task["data"]["updated_at"].clone();
+
+    let (status, project) = patch_json(
+        app.clone(),
+        "/api/projects/fav-project",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{project}");
+    assert_eq!(project["data"]["pinned"], true, "{project}");
+    assert_eq!(
+        project["data"]["updated_at"], "2026-11-01T09:00:00Z",
+        "{project}"
+    );
+    let (_, projects) = get_json(app.clone(), "/api/projects").await;
+    assert_eq!(projects["data"][0]["pinned"], true, "{projects}");
+    let (_, missing) = patch_json(
+        app.clone(),
+        "/api/projects/no-such-project",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(missing["success"], false, "{missing}");
+
+    let (_, pinned_task) = patch_json(
+        app.clone(),
+        &format!("/api/planning/tasks/{task_id}"),
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(pinned_task["data"]["pinned"], true, "{pinned_task}");
+    assert_eq!(
+        pinned_task["data"]["updated_at"], task_updated_at,
+        "{pinned_task}"
+    );
+    let journalled = pinned_task["data"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["action"] == "updated")
+        .count();
+    assert_eq!(journalled, 0, "a pin is not journalled: {pinned_task}");
+    let (_, tasks) = get_json(app.clone(), "/api/planning/tasks").await;
+    assert_eq!(tasks["data"]["items"][0]["pinned"], true, "{tasks}");
+
+    // A pin alone needs no encryption secret, and syncs nothing to the
+    // projects' agent files.
+    state.config.write().await.encryption_secret = None;
+    let (_, config) = patch_json(
+        app.clone(),
+        "/api/mcps/configs/fav-config",
+        serde_json::json!({"pinned": true}),
+    )
+    .await;
+    assert_eq!(config["success"], true, "{config}");
+    assert_eq!(config["data"]["pinned"], true, "{config}");
+    let (_, overview) = get_json(app.clone(), "/api/mcps").await;
+    let listed = overview["data"]["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|config| config["id"] == "fav-config")
+        .cloned()
+        .unwrap();
+    assert_eq!(listed["pinned"], true, "{overview}");
+
+    let (_, unpinned) = patch_json(
+        app,
+        "/api/mcps/configs/fav-config",
+        serde_json::json!({"pinned": false}),
+    )
+    .await;
+    assert_eq!(unpinned["data"]["pinned"], false, "{unpinned}");
+}
+
 #[tokio::test]
 async fn automation_quick_items_share_a_persistent_favorite_patch() {
     let app = test_app();
@@ -4095,6 +4203,7 @@ async fn artifact_import_identities_are_scoped_per_project_and_deduplicated_on_r
     let now = chrono::Utc::now();
     for id in ["project-a", "project-b"] {
         let project = kronn::models::Project {
+            pinned: false,
             id: id.into(),
             name: id.into(),
             path: format!("/tmp/kronn-test-{id}"),
@@ -4187,6 +4296,7 @@ async fn artifact_import_reuses_a_pre_migration_global_identity_when_importing_i
     let state = test_state();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "proj-repo".into(),
         name: "proj-repo".into(),
         path: "/tmp/kronn-test-proj-repo".into(),
@@ -8716,6 +8826,7 @@ async fn a_project_can_switch_its_agent_files_outside_its_repository_and_back() 
     let repo = tempfile::tempdir().unwrap();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "p-agent-files".into(),
         name: "agent-files".into(),
         path: repo.path().to_string_lossy().into_owned(),
@@ -8785,6 +8896,7 @@ async fn a_project_can_switch_its_agent_files_outside_its_repository_and_back() 
 fn docs_location_project(id: &str, path: &std::path::Path) -> kronn::models::Project {
     let now = chrono::Utc::now();
     kronn::models::Project {
+        pinned: false,
         id: id.into(),
         name: id.into(),
         path: path.to_string_lossy().into_owned(),
@@ -13655,6 +13767,7 @@ async fn bootstrap_find_common_parent_logic() {
     let now = chrono::Utc::now();
     for (name, subdir) in &[("Project A", "project-a"), ("Project B", "project-b")] {
         let project = kronn::models::Project {
+            pinned: false,
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
             path: parent.join(subdir).to_string_lossy().into_owned(),
@@ -14466,6 +14579,7 @@ async fn exec_returns_expected_fields() {
     let state = test_state();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "exec-test-proj".to_string(),
         name: "Exec Test".to_string(),
         path: "/tmp".to_string(),
@@ -16647,6 +16761,7 @@ async fn source_browser_lists_reads_and_searches_project_code() {
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "source-browser-project".into(),
         name: "Source Browser".into(),
         path: repo.path().to_string_lossy().to_string(),
@@ -20284,6 +20399,7 @@ async fn mcp_refresh_detects_project_mcp_json_with_explicit_host_sync_none() {
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "rescan-test-proj".to_string(),
         name: "Rescan Test".to_string(),
         path: project_path,
@@ -20411,6 +20527,7 @@ async fn mcp_refresh_dry_run_previews_without_persisting_then_a_real_run_creates
 
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: "dry-run-test-proj".to_string(),
         name: "Dry Run Test".to_string(),
         path: project_path,
@@ -22741,6 +22858,7 @@ async fn audit_runs_cleanup_flips_running_to_interrupted() {
     // Seed a project + 2 Running audit_runs + 1 Completed.
     let pid = "p-cleanup".to_string();
     let proj = kronn::models::Project {
+        pinned: false,
         id: pid.clone(),
         name: "cleanup-test".into(),
         path: "/tmp/cleanup".into(),
@@ -24408,6 +24526,7 @@ mod cold_api_handlers_tests {
         let now = chrono::Utc::now();
         let project_id = format!("proj-disc-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "TestRepo".into(),
             path: repo_path.to_string_lossy().to_string(),
@@ -24637,6 +24756,7 @@ mod cold_api_handlers_tests {
         let now = chrono::Utc::now();
         let project_id = format!("proj-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "ProjTestRepo".into(),
             path: repo_path.to_string_lossy().to_string(),
@@ -28245,6 +28365,7 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
 
         let project_id = format!("proj-audit-{}", uuid::Uuid::new_v4());
         let project = kronn::models::Project {
+            pinned: false,
             id: project_id.clone(),
             name: "AuditTestProj".into(),
             path: path.to_string_lossy().to_string(),
@@ -34882,6 +35003,7 @@ async fn project_using_review(state: &AppState, id: &str, root: &std::path::Path
     std::fs::write(dir.join("SKILL.md"), "---\nname: review\n---\nReview it.\n").unwrap();
     let now = chrono::Utc::now();
     let project = kronn::models::Project {
+        pinned: false,
         id: id.into(),
         name: id.into(),
         path: root.to_string_lossy().to_string(),

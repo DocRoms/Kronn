@@ -3267,6 +3267,7 @@ mod tests {
     fn mk_project(id: &str, path: &Path) -> crate::models::Project {
         let now = Utc::now();
         crate::models::Project {
+            pinned: false,
             id: id.into(),
             name: "test".into(),
             path: path.display().to_string(),

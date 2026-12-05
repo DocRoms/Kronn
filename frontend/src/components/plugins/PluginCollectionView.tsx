@@ -23,7 +23,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
   const { tp } = useT();
   const {
     t, toast, isMobile, configs,
-    totalConfigs, visibleConfigs, matchingConfigs, favoriteConfigIds, toggleConfigFavorite,
+    totalConfigs, visibleConfigs, matchingConfigs, isConfigFavorite, toggleConfigFavorite,
     mcpSearch, setMcpSearch, selectedConfigId, setSelectedConfigId,
     selectedConfigIds, setSelectedConfigIds, handleDeleteSelectedMcpConfigs,
     sidebarOpen, setSidebarOpen,
@@ -93,9 +93,9 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
   const sections = ({ visibleItems, selectionMode }: CollectionSectionsContext<McpConfigDisplay>): CollectionSection<McpConfigDisplay>[] => {
     // A search or a selection shows every row, whatever was folded.
     const unfolded = selectionMode || mcpSearch.trim() !== '';
-    const favorites = selectionMode ? [] : visibleItems.filter(config => favoriteConfigIds.has(config.id));
+    const favorites = selectionMode ? [] : visibleItems.filter(isConfigFavorite);
     const recent = selectionMode ? [] : visibleItems
-      .filter(config => !favoriteConfigIds.has(config.id))
+      .filter(config => !isConfigFavorite(config))
       .map(config => ({ config, testedAt: latestPluginTest(config) }))
       .filter((item): item is { config: McpConfigDisplay; testedAt: string } => item.testedAt !== null)
       .sort((left, right) => right.testedAt.localeCompare(left.testedAt))
@@ -199,8 +199,8 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       // row a search hides stays selected (the shell prunes on `items`).
       itemFilter={config => matchingIds.has(config.id)}
       filterQuery={false}
-      isFavorite={config => favoriteConfigIds.has(config.id)}
-      onToggleFavorite={config => toggleConfigFavorite(config.id)}
+      isFavorite={isConfigFavorite}
+      onToggleFavorite={config => void toggleConfigFavorite(config)}
       persistence={{
         query: mcpSearch, onQueryChange: setMcpSearch,
         favoritesOnly: pluginView.view.favoritesOnly, onFavoritesOnlyChange: pluginView.setFavoritesOnly,

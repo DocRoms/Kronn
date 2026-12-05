@@ -5,6 +5,7 @@ pub mod assistant_conversations;
 pub mod audit_documents;
 pub mod audit_runs;
 pub mod cli_telemetry;
+pub mod collection_favorites;
 pub mod contacts;
 pub mod credential_scrub;
 pub mod delivery_summaries;

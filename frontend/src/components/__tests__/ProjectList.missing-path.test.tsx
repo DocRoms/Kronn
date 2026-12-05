@@ -25,7 +25,8 @@ vi.mock('../MatrixText', () => ({ MatrixText: ({ text }: { text: string }) => <s
 const deleteProject = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const dockerRunning = vi.hoisted(() => vi.fn().mockResolvedValue({ project_ids: [], checked_at: '2026-08-30T08:00:00Z' }));
 const scanProjects = vi.hoisted(() => vi.fn().mockResolvedValue([]));
-vi.mock('../../lib/api', () => ({ projects: { delete: deleteProject, dockerRunning, scan: scanProjects } }));
+const updateProject = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+vi.mock('../../lib/api', () => ({ projects: { delete: deleteProject, dockerRunning, scan: scanProjects, update: updateProject } }));
 
 import { ProjectList } from '../ProjectList';
 import { expectOnePrimary } from '../../test/onePrimary';
@@ -49,7 +50,7 @@ function proj(id: string, name: string, path: string, path_exists?: boolean, upd
     repo_url: null, token_override: null,
     ai_config: { detected: false, configs: [] },
     audit_status: 'NoTemplate', ai_todo_count: 0, tech_debt_count: 0,
-    needs_docs_migration: false, path_exists,
+    needs_docs_migration: false, path_exists, pinned: false,
     created_at: '2026-01-01T00:00:00Z', updated_at: updatedAt,
   } as Project;
 }
@@ -294,7 +295,10 @@ describe('ProjectList — missing-path banner', () => {
     );
     expect(screen.getByText('projects.title').closest('.collection-shell-title')).toHaveTextContent('projects.title · 2');
     fireEvent.click(within(section('all')).getByRole('button', { name: /wf\.pin · Alpha/ }));
-    expect(localStorage.getItem('kronn:collection-favorites:projects')).toContain('p1');
+    // KT-1896 — the favourite is the project's `pinned`, written through its API.
+    expect(updateProject).toHaveBeenCalledWith('p1', { pinned: true });
+    await waitFor(() => expect(onRefetch).toHaveBeenCalled());
+    expect(localStorage.getItem('kronn:collection-favorites:projects')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
     fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
     expect(item('p1')!).toBeInTheDocument();
@@ -318,19 +322,26 @@ describe('ProjectList — missing-path banner', () => {
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-sidebar-rail');
   });
 
-  it('keeps restored favorites while the project request is still loading', () => {
-    localStorage.setItem('kronn:collection-favorites:projects', JSON.stringify(['p1']));
-    const props = {
-      discussions: [], discussionsByProject: {}, driftByProject: {}, agents: [], allSkills: [], mcpConfigs: [], workflows: [],
-      configLanguage: 'fr', toast: noop, onNavigate: noop, onSetDiscPrefill: noop, onAutoRunDiscussion: noop,
-      onOpenDiscussion: noop, onRefetch: noop, onRefetchDiscussions: noop, onRefetchSkills: noop, onRefetchDrift: noop,
-      expandedId: null, onSetExpandedId: noop,
-    };
-    const { rerender } = render(<ProjectList {...props} projects={[]} favoritesReady={false} />);
+  it('reads favourites from the project, never from this browser, and puts the star back on a refusal', async () => {
+    // A set left by an older version names Beta: the list does not read it.
+    localStorage.setItem('kronn:collection-favorites:projects', JSON.stringify(['p2']));
+    const toast = vi.fn();
+    updateProject.mockRejectedValueOnce(new Error('offline'));
+    render(
+      <ProjectList
+        projects={[{ ...proj('p1', 'Alpha', '/repos/alpha', true), pinned: true }, proj('p2', 'Beta', '/repos/beta', true)]}
+        discussions={[]} discussionsByProject={{}} driftByProject={{}} agents={[]} allSkills={[]} mcpConfigs={[]} workflows={[]}
+        configLanguage="fr" toast={toast} onNavigate={noop} onSetDiscPrefill={noop} onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop} onRefetch={noop} onRefetchDiscussions={noop} onRefetchSkills={noop} onRefetchDrift={noop}
+        expandedId={null} onSetExpandedId={noop}
+      />,
+    );
+    expect(within(section('favorites')).getByText('Alpha')).toBeInTheDocument();
+    expect(within(section('favorites')).queryByText('Beta')).toBeNull();
 
-    expect(JSON.parse(localStorage.getItem('kronn:collection-favorites:projects') ?? '[]')).toEqual(['p1']);
-
-    rerender(<ProjectList {...props} projects={[proj('p1', 'Alpha', '/repos/alpha', true)]} favoritesReady />);
+    fireEvent.click(within(section('all')).getByRole('button', { name: 'wf.unpin · Alpha' }));
+    expect(updateProject).toHaveBeenCalledWith('p1', { pinned: false });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^collection\.favoriteError /), 'error'));
     expect(within(section('favorites')).getByText('Alpha')).toBeInTheDocument();
   });
 
@@ -368,11 +379,16 @@ describe('ProjectList — missing-path banner', () => {
   });
 
   it('renders persistent Favorites, Recent, and canonical All sections', async () => {
-    localStorage.setItem('kronn:collection-favorites:projects', JSON.stringify(['p12']));
     const projects = Array.from({ length: 12 }, (_, index) => {
       const number = index + 1;
       const suffix = String(number).padStart(2, '0');
-      return proj(
+      return number === 12 ? { ...proj(
+        `p${number}`,
+        `Project ${suffix}`,
+        `/repos/project-${suffix}`,
+        true,
+        `2026-01-${suffix}T00:00:00Z`,
+      ), pinned: true } : proj(
         `p${number}`,
         `Project ${suffix}`,
         `/repos/project-${suffix}`,
@@ -553,8 +569,7 @@ describe('Projects list row (KT-1893 inventory)', () => {
 
   it('keeps every row action, marker, badge, status, section and list-bar entry', async () => {
     dockerRunning.mockResolvedValueOnce({ project_ids: ['p1'], checked_at: '2026-08-30T08:00:00Z' });
-    localStorage.setItem('kronn:collection-favorites:projects', JSON.stringify(['p1']));
-    const alpha = { ...proj('p1', 'Alpha', '/repos/alpha', false), audit_status: 'Validated', tech_debt_count: 2 } as Project;
+    const alpha = { ...proj('p1', 'Alpha', '/repos/alpha', false), audit_status: 'Validated', tech_debt_count: 2, pinned: true } as Project;
     const projects = [
       alpha,
       { ...proj('p2', 'Beta', '/repos/beta', true), audit_status: 'Audited' } as Project,

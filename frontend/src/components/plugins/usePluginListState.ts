@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { ToastFn } from '../../hooks/useToast';
 import { mcps as mcpsApi, apiCallLogs, type EndpointDrift } from '../../lib/api';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
-import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
+import { useObjectPins } from '../../hooks/useObjectPins';
 import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
 import { userError } from '../../lib/userError';
@@ -13,6 +13,8 @@ import { hasAgentScope, slugify } from './mcpPageHelpers';
 import { configHealth, isAvailableLocally, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
 
 const MCP_COLLAPSED_GROUPS_STORAGE_KEY = 'kronn:mcpCollapsedGroups';
+const getConfigId = (config: McpConfigDisplay) => config.id;
+const isPinnedConfig = (config: McpConfigDisplay) => config.pinned;
 export const PLUGIN_SORTS = ['name', 'kind', 'scope'] as const;
 export type PluginSort = typeof PLUGIN_SORTS[number];
 /** KT-1894 — before the shared list view, Plugins kept its sort direction and
@@ -89,8 +91,17 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:plugins:sidebarCollapsed', isMobile);
   const [collapsedMcpGroups, setCollapsedMcpGroups] = useState<Set<string>>(readCollapsedMcpGroups);
   const [selectedConfigIds, setSelectedConfigIds] = useState<Set<string>>(new Set());
-  const availableConfigIds = useMemo(() => mcpOverview.configs.map(config => config.id), [mcpOverview.configs]);
-  const { ids: favoriteConfigIds, toggle: toggleConfigFavorite } = usePersistentIdSet('kronn:collection-favorites:plugins', availableConfigIds, overviewLoaded);
+  // KT-1896 — the favourite is the config's `pinned`, written through its API.
+  const { isFavorite: isConfigFavorite, toggle: toggleConfigFavorite } = useObjectPins<McpConfigDisplay>({
+    items: mcpOverview.configs,
+    getId: getConfigId,
+    isPinned: isPinnedConfig,
+    save: async (configId, pinned) => {
+      await mcpsApi.updateConfig(configId, { pinned });
+      refetchMcps();
+    },
+    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+  });
   useEffect(() => {
     try {
       localStorage.setItem(MCP_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...collapsedMcpGroups]));
@@ -575,7 +586,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     mcpSearch, setMcpSearch, mcpSort, mcpSortReversed, pluginView,
     mcpKindFilter, setMcpKindFilter, mcpHealthFilter, setMcpHealthFilter, mcpSyncFilter, setMcpSyncFilter,
     sidebarOpen, setSidebarOpen, collapsedMcpGroups, setCollapsedMcpGroups,
-    selectedConfigIds, setSelectedConfigIds, favoriteConfigIds, toggleConfigFavorite,
+    selectedConfigIds, setSelectedConfigIds, isConfigFavorite, toggleConfigFavorite,
     selectedConfigId, setSelectedConfigId, selectedProjectId, setSelectedProjectId,
     syncing, setSyncing, testingProjectId, rescanPreview, setRescanPreview,
     handleTestProject, handlePreviewRescan, handleApplyRescan,

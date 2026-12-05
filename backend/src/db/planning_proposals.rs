@@ -950,6 +950,7 @@ fn apply_accepted(
 
 fn empty_update() -> UpdatePlanningTaskRequest {
     UpdatePlanningTaskRequest {
+        pinned: None,
         title: None,
         description: None,
         status: None,

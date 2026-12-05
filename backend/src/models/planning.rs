@@ -310,6 +310,10 @@ pub struct PlanningTaskSummary {
     /// default branch: the task is not `done`, it awaits that branch's merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaiting_merge: Option<PlanningAwaitingMerge>,
+    /// Favourite on the Tasks page (KT-1896). Not journalled: a pin is the
+    /// reader's choice, not a change of the task.
+    #[serde(default)]
+    pub pinned: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -609,6 +613,9 @@ pub struct UpdatePlanningTaskRequest {
     pub definition_of_done: Option<Vec<CreatePlanningDodItem>>,
     #[serde(default)]
     pub links: Option<Vec<CreatePlanningTaskLink>>,
+    /// Pin/unpin as favourite; omit to leave untouched.
+    #[serde(default)]
+    pub pinned: Option<bool>,
     #[serde(default)]
     pub actor: PlanningActor,
 }

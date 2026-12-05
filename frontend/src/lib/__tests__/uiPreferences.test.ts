@@ -30,7 +30,9 @@ afterEach(() => {
 describe('isSyncedKey', () => {
   it('syncs visible preferences and never drafts, outboxes or secrets', () => {
     expect(isSyncedKey('kronn:theme', false)).toBe(true);
-    expect(isSyncedKey('kronn:collection-favorites:projects', false)).toBe(true);
+    expect(isSyncedKey('kronn:collection-view:projects', false)).toBe(true);
+    // KT-1896 — a favourite is the object's `pinned`, not a preference.
+    expect(isSyncedKey('kronn:collection-favorites:projects', false)).toBe(false);
     for (const key of [
       'kronn:draft:d1',
       'kronn:reply-draft:d1',

@@ -11,7 +11,8 @@ import type { CollectionRowBadge, CollectionRowMarker, CollectionRowModel, Colle
 import type { CollectionSection } from './CollectionSection';
 import { IconButton } from './ui/IconButton';
 import { projects as projectsApi } from '../lib/api';
-import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
+import { useObjectPins } from '../hooks/useObjectPins';
+import { userError } from '../lib/userError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import { projectPath, type ProjectLocation } from '../lib/routes';
 import type { Project, AgentDetection, AuditProgress, DriftCheckResponse, Discussion, Skill, McpConfigDisplay, ModelTiersConfig, WorkflowSummary } from '../types/generated';
@@ -25,6 +26,9 @@ type ProjectFilter = 'visible' | 'attention' | 'validated' | 'docker' | 'missing
 const PROJECT_SORTS = ['name', 'updated', 'status', 'techDebt'] as const;
 type ProjectSort = typeof PROJECT_SORTS[number];
 type ProjectSidebarSection = 'favorites' | 'recent' | 'all';
+
+const getProjectId = (project: Project) => project.id;
+const isPinnedProject = (project: Project) => project.pinned;
 
 const PROJECT_COLLAPSED_SECTIONS_KEY = 'kronn:project-sidebar-collapsed-sections';
 const PROJECT_SIDEBAR_SECTIONS = new Set<ProjectSidebarSection>(['favorites', 'recent', 'all']);
@@ -76,9 +80,6 @@ export interface ProjectListProps {
   onRefetchSkills: () => void;
   onRefetchDrift: (projectId: string) => void;
   onAddProject?: () => void;
-  /** False until the project list request has completed; protects restored
-   * favorites from an initial empty loading state. */
-  favoritesReady?: boolean;
   expandedId: string | null;
   onSetExpandedId: (id: string | null) => void;
   /** What the address names inside the open project (its view, a file, a folder). */
@@ -109,7 +110,6 @@ export function ProjectList({
   onRefetchSkills,
   onRefetchDrift,
   onAddProject,
-  favoritesReady = true,
   expandedId,
   onSetExpandedId,
   projectLocation,
@@ -129,8 +129,17 @@ export function ProjectList({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState(readCollapsedProjectSections);
-  const projectIds = useMemo(() => projects.map(project => project.id), [projects]);
-  const { ids: favoriteIds, toggle: toggleFavorite } = usePersistentIdSet('kronn:collection-favorites:projects', projectIds, favoritesReady);
+  // KT-1896 — the favourite is the project's `pinned`, written through its API.
+  const { isFavorite: isFavoriteProject, toggle: toggleFavoriteProject } = useObjectPins<Project>({
+    items: projects,
+    getId: getProjectId,
+    isPinned: isPinnedProject,
+    save: async (id, pinned) => {
+      await projectsApi.update(id, { pinned });
+      onRefetch();
+    },
+    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+  });
   const shellRootRef = useRef<HTMLDivElement | null>(null);
   const [dockerRunningIds, setDockerRunningIds] = useState<Set<string>>(new Set());
 
@@ -356,9 +365,9 @@ export function ProjectList({
       collapsed: !unfolded && collapsedSections.has(id),
       onToggle: () => toggleSection(id),
     });
-    const favorites = selectionMode ? [] : visibleItems.filter(project => favoriteIds.has(project.id));
+    const favorites = selectionMode ? [] : visibleItems.filter(isFavoriteProject);
     const recent = selectionMode ? [] : visibleItems
-      .filter(project => !favoriteIds.has(project.id))
+      .filter(project => !isFavoriteProject(project))
       .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
       .slice(0, 10);
     // "All" keeps every project, shortcuts included: it is the canonical list.
@@ -412,8 +421,8 @@ export function ProjectList({
           getLabel={project => project.name}
           // The search reads the name and the path.
           getSearchText={project => `${project.name} ${project.path}`}
-          isFavorite={project => favoriteIds.has(project.id)}
-          onToggleFavorite={project => toggleFavorite(project.id)}
+          isFavorite={isFavoriteProject}
+          onToggleFavorite={project => void toggleFavoriteProject(project)}
           filters={filters}
           sorts={sorts}
           persistence={{

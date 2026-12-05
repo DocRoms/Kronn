@@ -1660,7 +1660,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         // KT-921 — the skills each project uses that its attached ones do not
         // tell (referenced native skills, skills Kronn published).
         .route("/api/projects/used-skills", get(api::projects::used_skills))
-        .route("/api/projects/{id}", get(api::projects::get))
+        .route(
+            "/api/projects/{id}",
+            get(api::projects::get).patch(api::projects::update_project),
+        )
         .route(
             "/api/projects/{id}/docs-location",
             get(api::projects::docs_location::get).put(api::projects::docs_location::set),

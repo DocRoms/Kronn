@@ -254,6 +254,7 @@ fn update(
     change: impl FnOnce(&mut UpdatePlanningTaskRequest),
 ) -> Result<()> {
     let mut request = UpdatePlanningTaskRequest {
+        pinned: None,
         title: None,
         description: None,
         status: None,
@@ -717,6 +718,7 @@ mod tests {
     fn project(id: &str) -> crate::models::Project {
         let now = chrono::Utc::now();
         crate::models::Project {
+            pinned: false,
             id: id.into(),
             name: id.into(),
             path: format!("/tmp/{id}"),
@@ -972,6 +974,7 @@ mod tests {
             conn,
             id,
             &UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: None,
@@ -1220,6 +1223,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         crate::db::migrations::run_through(&conn, "312_trust_audit_facts").unwrap();
+        // Today's writers store `pinned` (KT-1896): add it as migration 315 does.
+        crate::db::collection_favorites::migrate(&conn).unwrap();
         for id in ["p1", "p2"] {
             crate::db::projects::insert_project(&conn, &project(id)).unwrap();
         }

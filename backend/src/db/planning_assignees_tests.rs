@@ -53,6 +53,7 @@ fn new_task(conn: &Connection, title: &str, status: PlanningTaskStatus) -> Strin
 
 fn status_update(status: PlanningTaskStatus, actor: PlanningActor) -> UpdatePlanningTaskRequest {
     UpdatePlanningTaskRequest {
+        pinned: None,
         title: None,
         description: None,
         status: Some(status),

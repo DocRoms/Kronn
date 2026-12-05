@@ -17,6 +17,7 @@ fn listing(entries: &[&str]) -> LaneWarmConfig {
 pub fn project(id: &str, path: &Path, lane_warm: Option<LaneWarmConfig>) -> Project {
     let now = chrono::Utc::now();
     Project {
+        pinned: false,
         id: id.into(),
         name: id.into(),
         path: path.display().to_string(),

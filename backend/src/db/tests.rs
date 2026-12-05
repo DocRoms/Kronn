@@ -200,6 +200,7 @@ async fn in_memory_db_falls_back_to_the_write_connection() {
 fn sample_project(id: &str, name: &str) -> Project {
     let now = Utc::now();
     Project {
+        pinned: false,
         id: id.into(),
         name: name.into(),
         path: format!("/tmp/{}", name),

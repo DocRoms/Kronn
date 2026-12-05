@@ -1335,7 +1335,8 @@ fn get_summary(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskSu
                      WHERE b.task_id = t.id
                        AND blocker.status NOT IN ('done', 'archived')
                        AND NOT (blocker.status = 'in_progress'
-                       AND blocker.awaiting_merge_branch IS NOT NULL))
+                       AND blocker.awaiting_merge_branch IS NOT NULL)),
+                    t.pinned
              FROM planning_tasks t
              LEFT JOIN planning_tasks p ON p.id = t.parent_id
              LEFT JOIN planning_tasks c ON c.parent_id = t.id
@@ -1360,6 +1361,7 @@ fn get_summary(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskSu
                     row.get::<_, i64>(11)?,
                     row.get::<_, i64>(12)?,
                     row.get::<_, i64>(13)?,
+                    row.get::<_, bool>(14)?,
                 ))
             },
         )
@@ -1380,6 +1382,7 @@ fn get_summary(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskSu
         total_subtasks,
         completed_subtasks,
         blocker_count,
+        pinned,
     )) = row
     else {
         return Ok(None);
@@ -1433,6 +1436,7 @@ fn get_summary(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskSu
         completed_subtasks: completed_subtasks as u32,
         total_subtasks: total_subtasks as u32,
         blocker_count: blocker_count as u32,
+        pinned,
         created_at: parse_dt(created_at),
         updated_at: parse_dt(updated_at),
     }))
@@ -1923,6 +1927,46 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
     }))
 }
 
+/// The pin of a request that changes nothing else.
+fn pin_only(request: &UpdatePlanningTaskRequest) -> Option<bool> {
+    let UpdatePlanningTaskRequest {
+        title,
+        description,
+        status,
+        priority,
+        parent_id,
+        blocked_reason,
+        rank,
+        project_ids,
+        tags,
+        definition_of_done,
+        links,
+        pinned,
+        actor: _,
+    } = request;
+    let nothing_else = title.is_none()
+        && description.is_none()
+        && status.is_none()
+        && priority.is_none()
+        && parent_id.is_none()
+        && blocked_reason.is_none()
+        && rank.is_none()
+        && project_ids.is_none()
+        && tags.is_none()
+        && definition_of_done.is_none()
+        && links.is_none();
+    pinned.filter(|_| nothing_else)
+}
+
+fn set_task_pinned(conn: &Connection, task_id: &str, pinned: bool) -> Result<()> {
+    let affected = conn.execute(
+        "UPDATE planning_tasks SET pinned = ?2 WHERE id = ?1",
+        params![task_id, pinned],
+    )?;
+    anyhow::ensure!(affected == 1, "Planning task not found");
+    Ok(())
+}
+
 pub fn update_task(
     conn: &Connection,
     task_reference: &str,
@@ -1931,6 +1975,12 @@ pub fn update_task(
     let task_id = resolve_task_id(conn, task_reference)?;
     let task_id = task_id.as_str();
     validate_actor(&request.actor)?;
+    if let Some(pinned) = pin_only(request) {
+        // A pin is the reader's choice, not a change of the task: no event, no
+        // new `updated_at` (KT-1896).
+        set_task_pinned(conn, task_id, pinned)?;
+        return get_task(conn, task_id)?.context("Planning task not found");
+    }
     if let Some(title) = request.title.as_deref() {
         validate_title(title.trim())?;
     }
@@ -2012,6 +2062,9 @@ pub fn update_task(
             Utc::now().to_rfc3339(),
         ],
     )?;
+    if let Some(pinned) = request.pinned {
+        set_task_pinned(&transaction, task_id, pinned)?;
+    }
     if let Some(project_ids) = request.project_ids.as_ref() {
         replace_projects(&transaction, task_id, project_ids)?;
     }
@@ -3230,7 +3283,8 @@ fn load_summaries_for_discussion(
                  WHERE b.task_id = t.id
                    AND blocker.status NOT IN ('done', 'archived')
             AND NOT (blocker.status = 'in_progress'
-                       AND blocker.awaiting_merge_branch IS NOT NULL))
+                       AND blocker.awaiting_merge_branch IS NOT NULL)),
+                t.pinned
          FROM planning_task_discussions ptd
          JOIN planning_tasks t ON t.id = ptd.task_id
          LEFT JOIN planning_tasks p ON p.id = t.parent_id
@@ -3256,6 +3310,7 @@ fn load_summaries_for_discussion(
         i64,            // total_subtasks
         i64,            // completed_subtasks
         i64,            // blocker_count
+        bool,           // pinned
     );
     let raw_rows: Vec<RawSummary> = stmt
         .query_map([discussion_id], |row| {
@@ -3274,6 +3329,7 @@ fn load_summaries_for_discussion(
                 row.get(11)?,
                 row.get(12)?,
                 row.get(13)?,
+                row.get(14)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -3295,6 +3351,7 @@ fn load_summaries_for_discussion(
             total_subtasks,
             completed_subtasks,
             blocker_count,
+            pinned,
         ) = raw;
         let summary = PlanningTaskSummary {
             assignees: assignees.remove(&id).unwrap_or_default(),
@@ -3314,6 +3371,7 @@ fn load_summaries_for_discussion(
             completed_subtasks: completed_subtasks as u32,
             total_subtasks: total_subtasks as u32,
             blocker_count: blocker_count as u32,
+            pinned,
             created_at: parse_dt(created_at),
             updated_at: parse_dt(updated_at),
             id,
@@ -3529,6 +3587,7 @@ mod tests {
 
     fn update_request() -> UpdatePlanningTaskRequest {
         UpdatePlanningTaskRequest {
+            pinned: None,
             title: None,
             description: None,
             status: None,
@@ -3740,6 +3799,7 @@ mod tests {
         );
 
         let update = UpdatePlanningTaskRequest {
+            pinned: None,
             title: None,
             description: None,
             status: None,
@@ -3901,6 +3961,7 @@ mod tests {
             &connection,
             &task.summary.id,
             &UpdatePlanningTaskRequest {
+                pinned: None,
                 title: None,
                 description: None,
                 status: Some(PlanningTaskStatus::Archived),
@@ -4164,6 +4225,7 @@ mod tests {
         let connection = connection();
         let task = create_task(&connection, &request("First")).unwrap();
         let update = UpdatePlanningTaskRequest {
+            pinned: None,
             title: None,
             description: None,
             status: Some(PlanningTaskStatus::InProgress),

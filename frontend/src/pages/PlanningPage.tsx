@@ -45,7 +45,7 @@ import type { CollectionSection } from '../components/CollectionSection';
 import type { MenuItem } from '../components/ui/Menu';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { TaskDescription } from '../components/TaskDescription';
-import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
+import { useObjectPins } from '../hooks/useObjectPins';
 import type { ToastFn } from '../hooks/useToast';
 import type {
   Discussion,
@@ -87,6 +87,8 @@ interface TaskCounts {
 
 const PRIORITIES: PlanningTaskPriority[] = ['critical', 'high', 'normal', 'low'];
 const PLANNING_COLLAPSED_STORAGE_KEY = 'kronn:planningCollapsedSections';
+const getTaskSummaryId = (task: PlanningTaskSummary) => task.id;
+const isPinnedTask = (task: PlanningTaskSummary) => task.pinned;
 // One tone per status, for the list row and the detail header alike: blocked
 // keeps the error colour it always had.
 const TASK_STATUS_TONE: Record<PlanningTaskStatus, StatusTone> = {
@@ -177,15 +179,6 @@ function PlanningPageView({
   const createModalRef = useRef<HTMLElement>(null);
   const createWasOpenRef = useRef(false);
   const creatingRef = useRef(false);
-  const taskIds = useMemo(() => tasks.map(task => task.id), [tasks]);
-  // The Planning endpoint returns one filtered, paginated page. Its IDs are
-  // useful for rendering but cannot prove that an omitted favorite is stale.
-  const { ids: favoriteIds, toggle: toggleFavorite } = usePersistentIdSet(
-    'kronn:collection-favorites:planning',
-    taskIds,
-    tasksLoaded,
-    false,
-  );
 
   useEffect(() => {
     try {
@@ -371,6 +364,15 @@ function PlanningPageView({
     return updated;
   };
 
+  // KT-1896 — the favourite is the task's `pinned`, written through its API.
+  const { isFavorite: isFavoriteTask, toggle: toggleFavoriteTask } = useObjectPins<PlanningTaskSummary>({
+    items: tasks,
+    getId: getTaskSummaryId,
+    isPinned: isPinnedTask,
+    save: (taskId, pinned) => updateTask(taskId, { pinned }),
+    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+  });
+
   // KT-1901 — the header's status step and the form's Save make the same call.
   const saveDetail = async (taskId: string, patch: Parameters<typeof planning.update>[1]) => {
     setSaving(true);
@@ -426,8 +428,6 @@ function PlanningPageView({
 
   const getTaskId = useCallback((task: PlanningTaskSummary) => task.id, []);
   const getTaskTitle = useCallback((task: PlanningTaskSummary) => task.title, []);
-  const isFavoriteTask = useCallback((task: PlanningTaskSummary) => favoriteIds.has(task.id), [favoriteIds]);
-  const toggleFavoriteTask = useCallback((task: PlanningTaskSummary) => toggleFavorite(task.id), [toggleFavorite]);
   const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
   // KT-1895 — archiving asks first, from the selection bar or a row's menu.
   const archiveConfirm = (selected: PlanningTaskSummary[]): CollectionActionConfirm => ({
@@ -479,9 +479,9 @@ function PlanningPageView({
     });
     // "Favourites only" narrows the rows here, not the server's counts.
     const localCounts = planningView.view.favoritesOnly;
-    const favorites = selectionMode ? [] : visibleItems.filter(task => favoriteIds.has(task.id));
+    const favorites = selectionMode ? [] : visibleItems.filter(isFavoriteTask);
     const recent = selectionMode ? [] : visibleItems
-      .filter(task => !favoriteIds.has(task.id))
+      .filter(task => !isFavoriteTask(task))
       .sort(byMostRecentlyUpdated)
       .slice(0, 10);
     const projectGroups = [...new Set(visibleItems.flatMap(task => task.project_ids))]
@@ -571,7 +571,7 @@ function PlanningPageView({
           // description; filtering again here would hide rows the counts include.
           filterQuery={false}
           isFavorite={isFavoriteTask}
-          onToggleFavorite={toggleFavoriteTask}
+          onToggleFavorite={task => void toggleFavoriteTask(task)}
           persistence={{
             query: search,
             onQueryChange: setSearch,
