@@ -1747,45 +1747,9 @@ button.disc-contact-open {
   font-weight: 750;
 }
 
-.planning-proposal {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  margin: 8px 0;
-  padding: 9px 10px;
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.24);
-  border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-accent-rgb), 0.055);
-}
-
-.planning-proposal-icon {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-accent-rgb), 0.12);
-  color: var(--kr-accent-ink);
-}
-
-.planning-proposal-main {
-  display: grid;
-  min-width: 0;
-}
-
-.planning-proposal-main > span,
-.planning-proposal-main > small {
+.planning-proposal-project {
   color: var(--kr-text-muted);
-  font-size: 10px;
-}
-
-.planning-proposal-main > strong {
-  overflow: hidden;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--kr-fs-2xs);
 }
 
 .planning-proposal-task-list {
@@ -1811,47 +1775,17 @@ button.disc-contact-open {
   font-size: 10px;
 }
 
-.planning-proposal-main > small {
-  color: var(--kr-error);
-}
-
-.planning-proposal-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  width: max-content;
-  margin-top: 7px;
-  padding: 5px 8px;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-elevated);
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-xs);
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.planning-proposal-open:hover {
-  background: var(--kr-bg-hover);
-}
-
-.planning-proposal[data-state="applied"],
-.planning-proposal[data-state="dismissed"] {
-  border-color: rgba(var(--kr-success-rgb), 0.3);
-  background: rgba(var(--kr-success-rgb), 0.06);
-}
-
 .planning-proposal-loading {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 6px;
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
 }
 
-.planning-proposal[data-state="error"] {
-  border-color: rgba(var(--kr-error-rgb), 0.3);
+.planning-proposal-error {
+  color: var(--kr-error);
+  font-size: var(--kr-fs-xs);
 }
 
 .planning-review {
@@ -1860,9 +1794,10 @@ button.disc-contact-open {
   margin-top: 7px;
 }
 
+/* The actions wrap under the item when the row is too narrow for both. */
 .planning-review-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px;
@@ -1881,6 +1816,7 @@ button.disc-contact-open {
 
 .planning-review-item-main {
   display: grid;
+  flex: 1 1 12rem;
   min-width: 0;
   gap: 3px;
 }
@@ -1914,34 +1850,15 @@ button.disc-contact-open {
 .planning-review-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
-}
-
-.planning-review-actions button,
-.planning-review-reject button,
-.planning-review-error button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-elevated);
-  color: var(--kr-text-secondary);
-  font-size: 10px;
-  cursor: pointer;
+  gap: var(--kr-space-2);
+  margin-inline-start: auto;
 }
 
 /* KT-1899 — tinted, not solid: in a discussion, Send is the one solid button. */
-.planning-review-actions button[data-action="accept"] {
+.planning-review-actions .ui-button[data-action="accept"] {
   border-color: var(--kr-accent-border);
-  background: var(--kr-accent-bg);
+  background-color: var(--kr-accent-bg);
   color: var(--kr-accent-ink);
-}
-
-.planning-review-actions button:disabled {
-  opacity: 0.45;
-  cursor: wait;
 }
 
 .planning-review-reject {
@@ -1966,16 +1883,12 @@ button.disc-contact-open {
   color: var(--kr-error) !important;
 }
 
-.planning-review-error button {
+.planning-review-error .ui-button {
   margin-left: 6px;
 }
 
 .planning-review[data-compact="true"] .planning-review-item {
   padding: 6px;
-}
-
-.planning-review[data-compact="true"] .planning-review-actions button {
-  font-size: 0;
 }
 
 /* ── Message rows and bubbles ─────────────────────────── */
@@ -2554,15 +2467,8 @@ button.disc-contact-open {
 }
 
 /* ── Structured agent questions form (0.3.5) ─────────── */
-.agent-question-form {
-  margin: 12px 16px;
-  padding: 12px 16px;
-  border-radius: var(--kr-r-xl);
-  background: rgba(var(--kr-info-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-info-rgb), 0.15);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.ui-thread-card.agent-question-form {
+  margin: var(--kr-space-3) var(--kr-space-4);
 }
 
 .agent-question-form-hint {
@@ -2609,33 +2515,9 @@ button.disc-contact-open {
   font-size: var(--kr-fs-base);
 }
 
-.agent-question-form-submit {
-  align-self: flex-end;
-  padding: 6px 14px;
-  border-radius: var(--kr-r-lg);
-  /* KT-1899 — tinted like the question card's send: Send stays the one solid. */
-  border: 1px solid var(--kr-accent-border);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-ink);
-  font-weight: 700;
-  font-size: var(--kr-fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.agent-question-form-submit:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .agent-question-form-shortcut {
-  font-size: 9px;
-  font-weight: 400;
-  opacity: 0.5;
-  margin-left: 4px;
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-text-tertiary);
 }
 
 /* ── Input / composer ─────────────────────────────────── */
@@ -5556,123 +5438,36 @@ button.disc-contact-open {
    Sandboxed iframe → safe display ; export buttons call /api/docs/* .
    ═══════════════════════════════════════════════════════════════════════════ */
 
-.doc-preview {
-  margin: var(--kr-sp-5) 0;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-elevated);
-  overflow: hidden;
-}
-
 /* A document is the one message type where the 90ch reading-width cap is
    actively harmful. Keep the sidebar and composer in place, but let the
    containing bubble fill the entire conversation pane while expanded. */
-.disc-msg-bubble:has(.doc-preview[data-expanded="true"]) {
+.disc-msg-bubble:has(.doc-preview-frame[data-expanded="true"]) {
   width: 100%;
   max-width: 100%;
-}
-
-.doc-preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-3) var(--kr-sp-6);
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-text-muted);
-  background: var(--kr-bg-hover);
-  border-bottom: 1px solid var(--kr-border-light);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.doc-preview-header-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-.doc-preview-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin: -4px 0 -4px auto;
-  border: 1px solid transparent;
-  border-radius: var(--kr-r-md);
-  background: transparent;
-  color: var(--kr-text-muted);
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
-}
-
-.doc-preview-expand-btn:hover,
-.doc-preview-expand-btn:focus-visible {
-  color: var(--kr-accent);
-  background: rgba(var(--kr-accent-rgb), 0.08);
-  border-color: var(--kr-accent-border);
 }
 
 .doc-preview-iframe {
   display: block;
   width: 100%;
   height: 400px;
-  border: 0;
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-md);
   background: #fff;
 }
 
-.doc-preview[data-expanded="true"] .doc-preview-iframe {
+.doc-preview-frame[data-expanded="true"] .doc-preview-iframe {
   height: min(72vh, 760px);
-}
-
-.doc-preview-actions {
-  display: flex;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-4) var(--kr-sp-6);
-  border-top: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-subtle);
-}
-
-.doc-preview-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-3) var(--kr-sp-6);
-  border-radius: var(--kr-r-md);
-  border: 1px solid var(--kr-accent-border);
-  background: rgba(var(--kr-accent-rgb), 0.08);
-  color: var(--kr-accent);
-  font-family: inherit;
-  font-size: var(--kr-fs-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.doc-preview-btn:hover:not(:disabled) {
-  background: rgba(var(--kr-accent-rgb), 0.14);
-  border-color: var(--kr-accent);
-}
-
-.doc-preview-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.doc-preview-spinner {
-  animation: spin 1s linear infinite;
 }
 
 .doc-preview-download {
   display: flex;
   align-items: center;
   gap: var(--kr-sp-3);
-  padding: var(--kr-sp-4) var(--kr-sp-6);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
   font-size: var(--kr-fs-sm);
   color: var(--kr-success);
   text-decoration: none;
-  border-top: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-md);
   background: rgba(var(--kr-success-rgb), 0.06);
 }
 
@@ -5687,11 +5482,15 @@ button.disc-contact-open {
 }
 
 .doc-preview-error {
-  padding: var(--kr-sp-4) var(--kr-sp-6);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
   font-size: var(--kr-fs-sm);
   color: var(--kr-error);
   background: rgba(var(--kr-error-rgb), 0.06);
-  border-top: 1px solid rgba(var(--kr-error-rgb), 0.2);
+  border: 1px solid rgba(var(--kr-error-rgb), 0.2);
+  border-radius: var(--kr-r-md);
   white-space: pre-wrap;
 }
 
@@ -5699,44 +5498,11 @@ button.disc-contact-open {
    Doc Data Export — XLSX / CSV / PPTX card.
    Triggered by a ```kronn-doc-data fence in the message markdown.
    Structured-data payloads have no HTML, so no preview iframe — just a
-   compact header (format + summary) and a single export button.
+   ThreadCard (KT-1903): the format, its summary and the export as primary.
    ═══════════════════════════════════════════════════════════════════════════ */
-
-.doc-data-export {
-  margin: var(--kr-sp-5) 0;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-elevated);
-  overflow: hidden;
-}
-
-.doc-data-export-header {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-3) var(--kr-sp-6);
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-text-muted);
-  background: var(--kr-bg-hover);
-  border-bottom: 1px solid var(--kr-border-light);
-}
-
-.doc-data-export-label {
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--kr-text-primary);
-}
 
 .doc-data-export-summary {
   color: var(--kr-text-muted);
-}
-
-.doc-data-export-actions {
-  display: flex;
-  gap: var(--kr-sp-3);
-  padding: var(--kr-sp-4) var(--kr-sp-6);
-  background: var(--kr-bg-subtle);
 }
 
 /* ── kronn-internal tool-call trace ────────────────────────────────
@@ -5940,40 +5706,6 @@ button.disc-contact-open {
   font-style: italic;
   color: var(--kr-text-dim);
   opacity: 0.85;
-}
-
-/* ── Injected-context card (2026-06-24) ──────────────────────────────────
-   A QP/batch message wraps its injected payload (a ticket, a file…) in a
-   kronn:context marker; MessageBubble renders it as this collapsible card so
-   the agent's instructions stay the visible signal, the injected data folds
-   away. Distinct from plain markdown via the accent left-border + tint. */
-.disc-injected-context {
-  margin: var(--kr-sp-2, 8px) 0;
-  border: 1px solid var(--kr-border-light, rgba(127,127,127,0.2));
-  border-left: 3px solid rgba(var(--kr-accent-rgb, 99,102,241), 0.55);
-  border-radius: var(--kr-r-md, 6px);
-  background: rgba(var(--kr-accent-rgb, 99,102,241), 0.04);
-  overflow: hidden;
-}
-.disc-injected-context-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2, 8px);
-  width: 100%;
-  padding: var(--kr-sp-2, 6px) var(--kr-sp-3, 10px);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-text-tertiary, #888);
-}
-.disc-injected-context-toggle:hover { background: rgba(var(--kr-accent-rgb, 99,102,241), 0.07); }
-.disc-injected-context-label { color: var(--kr-text-secondary, #aaa); font-weight: 600; }
-.disc-injected-context-meta { margin-left: auto; opacity: 0.7; font-variant-numeric: tabular-nums; }
-.disc-injected-context-body {
-  padding: 0 var(--kr-sp-3, 10px) var(--kr-sp-2, 8px);
-  border-top: 1px solid var(--kr-border-light, rgba(127,127,127,0.15));
 }
 
 /* ── KT-65/70 — unified sidebar search, advanced message mode ──────────────

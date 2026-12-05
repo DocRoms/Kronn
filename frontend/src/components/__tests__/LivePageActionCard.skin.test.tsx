@@ -41,7 +41,7 @@ describe('LivePageActionCard skin', () => {
     expect(wrapper.querySelector('.discussion-action-card')).not.toBeNull();
     // Kronn's text is the only text: the skin cannot replace a label.
     expect(wrapper.textContent).not.toMatch(/HACKED|Free text/);
-    expect(screen.getByText('disc.action.proposal')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'disc.action.kind.quick_exec · Draw sprite' })).toBeVisible();
     expect(screen.getByRole('button', { name: /disc\.action\.launch/ })).toBeEnabled();
     expect(wrapper.getAttribute('style')).not.toMatch(/url\(/);
   });

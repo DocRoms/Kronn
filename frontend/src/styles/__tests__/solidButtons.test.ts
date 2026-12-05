@@ -37,11 +37,11 @@ type Offender = { file: string; line: number; selector: string; value: string };
 const ALLOWED: ReadonlyArray<{ file: string; selector: string; why: string }> = [
   // An Artifact's action card takes the skin its author gave the Artifact
   // (--kac-*): the Artifact's content, drawn in its own frame, not Kronn's chrome.
-  ...['.discussion-action-card__launch', '.discussion-action-card__open'].map(name => ({
+  {
     file: join('components', 'LivePageActionSkin.css'),
-    selector: `.live-page-action-skin .discussion-action-card__actions button${name}`,
+    selector: '.live-page-action-skin .ui-thread-card-footer button.ui-thread-card-primary',
     why: 'Artifact skin',
-  })),
+  },
 ];
 const allowed = (row: Offender) => ALLOWED.some(a => a.file === row.file && a.selector === row.selector);
 

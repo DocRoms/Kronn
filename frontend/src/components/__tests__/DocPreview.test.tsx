@@ -47,7 +47,8 @@ describe('DocPreview', () => {
 
   it('expands to full conversation width and collapses again', () => {
     render(<DocPreview html="<p>x</p>" discussionId="disc-1" />);
-    const preview = document.querySelector('.doc-preview');
+    const preview = document.querySelector('.doc-preview-frame');
+    expect(document.querySelector('.doc-preview')).toHaveClass('ui-thread-card');
     const expand = screen.getByRole('button', { name: 'disc.docPreviewExpand' });
 
     expect(preview?.getAttribute('data-expanded')).toBe('false');
@@ -68,7 +69,7 @@ describe('DocPreview', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
 
-    expect(document.querySelector('.doc-preview')?.getAttribute('data-expanded')).toBe('false');
+    expect(document.querySelector('.doc-preview-frame')?.getAttribute('data-expanded')).toBe('false');
   });
 
   it('calls docs.generatePdf with the html + discussionId on click', async () => {

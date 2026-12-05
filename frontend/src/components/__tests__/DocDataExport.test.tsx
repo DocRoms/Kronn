@@ -25,8 +25,10 @@ describe('DocDataExport', () => {
       />,
     );
     expect(screen.getByText(/3 rows/)).toBeInTheDocument();
-    // The label span in the header carries the format name.
-    expect(document.querySelector('.doc-data-export-label')?.textContent).toBe('CSV');
+    // KT-1903 — a read-only ThreadCard named by its format, export its primary.
+    const card = screen.getByRole('region', { name: 'CSV' });
+    expect(card).not.toHaveAttribute('data-state');
+    expect(screen.getByRole('button', { name: 'disc.docExport.export' })).toHaveAttribute('data-primary', 'true');
   });
 
   it('summarizes an XLSX payload with sheet + total row counts', () => {
@@ -70,7 +72,7 @@ describe('DocDataExport', () => {
       />,
     );
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'disc.docExport.export' }));
     });
     expect(docsApi.generateCsv).toHaveBeenCalledWith({
       discussion_id: 'disc-1',
@@ -92,7 +94,7 @@ describe('DocDataExport', () => {
       />,
     );
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /export xlsx/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'disc.docExport.export' }));
     });
     expect(docsApi.generateXlsx).toHaveBeenCalledWith({
       discussion_id: 'disc-1',
@@ -116,7 +118,7 @@ describe('DocDataExport', () => {
       />,
     );
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /export pptx/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'disc.docExport.export' }));
     });
     const link = document.querySelector('a.doc-preview-download') as HTMLAnchorElement;
     expect(link).not.toBeNull();
@@ -136,7 +138,7 @@ describe('DocDataExport', () => {
       />,
     );
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'disc.docExport.export' }));
     });
     const err = document.querySelector('.doc-preview-error');
     expect(err).not.toBeNull();

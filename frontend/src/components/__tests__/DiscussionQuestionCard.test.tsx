@@ -343,6 +343,35 @@ describe('DiscussionQuestionCard', () => {
     })));
   });
 
+  // KT-1903 — the same answer through the ThreadCard shell: Answer is the
+  // primary, last on the right, and Ctrl/Cmd+Enter in the note sends it.
+  it('sends the same answer from the primary action and from Ctrl/Cmd+Enter in the note', async () => {
+    answerMock.mockResolvedValue(question({ state: 'answered', answer: {
+      selected_option_ids: ['b'], text: 'Avec un délai', author_pseudo: 'Romu', answered_at: '2026-09-06T09:00:00Z', message_id: 'm-2',
+    } }));
+    renderCard();
+    const card = await screen.findByTestId('disc-question-q-1');
+    const buttons = [...card.querySelectorAll('.ui-thread-card-footer button')].map(b => b.getAttribute('data-testid'));
+    expect(buttons).toEqual(['disc-question-comment', 'disc-question-decline', 'disc-question-send']);
+    expect(screen.getByTestId('disc-question-send')).toHaveAttribute('data-primary', 'true');
+
+    fireEvent.click(screen.getByTestId('disc-question-option-b'));
+    const note = screen.getByTestId('disc-question-text');
+    fireEvent.change(note, { target: { value: 'Avec un délai' } });
+    fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true });
+
+    await waitFor(() => expect(answerMock).toHaveBeenCalledTimes(1));
+    expect(answerMock).toHaveBeenCalledWith('d-1', 'q-1', expect.objectContaining({
+      selected_option_ids: ['b'],
+      item_answers: [],
+      text: 'Avec un délai',
+    }));
+    // Resolved: folded to one line that names the answer and who gave it.
+    const line = await screen.findByTestId('thread-card-disclosure');
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    expect(line).toHaveTextContent('Réarmement explicite · Avec un délai — Romu');
+  });
+
   it('replaces the choice when only one is allowed, and accumulates when several are', async () => {
     renderCard();
     await screen.findByTestId('disc-question-q-1');
@@ -516,7 +545,7 @@ describe('DiscussionQuestionCard', () => {
 
     // The stale read lands, still saying "pending". It must change nothing.
     await act(async () => { releaseRead({ questions: [question()], pending_count: 1 }); });
-    expect(screen.getByTestId('disc-question-q-1')).toHaveAttribute('data-state', 'answered');
+    expect(screen.getByTestId('disc-question-q-1')).toHaveAttribute('data-detail', 'answered');
     expect(screen.queryByTestId('disc-question-send')).toBeNull();
   });
 
@@ -560,7 +589,7 @@ describe('DiscussionQuestionCard', () => {
 
     renderCard();
     const card = await screen.findByTestId('disc-question-q-1');
-    expect(card).toHaveAttribute('data-state', 'answered');
+    expect(card).toHaveAttribute('data-detail', 'answered');
     expect(screen.getByText('Réarmement explicite')).toBeInTheDocument();
     expect(screen.getByText('Avec un réarmement manuel.')).toBeInTheDocument();
     expect(screen.queryByTestId('disc-question-send')).toBeNull();

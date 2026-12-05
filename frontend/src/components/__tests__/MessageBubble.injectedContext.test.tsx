@@ -68,6 +68,20 @@ describe('MessageBody injected-context card', () => {
     expect(screen.getByText(/SECRET_PAYLOAD_LINE/)).toBeTruthy();
   });
 
+  // KT-1903 — a read-only ThreadCard that folds: named by its title, no state
+  // badge, its line count on the disclosure line.
+  it('is a read-only thread card folded to its line count', () => {
+    renderBody(`Intro.\n${MARK('ticket EW-7473', 'one\ntwo')}`);
+    const card = screen.getByRole('region', { name: /ticket EW-7473/ });
+    expect(card).toHaveClass('ui-thread-card');
+    expect(card).not.toHaveAttribute('data-state');
+    const line = screen.getByTestId('thread-card-disclosure');
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(line);
+    expect(line).toHaveAttribute('aria-expanded', 'true');
+    expect(card).toHaveTextContent('two');
+  });
+
   it('renders plain markdown (no card) when there is no marker', () => {
     const { container } = renderBody('# Heading\n\nplain.');
     expect(container.querySelector('.disc-injected-context')).toBeNull();

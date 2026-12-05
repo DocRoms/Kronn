@@ -114,7 +114,7 @@ describe('MarkdownContent — kronn-doc-data fence', () => {
 
     render(<MarkdownContent content={md} discussionId="disc-1" />);
 
-    expect(screen.getByRole('button', { name: /export csv/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'CSV' })).toContainElement(screen.getByRole('button', { name: 'disc.docExport.export' }));
     // Summary reflects the 2-row payload.
     expect(screen.getByText(/2 rows/)).toBeInTheDocument();
   });
@@ -134,7 +134,7 @@ describe('MarkdownContent — kronn-doc-data fence', () => {
 
     render(<MarkdownContent content={md} discussionId="disc-1" />);
 
-    expect(screen.getByRole('button', { name: /export xlsx/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'XLSX' })).toContainElement(screen.getByRole('button', { name: 'disc.docExport.export' }));
     expect(screen.getByText(/2 sheets, 3 rows/)).toBeInTheDocument();
   });
 
@@ -147,7 +147,7 @@ describe('MarkdownContent — kronn-doc-data fence', () => {
 
     render(<MarkdownContent content={md} discussionId="disc-1" />);
 
-    expect(screen.getByRole('button', { name: /export pptx/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'PPTX' })).toContainElement(screen.getByRole('button', { name: 'disc.docExport.export' }));
   });
 
   it('falls back to a normal <pre> on malformed JSON inside the fence', () => {

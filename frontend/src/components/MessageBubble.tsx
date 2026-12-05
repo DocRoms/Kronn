@@ -67,9 +67,10 @@ import { endsWithValidationSignal } from '../lib/validationSignal';
 import {
   Cpu, AlertTriangle, Zap, Loader2, Pause, Play,
   Key, Settings, Send, Pencil, RotateCcw, Check, Copy, Clock, ShieldCheck,
-  ChevronRight, ListTodo, User, Users, Trash2, Workflow,
-  Reply, Eye, EyeOff, Wrench, Paperclip, FileText, ArrowUpRight, Info, GitBranch,
+  ListTodo, User, Users, Trash2, Workflow,
+  Reply, Eye, EyeOff, Wrench, Paperclip, FileText, ArrowUpRight, Info, GitBranch, ClipboardList, KeyRound,
 } from 'lucide-react';
+import { ThreadCard } from './ui/ThreadCard';
 
 // Hoisted regexes (avoid creating new RegExp objects per message per render)
 /** Tooltip for the session-continuity marker: what happened, and why when known. */
@@ -1081,8 +1082,13 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           // KT-1490 — the one-click activation of a Quick Exec an agent saved inactive.
           <QuickExecActivationCard card={activationCard} />
         ) : executionContext ? (
-          <section className="disc-execution-context" aria-label={t('executionVariables.contextAria')}>
-            <div><strong>{executionContext.run_kind}</strong> · {new Date(executionContext.resolved_at).toLocaleString()}</div>
+          <ThreadCard
+            kind="execution-context"
+            className="disc-execution-context"
+            icon={<KeyRound />}
+            title={t('executionVariables.contextAria')}
+            meta={<><strong>{executionContext.run_kind}</strong> · {new Date(executionContext.resolved_at).toLocaleString()}</>}
+          >
             <div>{executionContext.purged ? t('executionVariables.purged') : t('executionVariables.encryptedMasked')}</div>
             <ul>
               {executionContext.variables.map(variable => (
@@ -1114,7 +1120,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               ))}
             </ul>
             {executionVariableError && <div role="alert">{executionVariableError}</div>}
-          </section>
+          </ThreadCard>
         ) : modelError ? (
           <div className="disc-model-error-content" data-testid="disc-model-error-content">
             <p>{modelError.summary}</p>
@@ -2315,23 +2321,19 @@ const InjectedContextCard = memo(({ title, body, discussionId }: { title: string
   const [open, setOpen] = useState(false);
   const lineCount = useMemo(() => body.trim().split('\n').length, [body]);
   return (
-    <div className="disc-injected-context">
-      <button
-        type="button"
-        className="disc-injected-context-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
-      >
-        <ChevronRight size={12} className="wf-chevron" data-expanded={open} />
-        <span className="disc-injected-context-label">📋 {t('disc.injectedContext')}{title ? ` · ${title}` : ''}</span>
-        {!open && <span className="disc-injected-context-meta">{t('disc.injectedContextLines', lineCount)}</span>}
-      </button>
-      {open && (
-        <div className="disc-injected-context-body">
-          <MarkdownContent content={body} discussionId={discussionId} />
-        </div>
-      )}
-    </div>
+    <ThreadCard
+      kind="injected-context"
+      className="disc-injected-context"
+      icon={<ClipboardList />}
+      title={title ? `${t('disc.injectedContext')} · ${title}` : t('disc.injectedContext')}
+      foldable
+      summary={t('disc.injectedContextLines', lineCount)}
+      expanded={open}
+      onExpandedChange={setOpen}
+    >
+      {/* Rendered only once opened: the payload can be long, and folded it is not read. */}
+      {open && <MarkdownContent content={body} discussionId={discussionId} />}
+    </ThreadCard>
   );
 });
 

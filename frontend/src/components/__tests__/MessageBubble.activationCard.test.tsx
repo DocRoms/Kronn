@@ -102,7 +102,8 @@ describe('the room activation card in a message', () => {
     expect(label.style.color).toContain('--kr-accent-ink');
   });
 
-  it('puts Activer and Refuser side by side, one size, primary then secondary', async () => {
+  // KT-1903 — a pending ThreadCard: Refuser, then Activer, the primary, on the right.
+  it('puts Refuser and Activer side by side, one size, the primary last', async () => {
     const content = '[kronn-activate: {"quick_exec_id":"qe-1","name":"Purge CDN","program":"fastly"}]';
     render(
       <I18nProvider>
@@ -111,10 +112,12 @@ describe('the room activation card in a message', () => {
     );
     const activate = await screen.findByRole('button', { name: /Activer/ });
     const refuse = screen.getByRole('button', { name: /Refuser/ });
-    expect(activate.className).toBe(refuse.className);
-    expect(activate.getAttribute('data-kind')).toBe('primary');
-    expect(refuse.getAttribute('data-kind')).toBe('secondary');
+    expect(activate.getAttribute('data-size')).toBe(refuse.getAttribute('data-size'));
+    expect(activate.getAttribute('data-primary')).toBe('true');
+    expect(refuse.hasAttribute('data-primary')).toBe(false);
     expect(activate.parentElement).toBe(refuse.parentElement);
+    expect(refuse.nextElementSibling).toBe(activate);
+    expect(screen.getByTestId('qe-activation-card')).toHaveAttribute('data-state', 'pending');
   });
 
   it('renders no card for the same text in an Agent or User message: only Kronn\'s System message is a card', async () => {

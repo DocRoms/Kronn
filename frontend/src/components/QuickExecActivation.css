@@ -1,7 +1,6 @@
 /* KT-1490 — activating a Quick Exec an agent saved inactive: the room card and
  * the notice a Page action or a workflow step shows. Tokens only. */
 
-.qe-activation-card,
 .qe-pending-activation {
   display: flex;
   flex-direction: column;
@@ -18,13 +17,6 @@
 /* The notice sits under an action card, not inside the room bubble. */
 .qe-pending-activation {
   margin: var(--kr-sp-4) var(--kr-sp-5) var(--kr-sp-5);
-}
-
-/* The room bubble already frames the card. */
-.qe-activation-card {
-  padding: var(--kr-sp-2) 0;
-  border: 0;
-  background: transparent;
 }
 
 .qe-activation-card__title,

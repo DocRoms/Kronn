@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { discussionPath } from '../lib/routes';
-import { AlertTriangle, CheckCircle2, ChevronDown, ExternalLink, FolderGit2, Loader2, Play, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FolderGit2, Loader2, Play, RotateCcw, X } from 'lucide-react';
+import { ThreadCard } from './ui/ThreadCard';
 import { discussionActions as discussionActionsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { WorkflowScopeSummary } from './WorkflowScope';
@@ -268,59 +269,95 @@ export function KronnActionCard<T extends KronnAction>({
   const showOutcome = current.state !== 'proposed'
     && Boolean(current.shared_run_id || resultDiscussionId);
 
-  return (
-    <section className="discussion-action-card" data-state={current.state} data-expanded={expanded} data-testid={`${testIdPrefix}-${current.id}`}>
-      <button
-        type="button"
-        className="discussion-action-card__toggle"
-        aria-expanded={expanded}
-        onClick={() => {
-          if (!expanded && current.state === 'proposed') setValues(initialValues(current));
-          setExpanded(!expanded);
-        }}
-      >
-        <span className="discussion-action-card__header">
-          <span className="discussion-action-card__heading">
-            <span className="discussion-action-card__eyebrow">{t('disc.action.proposal')}</span>
-            <span className="discussion-action-card__title-row">
-              <strong>{kindLabel} · {current.target_name}</strong>
-              {/* KT-582 — a card may target another project's Quick Prompt now.
-                  Saying which one is the condition for having lifted the guard
-                  that used to refuse it outright. */}
-              {current.project_name && (
-                <span className="discussion-action-card__project" data-testid="action-card-project">
-                  <FolderGit2 size={10} aria-hidden />
-                  {current.project_name}
-                </span>
-              )}
-              {row && (
-                <span
-                  className="discussion-action-card__row"
-                  data-testid="action-card-row"
-                  title={t('disc.action.row', rowText === row.raw ? row.raw : `${rowText} (${row.raw})`)}
-                >
-                  {/* Each part wraps as a unit in a narrow card. */}
-                  {row.parts.map((part, index) => (
-                    <Fragment key={index}>
-                      {index > 0 && ' · '}
-                      <span className="discussion-action-card__row-part">{part}</span>
-                    </Fragment>
-                  ))}
-                </span>
-              )}
-            </span>
-          </span>
-          <span className="discussion-action-card__state" data-state={current.state}>
-            {ACTIVE_STATES.has(current.state) && <Loader2 size={13} className="spin" aria-hidden />}
-            {current.state === 'succeeded' && <CheckCircle2 size={13} aria-hidden />}
-            {(current.state === 'failed' || current.state === 'preflight_failed') && <AlertTriangle size={13} aria-hidden />}
-            {current.state === 'cancelled' && <X size={13} aria-hidden />}
-            {t(`disc.action.state.${current.state}`)}
-          </span>
-          <ChevronDown size={14} className="discussion-action-card__chevron" aria-hidden />
-        </span>
-      </button>
+  const launch = () => {
+    // The run that follows is what the reader came for: the card stays open on it.
+    setExpanded(true);
+    void runOnce(() => operations.launch(current.id, {
+      variables: values,
+      bindings,
+      // Without a change the request stays exactly what it was before KT-1025.
+      ...(Object.keys(stepAgents).length > 0 ? { step_agents: stepAgents } : {}),
+    }));
+  };
+  const proposed = current.state === 'proposed';
+  // A folded card mounts nothing that polls: the run is followed once opened.
+  const open = proposed || expanded;
+  const failed = current.state === 'failed' || current.state === 'preflight_failed';
 
+  return (
+    <ThreadCard
+      kind="action"
+      className="discussion-action-card"
+      testId={`${testIdPrefix}-${current.id}`}
+      detail={current.state}
+      icon={<Play />}
+      title={`${kindLabel} · ${current.target_name}`}
+      state={proposed ? 'pending' : current.state === 'cancelled' ? 'refused' : 'resolved'}
+      stateLabel={t(`disc.action.state.${current.state}`)}
+      stateIcon={ACTIVE_STATES.has(current.state) ? <Loader2 className="spin" />
+        : current.state === 'succeeded' ? <CheckCircle2 />
+        : failed ? <AlertTriangle />
+        : current.state === 'cancelled' ? <X />
+        : undefined}
+      meta={(current.project_name || row) && (
+        <>
+          {/* KT-582 — a card may target another project's Quick Prompt now.
+              Saying which one is the condition for having lifted the guard
+              that used to refuse it outright. */}
+          {current.project_name && (
+            <span className="discussion-action-card__project" data-testid="action-card-project">
+              <FolderGit2 size={10} aria-hidden />
+              {current.project_name}
+            </span>
+          )}
+          {row && (
+            <span
+              className="discussion-action-card__row"
+              data-testid="action-card-row"
+              title={t('disc.action.row', rowText === row.raw ? row.raw : `${rowText} (${row.raw})`)}
+            >
+              {/* Each part wraps as a unit in a narrow card. */}
+              {row.parts.map((part, index) => (
+                <Fragment key={index}>
+                  {index > 0 && ' · '}
+                  <span className="discussion-action-card__row-part">{part}</span>
+                </Fragment>
+              ))}
+            </span>
+          )}
+        </>
+      )}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      actions={[
+        ...(proposed ? [{
+          label: t('common.cancel'),
+          onClick: () => void runOnce(() => operations.cancel(current.id)),
+          disabled: busy,
+          testId: 'action-card-cancel',
+        }] : []),
+        ...(terminal && resultDiscussionId && !showOutcome ? [{
+          label: t('disc.action.openDiscussion'),
+          icon: <ExternalLink />,
+          onClick: () => onOpenDiscussion(resultDiscussionId),
+          buttonProps: newTabClickProps(discussionPath(resultDiscussionId)),
+        }] : []),
+      ]}
+      primary={proposed ? {
+        label: t('disc.action.launch'),
+        icon: <Play />,
+        onClick: launch,
+        disabled: missingRequired || stalePageSource,
+        busy,
+        testId: 'action-card-launch',
+      } : terminal && relaunch && current.state !== 'cancelled' ? {
+        label: t('disc.action.relaunch'),
+        icon: <RotateCcw />,
+        onClick: () => void runOnce(() => relaunch(current)),
+        disabled: busy,
+        testId: 'action-card-relaunch',
+      } : undefined}
+    >
       {!ACTIVE_STATES.has(current.state) && (
         <PendingActivationNotice
           items={pendingActivation.items}
@@ -330,7 +367,7 @@ export function KronnActionCard<T extends KronnAction>({
         />
       )}
 
-      {expanded && current.state === 'proposed' && current.values.length > 0 && (
+      {proposed && current.values.length > 0 && (
         <div className="discussion-action-card__fields">
           {editableValues.map(value => {
             const provenance = provenanceLabel(value, t, boundText(value.name));
@@ -393,10 +430,10 @@ export function KronnActionCard<T extends KronnAction>({
         </div>
       )}
 
-      {expanded && current.state === 'proposed' && current.kind === 'workflow' && (
+      {proposed && current.kind === 'workflow' && (
         <WorkflowScopeSummary workflowId={current.target_id} t={t} />
       )}
-      {expanded && current.state === 'proposed' && current.kind === 'workflow' && (
+      {proposed && current.kind === 'workflow' && (
         <WorkflowStepAgents
           workflowId={current.target_id}
           value={stepAgents}
@@ -405,17 +442,17 @@ export function KronnActionCard<T extends KronnAction>({
         />
       )}
 
-      {expanded && current.state === 'launching' && !current.shared_run_id && (
+      {open && current.state === 'launching' && !current.shared_run_id && (
         <p className="discussion-action-card__starting" role="status" data-testid="action-card-starting">
           <Loader2 size={13} className="spin" aria-hidden /> {t('disc.action.starting')}
         </p>
       )}
       {/* Never compact: while a run is going is exactly when its steps, the
           step in progress and the elapsed time are what the reader came for. */}
-      {expanded && current.shared_run_id && (
+      {open && current.shared_run_id && (
         <RunStatusCard runId={current.shared_run_id} />
       )}
-      {expanded && showOutcome && (
+      {open && showOutcome && (
         // A result discussion is the product itself (a Quick Prompt); a run
         // without one produced whatever its steps opened (a workflow).
         <RunOutcomePanel
@@ -427,72 +464,22 @@ export function KronnActionCard<T extends KronnAction>({
         />
       )}
 
-      {expanded && stalePageSource && (
+      {stalePageSource && (
         <p className="discussion-action-card__diagnostic" role="status">
           <AlertTriangle size={13} aria-hidden /> {t(
-            current.state === 'proposed'
+            proposed
               ? 'disc.action.unavailablePageAction'
               : 'disc.action.stalePageSource',
           )}
         </p>
       )}
-      {expanded && current.diagnostic && (
+      {current.diagnostic && (
         <p className="discussion-action-card__diagnostic" role="alert">
           <AlertTriangle size={13} aria-hidden /> {current.diagnostic}
         </p>
       )}
-      {expanded && error && <p className="discussion-action-card__diagnostic" role="alert">{error}</p>}
-
-      {expanded && <footer className="discussion-action-card__actions">
-        {current.state === 'proposed' && (
-          <>
-            <button
-              type="button"
-              className="discussion-action-card__cancel"
-              disabled={busy}
-              onClick={() => void runOnce(() => operations.cancel(current.id))}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="discussion-action-card__launch"
-              disabled={busy || missingRequired || stalePageSource}
-              onClick={() => void runOnce(() => operations.launch(current.id, {
-                variables: values,
-                bindings,
-                // Without a change the request stays exactly what it was before KT-1025.
-                ...(Object.keys(stepAgents).length > 0 ? { step_agents: stepAgents } : {}),
-              }))}
-            >
-              {busy ? <Loader2 size={13} className="spin" aria-hidden /> : <Play size={13} aria-hidden />}
-              {t('disc.action.launch')}
-            </button>
-          </>
-        )}
-        {terminal && resultDiscussionId && !showOutcome && (
-          <button
-            type="button"
-            className="discussion-action-card__open"
-            {...newTabClickProps(discussionPath(resultDiscussionId))}
-            onClick={() => onOpenDiscussion(resultDiscussionId)}
-          >
-            <ExternalLink size={13} aria-hidden /> {t('disc.action.openDiscussion')}
-          </button>
-        )}
-        {terminal && relaunch && current.state !== 'cancelled' && (
-          <button
-            type="button"
-            className="discussion-action-card__launch"
-            disabled={busy}
-            data-testid="action-card-relaunch"
-            onClick={() => void runOnce(() => relaunch(current))}
-          >
-            <RotateCcw size={13} aria-hidden /> {t('disc.action.relaunch')}
-          </button>
-        )}
-      </footer>}
-    </section>
+      {error && <p className="discussion-action-card__diagnostic" role="alert">{error}</p>}
+    </ThreadCard>
   );
 }
 

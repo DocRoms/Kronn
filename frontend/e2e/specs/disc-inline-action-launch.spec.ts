@@ -59,9 +59,9 @@ test.describe('Discussion inline action — launch', () => {
 
     const card = page.locator('[data-testid^="discussion-action-"]');
     await expect(card).toBeVisible();
-    await card.locator('.discussion-action-card__toggle').click();
-    await card.locator('.discussion-action-card__launch').click();
+    // KT-1903 — a proposed card is open: Launch is its primary.
+    await card.getByTestId('action-card-launch').click();
 
-    await expect(card).toHaveAttribute('data-state', 'succeeded', { timeout: 10_000 });
+    await expect(card).toHaveAttribute('data-detail', 'succeeded', { timeout: 10_000 });
   });
 });

@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { FileText, FileDown, Loader2, ExternalLink, Maximize2, Minimize2 } from 'lucide-react';
+import { FileText, FileDown, FilePlus2, ExternalLink, Maximize2, Minimize2 } from 'lucide-react';
 import { docs as docsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { useDocArtifact } from '../hooks/useDocArtifact';
 import { DocPreviewArtifact } from './DocPreviewArtifact';
+import { IconButton } from './ui/IconButton';
+import { ThreadCard, type ThreadCardAction } from './ui/ThreadCard';
 
 interface DocPreviewProps {
   /** Full HTML document composed by the agent — used both for the live
@@ -41,6 +44,7 @@ export function DocPreview({ html, discussionId, sourceMessageId }: DocPreviewPr
     | { kind: 'error'; message: string };
   const [pdfState, setPdfState] = useState<GenState>({ kind: 'idle' });
   const [docxState, setDocxState] = useState<GenState>({ kind: 'idle' });
+  const artifact = useDocArtifact(html, discussionId, sourceMessageId ?? '');
 
   // Inject HTML into the sandboxed iframe via srcdoc — same-origin-style
   // rendering without contaminating our document tree. srcdoc is set
@@ -93,64 +97,64 @@ export function DocPreview({ html, discussionId, sourceMessageId }: DocPreviewPr
     }
   };
 
+  const toggleLabel = t(expanded ? 'disc.docPreviewCollapse' : 'disc.docPreviewExpand');
+  const generating = pdfState.kind === 'loading' || docxState.kind === 'loading';
+  // Every action in the footer: the Artifact and DOCX, then PDF on the right.
+  const actions: ThreadCardAction[] = [];
+  if (sourceMessageId && !artifact.page && !artifact.editing) {
+    actions.push({
+      label: t('disc.docArtifactCreate'),
+      icon: <FilePlus2 />,
+      onClick: () => artifact.start(t('disc.docArtifactDefaultTitle')),
+      buttonProps: { ref: artifact.startRef },
+    });
+  }
+  actions.push({
+    label: 'DOCX',
+    icon: <FileDown />,
+    onClick: () => runExport('docx', setDocxState),
+    busy: docxState.kind === 'loading',
+  });
   return (
-    <div className="doc-preview" data-expanded={expanded}>
-      <div className="doc-preview-header">
-        <span className="doc-preview-header-label">
-          <FileText size={12} />
-          <span>Preview</span>
-        </span>
-        <button
-          type="button"
-          className="doc-preview-expand-btn"
-          aria-label={t(expanded ? 'disc.docPreviewCollapse' : 'disc.docPreviewExpand')}
+    <ThreadCard
+      kind="doc-preview"
+      className="doc-preview"
+      icon={<FileText />}
+      title={t('disc.docPreview.title')}
+      meta={(
+        <IconButton
+          size="sm"
+          label={toggleLabel}
           aria-expanded={expanded}
-          title={t(expanded ? 'disc.docPreviewCollapse' : 'disc.docPreviewExpand')}
+          icon={expanded ? <Minimize2 /> : <Maximize2 />}
           onClick={() => setExpanded(value => !value)}
-        >
-          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-        </button>
-      </div>
-      <iframe
-        ref={iframeRef}
-        className="doc-preview-iframe"
-        // `allow-same-origin` is intentionally absent — without it,
-        // scripts can't touch cookies/localStorage and can't navigate
-        // top. `allow-forms` is also off so a submit button can't
-        // exfiltrate. The preview is viewing-only.
-        sandbox=""
-        title="Document preview"
-      />
-      <div className="doc-preview-actions">
-        <button
-          type="button"
-          className="doc-preview-btn"
-          onClick={() => runExport('pdf', setPdfState)}
-          disabled={pdfState.kind === 'loading'}
-        >
-          {pdfState.kind === 'loading' ? (
-            <><Loader2 size={11} className="doc-preview-spinner" /> Generating…</>
-          ) : (
-            <><FileDown size={11} /> PDF</>
-          )}
-        </button>
-        <button
-          type="button"
-          className="doc-preview-btn"
-          onClick={() => runExport('docx', setDocxState)}
-          disabled={docxState.kind === 'loading'}
-        >
-          {docxState.kind === 'loading' ? (
-            <><Loader2 size={11} className="doc-preview-spinner" /> Generating…</>
-          ) : (
-            <><FileDown size={11} /> DOCX</>
-          )}
-        </button>
+        />
+      )}
+      actions={actions}
+      primary={{
+        label: 'PDF',
+        icon: <FileDown />,
+        onClick: () => runExport('pdf', setPdfState),
+        busy: pdfState.kind === 'loading',
+      }}
+      footerNote={generating ? t('disc.docExport.generating') : undefined}
+    >
+      <div className="doc-preview-frame" data-expanded={expanded}>
+        <iframe
+          ref={iframeRef}
+          className="doc-preview-iframe"
+          // `allow-same-origin` is intentionally absent — without it,
+          // scripts can't touch cookies/localStorage and can't navigate
+          // top. `allow-forms` is also off so a submit button can't
+          // exfiltrate. The preview is viewing-only.
+          sandbox=""
+          title={t('disc.docPreview.title')}
+        />
       </div>
       {/* Result rows — one per format that has generated something.
           Order is stable (PDF first, DOCX second) so the UI reads
           deterministically even when the user exports both. */}
-      {sourceMessageId && <DocPreviewArtifact html={html} discussionId={discussionId} sourceMessageId={sourceMessageId} />}
+      {sourceMessageId && <DocPreviewArtifact artifact={artifact} />}
       {pdfState.kind === 'ready' && (
         <a
           className="doc-preview-download"
@@ -183,7 +187,7 @@ export function DocPreview({ html, discussionId, sourceMessageId }: DocPreviewPr
       {docxState.kind === 'error' && (
         <div className="doc-preview-error">{docxState.message}</div>
       )}
-    </div>
+    </ThreadCard>
   );
 }
 

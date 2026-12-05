@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Send } from 'lucide-react';
+import { MessageCircleQuestionMark, Send } from 'lucide-react';
+import { ThreadCard } from './ui/ThreadCard';
 import type { AgentQuestion } from '../lib/agent-question-parse';
 import { shortcutLabel } from '../lib/platformKeys';
 import { composeAnswers } from '../lib/agent-question-parse';
@@ -55,15 +56,25 @@ function AgentQuestionFields({ questions, onSubmit, t }: Props) {
     onSubmit(reply);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && allRequired) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
+  // KT-1903 — Ctrl/Cmd+Enter in a field is the card's: it runs the primary.
   return (
-    <div className="agent-question-form" data-testid="agent-question-form" onKeyDown={handleKeyDown}>
+    <ThreadCard
+      kind="agent-questions"
+      className="agent-question-form"
+      testId="agent-question-form"
+      icon={<MessageCircleQuestionMark />}
+      title={t('agentQuestions.title')}
+      state="pending"
+      stateLabel={t('ui.threadCard.state.pending')}
+      footerNote={<span className="agent-question-form-shortcut">{shortcutLabel('modEnter', t)}</span>}
+      primary={{
+        label: t('agentQuestions.submit'),
+        icon: <Send />,
+        onClick: handleSubmit,
+        disabled: !allRequired,
+        buttonProps: { title: allRequired ? t('agentQuestions.submit') : t('agentQuestions.fillAll') },
+      }}
+    >
       <p className="agent-question-form-hint">{t('agentQuestions.hint')}</p>
       <div className="agent-question-form-fields">
         {questions.map(q => (
@@ -82,16 +93,6 @@ function AgentQuestionFields({ questions, onSubmit, t }: Props) {
           </label>
         ))}
       </div>
-      <button
-        type="button"
-        className="agent-question-form-submit"
-        onClick={handleSubmit}
-        disabled={!allRequired}
-        title={allRequired ? t('agentQuestions.submit') : t('agentQuestions.fillAll')}
-      >
-        <Send size={12} /> {t('agentQuestions.submit')}
-        <span className="agent-question-form-shortcut">{shortcutLabel('modEnter', t)}</span>
-      </button>
-    </div>
+    </ThreadCard>
   );
 }

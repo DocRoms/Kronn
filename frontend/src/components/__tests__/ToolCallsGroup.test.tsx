@@ -12,9 +12,13 @@
 // file focuses on the React rendering + interaction surface only.
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { ToolCallsGroup } from '../ToolCallsGroup';
 import type { DiscussionMessage } from '../../types/generated';
+
+// KT-1903 — each sub-banner is a foldable ThreadCard: its toggle is the card's disclosure line.
+const toggleOf = (suffix: string) =>
+  within(screen.getByTestId(`tool-calls-subbanner-${suffix}`)).getByTestId('thread-card-disclosure');
 
 function mkMsg(content: string, timestamp: string, idSuffix: string): DiscussionMessage {
   return {
@@ -64,7 +68,7 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
     render(<ToolCallsGroup messages={msgs} t={t} />);
     const sub = screen.getByTestId('tool-calls-subbanner-kronn');
     expect(sub.getAttribute('data-expanded')).toBe('false');
-    expect(sub.getAttribute('data-source')).toBe('kronn-internal');
+    expect(sub.getAttribute('data-detail')).toBe('kronn-internal');
     // Title with count interpolated.
     expect(sub.textContent).toContain('disc.toolCallsTitle:5');
     expect(sub.textContent).toContain('qa_run ×3');
@@ -108,7 +112,7 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
       mkMsg('[kronn-internal: api_call({"endpoint": "/x"})]', '2026-05-22T15:00:01Z', '2'),
     ];
     render(<ToolCallsGroup messages={msgs} t={t} />);
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     const list = screen.getByTestId('tool-calls-list-kronn');
     expect(list).toBeInTheDocument();
     expect(list.textContent).toContain('qa_run');
@@ -120,9 +124,9 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
   it('collapses again on second click (toggle behaviour)', () => {
     const msgs = [mkMsg('[kronn-internal: qa_list()]', '2026-05-22T15:00:00Z', '1')];
     render(<ToolCallsGroup messages={msgs} t={t} />);
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     expect(screen.getByTestId('tool-calls-list-kronn')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     expect(screen.queryByTestId('tool-calls-list-kronn')).toBeNull();
   });
 
@@ -149,7 +153,7 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
       ),
     ];
     render(<ToolCallsGroup messages={msgs} t={t} />);
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     const list = screen.getByTestId('tool-calls-list-kronn');
     expect(list.textContent).toContain('disc.kronnToolResult');
     expect(list.textContent).toContain('"status": "ok"');
@@ -158,7 +162,7 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
   it('hides the result block when no payload was captured (read-only tools)', () => {
     const msgs = [mkMsg('[kronn-internal: qa_list()]', '2026-05-22T15:00:00Z', '1')];
     render(<ToolCallsGroup messages={msgs} t={t} />);
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     const list = screen.getByTestId('tool-calls-list-kronn');
     expect(list.textContent).not.toContain('disc.kronnToolResult');
   });
@@ -166,7 +170,7 @@ describe('ToolCallsGroup — Kronn-MCP sub-banner', () => {
   it('aria-expanded mirrors the visual state for screen readers', () => {
     const msgs = [mkMsg('[kronn-internal: qa_list()]', '2026-05-22T15:00:00Z', '1')];
     render(<ToolCallsGroup messages={msgs} t={t} />);
-    const toggle = screen.getByTestId('tool-calls-toggle-kronn');
+    const toggle = toggleOf('kronn');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -184,7 +188,7 @@ describe('ToolCallsGroup — agent-native sub-banner', () => {
     ];
     render(<ToolCallsGroup messages={msgs} t={t} />);
     const sub = screen.getByTestId('tool-calls-subbanner-native');
-    expect(sub.getAttribute('data-source')).toBe('agent-native');
+    expect(sub.getAttribute('data-detail')).toBe('agent-native');
     expect(sub.textContent).toContain('disc.toolCallsNativeTitle:3');
     expect(sub.textContent).toContain('Read ×2');
     expect(sub.textContent).toContain('Bash');
@@ -216,12 +220,12 @@ describe('ToolCallsGroup — agent-native sub-banner', () => {
     ];
     render(<ToolCallsGroup messages={msgs} t={t} />);
     // Expand ONLY the kronn one.
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-kronn'));
+    fireEvent.click(toggleOf('kronn'));
     expect(screen.getByTestId('tool-calls-list-kronn')).toBeInTheDocument();
     // Native list MUST stay collapsed — independent state.
     expect(screen.queryByTestId('tool-calls-list-native')).toBeNull();
     // Now flip the native one.
-    fireEvent.click(screen.getByTestId('tool-calls-toggle-native'));
+    fireEvent.click(toggleOf('native'));
     expect(screen.getByTestId('tool-calls-list-native')).toBeInTheDocument();
     // Kronn stays expanded.
     expect(screen.getByTestId('tool-calls-list-kronn')).toBeInTheDocument();
@@ -306,8 +310,8 @@ describe('ToolCallsGroup — defensive scenarios', () => {
     expect(screen.getByTestId('tool-calls-group')).toBeInTheDocument();
     expect(screen.getByTestId('tool-calls-subbanner-kronn')).toBeInTheDocument();
     expect(screen.getByTestId('tool-calls-subbanner-native')).toBeInTheDocument();
-    expect(screen.getByTestId('tool-calls-toggle-kronn')).toBeInTheDocument();
-    expect(screen.getByTestId('tool-calls-toggle-native')).toBeInTheDocument();
+    expect(toggleOf('kronn')).toBeInTheDocument();
+    expect(toggleOf('native')).toBeInTheDocument();
   });
 });
 

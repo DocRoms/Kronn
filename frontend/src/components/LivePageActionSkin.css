@@ -16,18 +16,14 @@
   font-family: var(--kac-font, inherit);
 }
 
-.live-page-action-skin .discussion-action-card__toggle { font-family: inherit; }
+.live-page-action-skin .ui-thread-card-disclosure { font-family: inherit; }
 
-.live-page-action-skin .discussion-action-card[data-expanded='true'] .discussion-action-card__header {
-  border-bottom-color: var(--kac-border, var(--kr-border-subtle));
-}
-
-.live-page-action-skin .discussion-action-card__eyebrow { color: var(--kac-accent-ink, var(--kac-text, var(--kr-accent))); }
-.live-page-action-skin .discussion-action-card__title-row strong,
+.live-page-action-skin .ui-thread-card-icon { color: var(--kac-accent-ink, var(--kac-text, var(--kr-accent))); }
+.live-page-action-skin .ui-thread-card-title,
 .live-page-action-skin .discussion-action-card__label,
 .live-page-action-skin .discussion-action-card__resolved-list strong { color: var(--kac-text, var(--kr-text-primary)); }
 
-.live-page-action-skin .discussion-action-card__chevron,
+.live-page-action-skin .ui-thread-card-disclosure,
 .live-page-action-skin .discussion-action-card__field small,
 .live-page-action-skin .discussion-action-card__resolved-list span,
 .live-page-action-skin .discussion-action-card__resolved-list small,
@@ -75,19 +71,18 @@
 }
 
 /* The state chip and the diagnostics keep Kronn's own opaque backgrounds. */
-.live-page-action-skin .discussion-action-card__state { border-radius: var(--kac-radius, var(--kr-radius-pill)); }
+.live-page-action-skin .ui-thread-card-state { border-radius: var(--kac-radius, var(--kr-radius-pill)); }
 .live-page-action-skin .discussion-action-card__diagnostic {
   background: color-mix(in srgb, var(--kr-danger) 8%, var(--kr-bg-surface));
   border-radius: var(--kac-radius, var(--kr-radius-md));
 }
 
-.live-page-action-skin .discussion-action-card__actions button {
+.live-page-action-skin .ui-thread-card-footer button {
   border-width: var(--kac-border-width, 1px);
   border-radius: var(--kac-radius, var(--kr-radius-md));
   font-family: inherit;
 }
-.live-page-action-skin .discussion-action-card__actions button.discussion-action-card__launch,
-.live-page-action-skin .discussion-action-card__actions button.discussion-action-card__open {
+.live-page-action-skin .ui-thread-card-footer button.ui-thread-card-primary {
   color: var(--kac-accent-text, var(--kr-text-on-accent));
   background: var(--kac-accent, var(--kr-accent));
   border-color: var(--kac-border, var(--kac-accent, var(--kr-accent))) !important;

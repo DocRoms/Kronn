@@ -32,7 +32,8 @@
 //   Agent: <reply>
 
 import { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Cog, Wrench } from 'lucide-react';
+import { ThreadCard } from './ui/ThreadCard';
 import type { DiscussionMessage } from '../types/generated';
 import {
   parseKronnToolMessage,
@@ -142,72 +143,27 @@ function ToolCallsSubBanner({ source, pairs, t, testIdSuffix }: ToolCallsSubBann
   // gets fed back to the LLM), so it would be a lie there.
   const isKronn = source === 'kronn-internal';
   const titleKey = isKronn ? 'disc.toolCallsTitle' : 'disc.toolCallsNativeTitle';
-  const icon = isKronn ? '🔧' : '⚙';
 
   return (
-    <div
+    <ThreadCard
+      kind="tool-calls"
       className="disc-tool-calls-subbanner"
-      data-testid={`tool-calls-subbanner-${testIdSuffix}`}
-      data-source={source}
-      data-expanded={expanded}
-      style={{
-        margin: '4px 0',
-        padding: '8px 12px',
-        borderRadius: 'var(--kr-radius-md, 6px)',
-        background: 'var(--kr-bg-card-subtle, transparent)',
-        border: '1px solid var(--kr-border-subtle, transparent)',
-        fontSize: 12,
-        // Native banner ghosted slightly so the Kronn one stands out
-        // when both are shown side-by-side.
-        opacity: isKronn ? 1 : 0.86,
-      }}
+      testId={`tool-calls-subbanner-${testIdSuffix}`}
+      detail={source}
+      icon={isKronn ? <Wrench /> : <Cog />}
+      title={t(titleKey, total)}
+      foldable
+      summary={durationLabel ? `${summary} · ~${durationLabel}` : summary}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
     >
-      <button
-        type="button"
-        className="disc-tool-calls-header"
-        data-testid={`tool-calls-toggle-${testIdSuffix}`}
-        onClick={() => setExpanded(v => !v)}
-        aria-expanded={expanded}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          width: '100%',
-          background: 'transparent',
-          border: 'none',
-          padding: 0,
-          color: 'var(--kr-text-secondary)',
-          cursor: 'pointer',
-          fontSize: 12,
-          textAlign: 'left',
-        }}
-      >
-        <ChevronRight
-          size={10}
-          style={{
-            transition: 'transform 120ms',
-            transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
-            flexShrink: 0,
-          }}
-          aria-hidden="true"
-        />
-        <span aria-hidden="true">{icon}</span>
-        <span className="font-semibold">{t(titleKey, total)}</span>
-        <span style={{ color: 'var(--kr-text-ghost)' }}>—</span>
-        <span style={{ color: 'var(--kr-text-ghost)', flexGrow: 1 }}>{summary}</span>
-        {durationLabel && (
-          <span style={{ color: 'var(--kr-text-ghost)', flexShrink: 0 }}>
-            ~{durationLabel}
-          </span>
-        )}
-      </button>
       {expanded && (
         <ul
           className="disc-tool-calls-list"
           data-testid={`tool-calls-list-${testIdSuffix}`}
           style={{
             listStyle: 'none',
-            margin: '6px 0 0 16px',
+            margin: 0,
             padding: 0,
             display: 'flex',
             flexDirection: 'column',
@@ -263,6 +219,6 @@ function ToolCallsSubBanner({ source, pairs, t, testIdSuffix }: ToolCallsSubBann
           ))}
         </ul>
       )}
-    </div>
+    </ThreadCard>
   );
 }

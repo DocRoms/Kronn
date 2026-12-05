@@ -1,0 +1,192 @@
+/* KT-1903 — ThreadCard. A pending card takes the attention colour on its
+   inline-start border and a low tint (KT-1867: waiting is not failing); a
+   resolved or refused one, a read-only one, the neutral surface. The text
+   stays in a text colour in every state. */
+
+.ui-thread-card {
+  --ui-thread-card-edge: var(--kr-border-medium);
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  margin: var(--kr-space-2) 0;
+  padding: var(--kr-space-3) var(--kr-space-4);
+  color: var(--kr-text-primary);
+  background-color: var(--kr-bg-surface);
+  border: 1px solid var(--kr-border-subtle);
+  border-inline-start: var(--kr-space-1) solid var(--ui-thread-card-edge);
+  border-radius: var(--kr-radius-surface);
+}
+
+.ui-thread-card[data-state="pending"] {
+  --ui-thread-card-edge: var(--kr-status-warning);
+  background-color: rgba(var(--kr-warning-rgb), 0.06);
+  border-color: rgba(var(--kr-warning-rgb), 0.32);
+  border-inline-start-color: var(--ui-thread-card-edge);
+}
+
+.ui-thread-card:focus {
+  outline: none;
+}
+
+.ui-thread-card:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 2px;
+}
+
+.ui-thread-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+  min-width: 0;
+}
+
+.ui-thread-card-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--kr-text-secondary);
+}
+
+.ui-thread-card[data-state="pending"] .ui-thread-card-icon {
+  color: var(--kr-status-warning);
+}
+
+.ui-thread-card-icon svg {
+  width: var(--kr-space-4);
+  height: var(--kr-space-4);
+}
+
+.ui-thread-card-title {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--kr-type-md);
+  font-weight: var(--kr-weight-semibold);
+  line-height: 1.3;
+  color: var(--kr-text-primary);
+}
+
+/* A long title wraps beside its icon rather than below it; the badge may wrap. */
+.ui-thread-card-icon + .ui-thread-card-title {
+  max-width: calc(100% - var(--kr-space-4) - var(--kr-space-2));
+}
+
+.ui-thread-card-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-1);
+  min-width: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+/* The folded line: the answer on what is left of the header's row, cut with
+   an ellipsis; the chevron says it opens. Narrow enough to sit beside the
+   badge on a phone. */
+.ui-thread-card-disclosure {
+  display: inline-flex;
+  flex: 1 1 6rem;
+  align-items: center;
+  gap: var(--kr-space-2);
+  min-width: 0;
+  min-height: var(--kr-control-h-sm);
+  padding: 0 var(--kr-space-2);
+  font-family: inherit;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--kr-radius-control);
+  cursor: pointer;
+}
+
+.ui-thread-card-disclosure:hover {
+  color: var(--kr-text-primary);
+  background-color: var(--kr-bg-hover);
+}
+
+.ui-thread-card-disclosure:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 1px;
+}
+
+.ui-thread-card-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-thread-card-chevron {
+  flex-shrink: 0;
+  width: var(--kr-space-4);
+  height: var(--kr-space-4);
+  transition: transform var(--kr-duration-fast) ease-out;
+}
+
+.ui-thread-card-disclosure[aria-expanded="true"] .ui-thread-card-chevron {
+  transform: rotate(180deg);
+}
+
+.ui-thread-card-fold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-3);
+  min-width: 0;
+}
+
+.ui-thread-card-fold[hidden] {
+  display: none;
+}
+
+.ui-thread-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  min-width: 0;
+  font-size: var(--kr-type-md);
+  overflow-wrap: anywhere;
+}
+
+/* Secondary actions, then the primary: always last, on the right. */
+.ui-thread-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--kr-space-2);
+}
+
+.ui-thread-card-note {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.ui-thread-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--kr-space-2);
+  margin-inline-start: auto;
+}
+
+/* KT-1899 — the primary is tinted, not solid: Send, in the composer, is the
+   discussion's one solid button. */
+.ui-button.ui-thread-card-primary {
+  font-weight: var(--kr-weight-semibold);
+  color: var(--kr-accent-ink);
+  background-color: var(--kr-accent-bg);
+  border-color: var(--kr-accent-border);
+}
+
+@media (pointer: coarse) {
+  .ui-thread-card-disclosure {
+    min-height: var(--kr-control-h-touch);
+  }
+}

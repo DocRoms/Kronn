@@ -483,7 +483,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'demo-exports',
     page: 'discussions',
-    selector: '.doc-preview-actions',
+    selector: '.doc-preview .ui-thread-card-footer',
     titleKey: 'tour.demoExports.title',
     descKey: 'tour.demoExports.desc',
     position: 'top',
