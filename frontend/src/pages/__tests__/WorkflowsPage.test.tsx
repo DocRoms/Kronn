@@ -282,18 +282,15 @@ const chooseAutomationAction = (name: string) => {
   fireEvent.click(within(dialog).getByRole('button', { name }));
 };
 
-/** Opens the list's filter panel (KT-1893), where the chips live. */
+/** Opens the list's Filter popover (KT-1894) and returns it. */
 const openAutomationFilters = () => {
-  const button = screen.getByRole('button', { name: 'Filtrer les automatisations' });
+  const button = screen.getByRole('button', { name: 'Filtres' });
   if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+  return screen.getByRole('dialog', { name: 'Filtres' });
 };
 
-/** The type chip of the filter panel (KT-916): it reads the chosen type
- *  (`data-value`, "Tout" by default) and opens the list of types. */
-const automationTypeChip = () => {
-  openAutomationFilters();
-  return screen.getByRole('button', { name: /^Type d’automatisation : / });
-};
+/** The Type choice of the Filter popover (KT-916, KT-1894): '' is « Tout ». */
+const automationTypeSelect = () => within(openAutomationFilters()).getByRole('combobox', { name: 'Type' }) as HTMLSelectElement;
 
 /** Chooses a "Grouper par" entry of the bar's "…" menu (KT-1893). */
 const chooseAutomationGroupBy = (name: string) => {
@@ -315,18 +312,11 @@ const checkedAutomationGroupBy = () => {
 const automationSection = (id: string) => document.querySelector<HTMLElement>(`.collection-shell-sections [data-section-id="${id}"]`)!;
 const automationSectionToggle = (id: string) => automationSection(id).querySelector<HTMLElement>('.collection-section-toggle')!;
 
-/** The list of types, opened from the chip on demand. */
-const automationTypeList = () => {
-  if (!screen.queryByRole('listbox', { name: 'Filtre par type d’automatisation' })) {
-    fireEvent.click(automationTypeChip());
-  }
-  return screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
-};
-
-/** Picks a type by the label of its row, e.g. `/Quick Prompts \(1\)/`. */
+/** Picks a type by the label of its option, e.g. `/Quick Prompts \(1\)/`. */
 const chooseAutomationType = async (label: RegExp | string) => {
-  const option = within(automationTypeList()).getByRole('option', { name: label });
-  await act(async () => { fireEvent.click(option); });
+  const select = automationTypeSelect();
+  const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement;
+  await act(async () => { fireEvent.change(select, { target: { value: option.value } }); });
 };
 
 describe('WorkflowsPage', () => {
@@ -498,31 +488,30 @@ describe('WorkflowsPage', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     // Top to bottom: title row, search with its filter button, then the list;
-    // the chips wait in a closed panel, so the list gains their lines (KT-1893).
+    // the filters wait in a closed popover, so the list keeps its lines (KT-1894).
     const titlebar = sidebar.querySelector('.collection-shell-titlebar') as HTMLElement;
     const header = sidebar.querySelector('.collection-shell-header') as HTMLElement;
     expect(titlebar.nextElementSibling).toBe(header);
     expect(header.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
-    expect(sidebar.querySelector('.automation-controls')).toBeNull();
-    const search = within(header).getByRole('textbox', { name: 'Rechercher une automatisation…' });
+    const search = within(header).getByRole('searchbox', { name: 'Rechercher une automatisation…' });
     expect(search).toHaveAttribute('aria-keyshortcuts', '/');
     // One filter button beside the search; the order is in the "…" menu.
-    const filterButton = within(header).getByRole('button', { name: 'Filtrer les automatisations' });
+    const filterButton = within(header).getByRole('button', { name: 'Filtres' });
     expect(within(header).getAllByRole('button')).toEqual([filterButton]);
     expect(filterButton).toHaveAttribute('data-tour-id', 'automation-filters');
     expect(filterButton).toHaveAttribute('aria-expanded', 'false');
     expect(filterButton).not.toHaveAttribute('aria-controls');
 
     fireEvent.click(filterButton);
-    const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
-    expect(header.nextElementSibling).toBe(controls);
-    expect(controls.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
+    const controls = screen.getByRole('dialog', { name: 'Filtres' });
+    // The popover floats over the list: the list starts right under the field.
+    expect(controls.closest('.collection-shell-header')).toBe(header);
+    expect(header.nextElementSibling).toBe(sidebar.querySelector('.collection-shell-sections'));
     expect(filterButton).toHaveAttribute('aria-expanded', 'true');
-    expect(filterButton).toHaveAttribute('aria-controls', 'automation-filter-options');
-    expect(controls).toHaveAttribute('id', 'automation-filter-options');
-    // The panel of three selects (KT-912) is gone; "Grouper par" left for the menu.
-    expect(sidebar.querySelector('select')).toBeNull();
-    expect(within(sidebar).queryAllByRole('combobox')).toHaveLength(0);
+    expect(filterButton).toHaveAttribute('aria-controls', controls.id);
+    // Favourites only, Type, Project, State and Recent; "Grouper par" stays in the menu.
+    expect(within(controls).getAllByRole('switch').map(entry => entry.closest('label')?.textContent)).toEqual(['Favoris seulement', 'Récents']);
+    expect(within(controls).getAllByRole('combobox').map(select => select.getAttribute('data-filter-id'))).toEqual(['kind', 'project', 'state']);
     expect(within(controls).queryByRole('group', { name: 'Grouper par' })).toBeNull();
 
     // Nothing is left above the list: the main column is the viewer only.
@@ -547,20 +536,20 @@ describe('WorkflowsPage', () => {
     expect(search).toHaveFocus();
 
     // The project is a removable chip, cumulating with the search.
-    fireEvent.click(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' }));
-    fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (1)' }));
-    expect(within(controls).getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
-    expect(within(controls).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
+    const project = within(controls).getByRole('combobox', { name: 'Projet' });
+    fireEvent.change(project, { target: { value: (within(project).getByRole('option', { name: 'Alpha (1)' }) as HTMLOptionElement).value } });
+    const chips = () => within(header).queryByRole('group', { name: 'Filtres actifs' });
+    expect(within(chips() as HTMLElement).getByText('Projet : Alpha')).toBeInTheDocument();
+    expect(within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' })).toBeInTheDocument();
 
     fireEvent.click(within(header).getByRole('button', { name: 'Effacer la recherche' }));
     expect(search).toHaveValue('');
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' })).toBeInTheDocument();
     expect(within(sidebar).queryByRole('button', { name: 'Ouvrir Beta report' })).toBeNull();
 
-    fireEvent.click(within(controls).getByRole('button', { name: 'Effacer les filtres' }));
-    expect(within(controls).queryByRole('button', { name: 'Alpha' })).toBeNull();
+    fireEvent.click(within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
+    expect(chips()).toBeNull();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Beta report' })).toBeInTheDocument();
-    expect(within(controls).queryByRole('button', { name: 'Effacer les filtres' })).toBeNull();
 
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Alpha report' }));
@@ -612,16 +601,27 @@ describe('WorkflowsPage', () => {
         />,
       );
       const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-      openAutomationFilters();
-      const controls = sidebar.querySelector('.automation-controls') as HTMLElement;
+      const controls = openAutomationFilters();
+      // Reopened on each use: opening a row closes the popover.
+      const select = (name: string) => within(openAutomationFilters()).getByRole('combobox', { name }) as HTMLSelectElement;
+      const choose = (name: string, label: string) => {
+        const option = within(select(name)).getByRole('option', { name: label }) as HTMLOptionElement;
+        fireEvent.change(select(name), { target: { value: option.value } });
+      };
+      const chips = () => within(sidebar).queryByRole('group', { name: 'Filtres actifs' });
       return {
         sidebar,
         controls,
-        search: within(sidebar).getByRole('textbox', { name: 'Rechercher une automatisation…' }),
-        toggle: (name: string) => within(controls).getByRole('button', { name }),
+        search: within(sidebar).getByRole('searchbox', { name: 'Rechercher une automatisation…' }),
+        /** « Favoris seulement » and « Récents », two switches of the popover. */
+        toggle: (name: 'Favoris seulement' | 'Récents') => within(openAutomationFilters()).getByRole('switch', { name }),
+        select,
+        choose,
+        chips,
         /** The "Effacer les filtres" of the chips (the empty list has its own). */
-        clear: () => within(controls).queryByRole('button', { name: 'Effacer les filtres' }),
-        typeOptions: () => within(automationTypeList()).getAllByRole('option').map(option => option.getAttribute('aria-label')),
+        clear: () => (chips() ? within(chips() as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }) : null),
+        typeOptions: () => Array.from(automationTypeSelect().options, option => option.textContent),
+        projectOptions: () => Array.from(select('Projet').options, option => option.textContent),
       };
     }
     // The open buttons of the list, in the order they are listed.
@@ -763,21 +763,20 @@ describe('WorkflowsPage', () => {
 
     it('counts each type in the type list, "Tout" first, and narrows the list to the chosen one', async () => {
       const { sidebar, typeOptions } = await showLibrary();
-      expect(automationTypeChip()).toHaveTextContent('Tout');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(typeOptions()).toEqual([
         'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)',
       ]);
 
       await chooseAutomationType('Quick Prompts (2)');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts');
-      expect(automationTypeChip()).toHaveTextContent('Quick Prompts');
+      expect(automationTypeSelect()).toHaveValue('quickPrompts');
+      expect(within(sidebar).getByRole('group', { name: 'Filtres actifs' })).toHaveTextContent('Type : Quick Prompts');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Gamma prompt', 'Ouvrir Alpha prompt']));
 
       // "Tout" lifts the filter; the counts did not move with it.
-      expect(within(automationTypeList()).getByRole('option', { name: 'Tout (5)' })).toBeInTheDocument();
+      expect(within(automationTypeSelect()).getByRole('option', { name: 'Tout (5)' })).toBeInTheDocument();
       await chooseAutomationType('Tout (5)');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(rows(sidebar)).toContain('Ouvrir Beta flow');
     });
 
@@ -785,9 +784,9 @@ describe('WorkflowsPage', () => {
       const { sidebar, controls, search, toggle, clear, typeOptions } = await showLibrary();
       expect(clear()).toBeNull();
 
-      // Épinglés: the two pinned ones.
-      fireEvent.click(toggle('Épinglés'));
-      expect(toggle('Épinglés')).toHaveAttribute('aria-pressed', 'true');
+      // Favoris seulement: the two pinned ones.
+      fireEvent.click(toggle('Favoris seulement'));
+      expect(toggle('Favoris seulement')).toBeChecked();
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Gamma prompt']));
       // The type counts now read within the pinned ones only.
       expect(typeOptions()).toEqual([
@@ -809,89 +808,85 @@ describe('WorkflowsPage', () => {
       fireEvent.click(clear() as HTMLElement);
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt']);
       expect(search).toHaveValue('gamma');
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
-      expect(toggle('Épinglés')).toHaveAttribute('aria-pressed', 'false');
+      expect(automationTypeSelect()).toHaveValue('');
+      expect(within(openAutomationFilters()).getByRole('switch', { name: 'Favoris seulement' })).not.toBeChecked();
       expect(clear()).toBeNull();
-      expect(controls.querySelector('.automation-chip[data-active="true"]')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Filtres' })).not.toHaveAttribute('data-active');
+      expect(controls).toBeInTheDocument();
     });
 
     it('filters by project, without project or one project, and clears from the empty list', async () => {
-      const { sidebar, controls, clear, toggle } = await showLibrary();
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
-      expect(within(within(controls).getByRole('listbox', { name: 'Filtrer les automatisations par projet' }))
-        .getAllByRole('option').map(option => option.getAttribute('aria-label')))
-        .toEqual(['Sans projet (3)', 'Alpha (2)']);
+      const { sidebar, select, choose, clear, projectOptions } = await showLibrary();
+      // Only the projects that hold an automation, each counted.
+      expect(projectOptions()).toEqual(['Tous les projets', 'Sans projet (3)', 'Alpha (2)']);
 
-      fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (2)' }));
+      choose('Projet', 'Alpha (2)');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Alpha prompt']));
-      // The chip names the project; its name reopens the list to change it.
-      fireEvent.click(toggle('Alpha'));
-      fireEvent.click(within(controls).getByRole('option', { name: 'Sans projet (3)' }));
+      // The chip names the project; the select changes it.
+      expect(within(sidebar).getByRole('group', { name: 'Filtres actifs' })).toHaveTextContent('Projet : Alpha');
+      choose('Projet', 'Sans projet (3)');
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Delta exec']));
 
       // + a type with no automation left in that project: the empty list clears it.
       await chooseAutomationType('Quick APIs (0)');
       expect(rows(sidebar)).toEqual([]);
       fireEvent.click(within(sidebar.querySelector('.collection-shell-empty') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
-      expect(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' })).toBeInTheDocument();
-      expect(automationTypeChip()).toHaveAttribute('data-value', 'all');
+      expect(select('Projet')).toHaveValue('');
+      expect(automationTypeSelect()).toHaveValue('');
       expect(rows(sidebar)).toHaveLength(5);
       expect(clear()).toBeNull();
     });
 
-    it('removes the project filter with the cross of its chip', async () => {
-      const { sidebar, controls, toggle } = await showLibrary();
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
-      fireEvent.click(within(controls).getByRole('option', { name: 'Alpha (2)' }));
+    it('removes the project filter with the cross of its chip, the focus going back to Filtres', async () => {
+      const { sidebar, select, choose, chips } = await showLibrary();
+      choose('Projet', 'Alpha (2)');
       expect(rows(sidebar)).toHaveLength(2);
-      fireEvent.click(toggle('Retirer le filtre projet Alpha'));
+      fireEvent.click(within(chips() as HTMLElement).getByRole('button', { name: 'Retirer le filtre « Projet : Alpha »' }));
       expect(rows(sidebar)).toHaveLength(5);
-      expect(within(controls).getByRole('button', { name: 'Filtrer les automatisations par projet' })).toBeInTheDocument();
+      expect(select('Projet')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Filtres' })).toHaveFocus();
     });
 
     it('keeps only the active workflows with "Actifs", the always-on Quick items staying', async () => {
-      const { sidebar, toggle } = await showLibrary();
-      fireEvent.click(toggle('Actifs'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'true');
+      const { sidebar, select, choose } = await showLibrary();
+      expect(Array.from(select('État').options, option => option.textContent)).toEqual(['Tous les états', 'Actifs', 'Désactivés']);
+      choose('État', 'Actifs');
+      expect(select('État')).toHaveValue('active');
       expect(rows(sidebar)).not.toContain('Ouvrir Beta flow');
       expect(rows(sidebar)).toHaveLength(4);
-      fireEvent.click(toggle('Actifs'));
+      choose('État', 'Tous les états');
       expect(rows(sidebar)).toHaveLength(5);
     });
 
     it('keeps only the disabled workflows with "Désactivés", exclusive with "Actifs" and lifted by "Effacer les filtres"', async () => {
-      const { sidebar, toggle, clear } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'true');
+      const { sidebar, select, choose, clear } = await showLibrary();
+      choose('État', 'Désactivés');
+      expect(select('État')).toHaveValue('disabled');
       // A Quick Prompt, API or Exec has no off switch: none of them is "disabled".
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
 
-      // Choosing "Actifs" lets go of "Désactivés", and the other way round.
-      fireEvent.click(toggle('Actifs'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'true');
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'false');
+      // One choice holds both: choosing "Actifs" lets go of "Désactivés", and the other way round.
+      choose('État', 'Actifs');
+      expect(select('État')).toHaveValue('active');
       expect(rows(sidebar)).not.toContain('Ouvrir Beta flow');
       expect(rows(sidebar)).toHaveLength(4);
-      fireEvent.click(toggle('Désactivés'));
-      expect(toggle('Actifs')).toHaveAttribute('aria-pressed', 'false');
+      choose('État', 'Désactivés');
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
 
-      // It counts as a set chip, and "Effacer les filtres" resets it.
+      // It counts as a set filter, and "Effacer les filtres" resets it.
       fireEvent.click(clear() as HTMLElement);
-      expect(toggle('Désactivés')).toHaveAttribute('aria-pressed', 'false');
+      expect(within(openAutomationFilters()).getByRole('combobox', { name: 'État' })).toHaveValue('');
       expect(rows(sidebar)).toHaveLength(5);
     });
 
     it('combines "Désactivés" with the project and the search', async () => {
-      const { sidebar, controls, search, toggle } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
-      fireEvent.click(toggle('Filtrer les automatisations par projet'));
+      const { sidebar, search, choose, projectOptions } = await showLibrary();
+      choose('État', 'Désactivés');
       // Beta flow is the disabled one and sits in no project.
-      fireEvent.click(within(controls).getByRole('option', { name: 'Sans projet (1)' }));
+      expect(projectOptions()).toEqual(['Tous les projets', 'Sans projet (1)']);
+      choose('Projet', 'Sans projet (1)');
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
-      fireEvent.click(toggle('Sans projet'));
-      expect(within(controls).queryByRole('option', { name: 'Alpha (0)' })).toBeNull();
-      fireEvent.click(toggle('Retirer le filtre projet Sans projet'));
+      choose('Projet', 'Tous les projets');
 
       fireEvent.change(search, { target: { value: 'gamma' } });
       expect(rows(sidebar)).toEqual([]);
@@ -899,12 +894,31 @@ describe('WorkflowsPage', () => {
       expect(rows(sidebar)).toEqual(['Ouvrir Beta flow']);
     });
 
+    it('keeps the state, project, favourites and Récents filters for the next visit, the type following the tab', async () => {
+      const { sidebar, choose, toggle } = await showLibrary();
+      choose('État', 'Désactivés');
+      choose('Projet', 'Sans projet (1)');
+      fireEvent.click(toggle('Favoris seulement'));
+      expect(rows(sidebar)).toEqual([]);
+      expect(JSON.parse(localStorage.getItem('kronn:collection-view:automation') ?? '{}'))
+        .toMatchObject({ favoritesOnly: true, filters: { state: 'disabled', project: '__global__' } });
+      cleanup();
+
+      const next = await showLibrary();
+      expect(next.select('État')).toHaveValue('disabled');
+      expect(next.toggle('Favoris seulement')).toBeChecked();
+      expect(next.chips()).toHaveTextContent('État : Désactivés');
+      fireEvent.click(next.toggle('Favoris seulement'));
+      expect(rows(next.sidebar)).toEqual(['Ouvrir Beta flow']);
+      expect(automationTypeSelect()).toHaveValue('');
+    });
+
     it('deletes, in selection mode, only what the "Désactivés" filter leaves in the list', async () => {
       mockWorkflowsApi.delete.mockClear();
       mockWorkflowsApi.delete.mockResolvedValue(undefined);
       vi.stubGlobal('confirm', vi.fn(() => true));
-      const { sidebar, toggle } = await showLibrary();
-      fireEvent.click(toggle('Désactivés'));
+      const { sidebar, choose } = await showLibrary();
+      choose('État', 'Désactivés');
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
       await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
@@ -934,19 +948,28 @@ describe('WorkflowsPage', () => {
         .toEqual(['Nom', 'Dernière modification', 'Dernière ouverture']);
       expect(within(menu).getByRole('menuitemradio', { name: 'Nom' })).toHaveAttribute('aria-checked', 'true');
       expect(within(menu).getByRole('menuitem', { name: /Sélection multiple/ })).toBeInTheDocument();
-      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Inverser l’ordre' }));
+      expect(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' })).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
       expect(screen.queryByRole('menu', { name: 'Autres actions' })).toBeNull();
       expect(rows(sidebar)).toEqual([
         'Ouvrir Gamma prompt', 'Ouvrir Alpha flow', 'Ouvrir Delta exec', 'Ouvrir Beta flow', 'Ouvrir Alpha prompt',
       ]);
+      // The order is kept for the next visit (KT-1894).
+      expect(JSON.parse(localStorage.getItem('kronn:collection-view:automation') ?? '{}')).toMatchObject({ sort: 'name', sortReversed: true });
+      cleanup();
+      await showLibrary();
+      chooseAutomationGroupBy('Aucun');
+      expect(rows(screen.getByRole('complementary', { name: 'Automatisation' }))[0]).toBe('Ouvrir Gamma prompt');
 
       fireEvent.click(screen.getByLabelText('Autres actions'));
-      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Rétablir l’ordre par défaut' }));
-      expect(rows(sidebar)[0]).toBe('Ouvrir Alpha flow');
-      expect(rows(sidebar)[4]).toBe('Ouvrir Delta exec');
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Ordre inversé' })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Ordre inversé' }));
+      const restored = rows(screen.getByRole('complementary', { name: 'Automatisation' }));
+      expect(restored[0]).toBe('Ouvrir Alpha flow');
+      expect(restored[4]).toBe('Ouvrir Delta exec');
     });
 
-    it('lists what was opened, latest first, from the Récents chip, and sorts by last opening', async () => {
+    it('lists what was opened, latest first, from the Récents filter, and sorts by last opening', async () => {
       const { sidebar, toggle, clear } = await showLibrary();
       chooseAutomationGroupBy('Aucun');
       expect(localStorage.getItem('kronn:automationLastOpened')).toBeNull();
@@ -963,7 +986,7 @@ describe('WorkflowsPage', () => {
         .toEqual(['quickExecs:qe-delta', 'quickPrompts:qp-alpha']);
 
       fireEvent.click(toggle('Récents'));
-      expect(toggle('Récents')).toHaveAttribute('aria-pressed', 'true');
+      expect(toggle('Récents')).toBeChecked();
       expect(clear()).not.toBeNull();
       expect(rows(sidebar)).toEqual(['Ouvrir Alpha prompt', 'Ouvrir Delta exec']);
 
@@ -981,16 +1004,16 @@ describe('WorkflowsPage', () => {
       ]);
     });
 
-    it('combines Récents with the other chips and the search', async () => {
+    it('combines Récents with the other filters and the search', async () => {
       const { sidebar, search, toggle } = await showLibrary();
       chooseAutomationGroupBy('Aucun');
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Delta exec' })); });
       await act(async () => { fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir Gamma prompt' })); });
       fireEvent.click(toggle('Récents'));
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt', 'Ouvrir Delta exec']);
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
       expect(rows(sidebar)).toEqual(['Ouvrir Gamma prompt']);
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
       fireEvent.change(search, { target: { value: 'delta' } });
       expect(rows(sidebar)).toEqual(['Ouvrir Delta exec']);
     });
@@ -1001,7 +1024,7 @@ describe('WorkflowsPage', () => {
       vi.stubGlobal('confirm', vi.fn(() => true));
       const { toggle } = await showLibrary();
       await chooseAutomationType('Workflows (2)');
-      fireEvent.click(toggle('Épinglés'));
+      fireEvent.click(toggle('Favoris seulement'));
 
       await act(async () => { fireEvent.click(screen.getByLabelText('Autres actions')); });
       await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /Sélection multiple/ })); });
@@ -1022,19 +1045,21 @@ describe('WorkflowsPage', () => {
       expect(within(sidebar).getAllByRole('checkbox')).toHaveLength(5);
     });
 
-    it('keeps the drawer at 400 px in one column: chips that wrap, no select', async () => {
+    it('keeps the filters inside the drawer at 400 px, and Escape closes the popover before the drawer', async () => {
       vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-      const { sidebar, controls, search } = await showLibrary();
+      const { sidebar, controls, search, choose, chips } = await showLibrary();
 
       expect(sidebar).toHaveAttribute('data-mobile', 'true');
       expect(search).toBeInTheDocument();
-      // Nothing to overflow: no chip row of the shell, no select, one block of controls.
-      expect(sidebar.querySelector('.collection-shell-filter')).toBeNull();
-      expect(sidebar.querySelector('select')).toBeNull();
-      expect(controls.querySelectorAll('.automation-chips > .automation-chip').length).toBeGreaterThanOrEqual(5);
-      // The type list opens inside the drawer, over the width of the controls.
-      fireEvent.click(automationTypeChip());
-      expect(controls.querySelector('.automation-chip-menu')).not.toBeNull();
+      // The popover opens inside the drawer, one filter per line.
+      expect(sidebar).toContainElement(controls);
+      expect(within(controls).getAllByRole('combobox')).toHaveLength(3);
+      choose('État', 'Désactivés');
+      expect(sidebar).toContainElement(chips());
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
+      expect(screen.getByRole('complementary', { name: 'Automatisation' })).toBe(sidebar);
     });
 
     // KT-1893 inventory — every feature the Automation rows and groups had
@@ -1189,8 +1214,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    fireEvent.click(automationTypeChip());
-    expect(within(sidebar).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
+    expect(within(automationTypeSelect()).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir CloudWatch errors' }));
@@ -1250,7 +1274,7 @@ describe('WorkflowsPage', () => {
     fireEvent.click(workflowsGroup);
     expect(workflowsGroup).toHaveAttribute('aria-expanded', 'false');
 
-    const search = screen.getByRole('textbox', { name: 'Rechercher une automatisation…' });
+    const search = screen.getByRole('searchbox', { name: 'Rechercher une automatisation…' });
     fireEvent.change(search, { target: { value: 'Shared' } });
     expect(workflowsGroup).toHaveAttribute('aria-expanded', 'true');
     expect(execsGroup).toHaveAttribute('aria-expanded', 'true');
@@ -1342,7 +1366,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} highlightQuickPromptId="qp-deployed" onHighlightConsumed={onHighlightConsumed} />);
 
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts');
+    expect(automationTypeSelect()).toHaveValue('quickPrompts');
     expect(onHighlightConsumed).toHaveBeenCalledTimes(1);
   });
 
@@ -1401,8 +1425,8 @@ describe('WorkflowsPage', () => {
     // The layout should use column direction on mobile (flex-direction: column)
     // Just verify no crash and content is accessible: the filters live in the
     // sidebar, whose type chip lists the Workflows.
-    expect(screen.getByRole('textbox', { name: 'Rechercher une automatisation…' })).toBeDefined();
-    expect(within(automationTypeList()).getByRole('option', { name: /^Workflows/ })).toBeDefined();
+    expect(screen.getByRole('searchbox', { name: 'Rechercher une automatisation…' })).toBeDefined();
+    expect(within(automationTypeSelect()).getByRole('option', { name: /^Workflows/ })).toBeDefined();
 
     // Restore default matchMedia
     Object.defineProperty(window, 'matchMedia', {
@@ -1543,7 +1567,7 @@ describe('WorkflowsPage', () => {
     expect(screen.getByTestId('workflow-detail-pane')).toBeInTheDocument();
   });
 
-  it('lists pinned Quick API, Prompt and Exec resources from the Épinglés chip and toggles them with one API shape', async () => {
+  it('lists pinned Quick API, Prompt and Exec resources from « Favoris seulement » and toggles them with one API shape', async () => {
     const quickPrompt: QuickPrompt = {
       id: 'qp-favorite', name: 'Prompt favori', icon: '✍️', prompt_template: 'Résume',
       variables: [], agent: 'Codex', project_id: null, skill_ids: [], profile_ids: [],
@@ -1573,11 +1597,10 @@ describe('WorkflowsPage', () => {
     // One group per type, each pinned resource starred in its row.
     expect(Array.from(sidebar.querySelectorAll('.collection-section'), section => section.getAttribute('data-section-id')))
       .toEqual(['kind:quickPrompts', 'kind:quickApis', 'kind:quickExecs']);
-    openAutomationFilters();
-    const pinned = within(sidebar).getByRole('button', { name: 'Épinglés' });
+    const pinned = within(openAutomationFilters()).getByRole('switch', { name: 'Favoris seulement' });
     fireEvent.click(pinned);
-    expect(pinned).toHaveAttribute('aria-pressed', 'true');
-    // All three are pinned: the chip keeps them all.
+    expect(pinned).toBeChecked();
+    // All three are pinned: the filter keeps them all.
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir API favorite' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Prompt favori' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Ouvrir Exec favori' })).toBeInTheDocument();
@@ -2264,7 +2287,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-lab'));
     expect(mockWorkflowsApi.getRun).toHaveBeenCalledWith('wf-lab', 'run-from-page');
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'workflows');
+    expect(automationTypeSelect()).toHaveValue('workflows');
     expect(screen.getByText('Éditer')).toBeInTheDocument();
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith(
       { tab: 'workflows', resourceId: 'wf-lab', runId: 'run-from-page' }, 'change',
@@ -2439,7 +2462,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await chooseAutomationType(/Quick APIs/);
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickApis', resourceId: null, runId: null }, 'change'));
-    expect(automationTypeChip()).toHaveAttribute('data-value', 'quickApis');
+    expect(automationTypeSelect()).toHaveValue('quickApis');
 
     await act(async () => {
       page.rerender(
@@ -2449,7 +2472,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       );
     });
 
-    await waitFor(() => expect(automationTypeChip()).toHaveAttribute('data-value', 'quickPrompts'));
+    await waitFor(() => expect(automationTypeSelect()).toHaveValue('quickPrompts'));
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickPrompts', resourceId: null, runId: null }, 'change'));
   });
 
@@ -2535,8 +2558,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       onSelectionChange={onSelectionChange} selection={{ tab, resourceId, runId: null }} />);
     expect(onSelectionChange).toHaveBeenCalledWith({ tab, resourceId, runId: null }, 'restore');
 
-    fireEvent.click(automationTypeChip());
-    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>(`[data-kind-option="${tab}"]`)!); });
+    const typeSelect = automationTypeSelect();
+    await act(async () => { fireEvent.change(typeSelect, { target: { value: tab } }); });
 
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab, resourceId: null, runId: null }, 'change'));
     expect(onSelectionChange.mock.calls.filter(([, reason]) => reason === 'restore')).toHaveLength(1);

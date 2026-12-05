@@ -9,6 +9,7 @@ import { boundedWeightIds, useDiscussionWeights } from '../lib/useDiscussionWeig
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { describeDeleteRefusals, DiscussionsDeleteRefused } from '../lib/discussionDelete';
 import { GlobalSearchPanel } from './GlobalSearchPanel';
+import { useCollectionView } from '../hooks/useCollectionView';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
 import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from './CollectionShell';
 import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
@@ -131,13 +132,10 @@ export interface DiscussionSidebarProps {
    *  sidebar header, gated on a non-zero total unread count so it
    *  doesn't bait the user when nothing's unread. */
   onMarkAllRead?: () => void;
-  /** KT-70 — expands the sidebar's shared search field into the advanced
-   *  server-side message search. Optional: the affordance is hidden when the
-   *  parent doesn't wire it. */
-  onOpenGlobalSearch?: () => void;
-  globalSearchOpen?: boolean;
+  /** KT-70 / KT-1894 — Enter in the search field also searches the messages
+   *  (server side) and lists the matches above the tree. Optional: without
+   *  it, Enter does nothing more than typing. */
   globalSearchAuthors?: string[];
-  onCloseGlobalSearch?: () => void;
   onOpenGlobalSearchResult?: (hit: MessageSearchHit) => void;
 }
 
@@ -220,18 +218,24 @@ export function DiscussionSidebar({
   onToggleBatchRun = NO_OP,
   onCollapse,
   onMarkAllRead,
-  onOpenGlobalSearch,
-  globalSearchOpen = false,
   globalSearchAuthors = [],
-  onCloseGlobalSearch,
   onOpenGlobalSearchResult,
 }: DiscussionSidebarProps) {
   const { t: tUi, tp } = useT();
-  // One global query shared by the compact field and the result panel. Typing
-  // does not filter the potentially huge local tree: Enter (or the filter
-  // button) opens the bounded backend search over titles, ids and messages.
+  // KT-1894 — typing filters the rows by title; Enter also runs the bounded
+  // backend search over the messages, for the query it was pressed on.
   const [discSearchFilter, setDiscSearchFilter] = useState('');
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [messageQuery, setMessageQuery] = useState<string | null>(null);
+  const discQuery = discSearchFilter.trim().toLocaleLowerCase();
+  const searching = discQuery !== '';
+  const discView = useCollectionView('discussions');
+  const favoritesOnly = discView.view.favoritesOnly;
+  const sourceFilter = discView.view.filters.source ?? null;
+  const changeSearch = useCallback((value: string) => {
+    setDiscSearchFilter(value);
+    // An emptied field closes the message matches.
+    if (value.trim() === '') setMessageQuery(null);
+  }, []);
 
   const batchMetaById = useMemo(() => {
     const m = new Map<string, BatchRunSummary>();
@@ -254,8 +258,6 @@ export function DiscussionSidebar({
   // 0.8.4 (#294) — cross-agent source bindings, a LIST per disc (KT-85): a
   // cross-agent room carries one per joined CLI session.
   const [sourceBindings, setSourceBindings] = useState<Map<string, { source_agent: string; diverged: boolean }[]>>(() => new Map());
-  // The source filter: null = every source.
-  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
 
   // KT-74 — provenance of PORTABLE imports, kept apart from the bindings: a
   // disc can be bound, imported, or both, and the row must not merge the two.
@@ -333,9 +335,9 @@ export function DiscussionSidebar({
     return Array.from(set).sort();
   }, [sourceBindings]);
 
-  // The local filters: the bound source and "favourites only". The search
-  // field is not one of them: it is a backend search.
+  // The local filters: the title search, the bound source and "favourites only".
   const matchesFilters = (d: Discussion): boolean => {
+    if (searching && !d.title.toLocaleLowerCase().includes(discQuery)) return false;
     if (favoritesOnly && !d.pinned) return false;
     if (sourceFilter) {
       const bind = sourceBindings.get(d.id);
@@ -712,7 +714,7 @@ export function DiscussionSidebar({
           count: '',  // the progress in `meta` already counts the run
           meta: statusPill,
           metaTone,
-          collapsed: !openBatchRuns.has(bg.runId) && !containsActive && !isLive,
+          collapsed: !searching && !openBatchRuns.has(bg.runId) && !containsActive && !isLive,
           onToggle: () => onToggleBatchRun(bg.runId),
           items: [...bg.discs].sort(byLiveThenRecent),
           actionsLabel: t('disc.batchMoreActions'),
@@ -730,7 +732,7 @@ export function DiscussionSidebar({
         hint: campaign.label,
         count: campaignTotal,
         countLabel: t('disc.batchCampaignStats', campaign.runs.length, campaignTotal),
-        collapsed: collapsedGroups.has(campaign.key)
+        collapsed: !searching && collapsedGroups.has(campaign.key)
           && !campaign.runs.some(run => run.discs.some(disc => disc.id === activeId))
           && !campaign.runs.some(run => run.anySending || run.queued > 0),
         onToggle: () => onToggleGroup(campaign.key),
@@ -763,7 +765,7 @@ export function DiscussionSidebar({
       badge: unseen,
       badgeLabel: tp('disc.row.unread', unseen),
       // The folder holding the open discussion stays open.
-      collapsed: collapsedGroups.has(proj.id) && !containsActive,
+      collapsed: !searching && collapsedGroups.has(proj.id) && !containsActive,
       onToggle: () => onToggleGroup(proj.id),
       sections: batchSections(filtered),
       items: orderedLoose,
@@ -901,7 +903,7 @@ export function DiscussionSidebar({
       label: t('disc.archived'),
       icon: <Archive size={12} />,
       count: archivedDiscussions.length,
-      collapsed: !showArchives,
+      collapsed: !searching && !showArchives,
       onToggle: () => setShowArchives(open => !open),
       items: archives,
       limit: ARCHIVE_PAGE,
@@ -1094,19 +1096,21 @@ export function DiscussionSidebar({
         getItemPath={getItemPath}
         isFavorite={isFavorite}
         onToggleFavorite={toggleFavorite}
-        filters={sourceAgentsAvailable.map(agent => ({
-          id: agent,
-          label: t('disc.source.filterFrom', agent),
-          matches: (disc: Discussion) => (sourceBindings.get(disc.id) ?? []).some(b => b.source_agent === agent),
-        }))}
-        filterQuery={false}
+        // The source filter only exists once a discussion is bound to a CLI.
+        filters={sourceAgentsAvailable.length > 0 || sourceFilter ? [{
+          id: 'source',
+          label: t('disc.source.filterLabel'),
+          anyLabel: t('disc.source.filterAll'),
+          options: sourceAgentsAvailable.map(agent => ({ value: agent, label: agent })),
+          matches: (disc, agent) => (sourceBindings.get(disc.id) ?? []).some(b => b.source_agent === agent),
+        }] : undefined}
         persistence={{
           query: discSearchFilter,
-          onQueryChange: setDiscSearchFilter,
+          onQueryChange: changeSearch,
           favoritesOnly,
-          onFavoritesOnlyChange: setFavoritesOnly,
-          activeFilterId: sourceFilter,
-          onActiveFilterIdChange: setSourceFilter,
+          onFavoritesOnlyChange: discView.setFavoritesOnly,
+          filterValues: discView.view.filters,
+          onFilterValueChange: discView.setFilter,
           collapsedSections: collapsedGroups,
           onToggleSection: onToggleGroup,
         }}
@@ -1118,34 +1122,19 @@ export function DiscussionSidebar({
         sidebarClassName="disc-sidebar"
         isMobile={isMobile}
         globalSearchShortcut
-        showSearchClear
-        shortcutsEnabled={!globalSearchOpen}
-        // The source chips only exist once a discussion is bound to a CLI.
-        showControls={sourceAgentsAvailable.length > 0}
-        onSearchSubmit={onOpenGlobalSearch}
+        searchHint={onOpenGlobalSearchResult ? t('disc.globalSearch.hint') : undefined}
+        onSearchSubmit={onOpenGlobalSearchResult ? () => { if (searching) setMessageQuery(discSearchFilter.trim()); } : undefined}
         title={t('nav.discussions')}
         titleCount={discussions.length}
         createAction={{ label: t('disc.new'), onSelect: onNewDiscussion, tourId: 'new-disc-btn' }}
         menuActions={menuActions}
-        filterAction={onOpenGlobalSearch ? {
-          label: t('disc.globalSearch.open'),
-          onSelect: onOpenGlobalSearch,
-          active: sourceFilter != null || favoritesOnly,
-          expanded: globalSearchOpen,
-          testId: 'disc-open-global-search',
-          tourId: 'global-search-open',
-        } : undefined}
-        searchPanel={globalSearchOpen && onCloseGlobalSearch && onOpenGlobalSearchResult ? (
+        searchResults={messageQuery && onOpenGlobalSearchResult ? (
           <GlobalSearchPanel
             projects={projects}
             authors={globalSearchAuthors}
-            initialQuery={discSearchFilter}
-            onQueryChange={setDiscSearchFilter}
+            query={messageQuery}
             onOpenResult={onOpenGlobalSearchResult}
-            onClose={() => {
-              setDiscSearchFilter('');
-              onCloseGlobalSearch();
-            }}
+            onClose={() => setMessageQuery(null)}
             t={t}
             lang={lang}
           />
@@ -1219,7 +1208,6 @@ export function DiscussionSidebar({
         labels={{
           search: t('disc.globalSearch.placeholder'),
           favorites: t('disc.favorites'),
-          clearFilters: t('disc.searchClear'),
           moreActions: t('disc.sidebar.moreActions'),
           openCollection: t('disc.openSidebar'),
           closeCollection: t('disc.closeSidebar'),

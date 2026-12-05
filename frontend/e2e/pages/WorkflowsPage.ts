@@ -1,40 +1,30 @@
 import type { Page, Locator } from '@playwright/test';
 
-/** The automation types of the list's type chip, as `data-kind-option` and
- *  `data-value` spell them (`AUTOMATION_KIND_FILTERS` in the app). `all` is
- *  the chip's resting value. */
+/** The automation types of the list's Type filter, as the options of its
+ *  select spell them (`AUTOMATION_KIND_FILTERS` in the app). `all` stands for
+ *  the empty "All" option, the select's resting value. */
 export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills';
 export type AutomationKindFilter = AutomationKind | 'all';
 
 /**
  * Automation page (= "Workflows" page in the codebase). The resource types are
- * picked on the type chip of the list's filter panel (`AutomationSidebarControls`,
- * opened by the filter button; "All" until one is chosen) and creation goes through the shared "Create or
- * import" dialog opened by the green + button.
+ * picked in the Type select of the list's Filter popover (KT-1894; opened by
+ * the Filter button, "All" until one is chosen) and creation goes through the
+ * shared "Create or import" dialog opened by the green + button.
  */
 export class WorkflowsPage {
   constructor(private readonly page: Page) {}
 
-  // ─── Type chip ──────────────────────────────────────────────────────
-  /** Filter button of the list bar: opens the panel that holds the chips. */
+  // ─── Filter popover ─────────────────────────────────────────────────
+  /** Filter button beside the list's search. `data-active` is `true` while
+   *  a filter is set. */
   get filterButton(): Locator {
     return this.page.locator('[data-tour-id="automation-filters"]');
   }
-  /** Type chip of the filter panel. `data-value` holds the chosen type
-   *  (`all` by default) and `data-active` is `true` once one is chosen. */
-  get kindChip(): Locator {
-    return this.page.locator('[data-tour-id="automation-filter-type"]');
-  }
-  /** Listbox the type chip opens (one option per type, plus "All"). */
-  get kindMenu(): Locator {
-    return this.page.getByRole('listbox', {
-      name: /Filtre par type d.automatisation|Automation type filter|Filtro por tipo de automatización|自动化类型筛选/i,
-    });
-  }
-  /** One option of the type listbox, addressed by type rather than by its
-   *  translated, counted label. `aria-selected` tells whether it is chosen. */
-  kindOption(kind: AutomationKindFilter): Locator {
-    return this.kindMenu.locator(`[data-kind-option="${kind}"]`);
+  /** Type select of the Filter popover. Its value is the chosen type, or ''
+   *  for "All". */
+  get kindSelect(): Locator {
+    return this.page.locator('select[data-tour-id="automation-filter-type"]');
   }
 
   // ─── Unified creation dialog ──────────────────────────────────
@@ -77,25 +67,20 @@ export class WorkflowsPage {
   }
 
   // ─── Actions ────────────────────────────────────────────────────────
-  /** Open the type listbox (no-op when it already is). */
-  /** Open the filter panel (no-op when it already is): the chips live there. */
+  /** Open the Filter popover (no-op when it already is). */
   async openFilters() {
     await this.filterButton.waitFor({ state: 'visible' });
     if (await this.filterButton.getAttribute('aria-expanded') !== 'true') await this.filterButton.click();
-    await this.kindChip.waitFor({ state: 'visible' });
+    await this.kindSelect.waitFor({ state: 'visible' });
   }
 
-  async openKindMenu() {
-    await this.openFilters();
-    if (!(await this.kindMenu.isVisible())) await this.kindChip.click();
-    await this.kindMenu.waitFor({ state: 'visible' });
-  }
-
-  /** Choose a type on the chip: the sidebar then lists that type only. */
+  /** Choose a type: the sidebar then lists that type only. The popover is
+   *  closed again (Escape), so it does not cover the rows. */
   async selectKind(kind: AutomationKindFilter) {
-    await this.openKindMenu();
-    await this.kindOption(kind).click();
-    await this.kindMenu.waitFor({ state: 'hidden' });
+    await this.openFilters();
+    await this.kindSelect.selectOption(kind === 'all' ? '' : kind);
+    await this.page.keyboard.press('Escape');
+    await this.kindSelect.waitFor({ state: 'hidden' });
   }
 
   /** Open the shared automation creation chooser. */

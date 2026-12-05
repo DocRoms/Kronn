@@ -9,7 +9,7 @@
 //   row badges     unread count (hidden on the open row), markers, source and import badges
 //   sections       Favoris, projects (one per project), contacts with join / add tools
 //   run "…" menu   workflow, review, compare, retry, copy run ID, delete → DiscussionSidebar.grouping.test.tsx
-//   list bar       "+" new, "…" select several / import / mark all read, filter → advanced search, collapse
+//   list bar       "+" new, "…" select several / import / mark all read, filter → the Filter popover, collapse
 //   rename         the discussion header (ChatHeader, `disc.editTitle`): a detail action, not a list one
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, within, cleanup, waitFor } from '@testing-library/react';
@@ -64,7 +64,6 @@ function setup(over: Partial<Parameters<typeof DiscussionSidebar>[0]> = {}) {
     onNewDiscussion: vi.fn(),
     onImportDiscussion: vi.fn().mockResolvedValue(undefined),
     onMarkAllRead: vi.fn(),
-    onOpenGlobalSearch: vi.fn(),
     onClose: vi.fn(),
     onCollapse: vi.fn(),
     onContactAdd: vi.fn().mockResolvedValue(undefined),
@@ -177,8 +176,9 @@ describe('Discussions row — everything stays reachable', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.markAllRead' }));
     expect(props.onMarkAllRead).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTestId('disc-open-global-search'));
-    expect(props.onOpenGlobalSearch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    expect(screen.getByRole('dialog', { name: 'collection.filters' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.closeSidebar' }));
     expect(props.onCollapse).toHaveBeenCalledTimes(1);

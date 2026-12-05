@@ -47,6 +47,7 @@ export const SYNCED_KEYS: readonly string[] = [
   'kronn:automationCollapsedSections',
   'kronn:pageCollapsedSections',
   'kronn:automationGroupBy',
+  // KT-1894 — read once, then removed, by the Plugins list view (`usePluginListState`).
   'kronn:mcpSort',
   'kronn:automationSkillFavorites',
   // KT-1994 — the agent picker's « Récents » (lib/agentPickerRecents.ts).
@@ -55,7 +56,8 @@ export const SYNCED_KEYS: readonly string[] = [
   'kronn:githubUpgradeNoticeDismissed',
 ];
 
-export const SYNCED_PREFIXES: readonly string[] = ['kronn:collection-favorites:'];
+// KT-1894 — `kronn:collection-view:<page>`: a list's filters and sort (`useCollectionView`).
+export const SYNCED_PREFIXES: readonly string[] = ['kronn:collection-favorites:', 'kronn:collection-view:'];
 
 /** The participant id a human uses to join rooms by code. A desktop install
  *  keeps one across origins; a browser keeps its own, so it is never adopted

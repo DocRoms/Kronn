@@ -6,12 +6,13 @@ import { getProjectGroup, isHiddenPath, isValidationDisc } from '../lib/constant
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { ProjectCard } from './ProjectCard';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
-import { CollectionShell, type CollectionFilter, type CollectionMenuAction, type CollectionSectionsContext } from './CollectionShell';
+import { CollectionShell, type CollectionFilterGroup, type CollectionSectionsContext, type CollectionSortOption } from './CollectionShell';
 import type { CollectionRowBadge, CollectionRowMarker, CollectionRowModel, CollectionRowStatus } from './CollectionRow';
 import type { CollectionSection } from './CollectionSection';
 import { IconButton } from './ui/IconButton';
 import { projects as projectsApi } from '../lib/api';
 import { usePersistentIdSet } from '../hooks/usePersistentIdSet';
+import { useCollectionView } from '../hooks/useCollectionView';
 import { projectPath, type ProjectLocation } from '../lib/routes';
 import type { Project, AgentDetection, AuditProgress, DriftCheckResponse, Discussion, Skill, McpConfigDisplay, ModelTiersConfig, WorkflowSummary } from '../types/generated';
 import {
@@ -21,7 +22,8 @@ import { MatrixText } from './MatrixText';
 import { DetectRepositoriesDialog } from './DetectRepositoriesDialog';
 
 type ProjectFilter = 'visible' | 'attention' | 'validated' | 'docker' | 'missing' | 'hidden' | 'all';
-type ProjectSort = 'name' | 'updated' | 'status' | 'techDebt';
+const PROJECT_SORTS = ['name', 'updated', 'status', 'techDebt'] as const;
+type ProjectSort = typeof PROJECT_SORTS[number];
 type ProjectSidebarSection = 'favorites' | 'recent' | 'all';
 
 const PROJECT_COLLAPSED_SECTIONS_KEY = 'kronn:project-sidebar-collapsed-sections';
@@ -118,12 +120,13 @@ export function ProjectList({
 
   const [detectOpen, setDetectOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
-  const [projectFilter, setProjectFilter] = useState<ProjectFilter>('visible');
-  const [projectSort, setProjectSort] = useState<ProjectSort>('name');
-  const [projectSortReversed, setProjectSortReversed] = useState(false);
-  const [filterOptionsOpen, setFilterOptionsOpen] = useState(false);
+  // KT-1894 — the filters and the sort survive a reload.
+  const projectView = useCollectionView('projects', { sort: 'name', sorts: PROJECT_SORTS });
+  const storedProjectFilter = projectView.view.filters.show ?? 'visible';
+  const setProjectFilter = (value: ProjectFilter) => projectView.setFilter('show', value);
+  const projectSort = projectView.view.sort as ProjectSort;
+  const projectSortReversed = projectView.view.sortReversed;
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState(readCollapsedProjectSections);
   const projectIds = useMemo(() => projects.map(project => project.id), [projects]);
@@ -198,12 +201,12 @@ export function ProjectList({
     [projects],
   );
 
-  // Shared collection-shell filters — a single source of truth handed both
-  // to CollectionShell (renders them as toggle buttons) and to the local
+  // The « Afficher » choices — a single source of truth handed both to
+  // CollectionShell (one filter of its popover) and to the local
   // `filteredProjects` computation below (auto-select + result count),
   // since the shell doesn't expose its internally-filtered set.
-  const projectFilters = useMemo<CollectionFilter<Project>[]>(() => {
-    const all: CollectionFilter<Project>[] = [
+  const projectFilters = useMemo(() => {
+    const all: { id: ProjectFilter; label: string; matches: (p: Project) => boolean }[] = [
       { id: 'visible', label: t('projects.master.filter.visible'), matches: p => !isHiddenPath(p.path) },
       {
         id: 'attention', label: t('projects.master.filter.attention'), matches: p =>
@@ -226,6 +229,8 @@ export function ProjectList({
       && (filter.id !== 'hidden' || hiddenProjects.length > 0)
     );
   }, [t, driftByProject, missingPathProjects.length, hiddenProjects.length, dockerRunningIds]);
+  // A saved choice that is no longer offered (no missing path left…) reads as the default.
+  const projectFilter: ProjectFilter = projectFilters.find(filter => filter.id === storedProjectFilter)?.id ?? 'visible';
 
   const filteredProjects = useMemo(() => {
     const activeFilter = projectFilters.find(filter => filter.id === projectFilter);
@@ -260,9 +265,6 @@ export function ProjectList({
     const ids = new Set(filteredProjects.map(project => project.id));
     return sortedProjects.find(project => ids.has(project.id)) ?? null;
   }, [filteredProjects, sortedProjects]);
-  const matchesSearch = useCallback((project: Project) => (
-    !searchLower || project.name.toLowerCase().includes(searchLower) || project.path.toLowerCase().includes(searchLower)
-  ), [searchLower]);
 
   const selectedProject = expandedId
     ? filteredProjects.find(project => project.id === expandedId) ?? (!isMobile ? firstFiltered : null)
@@ -369,16 +371,14 @@ export function ProjectList({
     ].filter(entry => (entry.items?.length ?? 0) > 0);
   };
 
-  const sortGroup = t('automation.sort.label');
-  const menuActions: CollectionMenuAction[] = [
-    ...(['name', 'updated', 'status', 'techDebt'] as const).map(value => ({
-      id: `sort-${value}`, group: sortGroup, label: t(`projects.master.sort.${value}`), checked: projectSort === value, onSelect: () => setProjectSort(value),
-    })),
-    {
-      id: 'sort-reverse', group: sortGroup, toggle: true, checked: projectSortReversed,
-      label: t('projects.master.sort.direction'), onSelect: () => setProjectSortReversed(value => !value),
-    },
-  ];
+  const sorts: CollectionSortOption[] = PROJECT_SORTS.map(value => ({ value, label: t(`projects.master.sort.${value}`) }));
+  const filters: CollectionFilterGroup<Project>[] = [{
+    id: 'show',
+    label: t('projects.master.filter.label'),
+    defaultValue: 'visible',
+    options: projectFilters.map(filter => ({ value: filter.id, label: filter.label })),
+    matches: (project, value) => projectFilters.find(filter => filter.id === value)?.matches(project) ?? true,
+  }];
 
   return (
     <div className="project-page">
@@ -395,7 +395,7 @@ export function ProjectList({
           </span>
           <button
             className="dash-missing-banner-btn"
-            onClick={() => setProjectFilter(current => current === 'missing' ? 'visible' : 'missing')}
+            onClick={() => setProjectFilter(projectFilter === 'missing' ? 'visible' : 'missing')}
             aria-pressed={projectFilter === 'missing'}
           >
             {projectFilter === 'missing' ? t('projects.missingBanner.showAll') : t('projects.missingBanner.showOnly')}
@@ -412,19 +412,23 @@ export function ProjectList({
           getId={project => project.id}
           getItemPath={project => projectPath(project.id)}
           getLabel={project => project.name}
-          // The search reads the name and the path; the selection survives it.
-          itemFilter={matchesSearch}
-          filterQuery={false}
+          // The search reads the name and the path.
+          getSearchText={project => `${project.name} ${project.path}`}
           isFavorite={project => favoriteIds.has(project.id)}
           onToggleFavorite={project => toggleFavorite(project.id)}
-          filters={projectFilters}
+          filters={filters}
+          sorts={sorts}
           persistence={{
             query: projectSearch,
             onQueryChange: setProjectSearch,
-            activeFilterId: projectFilter,
-            onActiveFilterIdChange: id => setProjectFilter((id ?? 'all') as ProjectFilter),
-            favoritesOnly,
-            onFavoritesOnlyChange: setFavoritesOnly,
+            favoritesOnly: projectView.view.favoritesOnly,
+            onFavoritesOnlyChange: projectView.setFavoritesOnly,
+            filterValues: projectFilter === 'visible' ? {} : { show: projectFilter },
+            onFilterValueChange: projectView.setFilter,
+            sort: projectSort,
+            onSortChange: projectView.setSort,
+            sortReversed: projectSortReversed,
+            onSortReversedChange: projectView.setSortReversed,
           }}
           selectedId={selectedProject?.id ?? null}
           onSelect={selectProject}
@@ -447,18 +451,6 @@ export function ProjectList({
             // KT-1899 — the screen's one solid action while no project is open; an open project's detail takes it over.
             primary: !showsProject,
           } : undefined}
-          menuActions={menuActions}
-          filterAction={{
-            label: t('projects.master.filter'),
-            onSelect: () => setFilterOptionsOpen(open => !open),
-            active: favoritesOnly || projectFilter !== 'visible',
-            expanded: filterOptionsOpen,
-          }}
-          filterPanel={filterOptionsOpen ? <div id="project-filter-options" className="collection-shell-search-options collection-shell-controls">
-            <button type="button" className="collection-shell-filter" data-active={favoritesOnly} aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(value => !value)}><Star size={14} />{t('collection.favorites')}</button>
-            {projectFilters.map(filter => <button key={filter.id} type="button" className="collection-shell-filter" data-active={filter.id === projectFilter} aria-pressed={filter.id === projectFilter} onClick={() => setProjectFilter(filter.id === projectFilter ? 'all' : filter.id as ProjectFilter)}>{filter.label}</button>)}
-            {(favoritesOnly || projectFilter !== 'all') && <button type="button" className="collection-shell-clear" onClick={() => { setFavoritesOnly(false); setProjectFilter('all'); }}>{t('collection.clearFilters')}</button>}
-          </div> : null}
           row={row}
           sections={sections}
           actions={[{
@@ -473,12 +465,9 @@ export function ProjectList({
           sidebarOpen={sidebarOpen}
           onSidebarOpenChange={setSidebarOpen}
           globalSearchShortcut
-          showSearchClear
-          showControls={false}
           labels={{
             search: t('projects.search'),
             favorites: t('collection.favorites'),
-            clearFilters: t('collection.clearFilters'),
             moreActions: t('collection.moreActions'),
             openCollection: t('collection.openCollection'),
             closeCollection: t('collection.closeCollection'),

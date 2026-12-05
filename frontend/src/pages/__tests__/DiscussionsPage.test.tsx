@@ -4875,13 +4875,11 @@ describe('DiscussionsPage', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', {
-      name: 'Recherche avancée dans tous les messages',
-    }));
-    const input = await screen.findByTestId('global-search-input');
+    // KT-1894 — the list's own field: Enter searches the messages too.
+    const input = await screen.findByRole('searchbox', { name: 'Rechercher des discussions…' });
     fireEvent.change(input, { target: { value: 'Fastly' } });
     await act(async () => {
-      fireEvent.submit(input.closest('form')!);
+      fireEvent.keyDown(input, { key: 'Enter' });
       await Promise.resolve();
     });
     fireEvent.click(await screen.findByRole('button', { name: /Discussion d-global-target/ }));
@@ -4999,7 +4997,7 @@ describe('DiscussionsPage', () => {
 
   // ─── Global discussion search entry point ────────────────────────────
 
-  it('search input exists and does not remount the local tree while composing', async () => {
+  it('filters the rows by title as the search is typed, in the same field (KT-1894)', async () => {
     const disc1: Discussion = { ...makeListDiscussion('d-alpha', 1), title: 'Alpha project chat' };
     const disc2: Discussion = { ...makeListDiscussion('d-beta', 2), title: 'Beta refactoring' };
 
@@ -5023,21 +5021,18 @@ describe('DiscussionsPage', () => {
     expect(bodyBefore).toContain('Alpha project chat');
     expect(bodyBefore).toContain('Beta refactoring');
 
-    // Find the search input by placeholder
-    const searchInput = document.querySelector(
-      'input[placeholder="Chercher dans tous les messages…"]',
-    ) as HTMLInputElement;
-    expect(searchInput).toBeTruthy();
-
-    // Type "Alpha" in the search
+    const searchInput = screen.getByRole('searchbox', { name: 'Rechercher des discussions…' });
+    searchInput.focus();
     await act(async () => { fireEvent.change(searchInput, { target: { value: 'Alpha' } }); });
 
-    // The primary field runs the bounded backend search on Enter. Merely
-    // composing must keep the canonical tree stable, especially with hundreds
-    // of discussions.
+    // Typing narrows the list at once; the messages are searched only on Enter.
     const bodyAfter = document.body.textContent!;
     expect(bodyAfter).toContain('Alpha project chat');
-    expect(bodyAfter).toContain('Beta refactoring');
+    expect(bodyAfter).not.toContain('Beta refactoring');
+    expect(discussionsApi.searchMessages).not.toHaveBeenCalled();
+    // The field is not remounted while composing: it keeps the focus.
+    expect(screen.getByRole('searchbox', { name: 'Rechercher des discussions…' })).toBe(searchInput);
+    expect(searchInput).toHaveFocus();
   });
 
   // ─── Agent switch dropdown tests ─────────────────────────────────────

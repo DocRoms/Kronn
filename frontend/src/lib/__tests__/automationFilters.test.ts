@@ -16,7 +16,6 @@ import {
   type AutomationFilterAxis,
   type AutomationFilters,
   type FilterableAutomation,
-  withAutomationStatus,
 } from '../automationFilters';
 
 const item = (over: Partial<FilterableAutomation> & Pick<FilterableAutomation, 'kind' | 'searchText'>): FilterableAutomation => ({
@@ -79,20 +78,6 @@ describe('automation filters', () => {
     expect(names(filters({ disabled: true, query: 'nightly' }))).toEqual([]);
     expect(countAutomationKinds(library, filters({ disabled: true })).all).toBe(1);
     expect(activeAutomationFilterCount(filters({ disabled: true }))).toBe(1);
-  });
-
-  it('makes "Actifs" and "Désactivés" exclude each other', () => {
-    const active = withAutomationStatus(filters(), 'active', true);
-    expect(active).toMatchObject({ active: true, disabled: false });
-    const disabled = withAutomationStatus(active, 'disabled', true);
-    expect(disabled).toMatchObject({ active: false, disabled: true });
-    expect(withAutomationStatus(disabled, 'active', true)).toMatchObject({ active: true, disabled: false });
-    // Turning one off leaves the other as it was.
-    expect(withAutomationStatus(disabled, 'active', false)).toMatchObject({ active: false, disabled: true });
-    expect(withAutomationStatus(disabled, 'disabled', false)).toMatchObject({ active: false, disabled: false });
-    // The other filters are untouched.
-    expect(withAutomationStatus(filters({ query: 'x', pinned: true }), 'disabled', true))
-      .toMatchObject({ query: 'x', pinned: true, disabled: true });
   });
 
   it('stacks type, pinned, active, project, recent and search', () => {

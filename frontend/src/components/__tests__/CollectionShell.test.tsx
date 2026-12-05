@@ -8,13 +8,13 @@ import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
 
 type Item = { id: string; name: string; favorite: boolean; archived?: boolean };
 const items: Item[] = [{ id: 'one', name: 'One', favorite: true }, { id: 'two', name: 'Two', favorite: false, archived: true }];
-const labels = { search: 'Search', favorites: 'Favorites', clearFilters: 'Clear filters', moreActions: 'More actions', openCollection: 'Open collection', closeCollection: 'Close collection', selectItem: 'selected' };
+const labels = { search: 'Search', favorites: 'Favorites', moreActions: 'More actions', openCollection: 'Open collection', closeCollection: 'Close collection', selectItem: 'selected' };
 const collectionShellCss = readFileSync(resolve(process.cwd(), 'src/components/CollectionShell.css'), 'utf8');
 
 function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavorites = false, withPaths = false }: { mobile?: boolean; ariaLabel?: string; persistentFavorites?: boolean; withPaths?: boolean }) {
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [filter, setFilter] = useState<string | null>(null);
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const [selectedId, setSelectedId] = useState<string | null>('one');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -25,7 +25,10 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
     isFavorite={item => persistentFavorites ? persistedFavoriteIds.has(item.id) : item.favorite}
     onToggleFavorite={persistentFavorites ? item => togglePersistedFavorite(item.id) : undefined}
     filters={[{ id: 'archived', label: 'Archived', matches: item => !!item.archived }]}
-    persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly, activeFilterId: filter, onActiveFilterIdChange: setFilter }}
+    persistence={{
+      query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly,
+      filterValues, onFilterValueChange: (id, value) => setFilterValues(current => ({ ...current, [id]: value })),
+    }}
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
     actions={[{ id: 'archive', label: 'Archive selected', onSelect: selected => setSelectedId(selected.map(item => item.id).join(',')) }]}
     isMobile={mobile} sidebarOpen={sidebarOpen} onSidebarOpenChange={setSidebarOpen} labels={labels}
@@ -64,7 +67,7 @@ describe('CollectionShell', () => {
 
     const sidebar = screen.getByRole('complementary', { name: ariaLabel });
     fireEvent.keyDown(sidebar, { key: '/' });
-    expect(screen.getByRole('textbox', { name: 'Search' })).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
     fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'One' })).toHaveFocus();
 
@@ -73,10 +76,13 @@ describe('CollectionShell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Favorites · One' }));
     expect(localStorage.getItem(`kronn:test-collection-favorites:${ariaLabel}`)).toBe(JSON.stringify(['one']));
-    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
     expect(screen.queryByRole('button', { name: 'Two' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'collection.clearFilters' }));
     expect(screen.getByRole('button', { name: 'Two' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
 
     const trigger = screen.getByRole('button', { name: 'More actions' });
     fireEvent.click(trigger);
@@ -90,12 +96,20 @@ describe('CollectionShell', () => {
     render(<Fixture />);
     expect(screen.getByRole('list')).toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
+    fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
     expect(screen.getByRole('button', { name: 'One' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Two' })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'none' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'none' } });
     expect(screen.getByText('Nothing found')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    // The search and the filters each have their own way out.
+    fireEvent.click(screen.getByRole('button', { name: 'ui.searchField.clear' }));
+    expect(screen.getByRole('button', { name: 'One' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'collection.clearFilters' }));
+    expect(screen.getByRole('button', { name: 'Two' })).toBeInTheDocument();
+    // A declared toggle filter: only the archived row.
+    fireEvent.click(screen.getByRole('switch', { name: 'Archived' }));
+    expect(screen.queryByRole('button', { name: 'One' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Two' })).toBeInTheDocument();
   });
 
@@ -269,20 +283,20 @@ describe('CollectionShell', () => {
     render(<Fixture />);
     const sidebar = screen.getByRole('complementary', { name: 'Test collection' });
     fireEvent.keyDown(sidebar, { key: '/' });
-    expect(screen.getByRole('textbox', { name: 'Search' })).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
     fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'One' })).toHaveFocus();
     fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'Two' })).toHaveFocus();
   });
 
-  it('uses the Discussions-style search zone with inline clear and compact actions', () => {
+  it('draws the design-system search field with its inline clear and the compact actions', () => {
     function SearchFixture() {
       const [query, setQuery] = useState('draft');
       return <CollectionShell<Item>
         ariaLabel="Search collection" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
-        selectedId={null} onSelect={() => {}} showSearchClear labels={labels}
+        selectedId={null} onSelect={() => {}} labels={labels}
         slots={{
           sidebarHeaderEnd: <button type="button" className="collection-shell-search-action">Filters</button>,
           renderDetail: () => null,
@@ -290,14 +304,15 @@ describe('CollectionShell', () => {
       />;
     }
     render(<SearchFixture />);
-    const search = screen.getByRole('textbox', { name: 'Search' });
-    expect(search).toHaveClass('collection-shell-search-input');
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    expect(search).toHaveClass('ui-search-field-input');
+    expect(search.closest('.ui-search-field')).toHaveClass('collection-shell-search');
     expect(search).toHaveAttribute('aria-keyshortcuts', '/');
     expect(search.closest('.collection-shell-header')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Filters' }).parentElement).toHaveClass('collection-shell-search-actions');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ui.searchField.clear' }));
     expect(search).toHaveValue('');
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ui.searchField.clear' })).toBeNull();
   });
 
   it('closes the mobile sidebar after selecting an item and restores focus to its opener', async () => {
@@ -339,8 +354,11 @@ describe('CollectionShell', () => {
     // KT-1899 — the list's "+" takes its fill from Button's primary variant only.
     expect(collectionShellCss).not.toMatch(/\.collection-shell-(create|primary-action)[^{]*\{[^}]*background/);
     expect(collectionShellCss).toMatch(/\.collection-shell-header\s*\{[^}]*padding:\s*10px 12px 8px[^}]*background:\s*var\(--kr-bg-surface\)/);
-    expect(collectionShellCss).toMatch(/\.collection-shell-search\s*\{[^}]*min-height:\s*36px[^}]*border:\s*1px solid var\(--kr-border-light\)[^}]*background:\s*var\(--kr-bg-input\)/);
-    expect(collectionShellCss).toMatch(/\.collection-shell-search:focus-within\s*\{[^}]*border-color:\s*var\(--kr-accent\)[^}]*box-shadow:\s*0 0 0 2px rgba\(var\(--kr-accent-rgb\), 0\.12\)/);
+    // KT-1894 — the field is the design system's SearchField: the shell only sizes it.
+    expect(collectionShellCss).toMatch(/\.collection-shell-search\s*\{\s*flex:\s*1;\s*\}/);
+    expect(collectionShellCss).not.toMatch(/\.collection-shell-search[\s:,.{][^}]*(border|background|outline)/);
+    expect(collectionShellCss).toMatch(/\.collection-shell-filter-chip-remove:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
+    expect(collectionShellCss).toMatch(/\.collection-shell-clear:focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-open:focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-collapse-button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
     expect(collectionShellCss).toMatch(/\.collection-shell-sidebar-rail:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--kr-accent\)/);
@@ -385,6 +403,6 @@ describe('CollectionShell', () => {
     }
     render(<GlobalShortcutFixture />);
     fireEvent.keyDown(window, { key: '/' });
-    expect(screen.getByRole('textbox', { name: 'Search' })).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
   });
 });

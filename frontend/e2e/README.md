@@ -141,7 +141,8 @@ test.describe('Mon scénario', () => {
     await dashboard.clickWorkflows();
     await workflows.selectKind('workflows');
     // Asserts
-    await expect(workflows.kindChip).toHaveAttribute('data-value', 'workflows');
+    await workflows.openFilters();
+    await expect(workflows.kindSelect).toHaveValue('workflows');
   });
 });
 ```

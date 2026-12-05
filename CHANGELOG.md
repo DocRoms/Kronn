@@ -176,6 +176,15 @@ Release notes for 0.9.3 and earlier are available in the
 - One solid button per screen: only the screen's main action is filled, and
   green is used for a status only. A running workflow's Stop takes Launch's
   place; Plugins' « Test all » becomes a plain button (KT-1899).
+- Lists: the six lists (Discussions, Artifacts, Projects, Tasks, Plugins,
+  Automation) search, filter and sort the same way. Typing filters the rows at
+  once; on Discussions, Enter also searches the messages, whose results open
+  as the list's first section. Every filter sits in one Filter popover, with
+  « Favourites only » on each page; set filters show as removable chips with
+  « Clear filters ». The sort is in the « … » menu and is kept per page, like
+  the filters; the Plugins sort and project saved before are carried over
+  once. Automation's « Active » and « Disabled » become one State choice
+  (KT-1894).
 - Workflows: a BatchApiCall item keeps its JSON type when it is the lone
   placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
   sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a

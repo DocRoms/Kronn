@@ -128,11 +128,6 @@
       "count": 5
     }
   },
-  "src/components/GlobalSearchPanel.tsx": {
-    "ui-guards/control-has-name": {
-      "count": 1
-    }
-  },
   "src/components/HostSyncChip.tsx": {
     "ui-guards/no-off-scale-style": {
       "count": 2

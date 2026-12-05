@@ -48,7 +48,7 @@ export interface AutomationFilters {
   active: boolean;
   /** "Désactivés": the inverse of `active`, keeps only the disabled workflows
    *  (a Quick Prompt, API, Exec or Skill is never disabled). Exclusive with
-   *  `active`, see `withAutomationStatus`. */
+   *  `active`: both come from the list's one « État » filter. */
   disabled: boolean;
   /** `all`, `AUTOMATION_NO_PROJECT`, or a project id. */
   projectId: string;
@@ -82,18 +82,6 @@ export function matchesAutomationActive(resource: FilterableAutomation): boolean
 
 export function matchesAutomationDisabled(resource: FilterableAutomation): boolean {
   return !matchesAutomationActive(resource);
-}
-
-/** Turns "Actifs" or "Désactivés" on or off. They are opposites, so turning
- *  one on turns the other off. */
-export function withAutomationStatus(
-  filters: AutomationFilters,
-  status: 'active' | 'disabled',
-  on: boolean,
-): AutomationFilters {
-  return status === 'active'
-    ? { ...filters, active: on, disabled: on ? false : filters.disabled }
-    : { ...filters, disabled: on, active: on ? false : filters.active };
 }
 
 /** Every project an automation is listed under; empty means "no project". */

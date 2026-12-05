@@ -512,22 +512,49 @@ describe('PagesPage', () => {
     expect(rule('.live-pages-id-pill span')).toContain('text-overflow: ellipsis');
   });
 
-  it('uses the shared Discussions-style search with shortcut and inline clear', async () => {
+  it('uses the shared search field with shortcut and inline clear', async () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
 
-    const search = screen.getByRole('textbox', { name: 'pages.search' });
-    expect(search).toHaveClass('collection-shell-search-input');
+    const search = screen.getByRole('searchbox', { name: 'pages.search' });
+    expect(search).toHaveClass('ui-search-field-input');
     expect(search).toHaveAttribute('aria-keyshortcuts', '/');
 
     fireEvent.keyDown(window, { key: '/' });
     expect(search).toHaveFocus();
 
     fireEvent.change(search, { target: { value: 'Adobe' } });
-    const clear = screen.getByRole('button', { name: 'pages.clearSearch' });
-    expect(clear).toHaveClass('collection-shell-search-clear');
+    const clear = screen.getByRole('button', { name: 'ui.searchField.clear' });
+    expect(clear).toHaveClass('ui-search-field-clear');
     fireEvent.click(clear);
     expect(search).toHaveValue('');
+  });
+
+  it('filters the rows at once by title or slug, and keeps "favourites only" across a reload (KT-1894)', async () => {
+    vi.mocked(pagesApi.list).mockResolvedValue([
+      { ...page, id: 'starred', title: 'Weekly report', slug: 'weekly-report', pinned: true },
+      { ...page, id: 'other', title: 'Release notes', slug: 'notes-0154' },
+    ]);
+    const first = render(<PagesPage />);
+    const sidebar = await screen.findByRole('complementary', { name: 'pages.title' });
+    await within(sidebar).findAllByText('Release notes');
+    const search = within(sidebar).getByRole('searchbox', { name: 'pages.search' });
+
+    fireEvent.change(search, { target: { value: '0154' } });
+    expect(within(sidebar).queryAllByText('Weekly report')).toHaveLength(0);
+    expect(within(sidebar).getAllByText('Release notes').length).toBeGreaterThan(0);
+    fireEvent.change(search, { target: { value: '' } });
+
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'collection.filters' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'collection.favoritesOnly' }));
+    expect(within(sidebar).queryAllByText('Release notes')).toHaveLength(0);
+    first.unmount();
+
+    render(<PagesPage />);
+    const reloaded = await screen.findByRole('complementary', { name: 'pages.title' });
+    await within(reloaded).findAllByText('Weekly report');
+    expect(within(reloaded).queryAllByText('Release notes')).toHaveLength(0);
+    expect(within(reloaded).getByRole('group', { name: 'collection.activeFilters' })).toHaveTextContent('collection.favoritesOnly');
   });
 
   it('collapses to the shared Discussions-style rail and reopens the sidebar', async () => {

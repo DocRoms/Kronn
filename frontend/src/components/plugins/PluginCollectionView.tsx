@@ -1,24 +1,23 @@
-import { Clock, Copy, Download, Plug, Puzzle, RefreshCw, SearchCheck, Star, Trash2, Upload, X } from 'lucide-react';
+import { Clock, Copy, Download, Loader2, Plug, Puzzle, RefreshCw, SearchCheck, Star, Trash2, Upload } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { pluginPath } from '../../lib/routes';
 import type { McpConfigDisplay } from '../../types/generated';
-import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from '../CollectionShell';
+import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext, type CollectionSortOption } from '../CollectionShell';
 import type { CollectionRowBadge, CollectionRowModel } from '../CollectionRow';
 import type { CollectionSection } from '../CollectionSection';
 import { CollectionSidebarFooter } from '../CollectionSidebarFooter';
 import { ContextHelp } from '../ContextHelp';
 import { MatrixText } from '../MatrixText';
-import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import type { StatusTone } from '../ui/statusTones';
 import { PluginDetailPanel } from './PluginDetailPanel';
 import { PluginProjectOverview } from './PluginProjectOverview';
-import { PluginFilterPanel } from './PluginFilterPanel';
 import { PLUGIN_KIND_META } from './pluginKindMeta';
 import { latestPluginTest, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
 import type { McpPageState } from './useMcpPageState';
 
 const HEALTH_TONE: Record<PluginHealthState, StatusTone> = { ok: 'success', warning: 'warning', error: 'danger' };
-const SORTS = [['name', 'automation.sort.name'], ['kind', 'mcp.sortKind'], ['scope', 'mcp.sortScope']] as const;
+const SORT_LABEL_KEYS = { name: 'automation.sort.name', kind: 'mcp.sortKind', scope: 'mcp.sortScope' } as const;
 
 export function PluginCollectionView({ state }: { state: McpPageState }) {
   const { tp } = useT();
@@ -31,8 +30,8 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     isBuiltinConfig, driftBySlug, healthFor,
     collapsedMcpGroups, setCollapsedMcpGroups,
     showBuiltinFallback,
-    activeFilterCount, clearPluginFilters, filtersOpen, setFiltersOpen,
-    mcpSort, setMcpSort, mcpSortReversed, setMcpSortReversed,
+    activeFilterCount, clearPluginFilters, pluginView, projects,
+    mcpSort, mcpSortReversed, mcpKindFilter, mcpHealthFilter, mcpSyncFilter,
     selectedProjectId, testingProjectId, handleTestProject,
     setPortabilityMode, syncing, handlePreviewRescan,
     setShowAddMcp, setAddMcpSelected, setAddMcpSearch, addMcpTriggerRef,
@@ -116,18 +115,34 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     ].filter(entry => (entry.items?.length ?? 0) > 0);
   };
 
+  // KT-1894 — the Kind / Project / Health / Local sync filters; the page
+  // applies them (`visibleConfigs`), the Project one also scopes "Test all".
+  const filters: CollectionFilterGroup<McpConfigDisplay>[] = [
+    {
+      id: 'kind', label: t('mcp.kindFilter.label'), anyLabel: t('mcp.kindFilter.all'),
+      options: (['mcp', 'api', 'cli'] as const).map(value => ({ value, label: t(`mcp.kindFilter.${value}`) })),
+    },
+    {
+      id: 'project', label: t('mcp.filter.project'), anyLabel: t('mcp.filter.projectAll'),
+      options: [{ value: '__none__', label: t('disc.noProject') }, ...projects.map(project => ({ value: project.id, label: project.name }))],
+    },
+    {
+      id: 'health', label: t('mcp.filter.health'), anyLabel: t('mcp.filter.healthAll'),
+      options: (['error', 'warning', 'ok'] as const).map(value => ({ value, label: t(`mcp.health.${value}`) })),
+    },
+    {
+      id: 'sync', label: t('mcp.filter.sync'), anyLabel: t('mcp.filter.syncAll'),
+      options: [{ value: 'local', label: t('mcp.filter.syncLocal') }, { value: 'none', label: t('mcp.filter.syncNone') }],
+    },
+  ];
+  // A saved project that no longer exists reads as "all" (`selectedProjectId`).
+  const filterValues: Record<string, string> = {};
+  if (mcpKindFilter !== 'all') filterValues.kind = mcpKindFilter;
+  if (selectedProjectId !== '__all__') filterValues.project = selectedProjectId;
+  if (mcpHealthFilter !== 'all') filterValues.health = mcpHealthFilter;
+  if (mcpSyncFilter !== 'all') filterValues.sync = mcpSyncFilter;
+  const sorts: CollectionSortOption[] = (['name', 'kind', 'scope'] as const).map(value => ({ value, label: t(SORT_LABEL_KEYS[value]) }));
   const menuActions: CollectionMenuAction[] = [];
-  if (totalConfigs > 1) {
-    const sortGroup = t('automation.sort.label');
-    for (const [value, labelKey] of SORTS) {
-      menuActions.push({ id: `sort-${value}`, group: sortGroup, label: t(labelKey), checked: mcpSort === value, onSelect: () => setMcpSort(value) });
-    }
-    menuActions.push({
-      id: 'sort-reverse', group: sortGroup, toggle: true, checked: mcpSortReversed,
-      label: t(mcpSortReversed ? 'automation.sort.restoreDirection' : 'automation.sort.reverseDirection'),
-      onSelect: () => setMcpSortReversed(value => !value),
-    });
-  }
   if (totalConfigs > 0) menuActions.push({ id: 'export', label: t('mcp.portability.exportTitle'), icon: <Download size={14} />, onSelect: () => setPortabilityMode('export') });
   menuActions.push({ id: 'import', label: t('mcp.portability.importTitle'), icon: <Upload size={14} />, onSelect: () => setPortabilityMode('import') });
   menuActions.push({
@@ -137,8 +152,6 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
   });
 
   const matchingIds = new Set(matchingConfigs.map(config => config.id));
-  // Filters stay reachable while one is set, even once the list is down to one plugin.
-  const filtersAvailable = totalConfigs > 1 || activeFilterCount > 0;
   const testTargets = configs.filter(config => visibleToPluginProject(config, selectedProjectId));
   const testing = testingProjectId === selectedProjectId;
 
@@ -154,15 +167,15 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
           <ul><li>{t('contextHelp.plugins.mcp')}</li><li>{t('contextHelp.plugins.api')}</li><li>{t('contextHelp.plugins.cli')}</li></ul>
           <p className="kr-context-help-agent-note">{t('contextHelp.plugins.agents')}</p>
         </ContextHelp>
-        <Button
-          size="sm"
-          icon={<SearchCheck size={13} />}
+        {/* An icon like its neighbours: a labelled button left the title no room. */}
+        <IconButton
+          label={t(testing ? 'mcp.testingProject' : selectedProjectId === '__all__' ? 'mcp.testAll' : 'mcp.testProject')}
+          icon={testing ? <Loader2 className="spin" /> : <SearchCheck />}
+          variant="neutral"
           disabled={testing || testTargets.length === 0}
           onClick={() => handleTestProject(selectedProjectId, testTargets)}
           data-testid="mcp-list-test-all"
-        >
-          {t(testing ? 'mcp.testingProject' : selectedProjectId === '__all__' ? 'mcp.testAll' : 'mcp.testProject')}
-        </Button>
+        />
       </>}
       createAction={{
         label: t('mcp.addTitle'),
@@ -173,13 +186,8 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       }}
       createActionRef={addMcpTriggerRef}
       menuActions={menuActions}
-      filterAction={filtersAvailable ? {
-        label: t('mcp.filters'),
-        onSelect: () => setFiltersOpen(open => !open),
-        active: activeFilterCount > 0,
-        expanded: filtersOpen,
-      } : undefined}
-      filterPanel={filtersAvailable && filtersOpen ? <PluginFilterPanel state={state} /> : null}
+      filters={filters}
+      sorts={sorts}
       items={visibleConfigs}
       getId={config => config.id}
       getLabel={config => config.label}
@@ -189,7 +197,13 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       filterQuery={false}
       isFavorite={config => favoriteConfigIds.has(config.id)}
       onToggleFavorite={config => toggleConfigFavorite(config.id)}
-      persistence={{ query: mcpSearch, onQueryChange: setMcpSearch, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      persistence={{
+        query: mcpSearch, onQueryChange: setMcpSearch,
+        favoritesOnly: pluginView.view.favoritesOnly, onFavoritesOnlyChange: pluginView.setFavoritesOnly,
+        filterValues, onFilterValueChange: pluginView.setFilter,
+        sort: mcpSort, onSortChange: pluginView.setSort,
+        sortReversed: mcpSortReversed, onSortReversedChange: pluginView.setSortReversed,
+      }}
       selectedId={selectedConfigId}
       onSelect={setSelectedConfigId}
       selectedIds={selectedConfigIds}
@@ -208,10 +222,8 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       sidebarOpen={sidebarOpen}
       onSidebarOpenChange={setSidebarOpen}
       globalSearchShortcut
-      showSearchClear
-      showControls={false}
       labels={{
-        search: t('mcp.search'), favorites: t('collection.favorites'), clearFilters: t('collection.clearFilters'),
+        search: t('mcp.search'), favorites: t('collection.favorites'),
         moreActions: t('collection.moreActions'), openCollection: t('collection.openCollection'), closeCollection: t('collection.closeCollection'),
         selectItem: t('collection.selectItem'), selectMultiple: t('collection.selectMultiple'), cancelSelection: t('collection.cancelSelection'),
         selectedCount: count => t('collection.selectedCount', count),
@@ -226,7 +238,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         </div>,
         renderEmpty: () => <div className="mcp-filter-empty">
           {t(totalConfigs > 0 ? 'mcp.filter.empty' : 'mcp.emptyList')}
-          {activeFilterCount > 0 && <button type="button" className="mcp-filter-clear" onClick={clearPluginFilters}><X size={11} aria-hidden="true" />{t('collection.clearFilters')}</button>}
+          {activeFilterCount > 0 && <Button variant="ghost" size="sm" className="collection-shell-empty-action" onClick={clearPluginFilters}>{t('collection.clearFilters')}</Button>}
         </div>,
       }}
     />

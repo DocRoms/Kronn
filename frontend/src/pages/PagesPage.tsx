@@ -77,6 +77,7 @@ import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
 import { userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
+import { useCollectionView } from '../hooks/useCollectionView';
 import {
   livePageMosaicLayouts,
   standaloneLivePageMosaicUrl,
@@ -244,6 +245,8 @@ export function PagesPage({
   const [loadedComparison, setLoadedComparison] = useState<LivePageRevision | null>(null);
   const requestedComparisonRef = useRef<string | null>(null);
   const [query, setQuery] = useState('');
+  // KT-1894 — "Favourites only" survives a reload.
+  const pageView = useCollectionView('pages');
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(readCollapsedPageSections);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [editingHtml, setEditingHtml] = useState(false);
@@ -928,10 +931,7 @@ export function PagesPage({
   const getPageLabel = useCallback((page: LivePage) => page.title, []);
   const isPageFavorite = useCallback((page: LivePage) => page.pinned, []);
   const togglePageFavorite = useCallback((page: LivePage) => { void updatePage(page, { pinned: !page.pinned }); }, [updatePage]);
-  const matchesQuery = useCallback((page: LivePage) => {
-    const needle = query.trim().toLocaleLowerCase();
-    return !needle || `${page.title} ${page.slug}`.toLocaleLowerCase().includes(needle);
-  }, [query]);
+  const getPageSearchText = useCallback((page: LivePage) => `${page.title} ${page.slug}`, []);
   // A run's Artifact is named by its execution in the folder, by its title elsewhere.
   const runLinks = useMemo(() => new Map<string, StepArtifactLink>(runFolders.flatMap(folder => folder.artifacts.map(
     link => [`${RUN_SECTION}${folder.run_id}:${link.page_id}`, link] as const,
@@ -986,7 +986,7 @@ export function PagesPage({
     const group = sectionNode(RUN_FOLDERS_SECTION);
     const following = sibling(group, 'nextElementSibling');
     const preceding = sibling(group, 'previousElementSibling');
-    const search = group?.closest('.collection-shell-sidebar')?.querySelector<HTMLElement>('.collection-shell-search-input') ?? null;
+    const search = group?.closest('.collection-shell-sidebar')?.querySelector<HTMLElement>('.collection-shell-search input') ?? null;
     const deleted = await deleteRunFolder(folder).catch(() => false);
     requestAnimationFrame(() => {
       const target = !deleted
@@ -1289,19 +1289,16 @@ export function PagesPage({
         getId={getPageId}
         getItemPath={getPagePath}
         getLabel={getPageLabel}
-        // The search also reads the slug; the page filters, the shell keeps every row selectable.
-        itemFilter={matchesQuery}
-        filterQuery={false}
+        // The search also reads the slug.
+        getSearchText={getPageSearchText}
         isFavorite={isPageFavorite}
         onToggleFavorite={togglePageFavorite}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+        persistence={{ query, onQueryChange: setQuery, favoritesOnly: pageView.view.favoritesOnly, onFavoritesOnlyChange: pageView.setFavoritesOnly }}
         selectedId={selectedId}
         onSelect={id => { const page = pages.find(item => item.id === id); if (page) void select(page); }}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         globalSearchShortcut
-        showSearchClear
-        showControls={false}
         isMobile={isMobile}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
@@ -1356,7 +1353,6 @@ export function PagesPage({
         labels={{
           search: t('pages.search'),
           favorites: t('pages.filter.favorites'),
-          clearFilters: t('pages.clearSearch'),
           moreActions: t('collection.moreActions'),
           openCollection: t('collection.openCollection'),
           closeCollection: t('collection.closeCollection'),

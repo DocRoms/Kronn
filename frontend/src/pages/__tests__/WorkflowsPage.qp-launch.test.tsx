@@ -5,12 +5,11 @@ import { WorkflowsPage } from '../WorkflowsPage';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import type { AgentsConfig, QuickPrompt } from '../../types/generated';
 
-/** Shows the Quick Prompts through the type chip of the filter panel (KT-916, KT-1893). */
+/** Shows the Quick Prompts through the Type choice of the Filter popover (KT-916, KT-1894). */
 const showQuickPrompts = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: 'Filtrer les automatisations' }));
-  fireEvent.click(await screen.findByRole('button', { name: /^Type d’automatisation : / }));
-  const list = screen.getByRole('listbox', { name: 'Filtre par type d’automatisation' });
-  await act(async () => { fireEvent.click(within(list).getByRole('option', { name: /^Quick Prompts/ })); });
+  fireEvent.click(await screen.findByRole('button', { name: 'Filtres' }));
+  const type = within(screen.getByRole('dialog', { name: 'Filtres' })).getByRole('combobox', { name: 'Type' });
+  await act(async () => { fireEvent.change(type, { target: { value: 'quickPrompts' } }); });
 };
 
 

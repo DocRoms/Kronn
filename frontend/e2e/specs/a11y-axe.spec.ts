@@ -149,13 +149,24 @@ const ROUTES: PageRoute[] = [
         },
       },
       {
-        // GlobalSearchPanel.tsx — Enter in the sidebar search opens the
-        // message search and its filters (DiscussionSidebar onSearchSubmit).
-        // The shell's own search field (KT-1892), present with no discussion.
+        // GlobalSearchPanel.tsx — Enter in the sidebar search runs the
+        // message search; its results and filters are the list's first
+        // section (KT-1894). The shell's own field, present with no discussion.
         name: 'message search form', kind: ['form'],
         open: async page => {
-          await page.locator('aside.collection-shell-sidebar .collection-shell-search-input').press('Enter');
+          const search = page.locator('aside.collection-shell-sidebar .collection-shell-search input');
+          await search.fill('kronn');
+          await search.press('Enter');
           return opened(page, '[data-testid="global-search-panel"]');
+        },
+      },
+      {
+        // CollectionShell.tsx — the list's Filter popover (KT-1894), the same
+        // on every collection page: favourites, the page's filters, chips.
+        name: 'filter popover', kind: ['dialog'],
+        open: async page => {
+          await page.locator('aside.collection-shell-sidebar .collection-shell-filter-action').click();
+          return opened(page, '.collection-shell-filter-panel[role="dialog"]');
         },
       },
     ],
