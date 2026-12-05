@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { memo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { FavoriteToggle } from './FavoriteToggle';
 import { MatrixText } from './MatrixText';
@@ -87,15 +87,13 @@ export interface CollectionRowViewProps<TItem> {
   id: string;
   binding: CollectionRowBinding<TItem>;
   selected: boolean;
-  /** The row shows its checkbox. */
-  multiSelectMode: boolean;
-  /** Selection mode: a click toggles the row, its own actions step aside.
-   *  False for a list whose checkboxes are always on. */
+  /** KT-1895 — selection mode: the row shows its checkbox, a click toggles
+   *  it (Shift extends a range), its own actions step aside. */
   selecting: boolean;
   multiSelected: boolean;
   sectionId: string | null;
   onActivate: (item: TItem) => void;
-  onToggleMulti: (id: string) => void;
+  onToggleMulti: (id: string, range: boolean) => void;
   rowActionsLabel: string;
   selectItemLabel: string;
   addFavoriteLabel: string;
@@ -106,7 +104,7 @@ const SWIPE_THRESHOLD = 80;
 const SWIPE_REVEAL = 30;
 
 function CollectionRowView<TItem>({
-  item, id, binding, selected, multiSelectMode, selecting, multiSelected, sectionId, onActivate, onToggleMulti,
+  item, id, binding, selected, selecting, multiSelected, sectionId, onActivate, onToggleMulti,
   rowActionsLabel, selectItemLabel, addFavoriteLabel, removeFavoriteLabel,
 }: CollectionRowViewProps<TItem>) {
   const [offsetX, setOffsetX] = useState(0);
@@ -123,7 +121,7 @@ function CollectionRowView<TItem>({
   const status = binding.getStatus?.(item) ?? null;
   const swipe = selecting ? undefined : binding.swipe;
   const canSwipe = Boolean(swipe?.right || swipe?.left);
-  const pickable = multiSelectMode && (binding.isSelectable?.(item) ?? true);
+  const pickable = selecting && (binding.isSelectable?.(item) ?? true);
 
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (!canSwipe) return;
@@ -148,12 +146,12 @@ function CollectionRowView<TItem>({
     else if (Math.abs(offsetX) < 5) onActivate(item);
     setOffsetX(0);
   };
-  const onClick = () => {
+  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (suppressNextClick.current) {
       suppressNextClick.current = false;
       return;
     }
-    if (selecting && pickable) onToggleMulti(id);
+    if (pickable) onToggleMulti(id, event.shiftKey);
     else onActivate(item);
   };
 
@@ -190,7 +188,8 @@ function CollectionRowView<TItem>({
             type="checkbox"
             className="collection-row-check"
             checked={multiSelected}
-            onChange={() => onToggleMulti(id)}
+            // A click (or Space) with Shift extends the selection from the last box.
+            onChange={event => onToggleMulti(id, (event.nativeEvent as globalThis.MouseEvent).shiftKey === true)}
             aria-label={`${label} ${selectItemLabel}`}
           />
         )}

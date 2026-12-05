@@ -294,8 +294,8 @@
       "breakpoint": 7
     },
     "pages/PagesPage.css": {
-      "font-size": 37,
-      "radius": 12,
+      "font-size": 35,
+      "radius": 11,
       "colour": 23,
       "breakpoint": 3
     },

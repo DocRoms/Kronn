@@ -37,7 +37,8 @@ import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import type { StatusTone } from '../components/ui/statusTones';
 import { ContextHelp } from '../components/ContextHelp';
-import { CollectionShell, type CollectionFilterGroup, type CollectionSectionsContext } from '../components/CollectionShell';
+import { CollectionShell, type CollectionActionConfirm, type CollectionFilterGroup, type CollectionSectionsContext } from '../components/CollectionShell';
+import { useConfirm } from '../components/ui/useConfirm';
 import { useCollectionView } from '../hooks/useCollectionView';
 import type { CollectionRowModel } from '../components/CollectionRow';
 import type { CollectionSection } from '../components/CollectionSection';
@@ -412,7 +413,6 @@ function PlanningPageView({
   }, [t, toast]);
 
   const archiveSelectedTasks = async (selected: PlanningTaskSummary[]) => {
-    if (selected.length === 0 || !confirm(t('collection.archiveConfirm', selected.length))) return;
     try {
       const archived = await Promise.all(selected.map(task => planning.update(task.id, { status: 'archived' })));
       const archivedIds = new Set(archived.map(task => task.id));
@@ -431,8 +431,19 @@ function PlanningPageView({
   const isFavoriteTask = useCallback((task: PlanningTaskSummary) => favoriteIds.has(task.id), [favoriteIds]);
   const toggleFavoriteTask = useCallback((task: PlanningTaskSummary) => toggleFavorite(task.id), [toggleFavorite]);
   const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
-  const archiveRef = useRef(archiveSelectedTasks);
-  useEffect(() => { archiveRef.current = archiveSelectedTasks; });
+  // KT-1895 — archiving asks first, from the selection bar or a row's menu.
+  const archiveConfirm = (selected: PlanningTaskSummary[]): CollectionActionConfirm => ({
+    title: tp('planning.bulk.archiveTitle', selected.length),
+    confirmLabel: tp('planning.bulk.archiveAction', selected.length),
+  });
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
+  const archiveOneTask = async (task: PlanningTaskSummary) => {
+    const request = archiveConfirm([task]);
+    if (!await askConfirm({ ...request, message: t('collection.confirm.itemName', task.title), tone: 'primary' })) return;
+    await archiveSelectedTasks([task]);
+  };
+  const archiveRef = useRef(archiveOneTask);
+  useEffect(() => { archiveRef.current = archiveOneTask; });
 
   // KT-1893 — the row as data: reference, parent and subtasks on the meta
   // line, the status (or "awaiting merge") as the row status.
@@ -457,7 +468,7 @@ function PlanningPageView({
       : { tone: TASK_STATUS_TONE[task.status], label: t(`planning.status.${task.status}`), testId: 'planning-row-status' }),
     rowActions: task => {
       const actions: MenuItem[] = [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyTaskId(task.id) }];
-      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current([task]).catch(() => {}); } });
+      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current(task).catch(() => {}); } });
       return actions;
     },
   }), [copyTaskId, projectNames, t]);
@@ -577,6 +588,7 @@ function PlanningPageView({
             icon: <Archive size={15} />,
             danger: true,
             disabled: selected => selected.length === 0,
+            confirm: archiveConfirm,
             onSelect: archiveSelectedTasks,
           }]}
           row={row}
@@ -592,9 +604,6 @@ function PlanningPageView({
             openCollection: t('collection.openCollection'),
             closeCollection: t('collection.closeCollection'),
             selectItem: t('collection.selectItem'),
-            selectMultiple: t('collection.selectMultiple'),
-            cancelSelection: t('collection.cancelSelection'),
-            selectedCount: count => t('collection.selectedCount', count),
             rowActions: t('collection.moreActions'),
             addFavorite: t('wf.pin'),
             removeFavorite: t('wf.unpin'),
@@ -748,6 +757,7 @@ function PlanningPageView({
           }}
         />
       </div>
+      {confirmDialog}
       {createModalOpen && (
         <div
           className="planning-create-modal-backdrop"

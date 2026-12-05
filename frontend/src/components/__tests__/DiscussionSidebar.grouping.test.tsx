@@ -974,9 +974,6 @@ describe('DiscussionSidebar — batch groups', () => {
 
   it('delete-batch entry confirms then calls onDeleteBatch with run id + count', async () => {
     const onDeleteBatch = vi.fn();
-    // happy-dom has no window.confirm — assign a stub rather than spyOn.
-    const confirmStub = vi.fn(() => true);
-    window.confirm = confirmStub;
     const summaries = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })];
     render(
       <DiscussionSidebar
@@ -994,14 +991,15 @@ describe('DiscussionSidebar — batch groups', () => {
     // The one destructive entry closes the menu.
     expect(screen.getAllByRole('menuitem').at(-1)).toBe(remove);
     fireEvent.click(remove);
-    expect(confirmStub).toHaveBeenCalled();
-    expect(onDeleteBatch).toHaveBeenCalledWith(runId, 2);
+    // KT-1895 — a ConfirmDialog, not the native confirm.
+    const dialog = await screen.findByRole('alertdialog', { name: /disc\.batchDeleteTitle/ });
+    expect(onDeleteBatch).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'disc.batchDeleteConfirmLabel' }));
+    await waitFor(() => expect(onDeleteBatch).toHaveBeenCalledWith(runId, 2));
   });
 
   it('retry-batch entry (with quick_prompt_id) confirms then calls onRetryBatch', async () => {
     const onRetryBatch = vi.fn();
-    const confirmStub = vi.fn(() => true);
-    window.confirm = confirmStub;
     const summaries = [mkBatchSummary({
       run_id: runId,
       quick_prompt_id: 'qp-7',
@@ -1020,8 +1018,10 @@ describe('DiscussionSidebar — batch groups', () => {
 
     openBatchMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: /disc\.batchRetryAction/ }));
-    expect(confirmStub).toHaveBeenCalled();
-    expect(onRetryBatch).toHaveBeenCalledWith(runId, 'qp-7', ['b1', 'b2']);
+    const dialog = await screen.findByRole('alertdialog', { name: 'disc.batchRetryTitle' });
+    expect(onRetryBatch).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'disc.batchRetryConfirmLabel' }));
+    await waitFor(() => expect(onRetryBatch).toHaveBeenCalledWith(runId, 'qp-7', ['b1', 'b2']));
   });
 
   it('review-batch entry calls onReviewBatch with run id, label, and child ids', async () => {
@@ -1088,7 +1088,6 @@ describe('DiscussionSidebar — batch groups', () => {
 
   it('cancelling the delete confirm does NOT call onDeleteBatch', async () => {
     const onDeleteBatch = vi.fn();
-    window.confirm = vi.fn(() => false);
     const summaries = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })];
     render(
       <DiscussionSidebar
@@ -1103,6 +1102,9 @@ describe('DiscussionSidebar — batch groups', () => {
 
     openBatchMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.batchDeleteAction' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(onDeleteBatch).not.toHaveBeenCalled();
   });
 

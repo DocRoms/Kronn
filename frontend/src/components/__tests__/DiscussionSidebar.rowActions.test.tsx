@@ -165,14 +165,14 @@ describe('Discussions row — everything stays reachable', () => {
     expect(props.onToggleGroup).not.toHaveBeenCalled();
   });
 
-  it('list bar: "+", then "…" with select several, import and mark all read, then collapse', () => {
+  it('list bar: "+", then "…" with Select, import and mark all read, then collapse', () => {
     const props = setup();
     fireEvent.click(screen.getByRole('button', { name: 'disc.new' }));
     expect(props.onNewDiscussion).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    expect(screen.getAllByRole('menuitem').map(item => item.getAttribute('aria-label') ?? item.textContent))
-      .toEqual(['disc.bulk.start', 'disc.portability.import', 'disc.markAllRead']);
+    expect(Array.from(screen.getByRole('menu').querySelectorAll('[role^="menuitem"]'), item => item.getAttribute('aria-label') ?? item.textContent))
+      .toEqual(['collection.select', 'disc.portability.import', 'disc.markAllRead']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.markAllRead' }));
     expect(props.onMarkAllRead).toHaveBeenCalledTimes(1);
 

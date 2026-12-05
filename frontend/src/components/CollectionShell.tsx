@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Filter, ListChecks, Loader2, Menu, MoreHorizontal, Plus, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Filter, Loader2, Menu, MoreHorizontal, Plus, X } from 'lucide-react';
 import { CollectionRow, type CollectionRowBinding, type CollectionRowModel } from './CollectionRow';
 import { CollectionSectionView, type CollectionSection } from './CollectionSection';
+import { Button } from './ui/Button';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import { Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
+import { Menu as ActionMenu, type MenuItem } from './ui/Menu';
 import { SearchField } from './ui/SearchField';
 import { Select } from './ui/Select';
 import { Switch } from './ui/Switch';
+import { Tooltip } from './ui/Tooltip';
 import { useT } from '../lib/I18nContext';
 import './CollectionShell.css';
 
@@ -100,10 +104,22 @@ export interface CollectionSectionsContext<TItem> {
   selectionMode: boolean;
 }
 
+/** KT-1895 — the question a bulk action asks before it runs. */
+export interface CollectionActionConfirm {
+  /** "Delete 3 projects?" */
+  title: string;
+  /** The verb and the object: "Delete 3 projects". */
+  confirmLabel: string;
+  /** What happens, and what does not, after the names of the selection. */
+  message?: string;
+}
+
+/** KT-1895 — a bulk action of the selection bar: an icon button named by
+ *  its label. */
 export interface CollectionAction<TItem> {
   id: string;
   label: string;
-  icon?: React.ReactNode;
+  icon: React.ReactNode;
   danger?: boolean;
   /** Absent only for a link action (see `href`) — a plain action always
    *  provides one. */
@@ -117,6 +133,11 @@ export interface CollectionAction<TItem> {
   /** Tooltip shown while the action is disabled — a different one than
    *  `label` (e.g. "pick at least two"). Falls back to `label`. */
   disabledTitle?: (items: TItem[]) => string;
+  /** Asked in a ConfirmDialog, which also names the first titles of the
+   *  selection, before `onSelect` runs: every bulk delete and archive. */
+  confirm?: (items: TItem[]) => CollectionActionConfirm;
+  /** The action is a menu of choices (a mosaic layout) instead of a button. */
+  choices?: (items: TItem[]) => readonly MenuItem[];
 }
 
 /**
@@ -145,16 +166,12 @@ export interface CollectionShellSlots<TItem> {
   sidebarHeaderEnd?: React.ReactNode;
   /** Rendered below the list, inside the sidebar (hints, shortcuts…). */
   sidebarFooter?: React.ReactNode;
-  /** Extra items in the shared "…" menu, alongside the built-in "select
-   *  multiple" one (e.g. "mark all read", "import"). The menu closes itself
+  /** Extra items in the shared "…" menu, alongside the built-in "Select"
+   *  one (e.g. "mark all read", "import"). The menu closes itself
    *  on any click inside it (bubbling), so an item only needs its own
    *  `onClick` for its actual action. Arrow keys walk every `menuitem`,
    *  `menuitemradio` and `menuitemcheckbox` button of the menu. */
   moreActionsMenuExtra?: () => React.ReactNode;
-  /** Extra custom content in the selection-mode title-actions row, rendered
-   *  before the mapped `actions` — for a control that doesn't fit the plain
-   *  button/link action shape (e.g. a layout-picker popover). */
-  selectionActionsExtra?: (context: { items: TItem[] }) => React.ReactNode;
 }
 
 export interface CollectionShellProps<TItem> {
@@ -184,20 +201,19 @@ export interface CollectionShellProps<TItem> {
   persistence: CollectionPersistence;
   selectedId: CollectionItemId | null;
   onSelect: (id: CollectionItemId) => void;
+  /** KT-1895 — the bulk selection: "…" > Select enters it, the rows show
+   *  their checkboxes and a bar under the list holds the count, `actions`
+   *  and Cancel. The page owns the set; the shell prunes ids that leave
+   *  `items`. */
   selectedIds?: ReadonlySet<CollectionItemId>;
   onSelectedIdsChange?: (ids: Set<CollectionItemId>) => void;
   actions?: CollectionAction<TItem>[];
-  /** Enables the canonical Discussions-style sidebar title row. */
-  title?: React.ReactNode;
+  /** The list bar's title. */
+  title: React.ReactNode;
   titleCount?: number;
   /** KT-1892 — at most one page action, drawn left of `+` ("Detect
-   *  repositories", "Test all"). The function form also receives
-   *  `enterSelectionMode` (pair with `hideSelectMultipleMenu`). */
-  headerActions?: React.ReactNode | ((context: { enterSelectionMode: () => void }) => React.ReactNode);
-  /** Suppresses the built-in "…" → "select multiple" menu item — for a
-   *  surface whose `headerActions` already exposes its own direct entry
-   *  point via `enterSelectionMode`, so multi-select isn't offered twice. */
-  hideSelectMultipleMenu?: boolean;
+   *  repositories", "Test all"). */
+  headerActions?: React.ReactNode;
   slots: CollectionShellSlots<TItem>;
   /** KT-1892 — the row the shell draws from data. */
   row?: CollectionRowModel<TItem>;
@@ -238,9 +254,6 @@ export interface CollectionShellProps<TItem> {
     openCollection: string;
     closeCollection: string;
     selectItem: string;
-    selectMultiple?: string;
-    cancelSelection?: string;
-    selectedCount?: (count: number) => string;
     /** KT-1892 — name of a row's "…" menu, followed by the row's title. */
     rowActions?: string;
     addFavorite?: string;
@@ -303,6 +316,8 @@ export function CollectionSidebarRail({
 }
 
 const NO_FILTERS: readonly never[] = [];
+/** How many titles a bulk confirmation names before "and N more". */
+const CONFIRM_NAMED_ITEMS = 3;
 const NO_SORTS: readonly CollectionSortOption[] = [];
 const NO_MENU_ACTIONS: CollectionMenuAction[] = [];
 
@@ -324,9 +339,10 @@ function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLab
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = NO_FILTERS, sorts = NO_SORTS, itemFilter, filterQuery = true, getSearchText, searchHint,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, hideSelectMultipleMenu = false, slots, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
+  title, titleCount, headerActions, slots, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen = true, onSidebarOpenChange, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
-  const { t } = useT();
+  const { t, tp, locale } = useT();
+  const sidebarRef = useRef<HTMLElement>(null);
   const searchInputId = useId();
   const searchHintId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -338,12 +354,14 @@ export function CollectionShell<TItem>({
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
+  /** The action running, while its `onSelect` has not settled. */
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{ action: CollectionAction<TItem>; items: TItem[] } | null>(null);
+  /** The last box toggled: Shift+click selects from it. */
+  const rangeAnchorRef = useRef<CollectionItemId | null>(null);
   const [focusRailOnMount, setFocusRailOnMount] = useState(false);
   const [focusCollapseOnMount, setFocusCollapseOnMount] = useState(false);
-  const canMultiSelect = selectedIds != null && onSelectedIdsChange != null;
-  const managedSelection = title != null && canMultiSelect;
-  const multiSelectionVisible = canMultiSelect && (!managedSelection || selectionMode);
+  const canSelect = selectedIds != null && onSelectedIdsChange != null && actions.length > 0;
   const filterValues = persistence.filterValues;
   const filterValue = useCallback((filter: CollectionFilterGroup<TItem>) => (
     filterValues?.[filter.id] ?? filter.defaultValue ?? ''
@@ -404,31 +422,43 @@ export function CollectionShell<TItem>({
     });
   }, [favoritesFilterOn, filterQuery, filterValue, filters, getLabel, getSearchText, isFavorite, itemFilter, items, persistence.query]);
 
-  const actionItems = useMemo(() => {
-    if (!multiSelectionVisible || (selectedIds?.size ?? 0) === 0) return selectedId == null
-      ? []
-      : items.filter(item => getId(item) === selectedId);
-    return items.filter(item => selectedIds?.has(getId(item)));
-  }, [getId, items, multiSelectionVisible, selectedId, selectedIds]);
+  const selectedItems = useMemo(() => (
+    selectionMode ? items.filter(item => selectedIds?.has(getId(item))) : []
+  ), [getId, items, selectedIds, selectionMode]);
 
+  // KT-1895 — entering moves the focus to the first box; leaving gives it
+  // back to the "…" button the mode was entered from.
+  const enterSelectionMode = useCallback(() => {
+    rangeAnchorRef.current = null;
+    setSelectionMode(true);
+    requestAnimationFrame(() => sidebarRef.current?.querySelector<HTMLInputElement>('.collection-row-check')?.focus());
+  }, []);
   const leaveSelectionMode = useCallback(() => {
     setSelectionMode(false);
+    rangeAnchorRef.current = null;
     onSelectedIdsChange?.(new Set());
+    requestAnimationFrame(() => menuTriggerRef.current?.focus());
   }, [onSelectedIdsChange]);
 
-  const runAction = useCallback(async (action: CollectionAction<TItem>) => {
-    if (actionBusy || action.disabled?.(actionItems) || !action.onSelect) return;
-    setActionBusy(true);
+  const executeAction = useCallback(async (action: CollectionAction<TItem>, targets: TItem[]) => {
+    if (!action.onSelect) return;
+    setBusyActionId(action.id);
     try {
-      await action.onSelect(actionItems);
-      if (managedSelection) leaveSelectionMode();
+      await action.onSelect(targets);
+      leaveSelectionMode();
     } catch {
       // Consumers own domain error reporting. Keep selection active so the
       // user can retry instead of also leaking an unhandled promise.
     } finally {
-      setActionBusy(false);
+      setBusyActionId(null);
     }
-  }, [actionBusy, actionItems, leaveSelectionMode, managedSelection]);
+  }, [leaveSelectionMode]);
+
+  const runAction = (action: CollectionAction<TItem>) => {
+    if (busyActionId != null || action.disabled?.(selectedItems) || !action.onSelect) return;
+    if (action.confirm) setPendingConfirm({ action, items: selectedItems });
+    else void executeAction(action, selectedItems);
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -489,6 +519,7 @@ export function CollectionShell<TItem>({
   useEffect(() => {
     // A menu or an alternate sidebar mode owns Escape while it is open.
     if (!isMobile || !sidebarOpen || !shortcutsEnabled) return;
+    // Escape first leaves a selection (the sidebar handler prevents it).
     const closeMobileSidebar = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !menuOpen && !event.defaultPrevented) collapseSidebar();
     };
@@ -537,9 +568,8 @@ export function CollectionShell<TItem>({
       id={id}
       binding={rowBinding}
       selected={selectedId === id}
-      multiSelectMode={multiSelectionVisible}
-      selecting={managedSelection && selectionMode}
-      multiSelected={multiSelectionVisible && (selectedIds?.has(id) ?? false)}
+      selecting={selectionMode}
+      multiSelected={selectionMode && (selectedIds?.has(id) ?? false)}
       sectionId={sectionId}
       onActivate={selectItem}
       onToggleMulti={toggleMultiSelection}
@@ -551,16 +581,37 @@ export function CollectionShell<TItem>({
   };
   const showMoreLabel = labels.showMore ?? ((count: number) => `+${count}`);
 
-  // Stable between selection changes: rows are memoised on it.
-  const toggleMultiSelection = useCallback((id: CollectionItemId) => {
+  // Stable between selection changes: rows are memoised on it. A range runs
+  // from the last box toggled to this one, in the order the rows are drawn.
+  const toggleMultiSelection = useCallback((id: CollectionItemId, range: boolean) => {
     if (!selectedIds || !onSelectedIdsChange) return;
     const next = new Set(selectedIds);
+    const anchor = rangeAnchorRef.current;
+    rangeAnchorRef.current = id;
+    if (range && anchor != null && anchor !== id) {
+      const boxes = sidebarRef.current?.querySelectorAll<HTMLElement>('.collection-row-check') ?? [];
+      const order = [...new Set(Array.from(boxes, box => box.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? ''))];
+      const from = order.indexOf(anchor);
+      const to = order.indexOf(id);
+      if (from >= 0 && to >= 0) {
+        for (const rowId of order.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(rowId);
+        onSelectedIdsChange(next);
+        return;
+      }
+    }
     if (next.has(id)) next.delete(id);
     else next.add(id);
     onSelectedIdsChange(next);
   }, [onSelectedIdsChange, selectedIds]);
 
   const onSidebarKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    // KT-1895 — Escape leaves the selection, once a menu, the filters or the
+    // confirmation it opened are closed (they take their own Escape).
+    if (event.key === 'Escape' && selectionMode && !menuOpen && !filtersOpen && !pendingConfirm && !event.defaultPrevented) {
+      event.preventDefault();
+      leaveSelectionMode();
+      return;
+    }
     if (!shortcutsEnabled) return;
     const target = event.target as HTMLElement;
     const textControl = target.matches('input, textarea, select, [contenteditable="true"]');
@@ -638,71 +689,88 @@ export function CollectionShell<TItem>({
     </button>;
   };
 
+  // KT-1895 — a bulk action in the selection bar: an icon button (a menu for
+  // choices, a link for an address). A disabled one stays focusable and says
+  // why in its tooltip.
+  const renderSelectionAction = (action: CollectionAction<TItem>) => {
+    const disabled = busyActionId != null || (action.disabled?.(selectedItems) ?? false);
+    if (!disabled && action.choices) {
+      return <ActionMenu key={action.id} label={action.label} icon={action.icon} items={action.choices(selectedItems)} size="sm" variant="neutral" />;
+    }
+    const url = !disabled && action.href ? action.href(selectedItems) : null;
+    if (url) {
+      return <Tooltip key={action.id} content={action.label} describe={false}>
+        <a className="ui-icon-button" data-variant="neutral" data-size="sm" href={url} target="_blank" rel="noopener noreferrer" aria-label={action.label}>
+          <span className="ui-button-icon" aria-hidden="true">{action.icon}</span>
+        </a>
+      </Tooltip>;
+    }
+    const hint = disabled ? action.disabledTitle?.(selectedItems) : undefined;
+    const button = <IconButton
+      key={action.id}
+      label={action.label}
+      icon={busyActionId === action.id ? <Loader2 className="spin" /> : action.icon}
+      size="sm"
+      variant={action.danger ? 'danger' : 'neutral'}
+      aria-disabled={disabled || undefined}
+      tooltip={hint == null}
+      onClick={() => { if (!disabled) runAction(action); }}
+    />;
+    return hint == null ? button : <Tooltip key={action.id} content={hint}>{button}</Tooltip>;
+  };
+
+  // KT-1895 — the confirmation names the count (its title) and the first titles.
+  const confirmRequest = pendingConfirm?.action.confirm?.(pendingConfirm.items);
+  const confirmMessage = (() => {
+    if (!pendingConfirm || !confirmRequest) return undefined;
+    const shown = pendingConfirm.items.slice(0, CONFIRM_NAMED_ITEMS).map(item => t('collection.confirm.itemName', getLabel(item)));
+    const rest = pendingConfirm.items.length - shown.length;
+    if (rest > 0) shown.push(tp('collection.confirm.more', rest));
+    const names = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(shown);
+    return confirmRequest.message ? `${names}\n${confirmRequest.message}` : names;
+  })();
+
   const sidebar = (
-    <aside className={`collection-shell-sidebar ${sidebarClassName}`.trim()} data-mobile={isMobile} aria-label={ariaLabel} onKeyDown={onSidebarKeyDown}>
-      {title != null && <div className="collection-shell-titlebar" data-selection-mode={selectionMode}>
+    <aside ref={sidebarRef} className={`collection-shell-sidebar ${sidebarClassName}`.trim()} data-mobile={isMobile} data-selecting={selectionMode || undefined} aria-label={ariaLabel} onKeyDown={onSidebarKeyDown}>
+      <div className="collection-shell-titlebar">
         <strong className="collection-shell-title">
-          {selectionMode
-            ? (labels.selectedCount?.(selectedIds?.size ?? 0) ?? `${selectedIds?.size ?? 0} ${labels.selectItem}`)
-            : <>{title}{titleCount != null && <span className="collection-shell-title-count"> · {titleCount}</span>}</>}
+          {title}{titleCount != null && <span className="collection-shell-title-count"> · {titleCount}</span>}
         </strong>
         <div className="collection-shell-title-actions">
-          {selectionMode ? <>
-            {slots.selectionActionsExtra?.({ items: actionItems })}
-            {actions.map(action => {
-              const isDisabled = actionBusy || action.disabled?.(actionItems);
-              const title = isDisabled ? (action.disabledTitle?.(actionItems) ?? action.label) : action.label;
-              if (action.href) {
-                const url = !isDisabled ? action.href(actionItems) : null;
-                return url
-                  ? <a key={action.id} className="collection-shell-icon" href={url} target="_blank" rel="noopener noreferrer" aria-label={action.label} title={title}>{action.icon ?? action.label}</a>
-                  : <button key={action.id} type="button" className="collection-shell-icon" disabled aria-label={action.label} title={title}>{action.icon ?? action.label}</button>;
-              }
-              return <button
-                key={action.id}
-                type="button"
-                className="collection-shell-icon"
-                data-danger={action.danger || undefined}
-                disabled={isDisabled}
-                onClick={() => void runAction(action)}
-                aria-label={action.label}
-                title={title}
-              >{actionBusy ? <Loader2 size={15} className="spin" /> : action.icon ?? action.label}</button>;
-            })}
-            <button type="button" className="collection-shell-icon" disabled={actionBusy} onClick={leaveSelectionMode} aria-label={labels.cancelSelection ?? labels.closeCollection} title={labels.cancelSelection ?? labels.closeCollection}><X size={16} /></button>
-          </> : <>
-            {typeof headerActions === 'function' ? headerActions({ enterSelectionMode: () => setSelectionMode(true) }) : headerActions}
-            {createAction && <IconButton
-              label={createAction.label}
-              icon={<Plus />}
-              variant={createAction.primary ? 'primary' : 'neutral'}
-              className="collection-shell-create"
-              data-tour-id={createAction.tourId}
-              ref={createActionRef}
-              onClick={createAction.onSelect}
-            />}
-            {((canMultiSelect && !hideSelectMultipleMenu) || menuActions.length > 0) && <div className="collection-shell-title-menu" ref={menuRef}>
-              <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
-              {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
-                {menuGroups.map(([group, entries]) => <div key={group} role="group" aria-label={group} className="collection-shell-menu-group">
-                  <span className="collection-shell-menu-group-title" aria-hidden="true">{group}</span>
-                  {entries.map(renderMenuAction)}
-                </div>)}
-                {slots.moreActionsMenuExtra?.()}
-                {canMultiSelect && !hideSelectMultipleMenu && <button type="button" role="menuitem" onClick={() => setSelectionMode(true)}><ListChecks size={14} />{labels.selectMultiple ?? labels.selectItem}</button>}
-                {plainMenuActions.length > 0 && canMultiSelect && !hideSelectMultipleMenu && <div role="separator" className="collection-shell-menu-separator" />}
-                {plainMenuActions.map(renderMenuAction)}
-              </div>}
+          {headerActions}
+          {createAction && <IconButton
+            label={createAction.label}
+            icon={<Plus />}
+            variant={createAction.primary ? 'primary' : 'neutral'}
+            className="collection-shell-create"
+            data-tour-id={createAction.tourId}
+            ref={createActionRef}
+            onClick={createAction.onSelect}
+          />}
+          {(canSelect || menuActions.length > 0) && <div className="collection-shell-title-menu" ref={menuRef}>
+            <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
+            {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown} onClick={() => closeMenu(false)}>
+              {menuGroups.map(([group, entries]) => <div key={group} role="group" aria-label={group} className="collection-shell-menu-group">
+                <span className="collection-shell-menu-group-title" aria-hidden="true">{group}</span>
+                {entries.map(renderMenuAction)}
+              </div>)}
+              {slots.moreActionsMenuExtra?.()}
+              {canSelect && <button type="button" role="menuitemcheckbox" aria-checked={selectionMode} onClick={selectionMode ? leaveSelectionMode : enterSelectionMode}>
+                <span className="collection-shell-menu-check" aria-hidden="true">{selectionMode && <Check size={12} />}</span>
+                <span>{t('collection.select')}</span>
+              </button>}
+              {plainMenuActions.length > 0 && canSelect && <div role="separator" className="collection-shell-menu-separator" />}
+              {plainMenuActions.map(renderMenuAction)}
             </div>}
-            {onSidebarOpenChange && <CollectionSidebarCollapseButton
-              isMobile={isMobile}
-              label={labels.closeCollection}
-              onCollapse={collapseSidebar}
-              focusOnMount={focusCollapseOnMount}
-            />}
-          </>}
+          </div>}
+          {onSidebarOpenChange && <CollectionSidebarCollapseButton
+            isMobile={isMobile}
+            label={labels.closeCollection}
+            onCollapse={collapseSidebar}
+            focusOnMount={focusCollapseOnMount}
+          />}
         </div>
-      </div>}
+      </div>
       <header className="collection-shell-header">
         <div className="collection-shell-search-row">
           <SearchField
@@ -717,7 +785,7 @@ export function CollectionShell<TItem>({
             aria-keyshortcuts="/"
             aria-describedby={searchHint && persistence.query ? searchHintId : undefined}
           />
-          {(slots.sidebarHeaderEnd || hasFilters || (title == null && isMobile)) && <div className="collection-shell-search-actions">
+          {(slots.sidebarHeaderEnd || hasFilters) && <div className="collection-shell-search-actions">
             {hasFilters && <IconButton
               ref={filterButtonRef}
               label={t('collection.filters')}
@@ -732,7 +800,6 @@ export function CollectionShell<TItem>({
               onClick={() => setFiltersOpen(open => !open)}
             />}
             {slots.sidebarHeaderEnd}
-            {title == null && isMobile && <button type="button" className="collection-shell-icon" onClick={collapseSidebar} aria-label={labels.closeCollection}><X size={17} /></button>}
           </div>}
         </div>
         {searchHint && persistence.query && <p id={searchHintId} className="collection-shell-search-hint">{searchHint}</p>}
@@ -767,7 +834,7 @@ export function CollectionShell<TItem>({
       </header>
       {sections ? <div className="collection-shell-sections">
         {searchResults}
-        {sections({ visibleItems, selectionMode: multiSelectionVisible }).map(section => <CollectionSectionView<TItem>
+        {sections({ visibleItems, selectionMode }).map(section => <CollectionSectionView<TItem>
           key={section.id}
           section={section}
           depth={0}
@@ -787,7 +854,26 @@ export function CollectionShell<TItem>({
           {visibleItems.length === 0 && <li className="collection-shell-empty">{slots.renderEmpty?.()}</li>}
         </ul>
       </>}
+      {selectionMode && <div className="collection-shell-selection-bar" role="group" aria-label={t('collection.selection.label')}>
+        <span className="collection-shell-selection-count" role="status">{tp('collection.selectedCount', selectedItems.length)}</span>
+        <span className="collection-shell-selection-actions">
+          {actions.map(renderSelectionAction)}
+          <Button size="sm" variant="ghost" disabled={busyActionId != null} onClick={leaveSelectionMode}>{t('collection.selection.cancel')}</Button>
+        </span>
+      </div>}
       {slots.sidebarFooter}
+      {pendingConfirm && confirmRequest && <ConfirmDialog
+        open
+        title={confirmRequest.title}
+        message={confirmMessage}
+        confirmLabel={confirmRequest.confirmLabel}
+        tone={pendingConfirm.action.danger ? 'danger' : 'primary'}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          setPendingConfirm(null);
+          void executeAction(pendingConfirm.action, pendingConfirm.items);
+        }}
+      />}
     </aside>
   );
 
@@ -801,10 +887,6 @@ export function CollectionShell<TItem>({
       : !isMobile && <CollectionSidebarRail label={labels.openCollection} onOpen={openSidebar} focusOnMount={focusRailOnMount} />}
     <div className="collection-shell-detail">
       {!sidebarOpen && isMobile && <button type="button" className="collection-shell-open" onClick={openSidebar} aria-label={labels.openCollection} autoFocus={focusRailOnMount}><Menu size={18} /></button>}
-      {title == null && actions.length > 0 && <div className="collection-shell-actions" ref={menuRef}>
-        <button ref={menuTriggerRef} type="button" className="collection-shell-icon" onClick={() => setMenuOpen(open => !open)} aria-label={labels.moreActions} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}><MoreHorizontal size={17} /></button>
-        {menuOpen && <div id={menuId} className="collection-shell-menu" role="menu" aria-label={labels.moreActions} onKeyDown={onMenuKeyDown}>{actions.map(action => <button key={action.id} type="button" role="menuitem" disabled={action.disabled?.(actionItems)} onClick={() => { void runAction(action); closeMenu(true); }}>{action.label}</button>)}</div>}
-      </div>}
       {slots.renderDetail(selectedId == null ? null : items.find(item => getId(item) === selectedId) ?? null)}
     </div>
   </section>;

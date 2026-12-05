@@ -87,9 +87,6 @@
     }
   },
   "src/components/DiscussionSidebar.tsx": {
-    "no-restricted-globals": {
-      "count": 4
-    },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
@@ -242,9 +239,6 @@
     }
   },
   "src/components/ProjectList.tsx": {
-    "no-restricted-globals": {
-      "count": 1
-    },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 2
     }
@@ -369,11 +363,6 @@
     }
   },
   "src/components/plugins/useMcpPageState.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
-  "src/components/plugins/usePluginListState.ts": {
     "no-restricted-globals": {
       "count": 1
     }
@@ -676,7 +665,7 @@
   },
   "src/pages/DiscussionsPage.tsx": {
     "no-restricted-globals": {
-      "count": 3
+      "count": 1
     },
     "ui-guards/no-adhoc-dialog": {
       "count": 1
@@ -697,9 +686,6 @@
     }
   },
   "src/pages/PagesPage.tsx": {
-    "no-restricted-properties": {
-      "count": 1
-    },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
@@ -708,9 +694,6 @@
     }
   },
   "src/pages/PlanningPage.tsx": {
-    "no-restricted-globals": {
-      "count": 1
-    },
     "ui-guards/control-has-name": {
       "count": 10
     },
@@ -744,7 +727,7 @@
   },
   "src/pages/WorkflowsPage.tsx": {
     "no-restricted-globals": {
-      "count": 4
+      "count": 2
     },
     "ui-guards/control-has-name": {
       "count": 6

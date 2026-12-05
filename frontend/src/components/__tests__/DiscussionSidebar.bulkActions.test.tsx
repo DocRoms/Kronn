@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock({ discussions: { searchMessages: vi.fn().mockResolvedValue([]) } }));
+vi.mock('../../lib/I18nContext', () => {
+  const t = (key: string, ...args: (string | number)[]) => (args.length > 0 ? `${key}:${args.join(',')}` : key);
+  return { useT: () => ({ t, tp: t, locale: 'en' }) };
+});
 
 import { projects as projectsApi } from '../../lib/api';
 import { DiscussionSidebar } from '../DiscussionSidebar';
@@ -115,9 +119,9 @@ describe('DiscussionSidebar — bulk selection', () => {
     view.rerender(<DiscussionSidebar {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
     expect(screen.getByRole('menu', { name: 'disc.sidebar.moreActions' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
-    expect(screen.getByText('disc.bulk.selected:1')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:1')).toBeInTheDocument();
   });
 
   it('opens a free comparison only after at least two discussions are selected', async () => {
@@ -126,30 +130,33 @@ describe('DiscussionSidebar — bulk selection', () => {
 
     expect(screen.getByRole('complementary', { name: 'nav.discussions' })).toHaveClass('collection-shell-sidebar');
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
-    const compare = screen.getByRole('button', { name: 'disc.bulk.compare' });
-    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+    const compare = () => screen.getByRole('button', { name: 'disc.bulk.compare' });
+    expect(compare()).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
-    expect(compare).toBeDisabled();
+    expect(compare()).toHaveAttribute('aria-disabled', 'true');
+    // A disabled action does nothing, and stays focusable.
+    fireEvent.click(compare());
+    expect(props.onCompareSelected).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-b/ }));
-    expect(compare).toBeEnabled();
-    fireEvent.click(compare);
+    expect(compare()).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(compare());
 
     await waitFor(() => {
       expect(props.onCompareSelected).toHaveBeenCalledWith(['disc-a', 'disc-b']);
     });
-    expect(screen.queryByText('disc.bulk.selected:2')).not.toBeInTheDocument();
+    expect(screen.queryByText('collection.selectedCount:2')).not.toBeInTheDocument();
   });
 
   it('opens the selected mosaic in a separate tab without clearing selection or launching a comparison', () => {
     const props = makeProps();
     render(<DiscussionSidebar {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
-    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
-    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-b/ }));
     const link = screen.getByRole('link', { name: 'disc.mosaic.open' });
     expect(link).toHaveAttribute('target', '_blank');
@@ -157,7 +164,7 @@ describe('DiscussionSidebar — bulk selection', () => {
     expect(link.getAttribute('href')).toBe(`${window.location.origin}/standalone/discussions/mosaic?discussion=disc-a&discussion=disc-b&layout=auto`);
     link.addEventListener('click', event => event.preventDefault());
     fireEvent.click(link);
-    expect(screen.getByText('disc.bulk.selected:2')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:2')).toBeInTheDocument();
     expect(props.onCompareSelected).not.toHaveBeenCalled();
     expect(props.onSelect).not.toHaveBeenCalled();
   });
@@ -165,51 +172,52 @@ describe('DiscussionSidebar — bulk selection', () => {
   it('disables mosaic selection above twelve discussions', () => {
     render(<DiscussionSidebar {...makeProps()} discussions={Array.from({ length: 13 }, (_, i) => makeDiscussion(`d-${i}`))} />);
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     for (let i = 0; i < 13; i++) fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`Discussion d-${i}(?:$| )`) }));
-    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'disc.mosaic.open' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByRole('link', { name: 'disc.mosaic.open' })).toBeNull();
   });
 
   it('selects rows without opening them and archives the selection after one confirmation', async () => {
     const props = makeProps();
-    const confirmStub = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirmStub);
     render(<DiscussionSidebar {...props} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-b/ }));
 
     expect(props.onSelect).not.toHaveBeenCalled();
-    expect(screen.getByText('disc.bulk.selected:2')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:2')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.bulk.archive' }));
+    // KT-1895 — a ConfirmDialog names the count and the discussions.
+    const dialog = screen.getByRole('alertdialog', { name: 'disc.bulk.archiveTitle:2' });
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Discussion disc-a and collection.confirm.itemName:Discussion disc-b');
+    expect(props.onBulkArchive).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'disc.bulk.archiveAction:2' }));
 
     await waitFor(() => {
       expect(props.onBulkArchive).toHaveBeenCalledWith(['disc-a', 'disc-b']);
     });
-    expect(confirmStub).toHaveBeenCalledTimes(1);
-    expect(confirmStub).toHaveBeenCalledWith('disc.bulk.confirmArchive:2');
-    expect(screen.queryByText('disc.bulk.selected:2')).not.toBeInTheDocument();
+    expect(screen.queryByText('collection.selectedCount:2')).not.toBeInTheDocument();
   });
 
   it('keeps the selection when bulk deletion is cancelled', () => {
     const props = makeProps();
-    const confirmStub = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirmStub);
     render(<DiscussionSidebar {...props} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
     fireEvent.click(screen.getByRole('button', { name: 'disc.bulk.delete' }));
 
-    expect(confirmStub).toHaveBeenCalledTimes(1);
-    expect(confirmStub).toHaveBeenCalledWith('disc.bulk.confirmDelete:1');
+    const dialog = screen.getByRole('alertdialog', { name: 'disc.bulk.deleteTitle:1' });
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Discussion disc-a\ncollection.confirm.irreversible');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(props.onBulkDelete).not.toHaveBeenCalled();
-    expect(screen.getByText('disc.bulk.selected:1')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:1')).toBeInTheDocument();
   });
 
   // KT-2084 — each discussion the server refused is named with its reason.
@@ -218,14 +226,14 @@ describe('DiscussionSidebar — bulk selection', () => {
     props.onBulkDelete.mockRejectedValue(new DiscussionsDeleteRefused([
       { id: 'disc-b', reason: 'a task worker runs in it: cancel it first' },
     ]));
-    vi.stubGlobal('confirm', vi.fn(() => true));
     render(<DiscussionSidebar {...props} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-b/ }));
     fireEvent.click(screen.getByRole('button', { name: 'disc.bulk.delete' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'disc.bulk.deleteAction:2' }));
 
     await waitFor(() => expect(props.toast).toHaveBeenCalledWith(
       'disc.bulk.deleteRefused:1',
@@ -233,31 +241,29 @@ describe('DiscussionSidebar — bulk selection', () => {
       { copyable: 'Discussion disc-b: a task worker runs in it: cancel it first' },
     ));
     expect(props.onBulkDelete).toHaveBeenCalledWith(['disc-a', 'disc-b']);
-    expect(screen.getByText('disc.bulk.selected:2')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:2')).toBeInTheDocument();
   });
 
   it('prunes a deleted discussion from the live bulk selection after a refresh', async () => {
     const props = makeProps();
-    const confirmStub = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirmStub);
     const { rerender } = render(<DiscussionSidebar {...props} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.sidebar.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.bulk.start' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-b/ }));
-    expect(screen.getByText('disc.bulk.selected:1')).toBeInTheDocument();
+    expect(screen.getByText('collection.selectedCount:1')).toBeInTheDocument();
 
     await act(async () => {
       rerender(<DiscussionSidebar {...props} discussions={[makeDiscussion('disc-a')]} />);
     });
 
-    await waitFor(() => expect(screen.getByText('disc.bulk.selected:0')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'disc.bulk.archive' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByText('collection.selectedCount:0')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'disc.bulk.archive' })).toHaveAttribute('aria-disabled', 'true');
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Discussion disc-a/ }));
     fireEvent.click(screen.getByRole('button', { name: 'disc.bulk.archive' }));
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'disc.bulk.archiveTitle:1' })).getByRole('button', { name: 'disc.bulk.archiveAction:1' }));
     await waitFor(() => expect(props.onBulkArchive).toHaveBeenCalledWith(['disc-a']));
-    expect(confirmStub).toHaveBeenCalledWith('disc.bulk.confirmArchive:1');
   });
 
   it('moves focus into the header disclosure and restores it on Escape', async () => {
@@ -267,7 +273,7 @@ describe('DiscussionSidebar — bulk selection', () => {
     const trigger = screen.getByRole('button', { name: 'disc.sidebar.moreActions' });
     fireEvent.click(trigger);
 
-    const action = screen.getByRole('menuitem', { name: 'disc.bulk.start' });
+    const action = screen.getByRole('menuitemcheckbox', { name: 'collection.select' });
     await waitFor(() => expect(action).toHaveFocus());
     expect(screen.getByRole('menu', { name: 'disc.sidebar.moreActions' })).toBeInTheDocument();
 

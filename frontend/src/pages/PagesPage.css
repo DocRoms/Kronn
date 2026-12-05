@@ -22,45 +22,7 @@
 /* A row's meta line is its slug or its run step: code, in the code font. */
 .live-pages-list .collection-row-meta { font-family: var(--kr-font-mono); }
 
-.live-pages-mosaic-menu { position: relative; }
-.live-pages-mosaic-menu > summary {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--kr-r-sm);
-  background: transparent;
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-  list-style: none;
-}
-.live-pages-mosaic-menu > summary::-webkit-details-marker { display: none; }
-.live-pages-mosaic-menu > summary:hover,
-.live-pages-mosaic-menu[open] > summary { border-color: var(--kr-border-medium); background: var(--kr-bg-hover); color: var(--kr-accent); }
-.live-pages-mosaic-menu > summary[aria-disabled='true'] { cursor: not-allowed; opacity: .42; }
-.live-pages-mosaic-popover {
-  position: fixed;
-  z-index: 30;
-  top: var(--mosaic-popover-top, 48px);
-  left: var(--mosaic-popover-left, 8px);
-  display: flex;
-  width: var(--mosaic-popover-width, 224px);
-  max-height: var(--mosaic-popover-max-height, calc(100vh - 16px));
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-raised);
-  box-shadow: var(--kr-shadow-popover);
-}
-.live-pages-mosaic-popover > strong { padding: 3px 7px 5px; color: var(--kr-text-muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-.live-pages-mosaic-popover > a { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 5px 7px; border-radius: 6px; color: var(--kr-text-secondary); font-size: 11px; font-weight: 600; text-decoration: none; }
-.live-pages-mosaic-popover > a:hover { background: var(--kr-bg-hover); color: var(--kr-accent); }
+/* KT-1895 — a mosaic layout drawn as the icon of its menu entry. */
 .live-pages-mosaic-layout-preview { display: grid; width: 23px; height: 18px; flex: 0 0 auto; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); gap: 2px; }
 .live-pages-mosaic-layout-preview > i { border: 1px solid currentColor; border-radius: 2px; opacity: .72; }
 .live-pages-mosaic-layout-preview[data-layout='two-columns'] { grid-template-rows: 1fr; }

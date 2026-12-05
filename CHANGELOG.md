@@ -185,6 +185,13 @@ Release notes for 0.9.3 and earlier are available in the
   the filters; the Plugins sort and project saved before are carried over
   once. Automation's « Active » and « Disabled » become one State choice
   (KT-1894).
+- Lists: the six lists select several rows the same way (KT-1895). « … » >
+  Select shows a checkbox per row and a bar under the list with the count, the
+  page's actions and Cancel; Escape leaves, Shift+click selects a range. A
+  bulk archive or delete asks in a dialog that names the first rows, and so do
+  a row's own archive or delete; the browser's confirm box is gone from the
+  lists. Every bulk action is kept: Artifacts' mosaic layouts become a menu of
+  the bar.
 - Workflows: a BatchApiCall item keeps its JSON type when it is the lone
   placeholder of an `api_body` field. `"points": "{{batch.item.points}}"` now
   sends `10` where it sent `"10"`, and a bool or an object is sent as such, so a

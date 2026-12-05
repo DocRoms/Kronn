@@ -81,7 +81,7 @@
     },
     "es": {
       "discussion": {
-        "conversaci(?:ón|ones)": 132,
+        "conversaci(?:ón|ones)": 129,
         "rooms?": 1,
         "salas?": 12
       },
@@ -126,7 +126,7 @@
       },
       "discussion": {
         "会话": 28,
-        "对话": 60,
+        "对话": 59,
         "房间": 13
       },
       "plugin": {
@@ -1273,10 +1273,7 @@
       "disc.batchDiscussionsTotalTitle": ["4b28dc00","term:discussion:conversaci(?:ón|ones)"],
       "disc.batchFromWorkflowRun": ["de86a9d5","term:run:runs?"],
       "disc.batchRunId": ["47e79c63","term:run:runs?"],
-      "disc.bulk.confirmArchive": ["c055ae71","term:discussion:conversaci(?:ón|ones)"],
-      "disc.bulk.confirmDelete": ["6b07860c","term:discussion:conversaci(?:ón|ones)"],
       "disc.bulk.error": ["2471795f","term:discussion:conversaci(?:ón|ones)"],
-      "disc.bulk.start": ["c49ef5d5","term:discussion:conversaci(?:ón|ones)"],
       "disc.compare.improveDisabledMissingPrompt": ["e0edc79b","term:discussion:conversaci(?:ón|ones)"],
       "disc.compare.improveDisabledNoSharedQp": ["124bab36","term:discussion:conversaci(?:ón|ones)"],
       "disc.compare.improvePromptHint": ["2fdba10d","term:discussion:conversaci(?:ón|ones)"],
@@ -1866,7 +1863,6 @@
       "config.workers.maxConcurrentHint": ["d0bdc77e","term:agent:智能体","term:worktree:worktrees?"],
       "config.workspaceSettingsHint": ["740326a1","term:agent:智能体"],
       "config.wslWarning": ["4679e294","term:agent:智能体"],
-      "contacts.deleteConfirm": ["4b0e48a0","term:discussion:对话"],
       "contacts.joinSuccess": ["ff94b7c8","term:discussion:对话"],
       "contextHelp.discussion.intro": ["7f05333c","term:discussion:对话"],
       "contextHelp.discussion.mainAgent": ["b585775f","term:settings:配置"],

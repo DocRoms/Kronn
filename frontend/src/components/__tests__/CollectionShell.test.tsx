@@ -1,15 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { useState } from 'react';
-import { CollectionShell } from '../CollectionShell';
+import { Archive, Trash2 } from 'lucide-react';
+import { CollectionShell, type CollectionAction } from '../CollectionShell';
 import { usePersistentIdSet } from '../../hooks/usePersistentIdSet';
 
 type Item = { id: string; name: string; favorite: boolean; archived?: boolean };
 const items: Item[] = [{ id: 'one', name: 'One', favorite: true }, { id: 'two', name: 'Two', favorite: false, archived: true }];
 const labels = { search: 'Search', favorites: 'Favorites', moreActions: 'More actions', openCollection: 'Open collection', closeCollection: 'Close collection', selectItem: 'selected' };
+vi.mock('../../lib/I18nContext', () => {
+  const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key);
+  return { useT: () => ({ t, tp: t, locale: 'en' }) };
+});
+
 const collectionShellCss = readFileSync(resolve(process.cwd(), 'src/components/CollectionShell.css'), 'utf8');
+
+const archiveAction: CollectionAction<Item> = { id: 'archive', label: 'Archive selected', icon: <Archive />, onSelect: () => {} };
+
+/** Opens "…" and toggles its Select entry. */
+function chooseSelect() {
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+}
 
 function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavorites = false, withPaths = false }: { mobile?: boolean; ariaLabel?: string; persistentFavorites?: boolean; withPaths?: boolean }) {
   const [query, setQuery] = useState('');
@@ -20,7 +34,7 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const { ids: persistedFavoriteIds, toggle: togglePersistedFavorite } = usePersistentIdSet(`kronn:test-collection-favorites:${ariaLabel}`, items.map(item => item.id), true);
   return <CollectionShell<Item>
-    ariaLabel={ariaLabel} items={items} getId={item => item.id} getLabel={item => item.name}
+    ariaLabel={ariaLabel} title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
     getItemPath={withPaths ? item => `/things/${item.id}` : undefined}
     isFavorite={item => persistentFavorites ? persistedFavoriteIds.has(item.id) : item.favorite}
     onToggleFavorite={persistentFavorites ? item => togglePersistedFavorite(item.id) : undefined}
@@ -30,7 +44,7 @@ function Fixture({ mobile = false, ariaLabel = 'Test collection', persistentFavo
       filterValues, onFilterValueChange: (id, value) => setFilterValues(current => ({ ...current, [id]: value })),
     }}
     selectedId={selectedId} onSelect={setSelectedId} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
-    actions={[{ id: 'archive', label: 'Archive selected', onSelect: selected => setSelectedId(selected.map(item => item.id).join(',')) }]}
+    actions={[{ ...archiveAction, onSelect: selected => setSelectedId(selected.map(item => item.id).join(',')) }]}
     isMobile={mobile} sidebarOpen={sidebarOpen} onSidebarOpenChange={setSidebarOpen} labels={labels}
     slots={{ renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p>, renderEmpty: () => <>Nothing found</> }}
   />;
@@ -71,9 +85,6 @@ describe('CollectionShell', () => {
     fireEvent.keyDown(sidebar, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: 'One' })).toHaveFocus();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One selected' }));
-    expect(screen.getByRole('checkbox', { name: 'One selected' })).toBeChecked();
-
     fireEvent.click(screen.getByRole('button', { name: 'Favorites · One' }));
     expect(localStorage.getItem(`kronn:test-collection-favorites:${ariaLabel}`)).toBe(JSON.stringify(['one']));
     fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
@@ -113,14 +124,15 @@ describe('CollectionShell', () => {
     expect(screen.getByRole('button', { name: 'Two' })).toBeInTheDocument();
   });
 
-  it('supports multi-selection and restores menu-trigger focus after Escape', async () => {
+  it('offers Select as a toggle of the "…" menu and restores menu-trigger focus after Escape', async () => {
     render(<Fixture />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One selected' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two selected' }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
     const trigger = screen.getByRole('button', { name: 'More actions' });
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
-    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Archive selected' })).toHaveFocus());
+    const select = screen.getByRole('menuitemcheckbox', { name: 'collection.select' });
+    expect(select).toHaveAttribute('aria-checked', 'false');
+    await waitFor(() => expect(select).toHaveFocus());
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(trigger).toHaveFocus());
   });
@@ -137,20 +149,19 @@ describe('CollectionShell', () => {
           items={items} getId={item => item.id} getLabel={item => item.name}
           persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
           selectedId="one" onSelect={() => {}} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
-          actions={[{ id: 'delete', label: 'Delete selection', onSelect: selected => setResult(selected.map(item => item.id).join(',')) }]}
+          actions={[{ id: 'delete', label: 'Delete selection', icon: <Trash2 />, onSelect: selected => setResult(selected.map(item => item.id).join(',')) }]}
           sidebarOpen={sidebarOpen} onSidebarOpenChange={setSidebarOpen}
-          labels={{ ...labels, selectMultiple: 'Select multiple', cancelSelection: 'Cancel selection', selectedCount: count => `${count} selected` }}
+          labels={labels}
           slots={{ renderDetail: () => null }}
         />
       </>;
     }
     render(<HeaderFixture />);
     expect(screen.getByText('Projects')).toHaveTextContent('Projects · 2');
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Select multiple' }));
+    chooseSelect();
     fireEvent.click(screen.getByRole('checkbox', { name: 'One selected' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Two selected' }));
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'collection.selection.label' })).getByRole('status')).toHaveTextContent('collection.selectedCount:2');
     fireEvent.click(screen.getByRole('button', { name: 'Delete selection' }));
     await waitFor(() => expect(screen.getByText('one,two', { selector: 'output' })).toBeInTheDocument());
     expect(screen.queryByRole('checkbox')).toBeNull();
@@ -170,7 +181,7 @@ describe('CollectionShell', () => {
     const { container } = render(<CollectionShell<Item>
       ariaLabel="Ordered collection" title="Projects" items={items} getId={item => item.id} getLabel={item => item.name}
       persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
-      selectedId={null} onSelect={() => {}} selectedIds={new Set()} onSelectedIdsChange={() => {}}
+      selectedId={null} onSelect={() => {}} selectedIds={new Set()} onSelectedIdsChange={() => {}} actions={[archiveAction]}
       headerActions={<button type="button" aria-label="Create">+</button>}
       onSidebarOpenChange={() => {}}
       labels={labels}
@@ -222,7 +233,7 @@ describe('CollectionShell', () => {
         <button type="button" onClick={() => setCurrentItems([items[0]])}>Refresh</button>
         <output>{[...selectedIds].sort().join(',')}</output>
         <CollectionShell<Item>
-          ariaLabel="Refreshing collection" items={currentItems} getId={item => item.id} getLabel={item => item.name}
+          ariaLabel="Refreshing collection" title="Things" items={currentItems} getId={item => item.id} getLabel={item => item.name}
           persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
           selectedId={null} onSelect={() => {}} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds} labels={labels}
           slots={{ renderDetail: () => null }}
@@ -235,39 +246,40 @@ describe('CollectionShell', () => {
     expect(screen.getByText('one', { selector: 'output' })).toBeInTheDocument();
   });
 
-  it('restores menu-trigger focus after an action or outside pointer dismissal', async () => {
-    render(<Fixture />);
+  it('restores menu-trigger focus after a menu action or outside pointer dismissal', async () => {
+    const refresh = vi.fn();
+    render(<CollectionShell<Item>
+      ariaLabel="Menu collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
+      persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      selectedId="one" onSelect={() => {}}
+      menuActions={[{ id: 'refresh', label: 'Refresh', onSelect: refresh }]}
+      labels={labels} slots={{ renderDetail: () => null }}
+    />);
     const trigger = screen.getByRole('button', { name: 'More actions' });
-
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-controls');
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive selected' }));
-    await waitFor(() => expect(trigger).toHaveFocus());
-    expect(screen.getByText('Detail: One')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh' }));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
 
     fireEvent.click(trigger);
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(trigger).toHaveFocus());
-    expect(screen.queryByRole('menuitem', { name: 'Archive selected' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Refresh' })).toBeNull();
   });
 
-  it('moves through enabled action-menu items with Arrow keys, Home, and End', async () => {
-    function MenuFixture() {
-      const [query, setQuery] = useState('');
-      const [favoritesOnly, setFavoritesOnly] = useState(false);
-      return <CollectionShell<Item>
-        ariaLabel="Menu collection" items={items} getId={item => item.id} getLabel={item => item.name}
-        persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
-        selectedId="one" onSelect={() => {}}
-        actions={[
-          { id: 'first', label: 'First action', onSelect: () => {} },
-          { id: 'disabled', label: 'Disabled action', disabled: () => true, onSelect: () => {} },
-          { id: 'last', label: 'Last action', onSelect: () => {} },
-        ]}
-        labels={labels} slots={{ renderDetail: () => null }}
-      />;
-    }
-    render(<MenuFixture />);
+  it('moves through enabled "…" menu items with Arrow keys, Home, and End', async () => {
+    render(<CollectionShell<Item>
+      ariaLabel="Menu collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
+      persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      selectedId="one" onSelect={() => {}}
+      menuActions={[
+        { id: 'first', label: 'First action', onSelect: () => {} },
+        { id: 'disabled', label: 'Disabled action', disabled: true, onSelect: () => {} },
+        { id: 'last', label: 'Last action', onSelect: () => {} },
+      ]}
+      labels={labels} slots={{ renderDetail: () => null }}
+    />);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const menu = screen.getByRole('menu', { name: 'More actions' });
     expect(screen.getByRole('menuitem', { name: 'First action' })).toHaveFocus();
@@ -294,7 +306,7 @@ describe('CollectionShell', () => {
     function SearchFixture() {
       const [query, setQuery] = useState('draft');
       return <CollectionShell<Item>
-        ariaLabel="Search collection" items={items} getId={item => item.id} getLabel={item => item.name}
+        ariaLabel="Search collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
         selectedId={null} onSelect={() => {}} labels={labels}
         slots={{
@@ -370,7 +382,7 @@ describe('CollectionShell', () => {
       const [favoritesOnly, setFavoritesOnly] = useState(false);
       const [selectedId, setSelectedId] = useState<string | null>('one');
       return <CollectionShell<Item>
-        ariaLabel="Sectioned collection" items={items} getId={item => item.id} getLabel={item => item.name}
+        ariaLabel="Sectioned collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly, collapsedSections: new Set(['folded']) }}
         selectedId={selectedId} onSelect={setSelectedId} labels={labels}
         sections={({ visibleItems }) => [
@@ -395,7 +407,7 @@ describe('CollectionShell', () => {
       const [query, setQuery] = useState('');
       const [favoritesOnly, setFavoritesOnly] = useState(false);
       return <CollectionShell<Item>
-        ariaLabel="Global shortcut collection" items={items} getId={item => item.id} getLabel={item => item.name}
+        ariaLabel="Global shortcut collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
         persistence={{ query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly }}
         selectedId={null} onSelect={() => {}} globalSearchShortcut labels={labels}
         slots={{ renderDetail: () => null }}
@@ -404,5 +416,124 @@ describe('CollectionShell', () => {
     render(<GlobalShortcutFixture />);
     fireEvent.keyDown(window, { key: '/' });
     expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
+  });
+
+  describe('one selection mode (KT-1895)', () => {
+    type Run = (items: Item[]) => void | Promise<void>;
+    const five: Item[] = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, name: `Item ${id.toUpperCase()}`, favorite: false }));
+    function SelectionFixture({ onDelete = () => {}, onArchive = () => {} }: { onDelete?: Run; onArchive?: Run }) {
+      const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+      return <CollectionShell<Item>
+        ariaLabel="Selectable" title="Things" items={five} getId={item => item.id} getLabel={item => item.name}
+        persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+        selectedId={null} onSelect={() => {}} selectedIds={selectedIds} onSelectedIdsChange={setSelectedIds}
+        actions={[
+          {
+            id: 'mosaic', label: 'Mosaic', icon: <Archive />,
+            disabled: selected => selected.length < 2, disabledTitle: () => 'Pick at least two',
+            choices: () => [{ id: 'auto', label: 'Auto layout', onSelect: () => {} }],
+          },
+          { id: 'archive', label: 'Archive', icon: <Archive />, onSelect: onArchive, confirm: selected => ({ title: `Archive ${selected.length}?`, confirmLabel: `Archive ${selected.length}` }) },
+          { id: 'delete', label: 'Delete', icon: <Trash2 />, danger: true, onSelect: onDelete, confirm: selected => ({ title: `Delete ${selected.length}?`, confirmLabel: `Delete ${selected.length}`, message: 'For good.' }) },
+        ]}
+        labels={labels} slots={{ renderDetail: () => null }}
+      />;
+    }
+    const box = (name: string) => screen.getByRole('checkbox', { name: `${name} selected` });
+
+    it('enters from "…" > Select on the first box, and Escape or Cancel leaves on the "…" button', async () => {
+      render(<SelectionFixture />);
+      const trigger = screen.getByRole('button', { name: 'More actions' });
+      chooseSelect();
+      await waitFor(() => expect(box('Item A')).toHaveFocus());
+      const bar = screen.getByRole('group', { name: 'collection.selection.label' });
+      expect(within(bar).getByRole('status')).toHaveTextContent('collection.selectedCount:0');
+      fireEvent.click(box('Item B'));
+      expect(within(bar).getByRole('status')).toHaveTextContent('collection.selectedCount:1');
+
+      fireEvent.keyDown(box('Item B'), { key: 'Escape' });
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(screen.queryByRole('group', { name: 'collection.selection.label' })).toBeNull();
+      await waitFor(() => expect(trigger).toHaveFocus());
+
+      chooseSelect();
+      expect(box('Item B')).not.toBeChecked();
+      fireEvent.click(screen.getByRole('button', { name: 'collection.selection.cancel' }));
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      await waitFor(() => expect(trigger).toHaveFocus());
+
+      // The menu entry is a toggle: checked while selecting, and it leaves too.
+      chooseSelect();
+      fireEvent.click(trigger);
+      expect(screen.getByRole('menuitemcheckbox', { name: 'collection.select' })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('selects a range with Shift+click, on a box or a row', () => {
+      render(<SelectionFixture />);
+      chooseSelect();
+      fireEvent.click(box('Item B'));
+      fireEvent.click(box('Item D'), { shiftKey: true });
+      expect(['Item A', 'Item B', 'Item C', 'Item D', 'Item E'].map(name => (box(name) as HTMLInputElement).checked))
+        .toEqual([false, true, true, true, false]);
+      // A plain click on a row toggles it; Shift on a row extends from it.
+      fireEvent.click(screen.getByRole('button', { name: 'Item A' }));
+      expect(box('Item A')).toBeChecked();
+      fireEvent.click(screen.getByRole('button', { name: 'Item E' }), { shiftKey: true });
+      expect(['Item A', 'Item B', 'Item C', 'Item D', 'Item E'].map(name => (box(name) as HTMLInputElement).checked))
+        .toEqual([true, true, true, true, true]);
+    });
+
+    it('asks a destructive action in a ConfirmDialog naming the count and the first titles', async () => {
+      const onDelete = vi.fn();
+      render(<SelectionFixture onDelete={onDelete} />);
+      chooseSelect();
+      for (const name of ['Item A', 'Item B', 'Item C', 'Item D', 'Item E']) fireEvent.click(box(name));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+      const dialog = screen.getByRole('alertdialog', { name: 'Delete 5?' });
+      expect(dialog).toHaveAccessibleDescription(
+        'collection.confirm.itemName:Item A, collection.confirm.itemName:Item B, collection.confirm.itemName:Item C, and collection.confirm.more:2\nFor good.',
+      );
+      expect(onDelete).not.toHaveBeenCalled();
+      // Cancel: nothing runs, the selection stays.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(box('Item E')).toBeChecked();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete 5' }));
+      await waitFor(() => expect(onDelete).toHaveBeenCalledWith(five));
+      await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+    });
+
+    it('confirms an archive too, and keeps the selection when the action fails', async () => {
+      const onArchive = vi.fn().mockRejectedValue(new Error('refused'));
+      render(<SelectionFixture onArchive={onArchive} />);
+      chooseSelect();
+      fireEvent.click(box('Item A'));
+      fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+      const dialog = screen.getByRole('alertdialog', { name: 'Archive 1?' });
+      expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Item A');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Archive 1' }));
+      await waitFor(() => expect(onArchive).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Archive' })).not.toHaveAttribute('aria-disabled'));
+      expect(box('Item A')).toBeChecked();
+    });
+
+    it('keeps a disabled action focusable with its reason, and draws choices as a menu', () => {
+      render(<SelectionFixture />);
+      chooseSelect();
+      const mosaic = screen.getByRole('button', { name: 'Mosaic' });
+      expect(mosaic).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.mouseEnter(mosaic.parentElement!);
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Pick at least two');
+      fireEvent.click(box('Item A'));
+      fireEvent.click(box('Item B'));
+      const menuTrigger = screen.getByRole('button', { name: 'Mosaic' });
+      expect(menuTrigger).toHaveAttribute('aria-haspopup', 'menu');
+      fireEvent.click(menuTrigger);
+      expect(screen.getByRole('menuitem', { name: 'Auto layout' })).toBeInTheDocument();
+    });
   });
 });

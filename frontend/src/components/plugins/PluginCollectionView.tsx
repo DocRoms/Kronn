@@ -214,6 +214,11 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         icon: <Trash2 size={15} />,
         danger: true,
         disabled: selected => selected.length === 0,
+        confirm: selected => ({
+          title: tp('mcp.bulk.deleteTitle', selected.length),
+          confirmLabel: tp('mcp.bulk.deleteAction', selected.length),
+          message: t('collection.confirm.irreversible'),
+        }),
         onSelect: handleDeleteSelectedMcpConfigs,
       }]}
       row={row}
@@ -225,8 +230,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       labels={{
         search: t('mcp.search'), favorites: t('collection.favorites'),
         moreActions: t('collection.moreActions'), openCollection: t('collection.openCollection'), closeCollection: t('collection.closeCollection'),
-        selectItem: t('collection.selectItem'), selectMultiple: t('collection.selectMultiple'), cancelSelection: t('collection.cancelSelection'),
-        selectedCount: count => t('collection.selectedCount', count),
+        selectItem: t('collection.selectItem'),
         rowActions: t('collection.moreActions'), addFavorite: t('disc.pin'), removeFavorite: t('disc.unpin'),
       }}
       slots={{

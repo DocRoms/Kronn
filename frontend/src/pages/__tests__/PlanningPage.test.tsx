@@ -112,7 +112,6 @@ describe('PlanningPage', () => {
     vi.clearAllMocks();
     sessionStorage.clear();
     localStorage.clear();
-    vi.stubGlobal('confirm', () => true);
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     mocks.list.mockResolvedValue(listPage([
       summary(),
@@ -281,7 +280,7 @@ describe('PlanningPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ }));
     expect(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ })).toBeChecked();
   });
@@ -523,10 +522,15 @@ describe('PlanningPage', () => {
     const favoriteSection = screen.getByText('disc.favorites').closest('.collection-section') as HTMLElement;
     expect(within(favoriteSection).getByText('Upgrade PHP')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Old task.*collection\.selectItem/ }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.archiveSelected' }));
+    // KT-1895 — the ConfirmDialog names the count and the tasks first.
+    const dialog = screen.getByRole('alertdialog', { name: 'planning.bulk.archiveTitle:2' });
+    expect(dialog).toHaveAccessibleDescription(/collection\.confirm\.itemName:Upgrade PHP/);
+    expect(mocks.update).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:2' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
     expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' });
     expect(mocks.update).toHaveBeenCalledWith('task-done', { status: 'archived' });
@@ -548,6 +552,10 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('task-1'));
     fireEvent.click(within(item).getByRole('button', { name: 'collection.moreActions · Upgrade PHP' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
+    // KT-1895 — a row's archive asks too, in a ConfirmDialog naming the task.
+    const dialog = await screen.findByRole('alertdialog', { name: 'planning.bulk.archiveTitle:1' });
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Upgrade PHP');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' }));
 
     const footer = container.querySelector('.disc-sidebar-footer') as HTMLElement;
@@ -759,9 +767,10 @@ describe('PlanningPage', () => {
       await findCanonicalTaskRow('Archive me');
       expect(countOf('project:project-alpha')).toBe('2');
       fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'collection.selectMultiple' }));
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
       fireEvent.click(screen.getByRole('checkbox', { name: /Archive me.*collection\.selectItem/ }));
       fireEvent.click(screen.getByRole('button', { name: 'collection.archiveSelected' }));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
 
       await waitFor(() => expect(countOf('project:project-alpha')).toBe('1'));
       expect(totalCount()).toBe('1');
@@ -1556,7 +1565,7 @@ describe('PlanningPage', () => {
       expect(within(bar).getByRole('button', { name: 'planning.quickCreate' })).toHaveAttribute('data-variant', 'primary');
       expect(screen.getByRole('button', { name: 'collection.filters' })).toHaveClass('collection-shell-filter-action');
       fireEvent.click(within(bar).getByRole('button', { name: 'collection.moreActions' }));
-      expect(screen.getByRole('menuitem', { name: 'collection.selectMultiple' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitemcheckbox', { name: 'collection.select' })).toBeInTheDocument();
     });
   });
 });

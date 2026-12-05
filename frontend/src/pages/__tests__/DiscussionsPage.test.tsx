@@ -3807,7 +3807,6 @@ describe('DiscussionsPage', () => {
       vi.mocked(discussionsApi.delete).mockImplementation(() => new Promise((resolve, reject) => {
         answers.push({ resolve: kept => resolve(kept as never), reject });
       }));
-      vi.stubGlobal('confirm', vi.fn(() => true));
       return {
         deleted: (index: number, kept: string | null = null) => act(async () => { answers[index].resolve(kept); }),
         refused: (index: number, error: unknown) => act(async () => { answers[index].reject(error); }),
@@ -3819,6 +3818,11 @@ describe('DiscussionsPage', () => {
       await act(async () => {
         // The menu's one destructive item, last, is the delete.
         fireEvent.click(document.querySelector('[role="menuitem"][data-destructive]') as HTMLElement);
+      });
+      // KT-1895 — a ConfirmDialog, never the native confirm, guards it.
+      const dialog = await screen.findByRole('alertdialog', { name: 'Supprimer cette discussion ?' });
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer la discussion' }));
       });
       await waitFor(() => expect(discussionsApi.delete).toHaveBeenCalledTimes(count));
     };
