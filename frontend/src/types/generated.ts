@@ -7340,7 +7340,7 @@ export type MessageChannel = "main" | "note";
 /**
  * KT-1330 — the durable origin of a message, orthogonal to `role`/`channel`.
  */
-export type MessageKind = "standard" | "orchestration";
+export type MessageKind = "standard" | "orchestration" | "failure";
 
 export type MessageRevisionReceipt = { event_id: string, message_id: string, revision: string, sort_order: number, duplicate: boolean, dispatch_job_id: string | null,
 /**

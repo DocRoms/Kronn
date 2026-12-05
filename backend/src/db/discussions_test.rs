@@ -4559,4 +4559,28 @@ mod tests {
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(json["kind"], "orchestration");
     }
+
+    #[test]
+    fn a_failure_system_line_keeps_its_kind_and_a_legacy_one_reads_standard() {
+        use crate::models::MessageKind;
+        let conn = test_conn();
+        insert_discussion(&conn, &make_discussion("d-failure")).unwrap();
+        let mut failure = make_message("sys-failure", MessageRole::System, None);
+        failure.kind = MessageKind::Failure;
+        insert_message(&conn, "d-failure", &failure).unwrap();
+        // A System line stored before the kind existed: no kind, ordinary id.
+        insert_message(
+            &conn,
+            "d-failure",
+            &make_message("sys-legacy", MessageRole::System, None),
+        )
+        .unwrap();
+        let messages = list_messages(&conn, "d-failure").unwrap();
+        let kind_of = |id: &str| messages.iter().find(|m| m.id == id).unwrap().kind;
+        assert_eq!(kind_of("sys-failure"), MessageKind::Failure);
+        assert_eq!(kind_of("sys-legacy"), MessageKind::Standard);
+        let json =
+            serde_json::to_value(messages.iter().find(|m| m.id == "sys-failure").unwrap()).unwrap();
+        assert_eq!(json["kind"], "failure");
+    }
 }

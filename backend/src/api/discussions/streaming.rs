@@ -3455,7 +3455,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
-                        kind: Default::default(),
+                        kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
                         id: Uuid::new_v4().to_string(),
@@ -3537,6 +3537,7 @@ pub(super) async fn make_agent_stream_inner(
                     content.clone(),
                 );
                 message.role = MessageRole::System;
+                message.kind = crate::models::MessageKind::Failure;
                 message.reply_to_message_id = dispatch_trigger_message_id.clone();
                 let did = discussion_id.clone();
                 let job = dispatch_job_id.clone();
@@ -3604,7 +3605,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
-                        kind: Default::default(),
+                        kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
                         id: Uuid::new_v4().to_string(),
@@ -3665,7 +3666,7 @@ pub(super) async fn make_agent_stream_inner(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
-                    kind: Default::default(),
+                    kind: crate::models::MessageKind::Failure,
                     model: None,
                     lint_report: None,
                     id: Uuid::new_v4().to_string(),
@@ -6378,7 +6379,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
-                        kind: Default::default(),
+                        kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
                         id: Uuid::new_v4().to_string(),
@@ -6488,7 +6489,7 @@ pub(super) async fn make_agent_stream_inner(
                         session_tokens_at_message: None,
                         author_cli_ordinal: None,
                         session_continuity: None,
-                        kind: Default::default(),
+                        kind: crate::models::MessageKind::Failure,
                         model: None,
                         lint_report: None,
                         id: Uuid::new_v4().to_string(),
@@ -6937,7 +6938,7 @@ pub(super) async fn make_agent_stream_inner(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
-                    kind: Default::default(),
+                    kind: crate::models::MessageKind::Failure,
                     model: attempted_model.clone(),
                     lint_report: None,
                     id: Uuid::new_v4().to_string(),
@@ -7085,7 +7086,7 @@ fn auth_required_system_message(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
-        kind: Default::default(),
+        kind: crate::models::MessageKind::Failure,
         model: None,
         lint_report: None,
         id: Uuid::new_v4().to_string(),
@@ -7604,6 +7605,11 @@ mod agent_lifecycle_tests {
     fn missing_sdk_auth_is_an_actionable_system_message_not_an_agent_reply() {
         let message = auth_required_system_message(&AgentType::Vibe, "fr", Some("vibe --setup"));
         assert_eq!(message.role, MessageRole::System);
+        assert_eq!(
+            message.kind,
+            crate::models::MessageKind::Failure,
+            "drawn as an error (KT-2242)"
+        );
         assert_eq!(message.agent_type, None);
         assert!(message.content.contains("Configuration requise"));
         assert!(message.content.contains("vibe --setup"));

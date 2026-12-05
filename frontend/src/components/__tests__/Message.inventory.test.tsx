@@ -280,7 +280,7 @@ describe('KT-1902 inventory — agent message', () => {
 describe('KT-1902 inventory — system, error, orchestrator and deleted messages', () => {
   it('a system error names itself and the attempted model, offers Delete and no Reply', () => {
     const { bubble } = renderMessage(message({
-      role: 'System', content: 'Agent error: boom', agent_type: 'Codex', model: 'gpt-x',
+      role: 'System', content: 'Agent error: boom', agent_type: 'Codex', model: 'gpt-x', kind: 'failure',
     }));
     expect(bubble).toHaveAttribute('data-variant', 'error');
     expect(within(bubble).getByTestId('disc-msg-attempted-model')).toHaveTextContent('gpt-x');

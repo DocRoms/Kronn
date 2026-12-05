@@ -704,7 +704,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     : activationCard ? 'kronn-activation'
     : msg.content.startsWith('summary cached') ? 'summary'
     : executionContext ? 'execution-context'
-    : 'error'
+    // Only a line the backend marks as a failure is red (KT-2242).
+    : msg.kind === 'failure' ? 'error'
+    : 'notice'
   ) : undefined;
   const variant = isOrchestrator
     ? 'orchestrator'
@@ -939,7 +941,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     ? 'var(--kr-accent-ink)'
                     : msg.content.startsWith('summary cached')
                       ? 'var(--kr-success)'
-                      : 'var(--kr-error)',
+                      : tone === 'error'
+                        ? 'var(--kr-error)'
+                        : 'var(--kr-text-secondary)',
                 }}
               >
                 {executionContext || activationCard
@@ -948,7 +952,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   ? <ListTodo size={10} />
                   : msg.content.startsWith('summary cached')
                     ? <Zap size={10} />
-                    : <AlertTriangle size={10} />}
+                    : tone === 'error'
+                      ? <AlertTriangle size={10} />
+                      : <Info size={10} aria-hidden="true" />}
                 {' '}
                 {executionContext
                   ? 'Execution context'

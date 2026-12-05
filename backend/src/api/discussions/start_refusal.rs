@@ -452,7 +452,7 @@ pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, cont
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
-        kind: Default::default(),
+        kind: crate::models::MessageKind::Failure,
         model: start.model,
         lint_report: None,
         id: Uuid::new_v4().to_string(),
