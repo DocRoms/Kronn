@@ -557,6 +557,9 @@ pub enum MessageKind {
     Standard,
     /// Posted by the orchestrator, not typed by a human nor produced by an agent.
     Orchestration,
+    /// KT-2242 — a System line reporting a failure (agent error, refused start,
+    /// blocked validation): the only System line the UI draws as an error.
+    Failure,
 }
 
 impl MessageKind {
@@ -579,6 +582,7 @@ impl MessageKind {
     pub fn resolve(stored: Option<&str>, id: &str) -> Self {
         match stored {
             Some("orchestration") => MessageKind::Orchestration,
+            Some("failure") => MessageKind::Failure,
             Some(_) => MessageKind::Standard,
             None => Self::from_legacy_id(id),
         }
@@ -590,6 +594,7 @@ impl MessageKind {
         match self {
             MessageKind::Standard => None,
             MessageKind::Orchestration => Some("orchestration"),
+            MessageKind::Failure => Some("failure"),
         }
     }
 }

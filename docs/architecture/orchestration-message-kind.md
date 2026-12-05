@@ -20,6 +20,17 @@ one falls back to the legacy id prefix (`orch-…`, `delivery-summary:…`). So 
 rooms fold with no data migration. The field is omitted on the wire while
 `standard`, and exported to `frontend/src/types/generated.ts` via `make typegen`.
 
+## Failure (KT-2242)
+
+`failure` marks a `System` line that reports a failure: an agent error or refused
+start, a blocked validation, a working directory that could not be prepared, a
+missing sign-in, refused tools. It is the only `System` line the thread draws red
+(`MessageBubble`, `data-variant="error"`); any other unrecognised `System` line,
+including every row stored before this kind, renders as a neutral notice. The
+tone never depends on the message text. A failure posted through
+`orchestrator_message()` takes `failure` over `orchestration`, so it is never
+folded away.
+
 ## Display only
 
 The kind never filters anything server-side. `list_messages`, the bridge, the

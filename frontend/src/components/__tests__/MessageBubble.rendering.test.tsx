@@ -257,12 +257,22 @@ describe('MessageBubble — role-based bubble variant', () => {
     expect(screen.queryByText('disc.inReplyTo')).not.toBeInTheDocument();
   });
 
-  it('tags an error System message with data-variant="error"', () => {
-    const { container } = renderBubble(makeMessage({ role: 'System', content: 'API exploded' }));
+  it('tags a System message the backend marks as a failure with data-variant="error"', () => {
+    const { container } = renderBubble(makeMessage({ role: 'System', content: 'API exploded', kind: 'failure' }));
     const bubble = container.querySelector('.disc-msg-bubble');
     expect(bubble?.getAttribute('data-role')).toBe('system');
     expect(bubble?.getAttribute('data-variant')).toBe('error');
     expect(screen.getByText('disc.system')).toBeInTheDocument();
+  });
+
+  // KT-2242 — text no longer decides the tone: a line without a kind, stored
+  // before kinds existed or merely informative, is neutral.
+  it('draws a System message without a failure kind as a neutral notice, not an error', () => {
+    const { container } = renderBubble(makeMessage({ role: 'System', content: 'Erreur: legacy line' }));
+    const bubble = container.querySelector('.disc-msg-bubble');
+    expect(bubble?.getAttribute('data-role')).toBe('system');
+    expect(bubble?.getAttribute('data-variant')).toBe('notice');
+    expect(container.querySelector('[data-message-variant="error"]')).toBeNull();
   });
 
   it('tags a summary-cached System message with data-variant="summary"', () => {
