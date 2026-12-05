@@ -311,3 +311,52 @@ describe('Menu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+// KT-1905 — headed groups and checkbox items, for a menu of settings (the composer's More).
+describe('Menu groups and checkbox items', () => {
+  const grouped = (onPreview = vi.fn(), onHelp = vi.fn()) => {
+    render(
+      <Menu
+        label="More"
+        items={[
+          { id: 'preview', label: 'Preview', group: 'Writing', checked: true, onSelect: onPreview },
+          { id: 'help', label: 'Help', group: 'Writing', onSelect: onHelp },
+          { id: 'voice', label: 'Voice mode', group: 'Voice', checked: false, onSelect: vi.fn() },
+          { id: 'loose', label: 'Loose', onSelect: vi.fn() },
+        ]}
+      />,
+    );
+    return { user: userEvent.setup(), trigger: screen.getByRole('button', { name: 'More' }) };
+  };
+
+  it('labels each run of items with its heading', async () => {
+    const { user, trigger } = grouped();
+    await user.click(trigger);
+    const groups = screen.getAllByRole('group');
+    expect(groups.map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
+      .toEqual(['Writing', 'Voice']);
+    expect(screen.getByRole('group', { name: 'Writing' })).toContainElement(screen.getByRole('menuitem', { name: 'Help' }));
+    expect(screen.getByRole('menuitem', { name: 'Loose' }).closest('[role="group"]')).toBeNull();
+  });
+
+  it('draws a checked item as a ticked menuitemcheckbox', async () => {
+    const { user, trigger } = grouped();
+    await user.click(trigger);
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Voice mode' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Preview' }).querySelector('.ui-menu-item-check svg')).not.toBeNull();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Voice mode' }).querySelector('.ui-menu-item-check svg')).toBeNull();
+  });
+
+  it('moves over the headings with the arrows and chooses a checkbox item', async () => {
+    const onPreview = vi.fn();
+    const { user } = grouped(onPreview);
+    await user.tab();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: 'Loose' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Voice mode' })).toHaveFocus();
+    await user.keyboard('{Home}{Enter}');
+    expect(onPreview).toHaveBeenCalledTimes(1);
+  });
+});

@@ -83,7 +83,14 @@ function sendButton(): HTMLButtonElement {
   // The send button is `Enter` in the textarea OR a click on the send
   // icon. ChatInput renders the latter with `aria-label="chat.send"`
   // (i18n key passed through the identity translator in tests).
-  return screen.getByLabelText('disc.sendMessage') as HTMLButtonElement;
+  return screen.getByRole('button', { name: 'disc.send' }) as HTMLButtonElement;
+}
+
+
+/** KT-1905 — the note mode lives in the composer's More menu. */
+async function toggleNoteMode() {
+  fireEvent.click(screen.getByRole('button', { name: 'disc.composerMore' }));
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'disc.note.sendAsNote' }));
 }
 
 describe('ChatInput — send-race guard (P0-10)', () => {
@@ -100,18 +107,16 @@ describe('ChatInput — send-race guard (P0-10)', () => {
   // KT-1872 — the key hint and the send button's name come from the locale.
   it('reads the key hint and the send button name from the locale', async () => {
     await mount(vi.fn());
-    expect(document.querySelector('.disc-composer-hint')).toHaveTextContent('disc.composerKeyHint');
-    expect(sendButton()).toHaveAttribute('aria-label', 'disc.sendMessage');
+    expect(document.querySelector('.disc-composer-hint')).toHaveTextContent('keys.enterSends(keys.enter|keys.shift+keys.enter)');
+    // KT-1905 — Send is the labelled primary button.
+    expect(sendButton()).toHaveAttribute('data-variant', 'primary');
+    expect(sendButton()).toHaveClass('disc-send-btn');
   });
 
   it('sends an out-of-context note without mention routing', async () => {
     const onSend = vi.fn();
     await mount(onSend);
-    await waitFor(() => expect(
-      screen.getByLabelText('disc.note.sendAsNote'),
-    ).toBeInTheDocument());
-
-    fireEvent.click(screen.getByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     typeText('@ollama piste à garder');
     fireEvent.click(sendButton());
 
@@ -200,7 +205,8 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     expect(cliIndex).toBeGreaterThanOrEqual(0);
     expect(punctualIndex).toBeGreaterThan(cliIndex);
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
-    fireEvent.click(screen.getByLabelText('disc.composerHelpTitle'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.composerMore' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'disc.more.writingHelp' }));
 
     const help = screen.getByRole('dialog', { name: 'disc.composerHelpTitle' });
     expect(help).toHaveTextContent('disc.routingActiveAgents');
@@ -549,7 +555,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     // removes the ternary is caught here too.
     const onSend = vi.fn();
     const { rerender } = await mount(onSend, /* sending */ false);
-    expect(screen.queryByLabelText('disc.sendMessage')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'disc.send' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'disc.stopReply' })).toBeNull();
 
     // Parent simulates the round-trip: sets sending=true.
@@ -568,7 +574,7 @@ describe('ChatInput — send-race guard (P0-10)', () => {
     );
 
     // After the prop flip, the send button disappears, stop button appears.
-    expect(screen.queryByLabelText('disc.sendMessage')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'disc.send' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'disc.stopReply' })).not.toBeNull();
     // And no further onSend was triggered by the re-render.
     expect(onSend).not.toHaveBeenCalled();

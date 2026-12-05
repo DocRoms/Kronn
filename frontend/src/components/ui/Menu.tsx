@@ -1,9 +1,9 @@
 import {
-  Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type KeyboardEvent, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 import { placeFocus, registerLayer } from '../../hooks/useDialogFocus';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { useAnchoredStyle } from './anchor';
@@ -23,6 +23,12 @@ export interface MenuItem {
   /** An app address: a Ctrl/Cmd/Shift or middle click opens it in a new tab
    *  instead of choosing the item, as on a link. */
   newTabPath?: string | null;
+  /** A setting turned on or off: a checkbox item (`menuitemcheckbox`) with
+   *  this state, ticked when true. */
+  checked?: boolean;
+  /** The heading of the group the item belongs to. Consecutive items with
+   *  the same heading form one labelled group. */
+  group?: string;
 }
 
 export interface MenuProps<L extends string = string> {
@@ -60,12 +66,23 @@ export function Menu<L extends string>({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const setItemRef = useCallback((index: number, el: HTMLButtonElement | null) => {
+    itemRefs.current[index] = el;
+  }, []);
   const [open, setOpen] = useState(false);
   /** Index in `entries` of the item to focus; -1 when there is none. */
   const [focus, setFocus] = useState(-1);
   const { style, placed } = useAnchoredStyle(triggerRef, menuRef, open, 'bottom', align);
 
   const entries = destructiveItem ? [...items, destructiveItem] : [...items];
+  // Runs of items under one heading; an item without one stands alone.
+  const groups: Array<{ heading?: string; from: number; to: number }> = [];
+  items.forEach((item, i) => {
+    const last = groups[groups.length - 1];
+    if (last && item.group !== undefined && last.heading === item.group) last.to = i + 1;
+    else groups.push({ heading: item.group, from: i, to: i + 1 });
+  });
+  if (destructiveItem) groups.push({ from: items.length, to: items.length + 1 });
   const enabled = entries.map((entry, i) => (entry.disabled ? -1 : i)).filter(i => i >= 0);
 
   const openAt = (at: 'first' | 'last') => {
@@ -178,32 +195,67 @@ export function Menu<L extends string>({
           style={style}
           onKeyDown={onMenuKeyDown}
         >
-          {entries.map((entry, i) => {
-            const destructive = destructiveItem !== undefined && i === entries.length - 1;
+          {groups.map(({ heading, from, to }) => {
+            const rows = entries.slice(from, to).map((entry, offset) => (
+              <MenuEntry
+                key={entry.id}
+                entry={entry}
+                index={from + offset}
+                destructive={destructiveItem !== undefined && from + offset === entries.length - 1}
+                separated={items.length > 0}
+                setRef={setItemRef}
+                onChoose={choose}
+              />
+            ));
+            if (heading === undefined) return rows;
+            const headingId = `${base}-group-${from}`;
             return (
-              <Fragment key={entry.id}>
-                {destructive && items.length > 0 && <div role="separator" className="ui-menu-separator" />}
-                <button
-                  {...newTabClickProps(entry.newTabPath)}
-                  ref={el => { itemRefs.current[i] = el; }}
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="ui-menu-item"
-                  data-destructive={destructive || undefined}
-                  disabled={entry.disabled}
-                  title={entry.hint}
-                  onClick={() => choose(entry)}
-                >
-                  {entry.icon && <span className="ui-menu-item-icon" aria-hidden="true">{entry.icon}</span>}
-                  <span>{entry.label}</span>
-                </button>
-              </Fragment>
+              <div key={headingId} role="group" aria-labelledby={headingId} className="ui-menu-group">
+                <div id={headingId} role="presentation" className="ui-menu-group-heading">{heading}</div>
+                {rows}
+              </div>
             );
           })}
         </div>,
         document.body,
       )}
+    </>
+  );
+}
+
+/** One entry of the menu: an item, or a checkbox item when `checked` is set;
+ *  the destructive one comes after a separator. */
+function MenuEntry({ entry, index, destructive, separated, setRef, onChoose }: {
+  entry: MenuItem;
+  index: number;
+  destructive: boolean;
+  separated: boolean;
+  setRef: (index: number, el: HTMLButtonElement | null) => void;
+  onChoose: (entry: MenuItem) => void;
+}) {
+  const checkable = entry.checked !== undefined;
+  return (
+    <>
+      {destructive && separated && <div role="separator" className="ui-menu-separator" />}
+      <button
+        {...newTabClickProps(entry.newTabPath)}
+        ref={el => setRef(index, el)}
+        type="button"
+        role={checkable ? 'menuitemcheckbox' : 'menuitem'}
+        aria-checked={checkable ? entry.checked : undefined}
+        tabIndex={-1}
+        className="ui-menu-item"
+        data-destructive={destructive || undefined}
+        disabled={entry.disabled}
+        title={entry.hint}
+        onClick={() => onChoose(entry)}
+      >
+        {checkable && (
+          <span className="ui-menu-item-check" aria-hidden="true">{entry.checked && <Check />}</span>
+        )}
+        {entry.icon && <span className="ui-menu-item-icon" aria-hidden="true">{entry.icon}</span>}
+        <span>{entry.label}</span>
+      </button>
     </>
   );
 }

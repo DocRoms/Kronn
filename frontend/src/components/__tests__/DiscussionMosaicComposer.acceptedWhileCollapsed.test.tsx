@@ -29,6 +29,13 @@ beforeEach(() => {
   vi.spyOn(config, 'getServerConfig').mockResolvedValue({ discussion_notes_enabled: true } as never);
 });
 
+
+/** KT-1905 — the note mode lives in the composer's More menu. */
+async function toggleNoteMode() {
+  fireEvent.click(screen.getByRole('button', { name: 'disc.composerMore' }));
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'disc.note.sendAsNote' }));
+}
+
 describe('mosaic with its real ChatInput', () => {
   it('retains separate drafts on rapid tile switches and collapse/reopen', async () => {
     const view = render(<DiscussionMosaicComposer {...props('a')} />);
@@ -54,9 +61,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'a persisted note' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0][1].channel).toBe('note');
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -73,9 +80,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'a persisted note' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -92,9 +99,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     const view = render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'sent note A' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     fireEvent.change(input(), { target: { value: 'new unsent draft A' } });
     await act(async () => { view.rerender(<DiscussionMosaicComposer {...props('b')} />); });
@@ -115,9 +122,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(input().value).toBe('');
     fireEvent.change(input(), { target: { value: 'ok' } });
@@ -132,9 +139,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     expect(loadDraft('a')).toMatchObject({ text: 'ok', submitted: true });
     fireEvent.change(input(), { target: { value: 'ok' } });
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
@@ -152,9 +159,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     const view = render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'ok' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     fireEvent.change(input(), { target: { value: 'ok' } });
     await act(async () => { view.rerender(<DiscussionMosaicComposer {...props('b')} />); });
     await waitFor(() => expect(input().value).toBe(''));
@@ -171,9 +178,9 @@ describe('mosaic with its real ChatInput', () => {
     }));
     render(<DiscussionMosaicComposer {...props('a')} />);
     await screen.findByRole('textbox');
-    fireEvent.click(await screen.findByLabelText('disc.note.sendAsNote'));
+    await toggleNoteMode();
     fireEvent.change(input(), { target: { value: 'the sent note' } });
-    fireEvent.click(screen.getByLabelText('disc.sendMessage'));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.send' }));
     fireEvent.change(input(), { target: { value: 'a newer draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'disc.mosaic.replyIn:a' }));
     await act(async () => { acknowledge(); });

@@ -994,7 +994,7 @@ describe('NewDiscussionForm — create shortcut hint (KT-1872)', () => {
     Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
     renderWithArgs();
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-    expect(document.querySelector('.disc-create-shortcut')).toHaveTextContent(`disc.createShortcut:${modifier}`);
+    expect(document.querySelector('.disc-create-shortcut')).toHaveTextContent(`${modifier}+keys.enter`);
   });
 });
 

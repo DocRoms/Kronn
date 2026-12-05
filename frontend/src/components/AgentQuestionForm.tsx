@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Send } from 'lucide-react';
 import type { AgentQuestion } from '../lib/agent-question-parse';
+import { shortcutLabel } from '../lib/platformKeys';
 import { composeAnswers } from '../lib/agent-question-parse';
 
 interface Props {
@@ -89,7 +90,7 @@ function AgentQuestionFields({ questions, onSubmit, t }: Props) {
         title={allRequired ? t('agentQuestions.submit') : t('agentQuestions.fillAll')}
       >
         <Send size={12} /> {t('agentQuestions.submit')}
-        <span className="agent-question-form-shortcut">Ctrl+Enter</span>
+        <span className="agent-question-form-shortcut">{shortcutLabel('modEnter', t)}</span>
       </button>
     </div>
   );

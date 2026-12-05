@@ -86,6 +86,15 @@ a.ui-button {
   border-color: rgba(var(--kr-danger-rgb), 0.4);
 }
 
+/* A disabled primary gives up the accent fill: faded, a saturated accent still
+   reads as live on a dark surface. */
+.ui-button[data-variant="primary"]:is(:disabled, [aria-disabled="true"]),
+.ui-icon-button[data-variant="primary"]:is(:disabled, [aria-disabled="true"]) {
+  color: var(--kr-text-secondary);
+  background: var(--kr-bg-elevated);
+  border-color: var(--kr-border-medium);
+}
+
 /* ── Sizes ────────────────────────────────────────────────────────────── */
 .ui-button[data-size="sm"],
 .ui-icon-button[data-size="sm"] {

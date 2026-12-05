@@ -1061,6 +1061,17 @@ describe('MessageBubble — edit mode', () => {
     fireEvent.keyDown(container.querySelector('textarea')!, { key: 'Enter', ctrlKey: true });
     expect(onEditSubmit).toHaveBeenCalledTimes(1);
   });
+
+  // KT-1905 — the resend hint names Cmd on macOS and Ctrl elsewhere.
+  it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('on %s, the resend hint reads %s+Enter', (platform, modifier) => {
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+    try {
+      renderBubble(makeMessage({ role: 'User' }), { isEditing: true, editingText: 'go' });
+      expect(screen.getByText('disc.resend').closest('button')).toHaveTextContent(`${modifier}+keys.enter`);
+    } finally {
+      delete (navigator as unknown as Record<string, unknown>).platform;
+    }
+  });
 });
 
 describe('MessageBubble — inline CTAs', () => {

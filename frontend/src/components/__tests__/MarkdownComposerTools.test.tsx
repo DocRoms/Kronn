@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { MarkdownEditor } from '../MarkdownComposerTools';
+import { MarkdownEditor, type MarkdownEditorControls } from '../MarkdownComposerTools';
 
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({ t: (key: string) => key }),
@@ -106,5 +106,27 @@ describe('MarkdownEditor', () => {
     expect(screen.getByRole('dialog', { name: 'markdown.help' })).toBeInTheDocument();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('dialog', { name: 'markdown.help' })).toBeNull();
+  });
+
+  // KT-1905 — the composer hides the tabs and drives preview and help from its More menu.
+  it('without its toolbar, is driven through its controls and reports the view', () => {
+    const controls = createRef<MarkdownEditorControls>();
+    const onViewChange = vi.fn();
+    render(
+      <MarkdownEditor content="**fort**" toolbar={false} controlRef={controls} onViewChange={onViewChange}>
+        <textarea aria-label="source" />
+      </MarkdownEditor>,
+    );
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByRole('tabpanel')).toBeNull();
+    act(() => controls.current?.setPreview(true));
+    expect(onViewChange).toHaveBeenLastCalledWith('preview');
+    expect(screen.getByRole('region', { name: 'markdown.preview' })).toBeVisible();
+    expect(screen.getByLabelText('source')).not.toBeVisible();
+    act(() => controls.current?.setPreview(false));
+    expect(onViewChange).toHaveBeenLastCalledWith('edit');
+    expect(screen.getByLabelText('source')).toBeVisible();
+    act(() => controls.current?.toggleHelp());
+    expect(screen.getByRole('dialog', { name: 'markdown.help' })).toBeInTheDocument();
   });
 });
