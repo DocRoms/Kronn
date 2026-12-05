@@ -9,12 +9,13 @@ and event listeners. Overlapping requests are coalesced, and reads predating a
 locally recorded answer cannot overwrite it.
 
 [src: file: frontend/src/lib/discussionQuestions.ts:33-143]
-[src: file: frontend/src/components/DiscussionQuestionBanner.tsx:14-25]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4493-4497#DiscussionQuestionBanner]
+[src: file: frontend/src/components/ThreadNotices.tsx:40-43#refreshDiscussionQuestions]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4409-4412#messageRevision]
 
 Nothing floats over the conversation any more (KT-1344): the panel rail lives
 in the side panel's own column and the in-conversation search was removed, so
-the arbitration banner keeps its reveal button inside the conversation column.
+the pending-question notice keeps its reveal button inside the conversation
+column, beside the notice slot's "+N".
 The browser regression checks hit testing at 360 px and 1200 px, without opening
 a real discussion or answering its arbitration.
 

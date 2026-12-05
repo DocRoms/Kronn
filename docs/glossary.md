@@ -223,7 +223,7 @@ Cron and Watch take an optional IANA `timezone`; without one they follow Kronn's
 
 **STT (Speech-to-Text)** — 100% local speech recognition via Whisper WASM (`@huggingface/transformers`). Records microphone via MediaRecorder API, resamples to mono 16kHz Float32, transcribes via Web Worker. Three model sizes configurable in Settings: Tiny (~40MB), Base (~140MB), Small (~460MB). Model downloaded on first use, cached in IndexedDB.
 
-**Voice conversation mode** — Hands-free auto-cycle: user speaks → stop recording → auto-send → agent responds → TTS reads response → countdown 3-2-1 → mic auto-starts → repeat. Toggled via phone icon in composer toolbar. Cancellable at any point.
+**Voice conversation mode** — Hands-free auto-cycle: user speaks → stop recording → auto-send → agent responds → TTS reads response → countdown 3-2-1 → mic auto-starts → repeat. Toggled from the composer's More menu (Voice); while on, a chip in the composer shows it. Cancellable at any point.
 
 **TTS engine** — Module `lib/tts-engine.ts`. Manages generation-based cancellation (ttsGeneration counter), pause/resume state, sentence pipelining, and SpeechSynthesis fallback. Exported: `speakText()`, `stopTts()`, `pauseTts()`, `resumeTts()`, `isTtsPaused()`.
 

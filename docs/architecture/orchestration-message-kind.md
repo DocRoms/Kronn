@@ -28,10 +28,10 @@ they always saw.
 
 ## The fold (frontend)
 
-`Hide orchestration messages` sits beside `Hide notes` in the composer toolbar
-(`ChatInput`), persisted like it: a global `localStorage` flag
-`kronn:showOrchestrationMessages` (synced via `SYNCED_KEYS`, default shown,
-`aria-pressed` = shown). Each run of consecutive hidden messages becomes one
+"Show orchestration messages" is a checkbox item of the composer's More menu,
+under Orchestration (`ChatInput`), like "Show notes" under Notes. It is
+persisted as a global `localStorage` flag `kronn:showOrchestrationMessages`
+(synced via `SYNCED_KEYS`, default shown, checked = shown). Each run of consecutive hidden messages becomes one
 `OrchestrationFoldMarker` (`N orchestration message(s) hidden — show`). The pure
 rules are in `frontend/src/lib/orchestrationFold.ts`.
 

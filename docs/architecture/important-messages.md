@@ -100,7 +100,7 @@ is selected without moving the transcript. A page reload starts navigation
 fresh. Publication invalidations during a pending GET coalesce into a fresh
 follow-up read rather than accepting the old snapshot as the final state.
 [src: file: frontend/src/components/ImportantMessageCard.tsx:194-264#goTo]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4502-4506#ImportantMessagesBar]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4443-4447#ImportantMessagesBar]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:151-180#selections]
 [src: file: frontend/src/lib/importantMessages.ts:50-75#load]
 [src: file: frontend/src/lib/importantMessages.ts:84-90#refreshImportantMessages]
@@ -114,16 +114,17 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2160-2167#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2167-2174#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
-[src: file: frontend/src/components/MessageBubble.tsx:1144-1154#serverEventOnly]
+[src: file: frontend/src/components/MessageBubble.tsx:1151-1161#serverEventOnly]
 
 The bar re-fetches when the transcript's newest durable message id changes
-(`messageRevision`, the same idiom `DiscussionQuestionBanner` uses) — one
+(`messageRevision`, the same idiom the pending-question notice of
+`ThreadNotices` uses) — one
 fetch per arrival, not one per render or per bubble, and never stuck on the
 first GET while a new card lands.
 [src: file: frontend/src/components/ImportantMessageCard.tsx:182-192#messageRevision]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4502-4506#ImportantMessagesBar]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4443-4447#ImportantMessagesBar]
 
 ## Human form (0.13.0, KT-643)
 
@@ -133,10 +134,10 @@ select an existing task from this discussion's plan. This does not create,
 complete or otherwise modify a task. The card's task link resolves a fresh plan
 and opens that exact task; a removed link or unavailable plan is explained
 instead of selecting an unrelated task.
-[src: file: frontend/src/pages/DiscussionsPage.tsx:5315-5339#ImportantMessageForm]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:5191-5215#ImportantMessageForm]
 [src: file: frontend/src/components/ImportantMessageForm.tsx:90-104#taskRef]
 [src: file: frontend/src/pages/DiscussionsPage.tsx:1233-1263#openPlan]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:90-93#initialTaskId]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:93-98#initialTaskId]
 
 The publication-key field appears only inside the open form. It uses the
 existing enrolled credential and single-use proof; Settings remains the place
@@ -166,7 +167,7 @@ identities, foreign keys, category checks and indexes.
 [src: file: frontend/src/lib/importantMessageDraft.ts:54-72#takeScalars]
 [src: file: backend/src/db/sql/175_important_message_information_category.sql:3-24#discussion_important_messages_next]
 [src: file: backend/src/db/sql/175_important_message_information_category.sql:25-33#idx_disc_important_message]
-[src: file: backend/src/db/migrations.rs:1996-2128#migration_175_preserves_populated_cards_and_closes_information_category]
+[src: file: backend/src/db/migrations.rs:2008-2140#migration_175_preserves_populated_cards_and_closes_information_category]
 
 ## Tests
 

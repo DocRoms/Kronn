@@ -212,7 +212,8 @@ Kronn/
 │       │   ├── DocDataExport.tsx # Structured-data export (0.5.1) — JSON payload card for CSV / XLSX / PPTX (no iframe). Header shows format + summary (row/sheet/slide count), single "Export" button per card.
 │       │   ├── SwipeableDiscItem.tsx  # Swipeable sidebar item (110L) — swipe-to-archive/delete
 │       │   ├── AgentQuestionForm.tsx  # Structured agent questions (0.3.5) — renders mini-form above ChatInput when agent asks {{var}}: questions
-│       │   ├── TestModeBanner.tsx # Global "test mode" banner (0.5.0) — pinned at top of chat area whenever any disc has its branch checked out in main. Single exit path.
+│       │   ├── ThreadNotices.tsx # Every notice about the open room (load error, reconnection, pending questions, test mode and its exit, readiness, audit…) in one `NoticeSlot` above the thread
+│       │   ├── NoticeSlot.tsx    # One slot, one notice: the most urgent shows, "+N" unfolds the others; order tables in `lib/noticeSlot.ts`
 │       │   ├── TestModeModal.tsx  # Preflight modal (0.5.0) — action matrix per blocker kind (WorktreeDirty → "open git panel", MainDirty → stash-and-proceed / commit-first / cancel, Detached → force-proceed)
 │       │   ├── tour/             # Guided tour / onboarding overlay (0.3.6)
 │       │   │   ├── TourProvider.tsx      # Context + state machine + useTour() hook. waitForClick listener, cross-page nav
