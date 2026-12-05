@@ -5,7 +5,7 @@
 // actions, a « ⋯ » menu and the close button; then a vertical rail of named
 // views (none for a single view). A view draws no header of its own: it hands
 // its leading control, meta and actions to this one (`SidePanelHeaderSlot`).
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode, RefObject } from 'react';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { BREAKPOINTS } from '../styles/designTokens';
@@ -16,6 +16,10 @@ import './SidePanelShell.css';
 
 /** The width the open, non-modal panel takes from the page (Dashboard.css reads it). */
 const DOCKED_WIDTH_VAR = '--side-panel-docked-w';
+/** KT-2247 — dispatched on window by a shell that opens: the one already open closes. */
+export const SIDE_PANEL_OPENED_EVENT = 'kronn:side-panel-opened';
+// The shell that last set the docked width: one closing after its replacement opened leaves it.
+let dockedWidthOwner: object | null = null;
 
 export interface SidePanelRailItem {
   id: string;
@@ -59,6 +63,9 @@ export interface SidePanelShellProps {
   /** Where the focus goes back on close when the opener left the DOM
    *  (the detail's « Details » button). */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Beside the page, a complementary landmark rather than a dialog (a panel
+   *  that stays open while the page is used). Full screen, it stays a dialog. */
+  landmark?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -81,6 +88,7 @@ export function SidePanelShell({
   tabTestIdPrefix,
   panelRef,
   returnFocusRef,
+  landmark = false,
   className,
   children,
 }: SidePanelShellProps) {
@@ -107,15 +115,32 @@ export function SidePanelShell({
     const node = asideRef.current;
     if (!node || modal) return undefined;
     const root = document.documentElement;
-    const measure = () => root.style.setProperty(DOCKED_WIDTH_VAR, `${node.getBoundingClientRect().width}px`);
+    const owner = {};
+    const measure = () => {
+      dockedWidthOwner = owner;
+      root.style.setProperty(DOCKED_WIDTH_VAR, `${node.getBoundingClientRect().width}px`);
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(node);
     return () => {
       observer?.disconnect();
+      if (dockedWidthOwner !== owner) return;
+      dockedWidthOwner = null;
       root.style.removeProperty(DOCKED_WIDTH_VAR);
     };
   }, [asideRef, modal]);
+
+  // KT-2247 — one slot at the end edge: the shell that opens replaces the one
+  // already there (« Détails » and « Activité » never stack).
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => { closeRef.current = onClose; });
+  useEffect(() => {
+    window.dispatchEvent(new Event(SIDE_PANEL_OPENED_EVENT));
+    const onOtherOpened = () => closeRef.current();
+    window.addEventListener(SIDE_PANEL_OPENED_EVENT, onOtherOpened);
+    return () => window.removeEventListener(SIDE_PANEL_OPENED_EVENT, onOtherOpened);
+  }, []);
 
   const onRailKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const current = items.findIndex(item => item.id === activeId);
@@ -158,6 +183,7 @@ export function SidePanelShell({
       // The active tab, or without a rail the panel's first control.
       initialFocus={railed ? activeTabRef : undefined}
       returnFocus={returnFocusRef}
+      landmark={landmark}
       header={{
         compact: true,
         className: 'side-panel-shell-header',

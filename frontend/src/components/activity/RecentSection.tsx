@@ -1,13 +1,9 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Check, CircleAlert, Copy, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { BACKEND_CHECK_NOW_EVENT } from '../../hooks/useBackendMonitor';
 import { formatTimeOfDay, splitOutageDuration } from '../../lib/activity';
-import {
-  ACTIVITY_CATEGORIES,
-  countByCategory,
-  type ActivityFilter,
-} from '../../lib/activityFilters';
+import type { ActivityFilter } from '../../lib/activityFilters';
 import {
   acknowledgeServerError,
   clearNotificationHistory,
@@ -16,114 +12,89 @@ import {
   serverErrorDetails,
   type HistoryEntry,
   type NoticeEntry,
-  type NotificationCategory,
   type NotificationsSnapshot,
   type ServerErrorEntry,
 } from '../../lib/notifications';
 import { AppLink } from '../AppLink';
-import { ActivityFilterChips } from './ActivityFilterChips';
+import { recentItems, type RecentItem } from './recentItems';
+import '../ui/visuallyHidden.css';
 
-export interface NotificationsTabProps {
+export interface RecentSectionProps {
   notifications: NotificationsSnapshot;
   now: number;
   filter: ActivityFilter;
-  onFilterChange: (filter: ActivityFilter) => void;
-  /** A notice's link was followed: the panel closes. */
-  onClose?: () => void;
+  /** Read when the panel opened: shown first, with a dot. */
+  unread: ReadonlySet<string>;
+  /** A notice's link was followed. */
+  onLinkFollowed?: () => void;
+  sectionRef?: Ref<HTMLElement>;
 }
 
-type Item =
-  | { kind: 'notice'; key: string; category: NotificationCategory; entry: NoticeEntry }
-  | { kind: 'error'; key: string; category: NotificationCategory; entry: ServerErrorEntry }
-  | { kind: 'history'; key: string; category: NotificationCategory; entry: HistoryEntry };
-
-/**
- * The bell's Notifications tab (KT-1684): the outage pinned in red whatever the
- * filter, then the server errors still pending (orange) and the session's
- * history, under the same category chips as the other tab.
- */
 /** `10 s`, `1 min 12`, `2 h 05`: worded per locale, never as a clock. */
 function outageLength(t: (key: string, ...args: (string | number)[]) => string, ms: number): string {
   const { unit, first, second } = splitOutageDuration(ms);
   return t(`notif.duration.${unit}`, first, second);
 }
 
-export function NotificationsTab({ notifications, now, filter, onFilterChange, onClose }: NotificationsTabProps) {
+/**
+ * « Récemment » (KT-1684's Notifications tab, a section since KT-2247): the
+ * outage first whatever the filter, then the notices and server errors, unread
+ * first, then the session's history with its own clear action. Hidden when empty.
+ */
+export function RecentSection({ notifications, now, filter, unread, onLinkFollowed, sectionRef }: RecentSectionProps) {
   const { t } = useT();
-  const { outage, notices, errors, history } = notifications;
-
-  const items: Item[] = [
-    ...notices.map((entry): Item => ({ kind: 'notice', key: entry.id, category: entry.category, entry })),
-    ...errors.map((entry): Item => ({ kind: 'error', key: entry.id, category: entry.category, entry })),
-    ...history.map((entry): Item => ({ kind: 'history', key: entry.id, category: entry.category, entry })),
-  ];
-  const counts = countByCategory(items, item => item.category);
-  // The pinned outage is a Kronn entry: it counts in All and Kronn, but is never filtered out.
-  if (outage) {
-    counts.all += 1;
-    counts.kronn += 1;
-  }
+  const { outage, history } = notifications;
+  const items = recentItems(notifications);
   const visible = filter === 'all' ? items : items.filter(item => item.category === filter);
+  const isUnread = (item: RecentItem) => item.kind !== 'history' && (unread.has(item.key) || !item.entry.seen);
+  const ordered = [
+    ...visible.filter(isUnread),
+    ...visible.filter(item => item.kind !== 'history' && !isUnread(item)),
+    ...visible.filter(item => item.kind === 'history'),
+  ];
+  if (!outage && ordered.length === 0) return null;
 
-  const renderItem = (item: Item) =>
+  const renderItem = (item: RecentItem) =>
     item.kind === 'notice'
-      ? <NoticeRow key={item.key} entry={item.entry} onClose={onClose} />
+      ? <NoticeRow key={item.key} entry={item.entry} unread={isUnread(item)} onLinkFollowed={onLinkFollowed} />
       : item.kind === 'error'
-        ? <ServerErrorRow key={item.key} entry={item.entry} />
+        ? <ServerErrorRow key={item.key} entry={item.entry} unread={isUnread(item)} />
         : <HistoryRow key={item.key} entry={item.entry} />;
 
   return (
-    <div className="activity-tabpanel" data-testid="notifications-tab">
+    <section
+      ref={sectionRef}
+      className="activity-section"
+      data-section="recent"
+      data-testid="notifications-tab"
+      aria-labelledby="activity-section-recent"
+      tabIndex={-1}
+    >
+      <h3 id="activity-section-recent" className="activity-section-title">
+        {t('activity.section.recent')}
+        <span className="activity-compartment-count">{ordered.length + (outage ? 1 : 0)}</span>
+      </h3>
       {outage && (
-        <section className="notif-pinned" aria-label={t('notif.outage.section')}>
-          <div className="notif-outage" role="alert" data-testid="notif-outage">
-            <CircleAlert size={14} aria-hidden="true" className="notif-outage-icon" />
-            <div className="notif-body">
-              <span className="notif-title" data-testid="notif-outage-title">
-                {t('notif.outage.title', outageLength(t, now - outage.since))}
-              </span>
-              <span className="notif-meta">{t('notif.outage.since', formatTimeOfDay(outage.since))}</span>
-            </div>
-            <button
-              type="button"
-              className="notif-btn"
-              data-testid="notif-outage-retry"
-              onClick={() => window.dispatchEvent(new Event(BACKEND_CHECK_NOW_EVENT))}
-            >
-              <RefreshCw size={10} aria-hidden="true" />
-              {t('notif.outage.retry')}
-            </button>
+        <div className="notif-outage" role="alert" data-testid="notif-outage" aria-label={t('notif.outage.section')}>
+          <CircleAlert size={14} aria-hidden="true" className="notif-outage-icon" />
+          <div className="notif-body">
+            <span className="notif-title" data-testid="notif-outage-title">
+              {t('notif.outage.title', outageLength(t, now - outage.since))}
+            </span>
+            <span className="notif-meta">{t('notif.outage.since', formatTimeOfDay(outage.since))}</span>
           </div>
-        </section>
+          <button
+            type="button"
+            className="notif-btn"
+            data-testid="notif-outage-retry"
+            onClick={() => window.dispatchEvent(new Event(BACKEND_CHECK_NOW_EVENT))}
+          >
+            <RefreshCw size={10} aria-hidden="true" />
+            {t('notif.outage.retry')}
+          </button>
+        </div>
       )}
-
-      <ActivityFilterChips value={filter} counts={counts} onChange={onFilterChange} />
-
-      <div className="activity-tabbody">
-        {visible.length === 0 ? (
-          // "Nothing to report" would contradict the pinned outage, which is itself an entry.
-          items.length === 0
-            ? !outage && <p className="activity-empty">{t('notif.empty')}</p>
-            : <p className="activity-empty">{t('notif.empty.filtered')}</p>
-        ) : filter === 'all' ? (
-          ACTIVITY_CATEGORIES.map(category => {
-            const section = visible.filter(item => item.category === category);
-            if (section.length === 0) return null;
-            return (
-              <section key={category} className="activity-section" data-section={category} aria-labelledby={`notif-section-${category}`}>
-                <h3 id={`notif-section-${category}`} className="activity-section-title">
-                  {t(`activity.filter.${category}`)}
-                  <span className="activity-compartment-count">{section.length}</span>
-                </h3>
-                <ul className="activity-list">{section.map(renderItem)}</ul>
-              </section>
-            );
-          })
-        ) : (
-          <ul className="activity-list">{visible.map(renderItem)}</ul>
-        )}
-      </div>
-
+      {ordered.length > 0 && <ul className="activity-list">{ordered.map(renderItem)}</ul>}
       {history.length > 0 && (
         <div className="notif-footer">
           <button type="button" className="notif-btn" data-testid="notif-clear" onClick={clearNotificationHistory}>
@@ -131,13 +102,23 @@ export function NotificationsTab({ notifications, now, filter, onFilterChange, o
           </button>
         </div>
       )}
-    </div>
+    </section>
+  );
+}
+
+/** Not read when the panel opened: a dot, and the words for a screen reader. */
+function UnreadMark() {
+  const { t } = useT();
+  return (
+    <span className="notif-unread" data-testid="notif-unread">
+      <span className="ui-visually-hidden">{t('notif.unread')}</span>
+    </span>
   );
 }
 
 /** A notice of the install: what is wrong, the one place that fixes it, and
  *  a way to put it away when it is only information. */
-function NoticeRow({ entry, onClose }: { entry: NoticeEntry; onClose?: () => void }) {
+function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unread: boolean; onLinkFollowed?: () => void }) {
   const { t } = useT();
   const [first = '', second = ''] = entry.args ?? [];
   let title: string | null = null;
@@ -175,9 +156,11 @@ function NoticeRow({ entry, onClose }: { entry: NoticeEntry; onClose?: () => voi
       data-testid="notif-notice"
       data-kind={entry.kind}
       data-category={entry.category}
+      data-unread={unread || undefined}
       // The banners these replace were alerts: what stops work is still announced.
       role={isUrgentNotice(entry) ? 'alert' : undefined}
     >
+      {unread && <UnreadMark />}
       <TriangleAlert size={13} aria-hidden="true" className="notif-error-icon" />
       <div className="notif-body">
         {title && <span className="notif-title">{title}</span>}
@@ -189,7 +172,7 @@ function NoticeRow({ entry, onClose }: { entry: NoticeEntry; onClose?: () => voi
                 {linkText}
               </a>
             ) : (
-              <span onClick={onClose}>
+              <span onClick={onLinkFollowed}>
                 <AppLink to={entry.link} className="notif-btn" data-testid={`notif-notice-link-${entry.id}`}>
                   {linkText}
                 </AppLink>
@@ -208,7 +191,7 @@ function NoticeRow({ entry, onClose }: { entry: NoticeEntry; onClose?: () => voi
   );
 }
 
-function ServerErrorRow({ entry }: { entry: ServerErrorEntry }) {
+function ServerErrorRow({ entry, unread }: { entry: ServerErrorEntry; unread: boolean }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
 
@@ -222,7 +205,8 @@ function ServerErrorRow({ entry }: { entry: ServerErrorEntry }) {
   };
 
   return (
-    <li className="notif-row" data-testid="notif-error" data-status={entry.status} data-category={entry.category}>
+    <li className="notif-row" data-testid="notif-error" data-status={entry.status} data-category={entry.category} data-unread={unread || undefined}>
+      {unread && <UnreadMark />}
       <TriangleAlert size={13} aria-hidden="true" className="notif-error-icon" />
       <div className="notif-body">
         <span className="notif-title">

@@ -52,6 +52,8 @@ export interface OverlayFrameExtras {
   panelRef?: MutableRefObject<HTMLElement | null>;
   /** Focus target on close when the opener left the DOM. */
   returnFocus?: RefObject<HTMLElement | null>;
+  /** Beside the page (not modal): a complementary landmark instead of a dialog. */
+  landmark?: boolean;
 }
 
 /** KT-1881 — the frame Dialog and Drawer share: rendered in <body>, a scrim,
@@ -61,7 +63,7 @@ export interface OverlayFrameExtras {
 export function OverlayFrame({
   kind, open, onClose, title, description, children, footer, size = 'md', role = 'dialog',
   initialFocus, closeOnScrim = true, layer, className, 'data-testid': testId,
-  modal = true, renderHeader, id, panelRef, returnFocus,
+  modal = true, renderHeader, id, panelRef, returnFocus, landmark = false,
 }: OverlayProps & OverlayFrameExtras & { kind: 'dialog' | 'drawer' }) {
   const { t } = useT();
   const base = useId();
@@ -122,7 +124,7 @@ export function OverlayFrame({
         ref={setPanel}
         id={id}
         className={panelClass}
-        role={role}
+        role={landmark && !modal ? 'complementary' : role}
         aria-modal={modal || undefined}
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}

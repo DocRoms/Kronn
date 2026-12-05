@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../lib/I18nContext';
+import { SYNCED_KEYS } from '../../../lib/uiPreferences';
 import type { ActivityOverview, ActivityRow } from '../../../types/generated';
-import { ActivityBell } from '../ActivityBell';
+import { SidePanelShell } from '../../SidePanelShell';
+import { ACTIVITY_PINNED_KEY, ActivityBell } from '../ActivityBell';
 
 vi.mock('../../../lib/api', async () => {
   const { buildApiMock } = await import('../../../test/apiMock');
@@ -46,7 +49,7 @@ async function renderBell(props: Partial<React.ComponentProps<typeof ActivityBel
   return screen.getByTestId('activity-bell');
 }
 
-beforeEach(() => { serve([]); });
+beforeEach(() => { serve([]); localStorage.clear(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe('ActivityBell', () => {
@@ -174,7 +177,7 @@ describe('ActivityBell', () => {
     expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
     await act(async () => { fireEvent.click(bell); });
     const entry = screen.getByRole('dialog');
-    expect(entry).toHaveTextContent('Attend une décision');
+    expect(screen.getByTestId('activity-waiting')).toHaveTextContent('Vous attend');
     expect(entry).toHaveTextContent('Gate');
     expect(screen.queryByTestId('activity-row-state')).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir to-test-cross-repo' })); });
@@ -246,5 +249,104 @@ describe('ActivityBell', () => {
     await act(async () => { fireEvent.click(bell); });
     expect(screen.getByRole('dialog')).toHaveTextContent('Fix the login');
     expect(screen.getByRole('alert')).toHaveTextContent('périmé');
+  });
+});
+
+describe('ActivityBell — the side panel (KT-2247)', () => {
+  // A page with its own « Détails » side panel and a way to navigate.
+  function Page() {
+    const [details, setDetails] = useState(false);
+    const [path, setPath] = useState('/discussions');
+    return (
+      <I18nProvider>
+        <ActivityBell onOpenLink={vi.fn()} locationKey={path} />
+        <button type="button" onClick={() => setDetails(true)}>Détails</button>
+        <button type="button" onClick={() => setPath('/workflows')}>Navigate</button>
+        {details && (
+          <SidePanelShell
+            testId="detail-panel" title="Refonte" railLabel="Vues" closeLabel="Fermer"
+            items={[{ id: 'settings', label: 'Réglages', icon: null }]} activeId="settings"
+            onSelect={() => {}} onClose={() => setDetails(false)}
+          >
+            <p>Réglages</p>
+          </SidePanelShell>
+        )}
+      </I18nProvider>
+    );
+  }
+  const renderPage = async () => { await act(async () => { render(<Page />); }); return screen.getByTestId('activity-bell'); };
+  const panel = () => screen.queryByTestId('activity-panel');
+
+  it('opens the activity in the shared side panel, titled « Activité », with a pin and a close button', async () => {
+    const bell = await renderPage();
+    await act(async () => { fireEvent.click(bell); });
+    const shell = screen.getByRole('dialog', { name: 'Activité' });
+    expect(shell).toHaveClass('side-panel-shell');
+    expect(shell).not.toHaveAttribute('aria-modal');
+    expect(screen.getByTestId('activity-pin')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('activity-pin')).toHaveAccessibleName('Garder ouvert à côté de la page');
+    expect(screen.getByTestId('activity-panel-close')).toHaveAccessibleName('Fermer');
+  });
+
+  it('closes on Escape and gives the focus back to the bell', async () => {
+    const bell = await renderPage();
+    bell.focus();
+    await act(async () => { fireEvent.click(bell); });
+    expect(panel()).toContainElement(document.activeElement as HTMLElement);
+    await act(async () => { fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' }); });
+    expect(panel()).toBeNull();
+    expect(bell).toHaveFocus();
+    expect(bell).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('unpinned, closes on a click outside and on navigation', async () => {
+    const bell = await renderPage();
+    await act(async () => { fireEvent.click(bell); });
+    await act(async () => { fireEvent.pointerDown(screen.getByRole('button', { name: 'Navigate' })); });
+    expect(panel()).toBeNull();
+
+    await act(async () => { fireEvent.click(bell); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Navigate' })); });
+    expect(panel()).toBeNull();
+  });
+
+  it('pinned, stays open beside the page through clicks and navigation, as a labelled region, and remembers it', async () => {
+    expect(SYNCED_KEYS).toContain(ACTIVITY_PINNED_KEY);
+    const bell = await renderPage();
+    await act(async () => { fireEvent.click(bell); });
+    await act(async () => { fireEvent.click(screen.getByTestId('activity-pin')); });
+    expect(localStorage.getItem(ACTIVITY_PINNED_KEY)).toBe('true');
+    expect(screen.getByTestId('activity-pin')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('complementary', { name: 'Activité' })).toBe(panel());
+
+    const navigate = screen.getByRole('button', { name: 'Navigate' });
+    await act(async () => {
+      fireEvent.pointerDown(navigate);
+      fireEvent.click(navigate);
+    });
+    expect(panel()).toBeInTheDocument();
+
+    // A later visit reads the preference: the panel opens pinned.
+    cleanup();
+    const again = await renderPage();
+    await act(async () => { fireEvent.click(again); });
+    expect(screen.getByTestId('activity-pin')).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => { fireEvent.click(screen.getByTestId('activity-pin')); });
+    expect(localStorage.getItem(ACTIVITY_PINNED_KEY)).toBe('false');
+    expect(screen.getByRole('dialog', { name: 'Activité' })).toBe(panel());
+  });
+
+  it('shares the slot with « Détails »: opening one replaces the other', async () => {
+    localStorage.setItem(ACTIVITY_PINNED_KEY, 'true');
+    const bell = await renderPage();
+    await act(async () => { fireEvent.click(bell); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Détails' })); });
+    expect(panel()).toBeNull();
+    expect(screen.getByTestId('detail-panel')).toBeInTheDocument();
+    expect(bell).toHaveAttribute('aria-expanded', 'false');
+
+    await act(async () => { fireEvent.click(bell); });
+    expect(panel()).toBeInTheDocument();
+    expect(screen.queryByTestId('detail-panel')).toBeNull();
   });
 });
