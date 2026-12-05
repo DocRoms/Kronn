@@ -2195,28 +2195,30 @@ export function SettingsPage({
   return (
     <SettingsFoldContext.Provider value={foldState}>
     <div className="settings-page">
-      <header className="set-page-header">
-        <div>
-          <div className="set-page-eyebrow">
-            <Settings2 size={13} />
-            {t('config.controlCenter')}
-          </div>
-          <h1 className="set-h1"><MatrixText text={t('config.pageTitle')} /></h1>
-          <p className="set-meta">{t('config.subtitle')}</p>
-        </div>
-        <div className="set-page-summary" aria-label={t('config.summary')}>
-          <span className="set-summary-chip">
-            <Cpu size={13} />
-            {t('config.agentSummary', agents.filter(agent => agent.installed && agent.enabled).length, agents.length)}
-          </span>
-          <span className="set-summary-chip">
-            <FolderSearch size={13} />
-            {t(scanPaths.length === 1 ? 'config.scanSummaryOne' : 'config.scanSummary', scanPaths.length)}
-          </span>
-        </div>
-      </header>
-
       <div className="set-layout">
+        {/* The title sits in the list column, so the content starts at the top
+            instead of below a full-width title band. */}
+        <header className="set-page-header">
+          <div>
+            <div className="set-page-eyebrow">
+              <Settings2 size={13} />
+              {t('config.controlCenter')}
+            </div>
+            <h1 className="set-h1"><MatrixText text={t('config.pageTitle')} /></h1>
+            <p className="set-meta">{t('config.subtitle')}</p>
+          </div>
+          <div className="set-page-summary" aria-label={t('config.summary')}>
+            <span className="set-summary-chip">
+              <Cpu size={13} />
+              {t('config.agentSummary', agents.filter(agent => agent.installed && agent.enabled).length, agents.length)}
+            </span>
+            <span className="set-summary-chip">
+              <FolderSearch size={13} />
+              {t(scanPaths.length === 1 ? 'config.scanSummaryOne' : 'config.scanSummary', scanPaths.length)}
+            </span>
+          </div>
+        </header>
+
         {/* KT-1923 — the list: the search, the five sub-pages, the design system apart. */}
         <SettingsNav
           current={current}

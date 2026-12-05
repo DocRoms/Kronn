@@ -51,4 +51,14 @@ describe('Settings anchor offset', () => {
     const own = [...css.matchAll(/scroll-margin-top:\s*([^;]+);/g)].map(match => match[1].trim());
     expect(own).toEqual(['var(--set-anchor-offset)']);
   });
+
+  // The title once spanned the page above the grid, leaving an empty band over
+  // the content: it now heads the list column and the content starts at the top.
+  it('puts the page title in the list column and lets the content start at the top', () => {
+    const [layout] = ruleBodies('.set-layout');
+    expect(layout).toContain('grid-template-rows: auto 1fr');
+    expect(ruleBodies('.set-page-header').some(body => /grid-column: 1;\s*grid-row: 1;/.test(body))).toBe(true);
+    expect(ruleBodies('.set-nav').some(body => /grid-column: 1;\s*grid-row: 2;/.test(body))).toBe(true);
+    expect(ruleBodies('.set-content').some(body => body.includes('grid-row: 1 / span 2'))).toBe(true);
+  });
 });

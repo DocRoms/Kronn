@@ -35,6 +35,7 @@ lots (KT-1880 to KT-1886); this lot only defines and shows them.
 | Weight | `--kr-weight-regular` … `-bold` | 400–700, the faces `reset.css` loads |
 | Control height | `--kr-control-h-sm`, `-md`, `-touch`, `-lg` | 28, 34, 40, 44 px, used as `min-height`; `-touch` (KT-1880) is the least size of a control on a coarse pointer |
 | Overlay width | `--kr-overlay-w-sm`, `-md`, `-lg` | 480, 640, 960 px: the three sizes of `Dialog` and `Drawer` (KT-1881); `OVERLAY_WIDTHS` holds them for scripts |
+| Collection list width | `--kr-collection-list-w`, `-min`, `-max` | 360, 320, 460 px: the list column of every collection page (`CollectionShell`); a page never sets its own |
 | Text roles | `--kr-text-primary`, `-secondary`, `-muted` | existing tokens, distinct in every theme |
 | Semantic colours | `--kr-status-*`, `--kr-diff-{added,removed,changed}-{bg,border,text}`, `--kr-code-*` | no component names a theme |
 

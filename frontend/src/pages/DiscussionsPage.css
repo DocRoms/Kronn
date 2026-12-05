@@ -10,9 +10,6 @@
 
 /* ── Sidebar ──────────────────────────────────────────── */
 .collection-shell-sidebar.disc-sidebar {
-  width: 360px;
-  min-width: 320px;
-  max-width: 460px;
   border-right: 1px solid var(--kr-border);
   background: var(--kr-bg-raised);
   display: flex;

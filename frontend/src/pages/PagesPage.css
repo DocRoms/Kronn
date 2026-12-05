@@ -10,15 +10,7 @@
   background: var(--kr-bg-base);
 }
 
-/* Pages deliberately reuses the Discussion sidebar DOM and CSS primitives.
-   Keep only Page-specific sizing and row accents here so both libraries stay
-   visually identical as the shared sidebar evolves. */
-.live-pages > .live-pages-list {
-  width: 360px;
-  min-width: 320px;
-  max-width: 460px;
-}
-
+/* Pages reuses the shared list: its width comes from the shell; only row accents live here. */
 /* A row's meta line is its slug or its run step: code, in the code font. */
 .live-pages-list .collection-row-meta { font-family: var(--kr-font-mono); }
 

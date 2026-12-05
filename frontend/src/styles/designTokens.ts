@@ -16,6 +16,7 @@ export type DesignScale =
   | 'weight'
   | 'controlHeight'
   | 'overlayWidth'
+  | 'collectionListWidth'
   | 'textRole'
   | 'semanticColour';
 
@@ -103,6 +104,14 @@ export const DESIGN_TOKEN_GROUPS: readonly DesignTokenGroup[] = [
     preview: 'width',
     match: /^--kr-overlay-w-/,
     tokens: tokens(['--kr-overlay-w-sm', '--kr-overlay-w-md', '--kr-overlay-w-lg']),
+  },
+  {
+    // The one width of a collection page's list column, with its resize bounds.
+    scale: 'collectionListWidth',
+    title: 'designSystem.scale.collectionListWidth',
+    preview: 'width',
+    match: /^--kr-collection-list-w/,
+    tokens: tokens(['--kr-collection-list-w-min', '--kr-collection-list-w', '--kr-collection-list-w-max']),
   },
   {
     scale: 'textRole',
