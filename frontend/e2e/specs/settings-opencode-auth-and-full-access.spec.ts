@@ -56,7 +56,7 @@ test('OpenCode with a confirmed auth failure shows its own setup action, never a
     /Authentification requise|Authentication required|Autenticación necesaria/,
   );
   await expect(openCode.getByRole('button', { name: /opencode auth login/i })).toBeVisible();
-  await expect(openCode.locator('.set-dot[data-state="auth-required"]')).toBeVisible();
+  await expect(openCode.locator('.set-agent-status[data-state="auth-required"]')).toBeVisible();
 });
 
 test('OpenCode with no confirmed auth signal still reads as ready, not auth-required', async ({ page }) => {
@@ -79,8 +79,8 @@ test('OpenCode with no confirmed auth signal still reads as ready, not auth-requ
   await expect(openCode).toBeVisible();
 
   await expect(openCode.getByRole('note')).toHaveCount(0);
-  await expect(openCode.locator('.set-dot[data-state="auth-required"]')).toHaveCount(0);
-  await expect(openCode.locator('.set-dot[data-state="ready"]')).toBeVisible();
+  await expect(openCode.locator('.set-agent-status[data-state="auth-required"]')).toHaveCount(0);
+  await expect(openCode.locator('.set-agent-status[data-state="ready"]')).toBeVisible();
 });
 
 test('OpenCode has an « Activé » switch on its card and a read-only access line, no full-access panel', async ({ page }) => {

@@ -305,7 +305,7 @@
     },
     "pages/SettingsPage.css": {
       "font-size": 13,
-      "radius": 32,
+      "radius": 29,
       "colour": 7,
       "breakpoint": 11
     },

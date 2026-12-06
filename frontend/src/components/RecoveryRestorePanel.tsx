@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { config as configApi } from '../lib/api';
 import type { ToastFn } from '../hooks/useToast';
 import { KeyRound } from 'lucide-react';
+import { Button } from './ui/Button';
 
 interface RecoveryRestorePanelProps {
   toast: ToastFn;
@@ -110,15 +111,15 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
         data-testid="recovery-restore-code"
       />
       <div className="flex-row gap-4">
-        <button
-          type="button"
-          className="set-action-btn"
+        {/* KT-1925 — neutral: Settings › Recovery can show this panel next to its own solid save. */}
+        <Button
+          size="sm"
           disabled={!passphrase || busy || !modeKnown}
           onClick={restore}
           data-testid="recovery-restore-submit"
         >
           {busy ? t('common.loading') : t(reencrypt ? 'mcp.recovery.reencryptBtn' : 'mcp.recovery.restoreBtn')}
-        </button>
+        </Button>
         <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
           {t('common.cancel')}
         </button>

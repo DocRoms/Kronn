@@ -13,6 +13,9 @@ import { formatBytes } from '../../lib/weightFormat';
 import type { ToastFn } from '../../hooks/useToast';
 import { DiskBackups, DiskDatabase } from './DiskDatabase';
 import { usePlural } from './usePlural';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 interface DiskSectionProps {
@@ -46,6 +49,7 @@ function confirmKey(entry: DiskEntry): string {
 
 export function DiskSection({ toast, t }: DiskSectionProps) {
   const tp = usePlural(t);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [report, setReport] = useState<DiskReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -76,7 +80,11 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
 
   const purgeOrphans = async () => {
     if (busy || !report || report.orphan_count === 0) return;
-    if (!window.confirm(t('settings.disk.confirmOrphans', report.orphan_count, formatBytes(realBytes(report.orphan_unique_bytes, report.orphan_bytes))))) return;
+    const freed = formatBytes(realBytes(report.orphan_unique_bytes, report.orphan_bytes));
+    if (!(await confirm({
+      title: t('settings.disk.confirmOrphans', report.orphan_count, freed),
+      confirmLabel: t('settings.disk.purgeOrphans', report.orphan_count, freed),
+    }))) return;
     setBusy(true);
     try {
       const result = await diskApi.purgeOrphans();
@@ -91,7 +99,10 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
 
   const purgeEntry = async (entry: DiskEntry) => {
     if (busy || !entry.purgeable) return;
-    if (!window.confirm(t(confirmKey(entry), entry.path, formatBytes(realBytes(entry.unique_bytes, entry.bytes))))) return;
+    if (!(await confirm({
+      title: t(confirmKey(entry), entry.path, formatBytes(realBytes(entry.unique_bytes, entry.bytes))),
+      confirmLabel: t('settings.disk.deleteEntry', entry.name),
+    }))) return;
     setBusy(true);
     try {
       const result = await diskApi.purgeEntries([entry.path], entry.project_id);
@@ -130,6 +141,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
 
   return (
     <div id="settings-disk" className="set-card">
+      {confirmDialog}
       <div className="set-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <Gauge size={14} className="text-accent" />
@@ -143,10 +155,10 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
         <p className="set-hint">{t('settings.disk.hint')}</p>
 
         {!report && (
-          <button className="set-action-btn" onClick={load} disabled={loading} data-testid="disk-measure">
-            <RefreshCw size={14} />
+          // KT-1925 — before a report, measuring is the section's one action.
+          <Button variant="primary" icon={<RefreshCw size={14} />} onClick={load} disabled={loading} data-testid="disk-measure">
             {loading ? t('settings.disk.measuring') : t('settings.disk.measure')}
-          </button>
+          </Button>
         )}
         {error && <p className="set-db-usage-error" role="alert">{error}</p>}
 
@@ -183,19 +195,18 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
             </p>
 
             <div className="flex-row flex-wrap gap-4 mb-8">
-              <button
-                className="set-action-btn"
+              <Button
+                variant="danger"
+                icon={<Trash2 size={14} />}
                 onClick={purgeOrphans}
                 disabled={busy || report.orphan_count === 0}
                 data-testid="disk-purge-orphans"
               >
-                <Trash2 size={14} />
                 {t('settings.disk.purgeOrphans', report.orphan_count, formatBytes(realBytes(report.orphan_unique_bytes, report.orphan_bytes)))}
-              </button>
-              <button className="set-action-btn" onClick={load} disabled={loading || busy}>
-                <RefreshCw size={14} />
+              </Button>
+              <Button icon={<RefreshCw size={14} />} onClick={load} disabled={loading || busy}>
                 {t('settings.disk.refresh')}
-              </button>
+              </Button>
               <small className="text-dim">{t('settings.disk.orphanRule', report.policy.sweep_idle_hours)}</small>
             </div>
 
@@ -228,15 +239,15 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                       <td title={entry.reason ?? undefined}>{stateLabel(entry.state)}</td>
                       <td className="set-db-usage-action">
                         {entry.purgeable && (
-                          <button
-                            className="set-action-btn"
+                          <IconButton
+                            size="sm"
+                            variant="danger"
                             onClick={() => purgeEntry(entry)}
                             disabled={busy}
-                            aria-label={t('settings.disk.deleteEntry', entry.name)}
+                            label={t('settings.disk.deleteEntry', entry.name)}
+                            icon={<Trash2 size={12} />}
                             data-testid="disk-delete-entry"
-                          >
-                            <Trash2 size={12} />
-                          </button>
+                          />
                         )}
                       </td>
                     </tr>
@@ -279,9 +290,9 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                   aria-label={t('settings.disk.stalledDays')}
                 />
               </label>
-              <button className="set-action-btn" onClick={savePolicy}>
+              <Button variant="primary" onClick={savePolicy}>
                 {t('settings.disk.savePolicy')}
-              </button>
+              </Button>
             </div>
           </>
         )}

@@ -7,6 +7,7 @@ import type { ToastFn } from '../../hooks/useToast';
 import { RTK_APPLICABLE } from '../../lib/constants';
 import { ContextHelp } from '../ContextHelp';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 
 interface CompressionSectionProps {
   agents: AgentDetection[];
@@ -290,10 +291,11 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               </div>
             )}
             {versionRequestFailed && <p role="status">{t('config.releaseCheckRequestFailed')}</p>}
-            <button type="button" className="set-action-btn" disabled={checkingVersions} onClick={() => void recheckVersions()}>
-              {checkingVersions && <Loader2 size={12} className="spin" />}
+            {/* Default size, not sm: the release-versions spec holds this
+                control to a 30 px target (KT-1925 review). */}
+            <Button disabled={checkingVersions} onClick={() => void recheckVersions()} icon={checkingVersions ? <Loader2 size={12} className="spin" /> : undefined}>
               {t('config.recheckVersions')}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -385,15 +387,15 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               an RTK hook wired. Lets the user back out without manually
               editing settings.json / AGENTS.md / shell rc. */}
           {rtkBinaryAvailable && configured + ignored > 0 && (
-            <button
-              type="button"
-              className="set-compression-uninstall"
+            // KT-1925 — deactivating loses nothing (activate brings the hooks back): neutral.
+            <Button
+              size="sm"
               onClick={handleDeactivate}
               disabled={activating}
               title={t('config.rtk.deactivateHint')}
             >
               {t('config.rtk.deactivate', configured + ignored)}
-            </button>
+            </Button>
           )}
 
           <span className="set-compression-attrib">
@@ -425,13 +427,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               <h3 id="rtk-update-title" className="dash-modal-title">
                 {t('config.rtk.updateModalTitle')}
               </h3>
-              <button
-                onClick={() => setShowUpdateModal(false)}
-                className="dash-modal-close"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
+              <IconButton onClick={() => setShowUpdateModal(false)} label="Close" icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>
@@ -441,14 +437,14 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               </p>
               <div className="set-compression-install-label">{t('config.rtk.installCommand')}</div>
               <pre className="set-compression-install-cmd">{visibleVersionInfo.update_command}</pre>
-              <button
-                type="button"
-                className="set-compression-copy-btn"
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Copy size={12} />}
                 onClick={() => navigator.clipboard.writeText(visibleVersionInfo.update_command).catch(() => {})}
-                aria-label={t('common.copy')}
               >
-                <Copy size={12} /> {t('common.copy')}
-              </button>
+                {t('common.copy')}
+              </Button>
             </div>
           </div>
         </div>
@@ -468,13 +464,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               <h3 id="rtk-install-title" className="dash-modal-title">
                 {t('config.rtk.installCta')}
               </h3>
-              <button
-                onClick={() => setShowInstallModal(false)}
-                className="dash-modal-close"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
+              <IconButton onClick={() => setShowInstallModal(false)} label="Close" icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>{t('config.rtk.installHelp')}</p>

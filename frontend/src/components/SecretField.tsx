@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
+import { IconButton } from './ui/IconButton';
 
 /**
  * Single source of truth for rendering a secret/credential field across the
@@ -59,7 +60,7 @@ export function SecretField({
   onCancelReplace,
   onRevealStored,
   inputClassName = 'input mcp-input-mono',
-  buttonClassName = 'mcp-icon-btn',
+  buttonClassName,
   inputTestId,
   ariaLabel,
 }: SecretFieldProps) {
@@ -90,11 +91,13 @@ export function SecretField({
           onChange={() => {}}
           onFocus={() => { setPeeked(null); onReplace?.(); }}
         />
-        <button
-          type="button"
+        <IconButton
+          size="sm"
           className={buttonClassName}
-          title={revealed ? t('mcp.hide') : t('mcp.show')}
-          aria-label={revealed ? t('mcp.hide') : t('mcp.show')}
+          label={revealed ? t('mcp.hide') : t('mcp.show')}
+          icon={revealed
+            ? <EyeOff size={12} style={{ color: 'var(--kr-accent-ink)' }} />
+            : <Eye size={12} style={{ color: 'var(--kr-text-ghost)' }} />}
           onClick={async () => {
             if (revealed) {
               setPeeked(null);
@@ -108,11 +111,7 @@ export function SecretField({
               // best-effort peek; leave masked on failure
             }
           }}
-        >
-          {revealed
-            ? <EyeOff size={12} style={{ color: 'var(--kr-accent-ink)' }} />
-            : <Eye size={12} style={{ color: 'var(--kr-text-ghost)' }} />}
-        </button>
+        />
         {onReplace && (
           <button
             type="button"
@@ -137,17 +136,15 @@ export function SecretField({
         data-testid={inputTestId}
         aria-label={ariaLabel}
       />
-      <button
-        type="button"
+      <IconButton
+        size="sm"
         className={buttonClassName}
-        title={showTyped ? t('mcp.hide') : t('mcp.show')}
-        aria-label={showTyped ? t('mcp.hide') : t('mcp.show')}
-        onClick={() => setShowTyped((v) => !v)}
-      >
-        {showTyped
+        label={showTyped ? t('mcp.hide') : t('mcp.show')}
+        icon={showTyped
           ? <EyeOff size={12} style={{ color: 'var(--kr-accent-ink)' }} />
           : <Eye size={12} style={{ color: 'var(--kr-text-ghost)' }} />}
-      </button>
+        onClick={() => setShowTyped((v) => !v)}
+      />
       {stored && onCancelReplace && (
         <button
           type="button"

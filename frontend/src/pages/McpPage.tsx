@@ -1,5 +1,6 @@
 import { X, FileText } from 'lucide-react';
 import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
 import { RecoveryRestorePanel } from '../components/RecoveryRestorePanel';
 import { PluginPortabilityModal } from '../components/PluginPortabilityModal';
 import { AddPluginModal } from '../components/plugins/AddPluginModal';
@@ -95,7 +96,7 @@ export function McpPage(props: McpPageProps) {
                   {t('mcp.contextInfo', contextEditor.projectName, contextEditor.slug)}
                 </p>
               </div>
-              <button className="mcp-icon-btn" onClick={() => setContextEditor(null)} aria-label={t('common.close')}><X size={14} /></button>
+              <IconButton size="sm" label={t('common.close')} icon={<X size={14} />} onClick={() => setContextEditor(null)} />
             </div>
 
             <textarea
@@ -106,7 +107,7 @@ export function McpPage(props: McpPageProps) {
             />
 
             <div className="flex-row gap-4" style={{ justifyContent: 'flex-end' }}>
-              <button className="mcp-btn-action" onClick={() => setContextEditor(null)}>{t('mcp.cancel')}</button>
+              <Button onClick={() => setContextEditor(null)}>{t('mcp.cancel')}</Button>
               <Button variant="primary" onClick={handleSaveContext} disabled={contextSaving}>
                 {contextSaving ? t('mcp.saving') : t('mcp.save')}
               </Button>

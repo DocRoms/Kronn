@@ -11,6 +11,7 @@ import { config as configApi, discussions as discussionsApi } from '../lib/api';
 import type { DiscussionNote } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
+import { IconButton } from './ui/IconButton';
 import './DiscussionNotesPanel.css';
 
 // KT-1900 — an unsent note outlives its panel (Escape, the cross, another
@@ -190,9 +191,7 @@ export function DiscussionNotesPanel({
               {notes && <em>{loaded?.total ?? notes.length}</em>}
             </span>
             {onClose && (
-              <button type="button" className="set-icon-btn" onClick={onClose} aria-label={t('common.close')}>
-                <X size={13} />
-              </button>
+              <IconButton size="sm" label={t('common.close')} icon={<X size={13} />} onClick={onClose} />
             )}
           </header>
         )}
@@ -253,24 +252,15 @@ export function DiscussionNotesPanel({
                     autoFocus
                   />
                   <div className="disc-notes-item-actions">
-                    <button
-                      type="button"
-                      className="set-icon-btn"
+                    <IconButton
+                      size="sm"
+                      label={t('common.save')}
+                      icon={busy ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
                       onClick={() => void saveEdit()}
                       disabled={!editing.content.trim() || busy}
-                      aria-label={t('common.save')}
                       data-testid="disc-note-save"
-                    >
-                      {busy ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="set-icon-btn"
-                      onClick={() => setEditing(null)}
-                      aria-label={t('common.cancel')}
-                    >
-                      <X size={12} />
-                    </button>
+                    />
+                    <IconButton size="sm" label={t('common.cancel')} icon={<X size={12} />} onClick={() => setEditing(null)} />
                   </div>
                 </>
               ) : (
@@ -292,25 +282,21 @@ export function DiscussionNotesPanel({
                       <span className="disc-notes-item-author">{author}</span>
                     )}
                     {mine && <span className="disc-notes-item-actions">
-                      <button
-                        type="button"
-                        className="set-icon-btn"
+                      <IconButton
+                        size="sm"
+                        label={t('disc.note.edit')}
+                        icon={<Pencil size={11} />}
                         onClick={() => setEditing({ id: note.message.id, content: note.message.content })}
-                        aria-label={t('disc.note.edit')}
                         data-testid={`disc-note-edit-${note.message.id}`}
-                      >
-                        <Pencil size={11} />
-                      </button>
-                      <button
-                        type="button"
-                        className="set-icon-btn text-ghost"
+                      />
+                      <IconButton
+                        size="sm"
+                        label={t('common.delete')}
+                        icon={busy ? <Loader2 size={11} className="spin" /> : <Trash2 size={11} />}
                         onClick={() => void removeNote(note)}
                         disabled={busy}
-                        aria-label={t('common.delete')}
                         data-testid={`disc-note-delete-${note.message.id}`}
-                      >
-                        {busy ? <Loader2 size={11} className="spin" /> : <Trash2 size={11} />}
-                      </button>
+                      />
                     </span>}
                   </div>
                 </>

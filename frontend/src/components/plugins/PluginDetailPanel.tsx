@@ -6,6 +6,7 @@ import {
 import { CopyIdPill } from '../CopyIdPill';
 import { Button } from '../ui/Button';
 import { DetailHeader } from '../ui/DetailHeader';
+import { IconButton } from '../ui/IconButton';
 import type { MenuItem } from '../ui/Menu';
 import { StatusBadge } from '../ui/StatusBadge';
 import type { StatusTone } from '../ui/statusTones';
@@ -328,9 +329,9 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             {availableInterfaces.map(pluginInterface => <div className="mcp-access-health-row" key={pluginInterface} data-access={pluginInterface}>
               <span className="mcp-access-label">{t(`mcp.interface.${pluginInterface}`)}</span>
               <PluginHealthBadge health={accessHealth(cfg, pluginInterface, accessHealthContext)} t={t} />
-              <button type="button" className="mcp-btn-action" onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing}>
-                <RefreshCw size={12} className={isProbing ? 'spin' : undefined} />{t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
-              </button>
+              <Button size="sm" icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />} onClick={() => handleProbeConfig(cfg.id)} disabled={isProbing}>
+                {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
+              </Button>
             </div>)}
           </div>
           {endpointDrifts.map(drift => <div className="mcp-registry-drift" role="status" key={`${drift.endpoint_path}-${drift.http_status}`}>
@@ -362,16 +363,15 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                   {t(probeResult.ready ? 'mcp.ready' : 'mcp.notReady')}
                 </span>
               )}
-              <button
-                type="button"
-                className="mcp-btn-action"
+              <Button
+                size="sm"
+                icon={<RefreshCw size={12} className={isProbing ? 'spin' : undefined} />}
                 onClick={() => handleProbeConfig(cfg.id)}
                 disabled={isProbing}
                 data-testid="mcp-probe-button"
               >
-                <RefreshCw size={12} className={isProbing ? 'spin' : undefined} />
                 {t(isProbing ? 'mcp.probing' : 'mcp.runProbe')}
-              </button>
+              </Button>
             </div>
           </div>
           {probeResult && (
@@ -415,13 +415,14 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
               <strong>{t('mcp.custom.autodiscoveryTitle')}</strong>
               <p>{t('mcp.custom.autodiscoveryHint')}</p>
             </div>
-            <button
-              type="button"
-              className="mcp-btn-action mcp-autodiscovery-banner-cta"
+            <Button
+              size="sm"
+              className="mcp-autodiscovery-banner-cta"
+              icon={<Sparkles size={12} />}
               onClick={openEditCustomPlugin}
             >
-              <Sparkles size={12} /> {t('mcp.custom.autodiscoveryCta')}
-            </button>
+              {t('mcp.custom.autodiscoveryCta')}
+            </Button>
           </div>
         )}
         <section className="mcp-detail-section mcp-credential-origin" data-detail-tab="credentials">
@@ -476,8 +477,10 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                         readOnly
                         onChange={() => {}}
                       />
-                      <button
-                        className="mcp-icon-btn"
+                      <IconButton
+                        size="sm"
+                        label={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')}
+                        icon={<Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />}
                         onClick={async () => {
                           if (editingEnvId !== cfg.id) {
                             const ok = await handleStartEditSecrets(cfg.id);
@@ -487,10 +490,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                             toggleFieldVisibility(k);
                           }
                         }}
-                        title={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')}
-                      >
-                        <Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />
-                      </button>
+                      />
                     </div>
                   </div>
                 ))}
@@ -510,7 +510,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             <h3 className="mcp-detail-section-title">
               {credentialKind === 'cli' ? <Terminal size={12} /> : <Key size={12} />}
               {t(credentialKind === 'cli' ? 'mcp.credentials.cliTitle' : 'mcp.credentials.apiTitle')}
-              {displayEnvKeys.length > 0 && editingEnvId !== cfg.id && <button className="mcp-icon-btn" style={{ marginLeft: 4 }} onClick={() => handleStartEditSecrets(cfg.id)} title={t('mcp.editKeys')} aria-label={t('mcp.editKeys')}><Pencil size={11} style={{ color: 'var(--kr-text-dim)' }} /></button>}
+              {displayEnvKeys.length > 0 && editingEnvId !== cfg.id && <IconButton size="sm" style={{ marginLeft: 4 }} label={t('mcp.editKeys')} icon={<Pencil size={11} />} onClick={() => handleStartEditSecrets(cfg.id)} />}
             </h3>
             <div className="mcp-credential-explainer" data-kind={credentialKind} role="note">
               {credentialKind === 'cli' ? <Terminal size={14} /> : <Key size={14} />}
@@ -535,7 +535,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                   </label>
                   <div className="flex-row gap-3">
                     <input className="input mcp-input-mono flex-1" value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : stored ? '••••••••' : ''} onChange={e => setEditingEnv(prev => ({ ...prev, [k]: e.target.value }))} type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'} placeholder={stored ? t('mcp.value') : t('mcp.credentials.notStored')} readOnly={editingEnvId !== cfg.id} onClick={() => { if (editingEnvId !== cfg.id) handleStartEditSecrets(cfg.id); }} />
-                    <button className="mcp-icon-btn" onClick={async () => { if (editingEnvId !== cfg.id) { const ok = await handleStartEditSecrets(cfg.id); if (!ok) return; setVisibleFields(prev => new Set(prev).add(k)); } else { toggleFieldVisibility(k); } }} title={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')}><Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} /></button>
+                    <IconButton size="sm" label={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')} icon={<Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />} onClick={async () => { if (editingEnvId !== cfg.id) { const ok = await handleStartEditSecrets(cfg.id); if (!ok) return; setVisibleFields(prev => new Set(prev).add(k)); } else { toggleFieldVisibility(k); } }} />
                   </div>
                 </div>
               );
@@ -545,8 +545,9 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             )}
             {editingEnvId === cfg.id && (
               <div className="flex-row gap-3 mt-4">
-                <button className="mcp-btn-action" onClick={handleSaveSecrets} disabled={editingEnvLoading}><Save size={12} /> {editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</button>
-                <button className="mcp-btn-action" onClick={() => setEditingEnvId(null)}>{t('mcp.cancel')}</button>
+                {/* KT-1925 — the header's Tester is this panel's one solid action: saving keys and Cancel are neutral. */}
+                <Button size="sm" icon={<Save size={12} />} onClick={handleSaveSecrets} disabled={editingEnvLoading}>{editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</Button>
+                <Button size="sm" onClick={() => setEditingEnvId(null)}>{t('mcp.cancel')}</Button>
               </div>
             )}
           </div>
@@ -584,7 +585,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                 {isLinked && proj && (() => {
                   const slug = slugify(cfg.label);
                   const isCustom = mcpOverview.customized_contexts.includes(`${slug}:${projectId}`);
-                  return <button className="mcp-icon-btn mcp-context-btn" onClick={() => handleOpenContext(projectId, proj.name, cfg.label)} title={`${t('mcp.editContext', cfg.label, proj.name)}${isCustom ? ' ' + t('mcp.customized') : ' ' + t('mcp.default')}`}><FileText size={10} style={{ color: isCustom ? 'var(--kr-accent)' : 'var(--kr-text-ghost)' }} /></button>;
+                  return <IconButton size="sm" className="mcp-context-btn" label={`${t('mcp.editContext', cfg.label, proj.name)}${isCustom ? ' ' + t('mcp.customized') : ' ' + t('mcp.default')}`} icon={<FileText size={10} style={{ color: isCustom ? 'var(--kr-accent)' : 'var(--kr-text-ghost)' }} />} onClick={() => handleOpenContext(projectId, proj.name, cfg.label)} />;
                 })()}
               </>
             );
@@ -610,7 +611,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             <div className="mcp-advanced-actions">
               {cfg.project_ids.map(projectId => {
                 const project = projects.find(item => item.id === projectId);
-                return project ? <button type="button" className="mcp-btn-action" key={projectId} onClick={() => handleOpenContext(projectId, project.name, cfg.label)}>{t('mcp.editContext', cfg.label, project.name)}</button> : null;
+                return project ? <Button size="sm" key={projectId} onClick={() => handleOpenContext(projectId, project.name, cfg.label)}>{t('mcp.editContext', cfg.label, project.name)}</Button> : null;
               })}
               {cfg.project_ids.length === 0 && <span className="mcp-meta">{t('mcp.noProjectContext')}</span>}
             </div>
@@ -618,7 +619,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           <div className="mcp-advanced-block">
             <h3 className="mcp-detail-section-title"><Download size={12} />{t('mcp.sharePlugin')}</h3>
             <div className="mcp-advanced-actions">
-              <button type="button" className="mcp-btn-action" onClick={() => setPortabilityMode('export')}><Download size={12} />{t('mcp.portability.export')}</button>
+              <Button size="sm" icon={<Download size={12} />} onClick={() => setPortabilityMode('export')}>{t('mcp.portability.export')}</Button>
             </div>
           </div>
         </section>

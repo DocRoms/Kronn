@@ -3,6 +3,8 @@ import { BarChart3, Minimize2 } from 'lucide-react';
 import { config } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import type { DbCompaction, DbUsage } from '../../types/generated';
+import { Button } from '../ui/Button';
+import { useConfirm } from '../ui/useConfirm';
 
 /** How many tables get their own bar. The tail is folded into one entry rather
  *  than dropped: a chart that silently omits rows would answer "what should I
@@ -39,6 +41,7 @@ export function DbUsageChart() {
   const [compaction, setCompaction] = useState<DbCompaction | null>(null);
   const [compacting, setCompacting] = useState(false);
   const compactingRef = useRef(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   // Never on mount: dbstat walks the b-trees (~1 s on a 7 GB database), and a
   // settings page that costs a second of disk to open is its own problem.
@@ -58,7 +61,10 @@ export function DbUsageChart() {
   // ends and needs about twice the live data in free disk space.
   const compact = useCallback(async () => {
     if (compactingRef.current) return;
-    if (!window.confirm(t('config.dbCompact.confirm'))) return;
+    // It loses nothing: a primary-tone confirmation.
+    if (!(await confirm({
+      title: t('config.dbCompact.action'), message: t('config.dbCompact.confirm'), confirmLabel: t('config.dbCompact.action'), tone: 'primary',
+    }))) return;
     compactingRef.current = true;
     setCompacting(true);
     setError(null);
@@ -71,7 +77,7 @@ export function DbUsageChart() {
       compactingRef.current = false;
       setCompacting(false);
     }
-  }, [t]);
+  }, [t, confirm]);
 
   const slices = useMemo(() => {
     if (!usage) return [];
@@ -91,10 +97,9 @@ export function DbUsageChart() {
   if (!usage) {
     return (
       <div className="set-db-usage">
-        <button className="set-action-btn" onClick={measure} disabled={loading}>
-          <BarChart3 size={14} />
+        <Button icon={<BarChart3 size={14} />} onClick={measure} disabled={loading}>
           {loading ? t('config.dbUsage.measuring') : t('config.dbUsage.measure')}
-        </button>
+        </Button>
         <small className="text-dim">{t('config.dbUsage.hint')}</small>
         {error && <p className="set-db-usage-error">{error}</p>}
       </div>
@@ -103,6 +108,7 @@ export function DbUsageChart() {
 
   return (
     <div className="set-db-usage">
+      {confirmDialog}
       <div className="set-usage-subtitle">{t('config.dbUsage.title')}</div>
 
       <div className="set-usage-bar-container" role="img" aria-label={t('config.dbUsage.title')}>
@@ -147,18 +153,17 @@ export function DbUsageChart() {
             {t('config.dbUsage.free')} {formatBytes(usage.free_bytes)}
           </span>
         )}
-        <button className="set-action-btn" onClick={measure} disabled={loading}>
+        <Button onClick={measure} disabled={loading}>
           {loading ? t('config.dbUsage.measuring') : t('config.dbUsage.remeasure')}
-        </button>
-        <button
-          className="set-action-btn"
+        </Button>
+        <Button
+          icon={<Minimize2 size={14} />}
           onClick={compact}
           disabled={compacting || usage.free_bytes === 0}
           title={usage.free_bytes === 0 ? t('config.dbCompact.nothingFree') : t('config.dbUsage.freeHint')}
         >
-          <Minimize2 size={14} />
           {compacting ? t('config.dbCompact.running') : t('config.dbCompact.action')}
-        </button>
+        </Button>
       </div>
       {compaction && (
         <p className="text-sm text-muted" role="status">

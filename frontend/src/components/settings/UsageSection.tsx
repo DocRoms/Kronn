@@ -14,6 +14,7 @@ import { useT } from '../../lib/I18nContext';
 import type { UsageReport } from '../../types/generated';
 import { ContextHelp } from '../ContextHelp';
 import { TelemetryCoveragePanel } from '../TelemetryCoveragePanel';
+import { IconButton } from '../ui/IconButton';
 import { formatPeriod, rowsPerPage } from './usageFormat';
 import {
   ALL_USAGE_FILTER,
@@ -178,16 +179,15 @@ export function UsageSection(_props: UsageSectionProps) {
                   </button>
                 ))}
               </div>
-              <button
-                className="set-action-btn"
+              <IconButton
+                size="sm"
+                variant="neutral"
                 onClick={() => refresh(period)}
                 disabled={loading}
-                style={{ padding: '3px 8px' }}
-                aria-label={t('usage.refresh')}
+                label={t('usage.refresh')}
+                icon={<RefreshCw size={11} className={loading ? 'set-spin' : ''} />}
                 data-testid="usage-refresh"
-              >
-                <RefreshCw size={11} className={loading ? 'set-spin' : ''} />
-              </button>
+              />
             </div>
           </div>
           <p className="set-compression-explainer">{t('usage.intro')}</p>
@@ -439,29 +439,25 @@ export function UsageSection(_props: UsageSectionProps) {
                     </table>
                     {pageCount > 1 && (
                       <div className="usage-pager" data-testid="usage-pager">
-                        <button
-                          type="button"
-                          className="set-action-btn"
+                        <IconButton
+                          size="sm"
                           onClick={() => setPage(p => Math.max(0, p - 1))}
                           disabled={safePage === 0}
-                          aria-label={t('usage.prevPage')}
+                          label={t('usage.prevPage')}
+                          icon={<ChevronLeft size={12} />}
                           data-testid="usage-prev-page"
-                        >
-                          <ChevronLeft size={12} />
-                        </button>
+                        />
                         <span className="usage-pager-label" data-testid="usage-page-indicator">
                           {t('usage.pageOf', safePage + 1, pageCount)}
                         </span>
-                        <button
-                          type="button"
-                          className="set-action-btn"
+                        <IconButton
+                          size="sm"
                           onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
                           disabled={safePage >= pageCount - 1}
-                          aria-label={t('usage.nextPage')}
+                          label={t('usage.nextPage')}
+                          icon={<ChevronRight size={12} />}
                           data-testid="usage-next-page"
-                        >
-                          <ChevronRight size={12} />
-                        </button>
+                        />
                       </div>
                     )}
                   </>

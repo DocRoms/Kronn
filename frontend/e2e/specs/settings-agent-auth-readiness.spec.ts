@@ -52,5 +52,5 @@ test('Vibe installed without auth shows the setup action', async ({ page }) => {
     /Authentification requise|Authentication required|Autenticación necesaria/,
   );
   await expect(vibe.getByRole('button', { name: /vibe --setup/i })).toBeVisible();
-  await expect(vibe.locator('.set-dot[data-state="auth-required"]')).toBeVisible();
+  await expect(vibe.locator('.set-agent-status[data-state="auth-required"]')).toBeVisible();
 });

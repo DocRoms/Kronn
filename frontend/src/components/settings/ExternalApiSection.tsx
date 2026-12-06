@@ -47,6 +47,11 @@ import {
 } from 'lucide-react';
 import { ToolsSwitch } from './ToolsSwitch';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { CardHeader } from '../ui/CardHeader';
+import { Menu } from '../ui/Menu';
+import { StatusBadge } from '../ui/StatusBadge';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 interface ExternalApiSectionProps {
@@ -347,7 +352,7 @@ function ConnectionForm({
           <div className="set-ext-api-secret">
             <SecretField
               inputClassName="set-litellm-input set-ext-api-secret-input"
-              buttonClassName="set-icon-btn set-ext-api-secret-eye"
+              buttonClassName="set-ext-api-secret-eye"
               inputTestId="ext-api-key"
               ariaLabel={t('liteLlm.keyLabel')}
               placeholder={presetRequiresKey(form.origin_preset)
@@ -385,9 +390,9 @@ function ConnectionForm({
 
       <div className="set-ext-api-test-zone" data-models-unlocked={modelsUnlocked}>
         <div className="set-ext-api-test-actions">
-          <button type="button" className="set-btn-secondary" disabled={!form.endpoint.trim() || testing} onClick={onTest} data-testid="ext-api-test">
-            {testing ? <Loader2 size={12} className="spin" /> : <Check size={12} />} {t('config.extApi.testConnection')}
-          </button>
+          <Button size="sm" disabled={!form.endpoint.trim() || testing} onClick={onTest} data-testid="ext-api-test" icon={testing ? <Loader2 size={12} className="spin" /> : <Check size={12} />}>
+            {t('config.extApi.testConnection')}
+          </Button>
           {testing && form.origin_preset === 'lite_llm' ? (
             <p className="set-hint" data-testid="ext-api-testing-all-models" role="status">
               {sweepProgress?.total
@@ -618,9 +623,9 @@ function ConnectionForm({
         >
           {t('common.save')}
         </Button>
-        <button type="button" className="set-btn-secondary" onClick={onCancel} data-testid="ext-api-cancel">
-          <X size={12} /> {t('common.cancel')}
-        </button>
+        <Button size="sm" icon={<X size={12} />} onClick={onCancel} data-testid="ext-api-cancel">
+          {t('common.cancel')}
+        </Button>
       </div>
     </div>
   );
@@ -628,6 +633,7 @@ function ConnectionForm({
 
 export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChanged, modelsBlock }: ExternalApiSectionProps) {
   const [connections, setConnections] = useState<ExternalApiConnectionView[] | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const cardCatalog = useModelCatalogSnapshot(true);
   const savingModelRef = useRef(false);
   const [savingModel, setSavingModel] = useState<string | null>(null);
@@ -837,7 +843,9 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
       return true;
     } catch (e) {
       if (!(e instanceof ApiRequestError && e.code === 'unreachable_model')) throw e;
-      if (!confirm(t('config.extApi.unreachableConfirm', e.message))) return false;
+      if (!(await confirm({
+        title: t('common.save'), message: t('config.extApi.unreachableConfirm', e.message), confirmLabel: t('common.save'), tone: 'primary',
+      }))) return false;
       await send({ ...payload, confirm_unreachable_models: true });
       return true;
     }
@@ -874,7 +882,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
   };
 
   const remove = async (c: ExternalApiConnectionView) => {
-    if (!confirm(t('config.extApi.deleteConfirm', c.display_name))) return;
+    if (!(await confirm({ title: t('config.extApi.deleteConfirm', c.display_name), confirmLabel: t('common.delete') }))) return;
     try {
       invalidateSavedTests();
       await externalApi.remove(c.id);
@@ -1046,6 +1054,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
 
   return (
     <div className="set-ext-api-section" data-testid="external-api-section">
+      {confirmDialog}
       <div className="set-external-api-heading">
         <span className="set-external-api-heading-icon" aria-hidden="true"><PlugZap size={17} /></span>
         <span className="set-external-api-heading-copy">
@@ -1100,70 +1109,57 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
                 role="group"
                 aria-label={c.display_name}
               >
-                <div className="set-ext-api-conn-head">
-                  <div className="set-ext-api-conn-identity">
-                    <span className="set-ext-api-conn-icon" aria-hidden="true"><Server size={16} /></span>
-                    <span className="set-ext-api-conn-heading">
-                      <span className="set-ext-api-conn-title-row">
-                        <span className="set-ext-api-conn-name">{c.display_name}</span>
-                        <span className="set-ext-api-conn-preset">{presetLabel(c.origin_preset)}</span>
-                        {c.tools_enabled === false ? (
-                          <span
-                            className="set-ext-api-conn-tools-off"
-                            title={t('agents.toolsHint')}
-                            data-testid={`ext-api-tools-off-${c.id}`}
-                          >
-                            <Wrench size={10} aria-hidden="true" /> {t('agents.toolsOff')}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="set-ext-api-conn-alias">@{c.mention_alias}</span>
-                    </span>
-                  </div>
-                  <div className="set-ext-api-conn-actions">
+                {/* KT-1925 (owner) — title, status, ONE action (Test), the rest in « … ». */}
+                <CardHeader
+                  className="set-ext-api-conn-head"
+                  level={4}
+                  leading={<span className="set-ext-api-conn-icon" aria-hidden="true"><Server size={16} /></span>}
+                  title={c.display_name}
+                  meta={<span className="set-ext-api-conn-preset">{presetLabel(c.origin_preset)}</span>}
+                  status={<>
                     <span
                       className="set-ext-api-conn-cred"
                       data-has-credential={c.has_credential}
                       data-key-required={!c.has_credential && presetRequiresKey(c.origin_preset)}
                       data-testid={`ext-api-cred-${c.id}`}
                     >
-                      {c.has_credential ? <Check size={11} /> : <Key size={11} />}
-                      {t(c.has_credential
-                        ? 'config.extApi.keyConfigured'
-                        : presetRequiresKey(c.origin_preset)
-                          ? 'config.extApi.keyRequired'
-                          : 'config.extApi.keyOptionalStatus')}
+                      <StatusBadge
+                        tone={c.has_credential ? 'success' : presetRequiresKey(c.origin_preset) ? 'warning' : 'neutral'}
+                        icon={c.has_credential ? <Check size={11} /> : <Key size={11} />}
+                      >
+                        {t(c.has_credential
+                          ? 'config.extApi.keyConfigured'
+                          : presetRequiresKey(c.origin_preset)
+                            ? 'config.extApi.keyRequired'
+                            : 'config.extApi.keyOptionalStatus')}
+                      </StatusBadge>
                     </span>
-                    <button
-                      type="button"
-                      className="set-icon-btn"
+                    {c.tools_enabled === false ? (
+                      <span title={t('agents.toolsHint')} data-testid={`ext-api-tools-off-${c.id}`}>
+                        <StatusBadge tone="warning" icon={<Wrench size={10} />}>{t('agents.toolsOff')}</StatusBadge>
+                      </span>
+                    ) : null}
+                  </>}
+                  description={<span className="set-ext-api-conn-alias">@{c.mention_alias}</span>}
+                  actions={<>
+                    <IconButton
+                      size="sm"
+                      variant="neutral"
                       disabled={!endpointForConnection(c) || testingSavedId === c.id}
                       onClick={() => void testSavedConnection(c)}
-                      aria-label={t('config.extApi.testConnection')}
+                      label={t('config.extApi.testConnection')}
+                      icon={testingSavedId === c.id ? <Loader2 size={11} className="spin" /> : <PlugZap size={11} />}
                       data-testid={`ext-api-test-saved-${c.id}`}
-                    >
-                      {testingSavedId === c.id ? <Loader2 size={11} className="spin" /> : <PlugZap size={11} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="set-icon-btn"
-                      onClick={() => startEdit(c)}
-                      aria-label={t('config.extApi.editConnection')}
-                      data-testid={`ext-api-edit-${c.id}`}
-                    >
-                      <Pencil size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="set-icon-btn text-ghost"
-                      onClick={() => void remove(c)}
-                      aria-label={t('common.delete')}
-                      data-testid={`ext-api-delete-${c.id}`}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
+                    />
+                    <Menu
+                      label={t('settings.cardActions', c.display_name)}
+                      size="sm"
+                      triggerTestId={`ext-api-menu-${c.id}`}
+                      items={[{ id: 'edit', label: t('config.extApi.editConnection'), icon: <Pencil size={14} />, onSelect: () => startEdit(c), testId: `ext-api-edit-${c.id}` }]}
+                      destructiveItem={{ id: 'delete', label: t('common.delete'), icon: <Trash2 size={14} />, onSelect: () => void remove(c), testId: `ext-api-delete-${c.id}` }}
+                    />
+                  </>}
+                />
                 {renderTiers(c)}
                 {endpointForConnection(c) && (
                   <div className="set-ext-api-conn-endpoint-row">
@@ -1227,15 +1223,14 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
               title={t('config.extApi.addConnection')}
             />
           ) : (
-            <button
-              type="button"
-              className="set-btn-secondary set-ext-api-add"
+            <Button
+              className="set-ext-api-add"
               onClick={startAdd}
               data-testid="ext-api-add-connection"
+              icon={<Plus size={15} />}
             >
-              <span className="set-ext-api-add-icon" aria-hidden="true"><Plus size={15} /></span>
-              <span>{t('config.extApi.addConnection')}</span>
-            </button>
+              {t('config.extApi.addConnection')}
+            </Button>
           )}
         </div>
       )}

@@ -655,11 +655,6 @@
   margin-bottom: var(--kr-sp-4);
 }
 
-.set-ollama-status {
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-}
-
 .set-ollama-body {
   padding-left: var(--kr-sp-9);
 }
@@ -761,21 +756,6 @@
   color: var(--kr-text-muted);
 }
 
-.set-ollama-pull-button,
-.set-ollama-pull-cancel {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-  font-size: var(--kr-fs-2xs);
-  padding: 3px 7px;
-}
-
-.set-ollama-pull-button:disabled { cursor: default; opacity: .65; }
 .set-ollama-pull-progress { display: flex; flex: 0 0 100%; flex-direction: column; gap: 4px; }
 .set-ollama-pull-progress-head { display: flex; align-items: center; gap: 8px; font-size: var(--kr-fs-2xs); }
 .set-ollama-pull-progress progress { width: min(300px, 100%); height: 6px; }
@@ -906,23 +886,6 @@
   border-radius: var(--kr-r-sm);
 }
 
-.set-ollama-context-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
-  font-size: var(--kr-fs-2xs, 11px);
-  color: var(--kr-text-primary);
-  background: var(--kr-bg-input);
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-sm);
-  cursor: pointer;
-}
-
-.set-ollama-context-action:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 
 .set-ollama-context-alert {
   display: flex;
@@ -1225,23 +1188,9 @@
   margin-bottom: var(--kr-sp-2);
 }
 
-/* ── Icon button ───────────────────────────────────────── */
-.set-icon-btn {
-  background: none;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  padding: var(--kr-sp-2) var(--kr-sp-4);
-  color: var(--kr-text-tertiary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  font-size: var(--kr-fs-sm);
-}
-
-.set-icon-btn:focus-visible {
-  outline: 2px solid var(--kr-accent);
-  outline-offset: 2px;
-}
+/* KT-1925 — the copied button families (.set-icon-btn, .set-install-btn,
+   .set-action-btn, .set-danger-btn, .set-btn-secondary) are gone: every
+   Settings action is a Button or IconButton (components/ui) with a variant. */
 
 /* 0.8.7 — Sourcing & Anti-hallucination spec panel.
    Same footgun as feedback_bg_code_panel_pin_text: --kr-bg-code-panel
@@ -1273,57 +1222,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .set-sourcing-spec-chev { transition: none; }
-}
-
-.set-icon-btn-bare {
-  padding: 0;
-}
-
-/* ── Install / action button ───────────────────────────── */
-.set-install-btn {
-  padding: var(--kr-sp-3) var(--kr-sp-7);
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
-  border: 1px solid var(--kr-accent-border);
-  border-radius: var(--kr-r-md);
-  font-size: var(--kr-fs-base);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  font-family: inherit;
-}
-
-/* ── Scan / accent action button ───────────────────────── */
-.set-action-btn {
-  padding: 7px var(--kr-sp-7);
-  border-radius: var(--kr-r-md);
-  border: 1px solid var(--kr-accent-border);
-  background: rgba(var(--kr-accent-rgb), 0.05);
-  /* The ink tone: the plain accent falls under 4.5:1 on a tinted card (light). */
-  color: var(--kr-accent-ink);
-  cursor: pointer;
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-/* ── Danger button ─────────────────────────────────────── */
-.set-danger-btn {
-  background: rgba(var(--kr-error-rgb), 0.08);
-  border: 1px solid rgba(var(--kr-error-rgb), 0.2);
-  border-radius: var(--kr-r-md);
-  padding: var(--kr-sp-3) var(--kr-sp-7);
-  color: var(--kr-error);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
 }
 
 /* ── Input ─────────────────────────────────────────────── */
@@ -1378,26 +1276,6 @@
   border-radius: var(--kr-r-sm);
 }
 
-/* ── Status dot ────────────────────────────────────────── */
-.set-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--kr-r-full);
-  flex-shrink: 0;
-  background: var(--kr-bg-selected);
-}
-
-.set-dot[data-state="ready"],
-.set-dot[data-on="true"] {
-  background: var(--kr-success);
-  box-shadow: 0 0 6px rgba(var(--kr-success-rgb), 0.4);
-}
-
-.set-dot[data-state="auth-required"] {
-  background: var(--kr-warning);
-  box-shadow: 0 0 6px rgba(var(--kr-warning-rgb), 0.4);
-}
-
 /* ── Origin badge (npm, etc.) ──────────────────────────── */
 .set-capability-origin-badge {
   font-size: var(--kr-fs-xs);
@@ -1407,34 +1285,6 @@
   background: rgba(var(--kr-info-rgb), 0.1);
   color: rgba(var(--kr-info-rgb), 0.7);
   border: 1px solid rgba(var(--kr-info-rgb), 0.15);
-}
-
-/* ── Update badge ──────────────────────────────────────── */
-.set-update-badge {
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  padding: 1px var(--kr-sp-3);
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-warning-rgb), 0.1);
-  color: var(--kr-warning);
-  margin-left: var(--kr-sp-3);
-}
-
-/* Clickable variant — turns the badge into an "update available" CTA
- * opening the per-agent update modal. Same color tokens as the static
- * variant; we add an inset border on hover so the affordance reads
- * "button" without shifting layout. */
-.set-update-badge-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid transparent;
-  cursor: pointer;
-}
-.set-update-badge-cta:hover,
-.set-update-badge-cta:focus-visible {
-  border-color: rgba(var(--kr-warning-rgb), 0.4);
-  background: rgba(var(--kr-warning-rgb), 0.18);
 }
 
 /* RTK section freshness pill — same shape as the agent update CTA,
@@ -1457,27 +1307,6 @@
 .set-compression-update-pill:focus-visible {
   border-color: rgba(var(--kr-warning-rgb), 0.4);
   background: rgba(var(--kr-warning-rgb), 0.2);
-}
-
-/* Modal "Copy command" button — used by both the per-agent update
- * modal and the RTK update modal. Subtle, sits flush with the pre
- * block above. */
-.set-compression-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: var(--kr-sp-2);
-  padding: 4px var(--kr-sp-3);
-  font-size: var(--kr-fs-xs);
-  background: rgba(var(--kr-text-rgb), 0.04);
-  border: 1px solid rgba(var(--kr-text-rgb), 0.1);
-  border-radius: var(--kr-r-sm);
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-}
-.set-compression-copy-btn:hover,
-.set-compression-copy-btn:focus-visible {
-  background: rgba(var(--kr-text-rgb), 0.08);
 }
 
 /* ── Account / usage link per agent (added 2026-05-10) ──── */
@@ -1526,46 +1355,6 @@
 
 .set-toggle-thumb[data-on="true"] {
   background: var(--kr-accent);
-}
-
-/* ── Enable/disable toggle button ──────────────────────── */
-.set-enable-btn {
-  font-size: var(--kr-fs-xs);
-  padding: 2px var(--kr-sp-4);
-  border-radius: var(--kr-r-sm);
-  background: none;
-  border: 1px solid transparent;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  font-family: inherit;
-}
-
-.set-enable-btn[data-on="true"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  border-color: var(--kr-accent-border);
-  color: var(--kr-accent);
-}
-
-.set-enable-btn[data-on="false"] {
-  background: rgba(var(--kr-warning-amber-rgb), 0.1);
-  border-color: rgba(var(--kr-warning-amber-rgb), 0.2);
-  color: var(--kr-warning-amber);
-}
-
-/* ── Discover keys button ──────────────────────────────── */
-.set-discover-btn {
-  font-size: var(--kr-fs-xs);
-  padding: 2px var(--kr-sp-4);
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-accent-rgb), 0.06);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.15);
-  color: var(--kr-accent);
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  cursor: pointer;
-  font-family: inherit;
 }
 
 /* ── Permission box ────────────────────────────────────── */
@@ -2531,19 +2320,6 @@
   margin-bottom: 0;
 }
 
-/* Half the width it used to have, so the card stops being a row with a left
-   and a right side and becomes a stack. Identity, then state, then actions. */
-.set-agent-mode-grid .set-agent-card-header {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--kr-sp-3);
-}
-
-.set-agent-mode-grid .set-agent-actions {
-  justify-content: flex-start;
-  flex-wrap: wrap;
-}
-
 /* The name IS the mention-colour control: one chip, said once. */
 .set-agent-title-color {
   display: inline-flex;
@@ -2579,7 +2355,7 @@
 
 /* The edit control reads as pressed while its panel is open — an icon button
    alone would not say which card is being configured. */
-.set-agent-actions .set-icon-btn[aria-expanded='true'] {
+.set-agent-card-header .ui-header-actions .ui-icon-button[aria-expanded='true'] {
   border-color: var(--agent-color, var(--kr-accent));
   color: var(--kr-text-primary);
 }
@@ -2818,26 +2594,14 @@
   box-shadow: var(--kr-shadow-sm);
 }
 
-.set-ext-api-conn-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-4);
+/* KT-1925 — a CardHeader now (layout from .ui-header): the card's band only. */
+.set-ext-api-conn-head.ui-card-header {
   padding: var(--kr-sp-5);
   background: linear-gradient(
     105deg,
     color-mix(in srgb, var(--ext-api-color) 10%, transparent),
     transparent 52%
   );
-}
-
-.set-ext-api-conn-identity {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: var(--kr-sp-3);
 }
 
 .set-ext-api-conn-icon {
@@ -2850,29 +2614,6 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--ext-api-color) 10%, transparent);
   color: var(--ext-api-color);
-}
-
-.set-ext-api-conn-heading {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-
-.set-ext-api-conn-title-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-2);
-}
-
-.set-ext-api-conn-name {
-  overflow: hidden;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-base);
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .set-ext-api-conn-alias {
@@ -2891,68 +2632,6 @@
   font-weight: 650;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.set-ext-api-conn-cred {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 26px;
-  padding: 2px var(--kr-sp-3);
-  border: 1px solid var(--kr-border-ghost);
-  border-radius: 999px;
-  background: var(--kr-bg-subtle);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.set-ext-api-conn-cred[data-has-credential='true'] {
-  border-color: rgba(var(--kr-success-rgb), 0.22);
-  background: rgba(var(--kr-success-rgb), 0.07);
-  color: var(--kr-success);
-}
-
-.set-ext-api-conn-cred[data-has-credential='false'] {
-  color: var(--kr-text-muted);
-}
-
-/* KT-2031 — a preset that refuses an anonymous call cannot run without one. */
-.set-ext-api-conn-cred[data-key-required='true'] {
-  border-color: rgba(var(--kr-warning-rgb), 0.3);
-  background: rgba(var(--kr-warning-rgb), 0.08);
-  color: var(--kr-warning-amber);
-}
-
-.set-ext-api-conn-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--kr-sp-2);
-}
-
-.set-ext-api-conn-actions .set-icon-btn {
-  display: inline-grid;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  place-items: center;
-  border-color: var(--kr-border-soft);
-  border-radius: 8px;
-  background: var(--kr-bg-raised);
-}
-
-.set-ext-api-conn-actions .set-icon-btn:hover:not(:disabled),
-.set-ext-api-conn-actions .set-icon-btn:focus-visible {
-  border-color: color-mix(in srgb, var(--ext-api-color) 34%, var(--kr-border-soft));
-  background: color-mix(in srgb, var(--ext-api-color) 8%, var(--kr-bg-raised));
-  color: var(--kr-text-primary);
-}
-
-.set-ext-api-conn-actions .set-icon-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
 }
 
 .set-ext-api-conn-endpoint-row {
@@ -3354,64 +3033,13 @@
   background: transparent;
 }
 
-.set-ext-api-section .set-btn-secondary {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  margin: 0;
-  padding: 5px 10px;
-  border-radius: var(--kr-r-sm);
-  font: inherit;
-  font-size: var(--kr-fs-xs);
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.set-ext-api-section .set-btn-secondary {
-  border: 1px solid var(--kr-border-soft);
-  background: var(--kr-bg-raised);
-  color: var(--kr-text-secondary);
-}
-
-.set-ext-api-section .set-btn-secondary:hover:not(:disabled),
-.set-ext-api-section .set-btn-secondary:focus-visible {
-  border-color: var(--kr-border-strong);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-}
-
-.set-ext-api-section .set-btn-secondary:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
+/* KT-1925 — "Add a connection" is a neutral Button: only its place in the
+   grid (a full-width, dashed slot under the cards) is drawn here. */
 .set-ext-api-section .set-ext-api-add {
   grid-column: 1 / -1;
   width: 100%;
   min-height: 58px;
   border-style: dashed;
-  background: transparent;
-  color: var(--kr-text-muted);
-}
-
-.set-ext-api-section .set-ext-api-add:hover,
-.set-ext-api-section .set-ext-api-add:focus-visible {
-  border-color: color-mix(in srgb, var(--kr-accent) 42%, var(--kr-border-soft));
-  background: color-mix(in srgb, var(--kr-accent) 5%, transparent);
-  color: var(--kr-accent-text);
-}
-
-.set-ext-api-add-icon {
-  display: inline-grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--kr-accent) 28%, transparent);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--kr-accent) 8%, transparent);
-  color: var(--kr-accent-text);
 }
 
 .set-ext-api-empty {
@@ -3438,13 +3066,8 @@
     padding: var(--kr-sp-4);
   }
 
-  .set-ext-api-conn-head {
+  .set-ext-api-conn-head.ui-card-header {
     padding: var(--kr-sp-4);
-  }
-
-  .set-ext-api-conn-actions {
-    width: 100%;
-    justify-content: flex-start;
   }
 
   .set-ext-api-conn-endpoint-row,
@@ -3490,11 +3113,11 @@
   transform: translateY(-1px);
 }
 
-.set-agent-card-header {
-  display: flex;
+/* KT-1925 — a CardHeader (title, status, one action, « … »): its layout is
+   .ui-header's; the card keeps its band and its padding. Half a column wide,
+   the badges wrap under the name rather than push the actions out. */
+.set-agent-card-header.ui-card-header {
   align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--kr-sp-5);
   min-height: 58px;
   padding: var(--kr-sp-5) var(--kr-sp-6);
   background:
@@ -3505,23 +3128,16 @@
     );
 }
 
-.set-agent-identity {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--kr-sp-4);
-  min-width: 0;
-  flex: 1;
+.set-agent-card-header .ui-header-title-row,
+.set-agent-card-header .ui-header-status {
+  flex-wrap: wrap;
 }
 
-.set-agent-identity > .set-dot {
-  margin-top: 7px;
+.set-agent-card-header .ui-header-description:has(> .set-agent-title-row:empty) {
+  display: none;
 }
 
-.set-agent-heading {
-  min-width: 0;
-  flex: 1;
-}
-
+/* The links and badges under the name (release, account, RTK). */
 .set-agent-title-row {
   display: flex;
   align-items: center;
@@ -3549,21 +3165,20 @@
   overflow-wrap: anywhere;
 }
 
-.set-agent-runtime-state {
+/* Under the header since KT-1925: aligned on the header's padding. */
+.set-agent-runtime-state,
+.set-agent-header-fields {
   min-width: 0;
+  padding: 0 var(--kr-sp-6);
+}
+
+.set-agent-header-fields {
+  display: flex;
+  margin-bottom: var(--kr-sp-3);
 }
 
 .set-agent-runtime-state:empty {
   display: none;
-}
-
-.set-agent-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  flex-shrink: 0;
-  gap: var(--kr-sp-3);
 }
 
 .set-agent-mention-control {
@@ -3684,18 +3299,6 @@
   padding-left: var(--kr-sp-9);
 }
 
-.set-ext-api-conn-tools-off {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-1);
-  padding: 1px var(--kr-sp-2);
-  color: var(--kr-warning);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 650;
-  border: 1px solid rgba(var(--kr-warning-rgb), 0.4);
-  border-radius: 999px;
-}
-
 .set-agent-mention-control input[type="color"]::-webkit-color-swatch {
   border: 0;
   border-radius: 50%;
@@ -3703,8 +3306,6 @@
 
 .set-agent-install-btn {
   flex-shrink: 0;
-  padding: 4px 10px;
-  font-size: var(--kr-fs-xs);
 }
 
 .set-agent-card-body {
@@ -3718,9 +3319,21 @@
   display: none;
 }
 
-.set-icon-btn-slot {
+/* Keeps the action column aligned on a card without a configure button: the
+   footprint of a small IconButton, drawn as nothing. */
+.set-agent-configure-slot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--kr-control-h-sm);
+  height: var(--kr-control-h-sm);
   visibility: hidden;
-  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .set-agent-configure-slot {
+    width: var(--kr-control-h-touch);
+    height: var(--kr-control-h-touch);
+  }
 }
 
 .set-agent-panel {
@@ -3796,15 +3409,10 @@
     );
 }
 
-.set-agent-row-ollama .set-ollama-header .font-semibold {
-  color: var(--agent-color);
-}
-
-.set-ollama-header-actions {
+/* KT-1925 — the concurrency field, out of the header (one action there). */
+.set-ollama-header-accessory {
   display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  margin-left: auto;
+  margin-bottom: var(--kr-sp-4);
 }
 
 @media (max-width: 760px) {
@@ -3849,16 +3457,6 @@
 
   .set-agent-list-actions {
     justify-content: flex-end;
-  }
-
-  .set-agent-card-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .set-agent-actions,
-  .set-agent-install-btn {
-    align-self: flex-end;
   }
 
   .set-agent-card-body {
@@ -4066,31 +3664,6 @@
   flex-wrap: wrap;
 }
 
-.set-compression-uninstall {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: var(--kr-r-sm);
-  background: transparent;
-  color: var(--kr-text-ghost);
-  border: 1px solid var(--kr-border-soft);
-  font-size: var(--kr-fs-xs);
-  cursor: pointer;
-  transition: all 0.12s;
-}
-
-.set-compression-uninstall:hover:not(:disabled) {
-  border-color: rgba(var(--kr-error-rgb), 0.4);
-  color: rgba(var(--kr-error-rgb), 0.95);
-  background: rgba(var(--kr-error-rgb), 0.05);
-}
-
-.set-compression-uninstall:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .set-compression-attrib {
   font-size: var(--kr-fs-xs);
   color: var(--kr-text-ghost);
@@ -4206,20 +3779,7 @@
 }
 
 .set-agent-auth-command {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
   margin-left: auto;
-  padding: 3px 7px;
-  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-warning-rgb), 0.08);
-  color: inherit;
-  cursor: pointer;
-}
-
-.set-agent-auth-command:hover {
-  background: rgba(var(--kr-warning-rgb), 0.16);
 }
 
 .set-agent-rtk-badge[data-state="not-applicable"] {
@@ -5996,16 +5556,6 @@
 }
 
 /* ── Profile persona see-more button ───────────────────── */
-.set-see-more-btn {
-  font-size: var(--kr-fs-2xs);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 2px 0;
-  font-family: inherit;
-  opacity: 0.8;
-}
-
 /* ── Persona name edit input ───────────────────────────── */
 .set-persona-input {
   background: var(--kr-bg-active);
@@ -6859,13 +6409,6 @@
 
 .set-model-catalog-more {
   width: 100%;
-  padding: 7px;
-  border: none;
-  border-top: 1px solid var(--kr-border-ghost);
-  background: var(--kr-bg-subtle);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-xs);
-  cursor: pointer;
 }
 
 /* The add control sits with the count, not in the header: measured on a real
@@ -6882,25 +6425,6 @@
 
 .set-model-catalog-footer .set-hint {
   margin: 0;
-}
-
-.set-model-catalog-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  padding: 3px 9px;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-md);
-  background: none;
-  color: var(--kr-text-tertiary);
-  font-size: var(--kr-fs-xs);
-  cursor: pointer;
-}
-
-.set-model-catalog-add:hover {
-  border-color: var(--kr-border-strong);
-  color: var(--kr-text-primary);
 }
 
 /* ─── Database weight chart ──────────────────────────────────────────────
@@ -6988,7 +6512,7 @@
   gap: var(--kr-sp-1);
 }
 
-.set-disk-policy .set-action-btn {
+.set-disk-policy .ui-button {
   justify-self: start;
 }
 

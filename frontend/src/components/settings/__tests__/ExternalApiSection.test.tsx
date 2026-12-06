@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 import { buildApiMock } from '../../../test/apiMock';
 import type { ExternalApiConnectionView } from '../../../lib/api';
 
@@ -36,6 +37,7 @@ vi.mock('../../../lib/api', () =>
 );
 
 import { ExternalApiSection } from '../ExternalApiSection';
+import { chooseCardMenuItem } from '../../../test/cardMenu';
 
 // Echo translator: returns `key` (or `key:arg,arg` with args) so assertions
 // stay locale-independent.
@@ -184,7 +186,7 @@ describe('ExternalApiSection', () => {
   it('keeps an absent saved text tier visible but unavailable after a successful test', async () => {
     listMock.mockResolvedValue([conn({ endpoint: 'https://saved.example.test', default_model: 'retired/model' })]);
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-id'));
+    await chooseCardMenuItem('ext-api-edit-id');
     fireEvent.click(screen.getByTestId('ext-api-test'));
     const input = screen.getByTestId('ext-api-tier-default');
     await waitFor(() => expect(input).not.toBeDisabled());
@@ -207,7 +209,7 @@ describe('ExternalApiSection', () => {
     listMock.mockResolvedValue([conn({ endpoint: 'https://saved.example.test', default_model: 'saved/模型' })]);
     testMock.mockResolvedValue({ ok, status, models: [], catalog: [], hint: null });
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-id'));
+    await chooseCardMenuItem('ext-api-edit-id');
     expect(screen.getByTestId('ext-api-tier-status-default')).toHaveTextContent('config.extApi.modelUnverified');
     fireEvent.click(screen.getByTestId('ext-api-test'));
     await waitFor(() => expect(screen.getByTestId('ext-api-test-result')).toHaveAttribute('data-status', status));
@@ -221,7 +223,7 @@ describe('ExternalApiSection', () => {
   it('re-enables a reappearing text model and invalidates its provenance when switching the endpoint', async () => {
     listMock.mockResolvedValue([conn({ endpoint: 'https://saved.example.test', default_model: 'retired/model' })]);
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-id'));
+    await chooseCardMenuItem('ext-api-edit-id');
     fireEvent.click(screen.getByTestId('ext-api-test'));
     await waitFor(() => expect(screen.getByTestId('ext-api-tier-status-default')).toHaveTextContent('config.extApi.modelAbsent'));
     testMock.mockResolvedValue({ ok: true, status: 'success', models: ['retired/model'], hint: null });
@@ -279,7 +281,9 @@ describe('ExternalApiSection', () => {
     expect(within(tierGroup).getByText('nvidia/ultra')).toBeInTheDocument();
     expect(within(nvidiaCard).getByText('https://integrate.api.nvidia.com').closest('.set-ext-api-conn-endpoint-row'))
       .toBeInTheDocument();
-    expect(screen.getByTestId('ext-api-add-connection').querySelector('.set-ext-api-add-icon'))
+    // KT-1925 — "Add a connection" is a Button with its icon, not a bespoke tile.
+    expect(screen.getByTestId('ext-api-add-connection')).toHaveClass('ui-button');
+    expect(screen.getByTestId('ext-api-add-connection').querySelector('.ui-button-icon'))
       .toBeInTheDocument();
   });
 
@@ -398,7 +402,7 @@ describe('ExternalApiSection', () => {
       origin_preset: 'nvidia',
     }));
 
-    fireEvent.click(within(card).getByTestId('ext-api-edit-external-api-nvidia'));
+    await chooseCardMenuItem('ext-api-edit-external-api-nvidia');
     expect(screen.getByTestId('ext-api-endpoint')).toHaveValue('https://integrate.api.nvidia.com');
   });
 
@@ -480,7 +484,7 @@ describe('ExternalApiSection', () => {
     ]);
     renderSection();
 
-    fireEvent.click(await screen.findByTestId('ext-api-edit-groq-1'));
+    await chooseCardMenuItem('ext-api-edit-groq-1');
     const keyInput = screen.getByTestId('ext-api-key') as HTMLInputElement;
     expect(keyInput).toHaveValue('••••••••');
     expect(keyInput.readOnly).toBe(true);
@@ -513,7 +517,7 @@ describe('ExternalApiSection', () => {
     })]);
     renderSection();
 
-    fireEvent.click(await screen.findByTestId('ext-api-edit-groq-1'));
+    await chooseCardMenuItem('ext-api-edit-groq-1');
     fireEvent.click(screen.getByText('mcp.custom.replaceValue'));
     const keyInput = screen.getByTestId('ext-api-key') as HTMLInputElement;
     expect(keyInput.readOnly).toBe(false);
@@ -744,7 +748,7 @@ describe('ExternalApiSection', () => {
     testMock.mockImplementationOnce(() => new Promise(resolve => { resolveProbe = resolve; }));
     renderSection();
     fireEvent.click(await screen.findByTestId('ext-api-test-saved-saved-1'));
-    fireEvent.click(screen.getByTestId('ext-api-edit-saved-1'));
+    await chooseCardMenuItem('ext-api-edit-saved-1');
     resolveProbe({ ok: true, status: 'success', models: ['stale-model'], hint: null });
 
     await waitFor(() => expect(screen.getByTestId('ext-api-form')).toBeTruthy());
@@ -805,7 +809,7 @@ describe('ExternalApiSection', () => {
       video_model: 'retired/video-model',
     })]);
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-saved-media'));
+    await chooseCardMenuItem('ext-api-edit-saved-media');
     const video = screen.getByTestId('ext-api-media-video');
     expect(video).toHaveValue('retired/video-model');
 
@@ -875,7 +879,7 @@ describe('ExternalApiSection', () => {
       hint: null,
     });
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-nvidia-saved'));
+    await chooseCardMenuItem('ext-api-edit-nvidia-saved');
     // Retained across edit/reload before any new test runs.
     expect(screen.getByTestId('ext-api-media-image')).toHaveValue('black-forest-labs/flux.1-dev');
 
@@ -1018,7 +1022,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
 
       // First test: the catalogue only — the saved choices must not be called
       // against a connection that has not been validated yet.
@@ -1056,7 +1060,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-tier-status-default')).toHaveAttribute('data-tier-check', 'not_found'));
 
@@ -1108,7 +1112,7 @@ describe('ExternalApiSection', () => {
       listMock.mockResolvedValue([saved]);
       testMock.mockResolvedValue(verified);
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-tier-status-default')).toHaveAttribute('data-tier-check', 'not_found'));
 
@@ -1137,7 +1141,7 @@ describe('ExternalApiSection', () => {
         ],
       });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-test'));
 
       await waitFor(() => expect(screen.getByTestId('ext-api-model-sweep')).toHaveAttribute('data-refused', '3'));
@@ -1156,7 +1160,7 @@ describe('ExternalApiSection', () => {
       testMock.mockReturnValue(new Promise(resolve => { finish = resolve; }));
       testProgressMock.mockResolvedValue({ done: 3, total: 96 });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-test'));
 
       expect(screen.getByTestId('ext-api-testing-all-models')).toHaveTextContent('config.extApi.testingAllModels');
@@ -1186,7 +1190,7 @@ describe('ExternalApiSection', () => {
         ],
       });
       renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-test'));
       await waitFor(() => expect(screen.getByTestId('ext-api-media-image')).not.toBeDisabled());
 
@@ -1205,15 +1209,16 @@ describe('ExternalApiSection', () => {
         'The proxy lists but refuses to serve vertex_ai/claude-sonnet-5 (default tier, HTTP 404)',
         'unreachable_model',
       ));
-      const confirmSpy = vi.fn(() => confirmed);
-      vi.stubGlobal('confirm', confirmSpy);
       const { toast } = renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-save'));
 
-      await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-      expect(String(confirmSpy.mock.calls[0])).toContain('config.extApi.unreachableConfirm');
-      expect(String(confirmSpy.mock.calls[0])).toContain('vertex_ai/claude-sonnet-5');
+      // KT-1925 — asked in a ConfirmDialog rather than window.confirm.
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog.textContent).toContain('config.extApi.unreachableConfirm');
+      expect(dialog.textContent).toContain('vertex_ai/claude-sonnet-5');
+      if (confirmed) await acceptConfirm();
+      else await dismissConfirm();
       await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(calls));
       expect(updateMock.mock.calls[0][1]).not.toHaveProperty('confirm_unreachable_models');
       if (confirmed) {
@@ -1230,14 +1235,11 @@ describe('ExternalApiSection', () => {
     it('turns any other save failure into an error toast without asking', async () => {
       listMock.mockResolvedValue([saved]);
       updateMock.mockRejectedValueOnce(new Error('Alias already used'));
-      const confirmSpy = vi.fn(() => true);
-      vi.stubGlobal('confirm', confirmSpy);
       const { toast } = renderSection();
-      fireEvent.click(await screen.findByTestId('ext-api-edit-acme'));
+      await chooseCardMenuItem('ext-api-edit-acme');
       fireEvent.click(screen.getByTestId('ext-api-save'));
       await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('common.actionFailed'), 'error'));
-      expect(confirmSpy).not.toHaveBeenCalled();
-      vi.unstubAllGlobals();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
     });
   });
 });

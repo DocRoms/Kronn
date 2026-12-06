@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../test/confirmDialog';
 
 vi.mock('../../lib/api', () => ({
   userContext: {
@@ -134,19 +135,19 @@ describe('UserContextEditor', () => {
   it('calls delete after confirmation', async () => {
     mockApi.list.mockResolvedValue([{ name: 'about-me.md', size: 5 }]);
     mockApi.delete.mockResolvedValue(undefined);
-    const original = window.confirm;
-    window.confirm = vi.fn().mockReturnValue(true);
-    try {
-      render(<UserContextEditor />);
-      await waitFor(() => expect(screen.getByText('about-me.md')).toBeInTheDocument());
-      const delBtn = screen.getByLabelText(/userContext.deleteAria.*about-me.md/);
-      fireEvent.click(delBtn);
-      await waitFor(() => {
-        expect(mockApi.delete).toHaveBeenCalledWith('about-me.md');
-      });
-    } finally {
-      window.confirm = original;
-    }
+    render(<UserContextEditor />);
+    await waitFor(() => expect(screen.getByText('about-me.md')).toBeInTheDocument());
+    const delBtn = screen.getByLabelText(/userContext.deleteAria.*about-me.md/);
+    // KT-1925 — red, and asked in a ConfirmDialog naming the file.
+    expect(delBtn).toHaveAttribute('data-variant', 'danger');
+    fireEvent.click(delBtn);
+    await dismissConfirm();
+    expect(mockApi.delete).not.toHaveBeenCalled();
+    fireEvent.click(delBtn);
+    expect((await acceptConfirm()).textContent).toContain('about-me.md');
+    await waitFor(() => {
+      expect(mockApi.delete).toHaveBeenCalledWith('about-me.md');
+    });
   });
 
   it('does NOT delete when confirm is cancelled', async () => {

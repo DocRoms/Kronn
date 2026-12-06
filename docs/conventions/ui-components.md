@@ -433,6 +433,29 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   Green marks a status, never a button. `solidButtons.test.ts` scans the
   stylesheets for another solid or green button; in development,
   `useSolidButtonCheck` warns in the console when a screen shows more than one.
+- **Which variant (KT-1925, Settings and the plugin detail).** primary: at most
+  the one action that applies or tests its section (when two forms of a
+  section can be open together, neither is primary); neutral: the other
+  actions, Cancel included; ghost: Copy, show/hide and pagination; danger:
+  Delete, Reset, Revoke and the like, which also ask in a `ConfirmDialog`
+  (`useConfirm`) — or, where the action already asks for a value first (the
+  age of the API logs to purge, the reason of a revocation), in that prompt,
+  which cancels as a "no". Removing an unsaved row of a form, or an entry an
+  editable list takes back, is not destructive. A control that holds a state
+  (segmented choice, radio, switch, filter chip, disclosure, help trigger) is
+  not a `Button`. The copied families (`.set-icon-btn`, `.set-action-btn`,
+  `.set-danger-btn`, `.set-install-btn`, `.set-btn-secondary`,
+  `.mcp-btn-action`, `.mcp-icon-btn`) are gone; the inventory tests list
+  every former action and fail when one disappears
+  `[src: file: frontend/src/pages/__tests__/SettingsPage.buttons.test.tsx:18]`
+  `[src: file: frontend/src/components/plugins/__tests__/PluginDetailPanel.buttons.test.tsx:28]`.
+  A test answers a `ConfirmDialog` with `acceptConfirm` / `dismissConfirm`
+  `[src: file: frontend/src/test/confirmDialog.ts:11#acceptConfirm]`.
+  A Settings card header holds one action and a « … » `Menu` for the rest
+  ([header kinds](header-kinds.md)); the inventory reads the menu entries
+  too, and a test reaches an entry with `chooseCardMenuItem` (a `MenuItem`
+  takes a `testId`)
+  `[src: file: frontend/src/test/cardMenu.ts:23#chooseCardMenuItem]`.
 - **Text inside a component** goes through `useT()` (`ui.*` keys); the
   caller passes every other label.
 

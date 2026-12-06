@@ -4,6 +4,8 @@ import { modelCatalogApi } from '../../lib/api';
 import { useModelCatalogSnapshot } from '../../hooks/useModelCatalogSnapshot';
 import { useT } from '../../lib/I18nContext';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useConfirm } from '../ui/useConfirm';
 import { catalogModelProvenance } from '../../lib/modelCatalogSelection';
 import { SearchableSelect, type SearchableSelectOption } from '../SearchableSelect';
 import type {
@@ -57,6 +59,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
   sharedCatalog?: ReturnType<typeof useModelCatalogSnapshot>;
 } = {}) {
   const { t } = useT();
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const localCatalog = useModelCatalogSnapshot(!sharedCatalog);
   const catalog = sharedCatalog ?? localCatalog;
   const snapshot = catalog.catalog;
@@ -212,6 +215,9 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
   };
   const remove = async (entry: CatalogModelEntry) => {
     if (mutationPending.current) return;
+    // KT-1925 — a Delete is red and asks first.
+    if (!(await confirm({ title: t('modelCatalog.deleteConfirm', entry.display_alias ?? entry.display_name), confirmLabel: t('common.delete') }))) return;
+    if (mutationPending.current) return;
     mutationPending.current = true;
     setBusy(true);
     setError(null);
@@ -231,6 +237,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
 
   return (
     <section className="set-section set-model-catalog" data-testid="model-catalog-section">
+      {confirmDialog}
       <div className="set-section-header-lg">
         <div>
           <h3>{t('modelCatalog.title')}</h3>
@@ -242,7 +249,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
       {error && <p className="set-hint" data-status="error">{error}</p>}
       {!sharedCatalog && catalog.catalogError && <p className="set-hint" role="alert">
         {t('modelCatalog.loadError')}{' '}
-        <button type="button" className="set-icon-btn" onClick={catalog.refetch}>{t('modelCatalog.reload')}</button>
+        <Button size="sm" onClick={catalog.refetch}>{t('modelCatalog.reload')}</Button>
       </p>}
       {alerts.map(alert => (
         <div
@@ -338,7 +345,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
               </label>
             ))}
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void save()}>{t('common.save')}</Button>
-            <button type="button" className="set-icon-btn" onClick={() => setForm(null)} aria-label={t('common.cancel')}><X size={13} /></button>
+            <IconButton size="sm" variant="neutral" onClick={() => setForm(null)} label={t('common.cancel')} icon={<X size={13} />} />
           </div>
         </div>
       )}
@@ -365,7 +372,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
               <em>{target.models.length}</em>
             </button>
             {!target.runtime_target_id.startsWith('http:') && (
-              <button type="button" className="set-icon-btn" disabled={busy} aria-label={t('modelCatalog.recheck')} onClick={async () => {
+              <IconButton size="sm" disabled={busy} label={t('modelCatalog.recheck')} icon={<RefreshCw size={11} />} onClick={async () => {
                 if (mutationPending.current) return;
                 mutationPending.current = true;
                 setBusy(true);
@@ -374,7 +381,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
                   await modelCatalogApi.refresh({ runtime_target_id: target.runtime_target_id, agent_type: target.agent_type, force: true });
                   await load();
                 } catch (err) { invalidateSnapshot(target.runtime_target_id); setError(String(err)); } finally { mutationPending.current = false; setBusy(false); }
-              }}><RefreshCw size={11} /></button>
+              }} />
             )}
           </span>
         ))}
@@ -471,7 +478,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
                   </td>
                   <td>
                     {(row.model.provenance === 'manual' || row.model.provenance === 'migrated') && (
-                      <button type="button" className="set-icon-btn" disabled={busy} aria-label={t('common.delete')} onClick={() => void remove(row.model)}><Trash2 size={10} /></button>
+                      <IconButton size="sm" variant="danger" disabled={busy} label={t('common.delete')} icon={<Trash2 size={10} />} onClick={() => void remove(row.model)} />
                     )}
                   </td>
                 </tr>
@@ -479,27 +486,28 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
             </tbody>
           </table>
           {shownRows.length < visibleRows.length && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               className="set-model-catalog-more"
               onClick={() => setPaging({ key: pagingKey, count: shownCount + PAGE_SIZE })}
               data-testid="model-catalog-more"
             >
               {t('modelCatalog.showMore', visibleRows.length - shownRows.length)}
-            </button>
+            </Button>
           )}
         </div>
       )}
       <div className="set-model-catalog-footer">
-        <button
-          type="button"
-          className="set-model-catalog-add"
+        <Button
+          size="sm"
+          icon={<Plus size={11} />}
           onClick={openCreate}
           title={t('modelCatalog.addHint')}
           data-testid="model-catalog-add"
         >
-          <Plus size={11} /> {t('modelCatalog.add')}
-        </button>
+          {t('modelCatalog.add')}
+        </Button>
         {models.length > 0 && (
         <p className="set-hint">
           {visibleRows.length === models.length

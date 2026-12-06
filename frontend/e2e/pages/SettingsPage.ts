@@ -23,6 +23,11 @@ export class SettingsPage {
   /** Agent settings live in a folded card; opening it never changes access. */
   async openAgentConfiguration(agentType: string): Promise<Locator> {
     const toggle = this.page.getByTestId(`agent-configure-${agentType}`);
+    const menu = this.page.getByTestId(`agent-menu-${agentType}`);
+    await toggle.or(menu).first().waitFor({ state: 'visible' });
+    // KT-1925 (owner) — Configure is the header's action of an installed agent;
+    // on one runnable through npx only, Install is, and Configure is in « … ».
+    if (!(await toggle.isVisible())) await menu.click();
     await toggle.waitFor({ state: 'visible' });
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
       await toggle.click();
@@ -97,9 +102,11 @@ export class SettingsPage {
     return card.getByRole('link', { name: /Source/i });
   }
 
-  /** "See more" / "See less" toggle button on the card body. */
+  /** "See more" / "See less" toggle button on the card body. By role and
+   *  name (KT-1925: it is a ghost Button now, no own class), and the name
+   *  matches both labels so the locator survives the flip. */
   seeMoreButton(card: Locator): Locator {
-    return card.locator('.set-see-more-btn');
+    return card.getByRole('button', { name: /^(Voir plus|Voir moins|See more|See less)$/i });
   }
 
   /** Italic attribution text rendered by AttributedDescription helper. Matches

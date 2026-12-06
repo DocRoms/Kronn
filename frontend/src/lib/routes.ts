@@ -200,7 +200,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   {
     id: 'settings-media', page: 'agents', title: 'settings.sections.media',
     fields: [
-      'comfyui.settings.endpoint', 'comfyui.settings.installDir', 'comfyui.settings.steps', 'comfyui.settings.cfg',
+      'comfyui.title', 'comfyui.settings.endpoint', 'comfyui.settings.installDir', 'comfyui.settings.steps', 'comfyui.settings.cfg',
       'comfyui.settings.denoise', 'comfyui.settings.sampler', 'comfyui.settings.scheduler', 'media.references.limit',
     ],
   },

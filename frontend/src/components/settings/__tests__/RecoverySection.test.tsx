@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { config } = vi.hoisted(() => ({
   config: {
@@ -395,28 +396,28 @@ describe('RecoverySection', () => {
   it('deletes a verified set-aside file after a confirmation, then refreshes', async () => {
     config.getRecoveryStatus.mockResolvedValueOnce(setAside(true, null)).mockResolvedValue({ configured: false, set_aside_files: [] });
     config.deleteSetAsideFile.mockResolvedValue(undefined);
-    const confirmSpy = vi.fn().mockReturnValue(true);
-    window.confirm = confirmSpy as never;
     render(<RecoverySection toast={toast} t={t} />);
     const button = await screen.findByTestId('recovery-set-aside-delete-config.toml.corrupt.1') as HTMLButtonElement;
     expect(button.disabled).toBe(false);
+    // KT-1925 — red, and asked in a ConfirmDialog.
+    expect(button).toHaveAttribute('data-variant', 'danger');
     fireEvent.click(button);
+    await acceptConfirm();
     await waitFor(() => expect(config.deleteSetAsideFile).toHaveBeenCalledWith('config.toml.corrupt.1'));
     await waitFor(() => expect(screen.queryByTestId('recovery-set-aside-files')).toBeNull());
   });
 
   it('does nothing when the confirmation is declined, and shows a refusal from the backend', async () => {
     config.getRecoveryStatus.mockResolvedValue(setAside(true, null));
-    const confirmSpy = vi.fn().mockReturnValue(false);
-    window.confirm = confirmSpy as never;
     render(<RecoverySection toast={toast} t={t} />);
     const button = await screen.findByTestId('recovery-set-aside-delete-config.toml.corrupt.1');
     fireEvent.click(button);
+    await dismissConfirm();
     expect(config.deleteSetAsideFile).not.toHaveBeenCalled();
 
-    confirmSpy.mockReturnValue(true);
     config.deleteSetAsideFile.mockRejectedValue(new Error('1 credential(s) in the file are not in the encrypted store'));
     fireEvent.click(button);
+    await acceptConfirm();
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('not in the encrypted store'), 'error'));
   });
 });

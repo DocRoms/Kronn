@@ -4,6 +4,7 @@ import { config as configApi } from '../../lib/api';
 import { COMMON_TIMEZONES } from '../../lib/watchTrigger';
 import type { ToastFn } from '../../hooks/useToast';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
+import { IconButton } from '../ui/IconButton';
 
 interface Props {
   toast: ToastFn;
@@ -69,9 +70,7 @@ export function TimezoneSetting({ toast, t }: Props) {
         <datalist id="settings-timezone-zones">
           {COMMON_TIMEZONES.map(zone => <option key={zone} value={zone} />)}
         </datalist>
-        <button className="set-icon-btn" aria-label={t('config.timezoneSave')} onClick={() => void save()}>
-          <Save size={11} />
-        </button>
+        <IconButton variant="neutral" label={t('config.timezoneSave')} icon={<Save size={11} />} onClick={() => void save()} />
       </div>
       {error && <div className="set-hint-xs text-error" role="alert">{error}</div>}
       <div className="set-hint-xs">{t('config.timezoneHint', detected ?? 'UTC')}</div>

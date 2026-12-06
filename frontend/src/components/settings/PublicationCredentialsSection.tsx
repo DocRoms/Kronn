@@ -11,6 +11,9 @@ import { publicationCredentials as api } from '../../lib/api';
 import type { GrantRole, HumanCredential } from '../../types/generated';
 import './PublicationCredentials.css';
 import type { ToastFn } from '../../hooks/useToast';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 interface Props {
@@ -40,6 +43,7 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
   // MINTS A SECRET that is one secret too many, so the gate is a ref, which
   // changes now.
   const inFlight = useRef(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   /// Run `work` at most once at a time, whatever the event loop does.
   const once = useCallback(async (work: () => Promise<void>) => {
@@ -134,7 +138,11 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
   /// that door is a `recover-admin-secret` file in the private directory,
   /// honoured at the next boot.
   const rotateAdmin = async () => {
-    if (!window.confirm(t('settings.credentials.rotateAdminConfirm'))) return;
+    if (!(await confirm({
+      title: t('settings.credentials.rotateAdmin'),
+      message: t('settings.credentials.rotateAdminConfirm'),
+      confirmLabel: t('settings.credentials.rotateAdmin'),
+    }))) return;
     await once(async () => {
       try {
         const { path } = await api.rotateAdmin(authority.trim());
@@ -171,6 +179,7 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
         <KeyRound size={18} aria-hidden="true" /> {t('settings.credentials.title')}
       </h2>
       <p className="settings-hint">{t('settings.credentials.intro')}</p>
+      {confirmDialog}
 
       {relocated && (
         <div className="settings-callout" role="status">
@@ -204,9 +213,10 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
               onChange={(event) => setAuthority(event.target.value)}
               placeholder={t('settings.credentials.authorityPlaceholder')}
             />
-            <button type="submit" disabled={busy || !authority.trim()}>
+            {/* KT-1925 — locked, unlocking is the section's one solid action. */}
+            <Button type="submit" variant="primary" size="sm" disabled={busy || !authority.trim()}>
               {t('settings.credentials.unlock')}
-            </button>
+            </Button>
             <p className="settings-hint">{t('settings.credentials.authorityHint')}</p>
           </form>
           {/* The operator who cannot get past this form is exactly the one no
@@ -240,9 +250,10 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
                 {t('settings.credentials.role.orchestrator')}
               </option>
             </select>
-            <button type="submit" disabled={busy || !label.trim()}>
+            {/* Unlocked, enrolling a credential is the one solid action. */}
+            <Button type="submit" variant="primary" size="sm" disabled={busy || !label.trim()}>
               {t('settings.credentials.enrol')}
-            </button>
+            </Button>
           </form>
 
           {minted && (
@@ -251,13 +262,12 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
                 <strong>{t('settings.credentials.mintedOnce', minted.label)}</strong>
               </p>
               <code>{minted.secret}</code>
-              <button
-                type="button"
+              <IconButton
+                size="sm"
+                label={t('settings.credentials.copy')}
+                icon={copied ? <Check size={14} /> : <Copy size={14} />}
                 onClick={copySecret}
-                aria-label={t('settings.credentials.copy')}
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-              </button>
+              />
               <p className="settings-hint">{t('settings.credentials.mintedHint')}</p>
             </div>
           )}
@@ -288,22 +298,23 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
                       : t('settings.credentials.stateLive')}
                   </td>
                   <td>
-                    <button
-                      type="button"
+                    <IconButton
+                      size="sm"
+                      variant="neutral"
+                      label={t('settings.credentials.rotate', credential.label)}
+                      icon={<RotateCw size={14} />}
                       onClick={() => rotate(credential)}
                       disabled={busy || Boolean(credential.revoked_at)}
-                      aria-label={t('settings.credentials.rotate', credential.label)}
-                    >
-                      <RotateCw size={14} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
+                    />
+                    {/* KT-1925 — red; its reason prompt is the confirmation (cancelling it revokes nothing). */}
+                    <IconButton
+                      size="sm"
+                      variant="danger"
+                      label={t('settings.credentials.revoke', credential.label)}
+                      icon={<ShieldOff size={14} />}
                       onClick={() => revoke(credential)}
                       disabled={busy || Boolean(credential.revoked_at)}
-                      aria-label={t('settings.credentials.revoke', credential.label)}
-                    >
-                      <ShieldOff size={14} aria-hidden="true" />
-                    </button>
+                    />
                   </td>
                 </tr>
               ))}
@@ -311,10 +322,10 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
           </table>
 
           <div className="settings-row">
-            <button type="button" onClick={rotateAdmin} disabled={busy}>
-              <RotateCw size={14} aria-hidden="true" />{' '}
+            {/* Rotating the bootstrap secret revokes the one typed above: red, and confirmed. */}
+            <Button variant="danger" size="sm" icon={<RotateCw size={14} />} onClick={rotateAdmin} disabled={busy}>
               {t('settings.credentials.rotateAdmin')}
-            </button>
+            </Button>
             <p className="settings-hint">{t('settings.credentials.rotateAdminHint')}</p>
           </div>
         </>

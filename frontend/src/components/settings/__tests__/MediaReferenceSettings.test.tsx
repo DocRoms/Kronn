@@ -33,16 +33,16 @@ describe('model reference settings', () => {
     open();
     await screen.findByText('media.references.unknown');
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '3' } });
-    fireEvent.click(screen.getByText('media.references.save'));
+    fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
     await screen.findByText('media.references.effective:3');
     expect(api.setReferenceLimit).toHaveBeenCalledWith({ connection_id: 'conn', model: 'model-a', modality: 'image', max_input_references: 3 });
     api.setReferenceLimit.mockResolvedValue(envelope(0, 0));
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '0' } });
-    fireEvent.click(screen.getByText('media.references.save'));
+    fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
     await screen.findByText('media.references.effective:0');
     api.setReferenceLimit.mockResolvedValue(envelope(null));
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '' } });
-    fireEvent.click(screen.getByText('media.references.save'));
+    fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
     await screen.findByText('media.references.unknown');
     expect(api.setReferenceLimit).toHaveBeenLastCalledWith(expect.objectContaining({ max_input_references: null }));
   });
@@ -54,13 +54,13 @@ describe('model reference settings', () => {
     open();
     await screen.findByText('media.references.unknown');
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '65' } });
-    expect(screen.getByText('media.references.save')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'media.references.save' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '3' } });
-    act(() => { fireEvent.click(screen.getByText('media.references.save')); fireEvent.click(screen.getByText('media.references.save')); });
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'media.references.save' })); fireEvent.click(screen.getByRole('button', { name: 'media.references.save' })); });
     expect(api.setReferenceLimit).toHaveBeenCalledTimes(1);
     await act(async () => { reject(new Error('The workflow accepts at most 1 image')); });
     expect(screen.getByRole('alert')).toHaveTextContent('at most 1');
-    expect(screen.getByText('media.references.save')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'media.references.save' })).toBeEnabled();
   });
 
   it('does not apply capabilities for a changed model', async () => {
@@ -68,7 +68,7 @@ describe('model reference settings', () => {
     render(<MediaReferenceSettings connectionId="conn" model="model-a" modality="image" t={t} />);
     open();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('media.references.modelChanged'));
-    expect(screen.getByText('media.references.save')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'media.references.save' })).toBeDisabled();
   });
 
   it('shows the missing ComfyUI dependency and its official installation guide', async () => {

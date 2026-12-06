@@ -18,6 +18,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { agentsApi, configApi, debugApi, fetchHealth } = vi.hoisted(() => ({
   agentsApi: {
@@ -227,8 +228,14 @@ describe('DebugSection — actions', () => {
     await waitFor(() => expect(debugApi.getLogs).toHaveBeenCalled());
     debugApi.getLogs.mockClear();
 
-    const clearBtn = screen.getByText(/settings\.debugLogsClear/);
+    const clearBtn = screen.getByRole('button', { name: 'settings.debugLogsClear' });
+    // KT-1925 — clearing is red and asks first.
+    expect(clearBtn).toHaveAttribute('data-variant', 'danger');
     await act(async () => { fireEvent.click(clearBtn); });
+    await dismissConfirm();
+    expect(debugApi.clearLogs).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(clearBtn); });
+    await acceptConfirm();
 
     await waitFor(() => expect(debugApi.clearLogs).toHaveBeenCalled());
     await waitFor(() => expect(debugApi.getLogs).toHaveBeenCalled());
@@ -239,8 +246,9 @@ describe('DebugSection — actions', () => {
     renderCard();
     await waitFor(() => expect(debugApi.getLogs).toHaveBeenCalled());
 
-    const clearBtn = screen.getByText(/settings\.debugLogsClear/);
+    const clearBtn = screen.getByRole('button', { name: 'settings.debugLogsClear' });
     await act(async () => { fireEvent.click(clearBtn); });
+    await acceptConfirm();
 
     await waitFor(() => expect(screen.getByText(/cannot clear/)).toBeDefined());
   });

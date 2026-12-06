@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const mocks = vi.hoisted(() => ({ origins: vi.fn(), change: vi.fn() }));
 vi.mock('../../../lib/api', () => ({ config: { getEmbedOrigins: mocks.origins, changeEmbedOrigins: mocks.change } }));
@@ -75,7 +76,14 @@ describe('ExternalContentSection', () => {
     render(<ExternalContentSection toast={toast} />);
     await waitFor(() => expect(listed()).toHaveLength(2));
     const row = document.querySelector('[data-origin="https://suno.com"]')!;
-    fireEvent.click(row.querySelector('button')!);
+    const revoke = row.querySelector('button')!;
+    // KT-1925 — revoking is red and asks first, naming the site.
+    expect(revoke).toHaveAttribute('data-variant', 'danger');
+    fireEvent.click(revoke);
+    await dismissConfirm();
+    expect(mocks.change).not.toHaveBeenCalled();
+    fireEvent.click(revoke);
+    expect((await acceptConfirm()).textContent).toContain('https://suno.com');
     await waitFor(() => expect(listed()).toEqual(['https://player.example.com']));
     expect(mocks.change).toHaveBeenCalledWith({ add: [], remove: ['https://suno.com'] });
   });

@@ -110,34 +110,8 @@
   margin-top: var(--kr-sp-2);
 }
 
-/* ── Scan / action buttons ──────────────────────────────── */
-.mcp-btn-action {
-  padding: 7px var(--kr-sp-7);
-  border-radius: var(--kr-r-md);
-  border: 1px solid var(--kr-accent-border);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent);
-  cursor: pointer;
-  font-size: var(--kr-fs-base);
-  font-family: inherit;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-}
-
-/* ── Icon button ────────────────────────────────────────── */
-.mcp-icon-btn {
-  background: none;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-sm);
-  padding: var(--kr-sp-2) var(--kr-sp-4);
-  color: var(--kr-text-tertiary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  font-size: var(--kr-fs-sm);
-}
+/* KT-1925 — the copied .mcp-btn-action / .mcp-icon-btn families are gone:
+   plugin actions are Button / IconButton (components/ui) with a variant. */
 
 /* ── Card ───────────────────────────────────────────────── */
 .mcp-card {
@@ -786,7 +760,7 @@
   margin: var(--kr-sp-2) 0 0;
 }
 
-.mcp-token-refused .mcp-btn-action {
+.mcp-token-refused .ui-button {
   margin-top: var(--kr-sp-3);
 }
 
@@ -1039,7 +1013,7 @@
   .mcp-project-overview-header { align-items: stretch; flex-direction: column; margin: calc(-1 * var(--kr-sp-4)) calc(-1 * var(--kr-sp-4)) var(--kr-sp-5); padding: 14px; }
   .mcp-project-summary { display: grid; grid-template-columns: 1fr; gap: var(--kr-sp-2); }
   .mcp-project-actions { width: 100%; justify-content: stretch; }
-  .mcp-project-actions .mcp-btn-action { min-width: 0; flex: 1 1 100%; justify-content: center; }
+  .mcp-project-actions .ui-button { min-width: 0; flex: 1 1 100%; justify-content: center; }
   .mcp-access-lanes { grid-template-columns: minmax(0, 1fr); }
   .mcp-access-card-heading { align-items: flex-start; flex-direction: column; }
 }
@@ -1258,11 +1232,7 @@
 }
 
 .mcp-context-btn {
-  padding: 3px 5px;
-  margin-left: -1px;
-  border-left: none;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+  margin-left: 2px;
 }
 
 .mcp-more-projects-btn {
@@ -1586,8 +1556,6 @@
 .mcp-autodiscovery-banner-cta {
   flex-shrink: 0;
   align-self: center;
-  color: var(--kr-info, #60a5fa);
-  border-color: rgba(var(--kr-info-rgb, 96, 165, 250), 0.35);
 }
 
 /* ── 0.8.6 (#33 fix 2026-05-21) Export-as-JSON modal ──────

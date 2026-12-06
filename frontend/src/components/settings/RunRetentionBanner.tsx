@@ -5,6 +5,7 @@ import { useT } from '../../lib/I18nContext';
 import { safeGetItem, safeSetItem } from '../../lib/safeStorage';
 import { settingsSectionPath } from '../../lib/routes';
 import { AppLink } from '../AppLink';
+import { Button } from '../ui/Button';
 import './RunRetentionBanner.css';
 
 export const RUN_RETENTION_BANNER_KEY = 'kronn:runRetentionBannerDismissed';
@@ -72,9 +73,9 @@ export function RunRetentionBanner({ retentionDays, onOpenSetting }: Props) {
           <AppLink className="rr-btn" to={settingsSectionPath(RETENTION_FOCUS_TARGET)} onNavigate={onOpenSetting}>
             {t('config.runRetentionBannerOpen')}
           </AppLink>
-          <button type="button" className="rr-btn" onClick={dismiss}>
-            <X size={12} aria-hidden="true" /> {t('config.runRetentionBannerDismiss')}
-          </button>
+          <Button size="sm" variant="ghost" icon={<X size={12} />} onClick={dismiss}>
+            {t('config.runRetentionBannerDismiss')}
+          </Button>
         </div>
       </div>
     </section>

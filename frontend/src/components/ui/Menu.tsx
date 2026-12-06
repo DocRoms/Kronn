@@ -29,6 +29,8 @@ export interface MenuItem {
   /** The heading of the group the item belongs to. Consecutive items with
    *  the same heading form one labelled group. */
   group?: string;
+  /** `data-testid` of the item. */
+  testId?: string;
 }
 
 export interface MenuProps<L extends string = string> {
@@ -248,6 +250,7 @@ function MenuEntry({ entry, index, destructive, separated, setRef, onChoose }: {
         data-destructive={destructive || undefined}
         disabled={entry.disabled}
         title={entry.hint}
+        data-testid={entry.testId}
         onClick={() => onChoose(entry)}
       >
         {checkable && (

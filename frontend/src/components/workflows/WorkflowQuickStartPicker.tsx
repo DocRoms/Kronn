@@ -17,6 +17,7 @@ import type {
   QuickStartComplexity,
 } from '../../lib/workflow-quick-start';
 import { filterQuickStart, quickStartStepsPreview } from '../../lib/workflow-quick-start';
+import { IconButton } from '../ui/IconButton';
 
 export interface WorkflowQuickStartPickerProps {
   /** Pre-built catalogue from `buildQuickStartCatalogue`. */
@@ -113,15 +114,13 @@ export function WorkflowQuickStartPicker({
         <Sparkles size={14} className="text-accent" />
         <span className="wf-quickstart-title">{t('wiz.quickstart.title')}</span>
         <span className="wf-quickstart-hint">{t('wiz.quickstart.hint')}</span>
-        <button
-          type="button"
-          className="mcp-icon-btn"
+        <IconButton
+          size="sm"
+          label={t('wiz.quickstart.collapse')}
+          icon={<X size={12} />}
           onClick={() => setOpen(false)}
-          aria-label={t('wiz.quickstart.collapse')}
           style={{ marginLeft: 'auto' }}
-        >
-          <X size={12} />
-        </button>
+        />
       </header>
 
       <div className="wf-quickstart-controls">

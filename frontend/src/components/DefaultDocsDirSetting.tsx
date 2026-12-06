@@ -4,6 +4,7 @@ import { BookOpen } from 'lucide-react';
 import { config as configApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { Button } from './ui/Button';
 
 interface Props {
   t: (key: string, ...args: (string | number)[]) => string;
@@ -61,15 +62,14 @@ export function DefaultDocsDirSetting({ t }: Props) {
           onKeyDown={e => { if (e.key === 'Enter' && !unchanged) void save(); }}
           data-testid="default-docs-dir-input"
         />
-        <button
-          type="button"
-          className="set-icon-btn text-accent"
+        <Button
+          size="sm"
           disabled={!loaded || unchanged}
           onClick={() => void save()}
           data-testid="default-docs-dir-save"
         >
           {t('common.save')}
-        </button>
+        </Button>
       </div>
       {error && <p role="alert" className="default-docs-dir-error">{error}</p>}
     </div>

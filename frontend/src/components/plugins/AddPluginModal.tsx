@@ -9,6 +9,7 @@ import { RegistryKindBadge } from './PluginKindBadge';
 import { pluginCredentialKeys, pluginCredentialKind } from '../../lib/pluginCredentials';
 import { CustomApiForm } from './CustomApiForm';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import type { McpPageState } from './useMcpPageState';
 
@@ -197,9 +198,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
         <h3 id="mcp-add-modal-title" className="mcp-add-title">
           {addMcpSelected ? t('mcp.configure', selectedDef?.name ?? addMcpLabel) : t('mcp.addTitle')}
         </h3>
-        <button type="button" className="mcp-icon-btn" onClick={resetAddMcp} aria-label={t('common.close')}>
-          <X size={14} />
-        </button>
+        <IconButton size="sm" label={t('common.close')} icon={<X size={14} />} onClick={resetAddMcp} />
       </div>
 
       {!addMcpSelected ? (
@@ -579,9 +578,9 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
             <Button variant="primary" icon={<Check />} onClick={handleAddMcpFromRegistry}>
               {t('mcp.addBtn')}
             </Button>
-            <button className="mcp-btn-action" onClick={() => setAddMcpSelected(null)}>
+            <Button onClick={() => setAddMcpSelected(null)}>
               {t('mcp.back')}
-            </button>
+            </Button>
           </div>
         </>
       )}

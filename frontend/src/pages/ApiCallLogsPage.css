@@ -112,23 +112,6 @@
   cursor: pointer;
 }
 
-.api-call-logs-refresh-btn {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  padding: 6px 12px;
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-  cursor: pointer;
-}
-
-.api-call-logs-refresh-btn:hover {
-  border-color: var(--kr-accent-border);
-}
-
 /* ── Table ───────────────────────────────────────────────── */
 
 .api-call-logs-body {

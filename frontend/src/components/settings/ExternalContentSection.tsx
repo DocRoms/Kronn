@@ -6,6 +6,8 @@ import { normalizeEmbedOrigin } from '../../lib/live-page-embeds';
 import { changeEmbedAllowedOrigins, useEmbedAllowedOrigins } from '../../hooks/useEmbedAllowedOrigins';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import type { ToastFn } from '../../hooks/useToast';
+import { Button } from '../ui/Button';
+import { useConfirm } from '../ui/useConfirm';
 
 export const EXTERNAL_CONTENT_SECTION_ID = 'settings-artifacts';
 
@@ -23,6 +25,7 @@ export interface EmbedOriginPrefill {
  */
 export function ExternalContentSection({ prefill, toast }: { prefill?: EmbedOriginPrefill | null; toast: ToastFn }) {
   const { t } = useT();
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const allowed = useEmbedAllowedOrigins();
   const [draft, setDraft] = useState('');
   const card = useRef<HTMLDivElement>(null);
@@ -66,6 +69,7 @@ export function ExternalContentSection({ prefill, toast }: { prefill?: EmbedOrig
   const list = allowed ? [...allowed] : [];
   return (
     <div id={EXTERNAL_CONTENT_SECTION_ID} ref={card} className="set-card" data-testid="settings-external-content">
+      {confirmDialog}
       <div className="set-section">
         <div className="flex-row gap-6 set-section-header-lg">
           <AppWindow size={14} className="text-accent" />
@@ -96,15 +100,9 @@ export function ExternalContentSection({ prefill, toast }: { prefill?: EmbedOrig
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }}
           />
-          <button
-            type="button"
-            className="set-icon-btn text-accent"
-            style={{ padding: '4px 8px' }}
-            disabled={!normalized || duplicate}
-            onClick={add}
-          >
-            <Plus size={12} /> {t('common.add')}
-          </button>
+          <Button size="sm" icon={<Plus size={12} />} disabled={!normalized || duplicate} onClick={add}>
+            {t('common.add')}
+          </Button>
         </div>
         <p id="settings-embed-origin-status" className="text-sm mt-2" role="status" data-testid="settings-embed-origin-status">
           {problem
@@ -117,14 +115,18 @@ export function ExternalContentSection({ prefill, toast }: { prefill?: EmbedOrig
           {list.map(origin => (
             <div key={origin} className="flex-row gap-4 py-2" data-origin={origin}>
               <code className="set-code text-sm flex-1 truncate">{origin}</code>
-              <button
-                type="button"
-                className="set-icon-btn"
-                style={{ padding: '2px 6px' }}
-                onClick={() => void apply({ remove: [origin] })}
+              {/* KT-1925 — a Revoke is red and asks first. */}
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<Trash2 size={10} />}
+                onClick={async () => {
+                  if (!(await confirm({ title: t('settings.embeds.revokeConfirm', origin), confirmLabel: t('settings.embeds.revoke') }))) return;
+                  void apply({ remove: [origin] });
+                }}
               >
-                <Trash2 size={10} className="text-error" style={{ opacity: 0.6 }} /> {t('settings.embeds.revoke')}
-              </button>
+                {t('settings.embeds.revoke')}
+              </Button>
             </div>
           ))}
         </div>

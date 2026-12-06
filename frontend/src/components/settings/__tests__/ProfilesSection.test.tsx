@@ -17,6 +17,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { profiles } = vi.hoisted(() => ({
   profiles: {
@@ -132,32 +133,30 @@ describe('ProfilesSection — delete (cascade-safe)', () => {
     // JSDOM doesn't ship a `window.confirm` ; assign one directly
     // (cleared in afterEach via the cleanup of the global stub).
     const toast = vi.fn();
-    const confirmFn = vi.fn().mockReturnValue(true);
-    window.confirm = confirmFn as never;
     await mountProfiles(toast);
     const delBtn = screen.getByLabelText('common.delete');
+    expect(delBtn).toHaveAttribute('data-variant', 'danger');
     await act(async () => { fireEvent.click(delBtn); });
-    expect(confirmFn).toHaveBeenCalledWith('profiles.deleteConfirm');
+    const dialog = await acceptConfirm();
+    expect(dialog.textContent).toContain('profiles.deleteConfirm');
     await waitFor(() => expect(profiles.delete).toHaveBeenCalledWith('p-custom-1'));
     expect(toast).toHaveBeenCalledWith('common.delete', 'success');
   });
 
   it('cancelling the confirm() dialog skips the API call', async () => {
     const toast = vi.fn();
-    const confirmFn = vi.fn().mockReturnValue(false);
-    window.confirm = confirmFn as never;
     await mountProfiles(toast);
     fireEvent.click(screen.getByLabelText('common.delete'));
-    expect(confirmFn).toHaveBeenCalled();
+    await dismissConfirm();
     expect(profiles.delete).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
   });
 
   it('removes the deleted profile from the rendered list', async () => {
-    window.confirm = vi.fn().mockReturnValue(true) as never;
     await mountProfiles();
     expect(screen.getByText('QA Lead')).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByLabelText('common.delete')); });
+    await acceptConfirm();
     await waitFor(() => expect(screen.queryByText('QA Lead')).toBeNull());
   });
 });
