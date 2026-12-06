@@ -19,14 +19,19 @@ test-support = ["kronn-l0/test-support", "kronn-l1/test-support"]
 [dependencies]
 kronn-l0 = { path = "../l0", default-features = false }
 kronn-l1 = { path = "../l1", default-features = false }
+anyhow = { workspace = true }
 fs2 = { workspace = true }
 inventory = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml = { workspace = true }
 sha2 = { workspace = true }
 tokio-util = { workspace = true }
+toml = { workspace = true }
 tracing = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
