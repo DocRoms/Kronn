@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Leaf, ExternalLink, Loader2, Info, X, Square, ChevronDown, ChevronUp, ArrowUpCircle, Copy } from 'lucide-react';
+import { Leaf, ExternalLink, Loader2, Info, X, Square, ChevronDown, ChevronUp } from 'lucide-react';
 import { rtk as rtkApi, agents as agentsApi } from '../../lib/api';
 import type { AgentDetection, RtkVersionInfo } from '../../types/generated';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
@@ -10,6 +10,7 @@ import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useT } from '../../lib/I18nContext';
 import { usePlural } from './usePlural';
+import { UpdateCommandModal, UpdatePill, type UpdateRelease } from './UpdateCommand';
 
 interface CompressionSectionProps {
   agents: AgentDetection[];
@@ -30,7 +31,8 @@ interface CompressionSectionProps {
 // "no RTK" cost warning). Mirrors `rtk_flag_for` in backend/src/api/rtk.rs.
 
 const RTK_GITHUB_URL = 'https://github.com/rtk-ai/rtk';
-const RTK_INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/main/install.sh | sh';
+// The script lives on `master`; the `main` URL answers 404 (KT-1956).
+const RTK_INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh';
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -136,6 +138,15 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
 
   const visibleSavings = rtkBinaryAvailable ? savings : null;
   const visibleVersionInfo = versionInfo;
+  const rtkRelease: UpdateRelease | null = visibleVersionInfo?.update_available && visibleVersionInfo.installed
+    ? {
+        tool: 'RTK',
+        installed: visibleVersionInfo.installed,
+        latest: visibleVersionInfo.latest_known,
+        checkError: visibleVersionInfo.check_error,
+        command: visibleVersionInfo.update_command,
+      }
+    : null;
 
   const handleActivate = async () => {
     setActivating(true);
@@ -261,21 +272,9 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               <ContextHelp title={t('config.rtk.sobrietyTitle')}>
                 <p>{t('config.rtk.sobrietyBody')}</p>
               </ContextHelp>
-              {/* Freshness pill — only shown when the backend confirms
-               *  installed < latest_known under lenient semver. Click
-               *  opens a small modal with a copyable upgrade command
-               *  (RTK install.sh is idempotent — re-runs upgrade). */}
-              {rtkBinaryAvailable && visibleVersionInfo?.update_available && visibleVersionInfo.installed && (
-                <button
-                  type="button"
-                  className="set-compression-update-pill"
-                  onClick={() => setShowUpdateModal(true)}
-                  aria-label={t('config.rtk.updateAvailableAria', visibleVersionInfo.installed, visibleVersionInfo.latest_known ?? '?')}
-                  title={t('config.rtk.updateAvailableTitle', visibleVersionInfo.installed, visibleVersionInfo.latest_known ?? '?')}
-                >
-                  <ArrowUpCircle size={10} />
-                  <span>{t('config.rtk.updateAvailable', visibleVersionInfo.latest_known ?? '?')}</span>
-                </button>
+              {/* Shown only when the backend finds installed < latest known. */}
+              {rtkBinaryAvailable && rtkRelease && (
+                <UpdatePill release={rtkRelease} onOpen={() => setShowUpdateModal(true)} testId="rtk-update-pill" />
               )}
             </div>
             <p className="set-compression-explainer">{t('config.rtk.explainer')}</p>
@@ -284,14 +283,6 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
                 <span>{t('config.rtkVersion', visibleVersionInfo.installed ?? t('config.versionUnknown'), visibleVersionInfo.latest_known ?? t('config.versionUnknown'))}</span>
                 {visibleVersionInfo.check_error && <p role="status">{t('config.releaseCheckFailed', visibleVersionInfo.check_error)}</p>}
                 <p>{visibleVersionInfo.checked_at ? t('config.releaseCheckedAt', visibleVersionInfo.checked_at) : t('config.releaseNotChecked')}</p>
-              </div>
-            )}
-            {visibleVersionInfo?.ccusage && (
-              <div className="set-compression-explainer">
-                <span>{t('config.ccusageVersion', visibleVersionInfo.ccusage.installed ?? t('config.versionUnknown'), visibleVersionInfo.ccusage.latest ?? t('config.versionUnknown'))}</span>
-                {visibleVersionInfo.ccusage.update_available ? ` · ${t('config.updateAvailable')}` : ''}
-                {visibleVersionInfo.ccusage.check_error && <p role="status">{t('config.releaseCheckFailed', visibleVersionInfo.ccusage.check_error)}</p>}
-                <p>{visibleVersionInfo.ccusage.checked_at ? t('config.releaseCheckedAt', visibleVersionInfo.ccusage.checked_at) : t('config.releaseNotChecked')}</p>
               </div>
             )}
             {versionRequestFailed && <p role="status">{t('config.releaseCheckRequestFailed')}</p>}
@@ -417,41 +408,8 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
         </div>
       </div>
 
-      {showUpdateModal && visibleVersionInfo && (
-        <div className="dash-modal-overlay" onClick={() => setShowUpdateModal(false)}>
-          <div
-            className="dash-modal set-compression-modal"
-            onClick={e => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="rtk-update-title"
-            onKeyDown={e => { if (e.key === 'Escape') setShowUpdateModal(false); }}
-          >
-            <div className="dash-modal-header">
-              <h3 id="rtk-update-title" className="dash-modal-title">
-                {t('config.rtk.updateModalTitle')}
-              </h3>
-              <IconButton onClick={() => setShowUpdateModal(false)} label={t('common.close')} icon={<X size={16} />} />
-            </div>
-            <div className="set-compression-modal-body">
-              <p>
-                {t('config.rtk.updateModalBody',
-                  visibleVersionInfo.installed ?? '?',
-                  visibleVersionInfo.latest_known ?? '?')}
-              </p>
-              <div className="set-compression-install-label">{t('config.rtk.installCommand')}</div>
-              <pre className="set-compression-install-cmd">{visibleVersionInfo.update_command}</pre>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<Copy size={12} />}
-                onClick={() => navigator.clipboard.writeText(visibleVersionInfo.update_command).catch(() => {})}
-              >
-                {t('common.copy')}
-              </Button>
-            </div>
-          </div>
-        </div>
+      {showUpdateModal && rtkRelease && (
+        <UpdateCommandModal release={rtkRelease} onClose={() => setShowUpdateModal(false)} />
       )}
 
       {showInstallModal && (

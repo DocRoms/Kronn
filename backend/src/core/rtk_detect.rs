@@ -29,23 +29,30 @@ use std::path::{Path, PathBuf};
 /// natively (Tauri/CLI, where `$PATH` already is the host). Mirrors the
 /// host-aware agent detection.
 pub fn rtk_binary_available() -> bool {
+    rtk_executable().is_some()
+}
+
+/// Where the host's `rtk` resolves, under the same rules as
+/// [`rtk_binary_available`]; the upgrade command is read from it (KT-1956).
+pub fn rtk_executable() -> Option<std::path::PathBuf> {
     if crate::core::env::is_docker() {
         return crate::core::child_env::var("KRONN_HOST_BIN")
-            .map(|hb| {
-                std::env::split_paths(&hb).any(|dir| {
-                    let p = dir.join("rtk");
-                    // `exists()` follows symlinks. A Homebrew-installed `rtk` is a
-                    // symlink into `../Cellar/rtk/<v>/bin/rtk`, and the host Cellar
-                    // is NOT mounted in the container — so the link is dangling here
-                    // and `exists()` is false even though rtk IS on the host. Also
-                    // accept a symlink ENTRY (`symlink_metadata` doesn't follow).
-                    // Same trap as the Mach-O host-launcher symlinks.
-                    p.exists() || p.symlink_metadata().is_ok()
-                })
-            })
-            .unwrap_or(false);
+            .ok()
+            .and_then(|hb| {
+                std::env::split_paths(&hb)
+                    .map(|dir| dir.join("rtk"))
+                    .find(|p| {
+                        // `exists()` follows symlinks. A Homebrew-installed `rtk` is a
+                        // symlink into `../Cellar/rtk/<v>/bin/rtk`, and the host Cellar
+                        // is NOT mounted in the container — so the link is dangling here
+                        // and `exists()` is false even though rtk IS on the host. Also
+                        // accept a symlink ENTRY (`symlink_metadata` doesn't follow).
+                        // Same trap as the Mach-O host-launcher symlinks.
+                        p.exists() || p.symlink_metadata().is_ok()
+                    })
+            });
     }
-    which::which("rtk").is_ok()
+    which::which("rtk").ok()
 }
 
 /// Returns true if the agent's own config file references RTK. Agents that

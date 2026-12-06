@@ -17,6 +17,7 @@ import type { UsageReport, UsageRow } from '../../types/generated';
 const { getUsage } = vi.hoisted(() => ({ getUsage: vi.fn() }));
 vi.mock('../../lib/api', () => ({
   usage: { get: getUsage },
+  rtk: { version: vi.fn().mockRejectedValue(new Error('not under test')) },
   // I18nProvider reads the backend UI locale once on mount.
   config: { getUiLanguage: vi.fn().mockResolvedValue('en') },
 }));

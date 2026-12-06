@@ -405,9 +405,9 @@ pub struct RtkVersionInfo {
     /// frontend renders the "update available" pill from this flag only —
     /// keeps the freshness logic centralised in one Rust comparator.
     pub update_available: bool,
-    /// Copy-pasteable upgrade command (idempotent — RTK install.sh
-    /// upgrades in place).
-    pub update_command: String,
+    /// The upgrade for the install that resolves, `None` for an install RTK
+    /// documents no upgrade for (a cargo build, KT-1956).
+    pub update_command: Option<String>,
     /// ccusage is invoked by Kronn's usage and RTK economics integrations.
     /// Its installed and available versions remain distinct from RTK's.
     pub ccusage: CliReleaseInfo,
@@ -421,6 +421,9 @@ pub struct CliReleaseInfo {
     pub checked_at: Option<String>,
     pub check_error: Option<String>,
     pub update_available: bool,
+    /// The upgrade for the install that resolves, `None` when Kronn cannot
+    /// tell how ccusage was installed (KT-1956).
+    pub update_command: Option<String>,
 }
 
 /// GET /api/rtk/version
@@ -433,7 +436,17 @@ pub async fn version() -> Json<ApiResponse<RtkVersionInfo>> {
     let release = crate::core::versions::rtk_status();
     let ccusage_release = crate::core::versions::ccusage_status();
     let ccusage_installed = crate::core::usage::installed_ccusage_version().await;
+    let ccusage_update_command =
+        crate::core::usage::resolve_ccusage_program()
+            .ok()
+            .and_then(|program| {
+                crate::core::update_commands::ccusage_update_command(
+                    &program,
+                    ccusage_release.latest.as_deref(),
+                )
+            });
     let ccusage = CliReleaseInfo {
+        update_command: ccusage_update_command,
         update_available: ccusage_installed
             .as_deref()
             .zip(ccusage_release.latest.as_deref())
@@ -445,7 +458,9 @@ pub async fn version() -> Json<ApiResponse<RtkVersionInfo>> {
         check_error: ccusage_release.error,
     };
     let latest_known = release.latest;
-    let update_command = crate::core::versions::RTK_UPDATE_CMD.to_string();
+    let update_command = crate::core::update_commands::rtk_update_command(
+        crate::core::rtk_detect::rtk_executable().as_deref(),
+    );
     let empty = RtkVersionInfo {
         available: false,
         installed: None,

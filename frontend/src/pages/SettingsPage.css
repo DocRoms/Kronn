@@ -1279,6 +1279,10 @@
   border-color: rgba(var(--kr-warning-rgb), 0.4);
   background: rgba(var(--kr-warning-rgb), 0.2);
 }
+.set-compression-update-pill[data-unconfirmed] {
+  border-style: dashed;
+  border-color: rgba(var(--kr-warning-rgb), 0.4);
+}
 
 /* ── Account / usage link per agent (added 2026-05-10) ──── */
 /* Sits in the same row as the version badge — discrete, opens
@@ -3677,10 +3681,28 @@
   border-radius: var(--kr-r-sm);
   font-family: var(--kr-font-mono);
   font-size: var(--kr-fs-xs);
-  color: var(--kr-text-on-dark);
+  /* text-on-dark was white on the light theme's white base (KT-1956). */
+  color: var(--kr-text-primary);
   overflow-x: auto;
   margin: 0;
   user-select: all;
+}
+
+/* KT-1956 — the update popup (RTK, ccusage); the Dialog pads it. */
+.set-update-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kr-sp-4);
+}
+.set-update-body > p { margin: 0; }
+.set-update-body > .set-compression-install-cmd { align-self: stretch; }
+
+/* The release check failed: the version is the last one known. */
+.set-compression-update-unconfirmed {
+  margin: 0;
+  color: var(--kr-warning);
+  font-size: var(--kr-fs-sm);
 }
 
 .set-compression-modal-links {

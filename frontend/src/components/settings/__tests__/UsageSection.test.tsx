@@ -17,9 +17,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react';
 
-const { usageApi, telemetryApi } = vi.hoisted(() => ({
+const { usageApi, telemetryApi, rtkApi } = vi.hoisted(() => ({
   usageApi: {
     get: vi.fn(),
+  },
+  rtkApi: {
+    version: vi.fn(),
   },
   telemetryApi: {
     coverage: vi.fn(),
@@ -28,6 +31,7 @@ const { usageApi, telemetryApi } = vi.hoisted(() => ({
 
 vi.mock('../../../lib/api', () => ({
   usage: usageApi,
+  rtk: rtkApi,
   telemetry: telemetryApi,
   measuredRatio: (row: {
     sessions: number;
@@ -48,8 +52,18 @@ vi.mock('../../../lib/I18nContext', () => ({
 import { UsageSection } from '../UsageSection';
 import { formatPeriod, rowsPerPage } from '../usageFormat';
 
+const ccusageRelease = (over: Record<string, unknown> = {}) => ({
+  available: false, installed: null, latest_known: null, checked_at: null, check_error: null,
+  update_available: false, update_command: null,
+  ccusage: {
+    installed: '20.0.42', latest: '20.0.51', checked_at: '2026-12-06T10:00:00Z', check_error: null,
+    update_available: true, update_command: 'npx --yes ccusage@20.0.51 --version', ...over,
+  },
+});
+
 beforeEach(() => {
   telemetryApi.coverage.mockResolvedValue([]);
+  rtkApi.version.mockReset().mockResolvedValue(ccusageRelease({ update_available: false, latest: '20.0.42' }));
   usageApi.get.mockResolvedValue({
     period_kind: 'daily',
     rows: [
@@ -329,5 +343,48 @@ describe('UsageSection — refresh', () => {
       await act(async () => { fireEvent.click(refreshBtn); });
       await waitFor(() => expect(usageApi.get).toHaveBeenCalledTimes(2));
     }
+  });
+});
+
+describe('UsageSection — ccusage version and update (KT-1956)', () => {
+  it('shows the versions and opens the update with the command for the way ccusage was found', async () => {
+    rtkApi.version.mockResolvedValue(ccusageRelease());
+    render(<UsageSection />);
+    expect(await screen.findByTestId('ccusage-release')).toHaveTextContent('config.ccusageVersion(20.0.42|20.0.51)');
+    const pill = screen.getByTestId('ccusage-update-pill');
+    expect(pill).toHaveTextContent('config.update.pill(20.0.51)');
+    fireEvent.click(pill);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('config.update.modalTitle(ccusage)');
+    expect(dialog.querySelector('pre')).toHaveTextContent('npx --yes ccusage@20.0.51 --version');
+    expect(dialog).not.toHaveTextContent('config.update.unconfirmed');
+  });
+
+  it('says the latest version is unconfirmed when the release check failed', async () => {
+    rtkApi.version.mockResolvedValue(ccusageRelease({ check_error: 'Official source timed out.' }));
+    render(<UsageSection />);
+    expect(await screen.findByText('config.releaseCheckFailed(Official source timed out.)')).toBeInTheDocument();
+    const pill = screen.getByTestId('ccusage-update-pill');
+    expect(pill).toHaveTextContent('config.update.pillUnconfirmed(20.0.51)');
+    fireEvent.click(pill);
+    expect(screen.getByRole('dialog')).toHaveTextContent('config.update.unconfirmed(Official source timed out.)');
+  });
+
+  it('explains instead of guessing when Kronn cannot tell how ccusage was installed', async () => {
+    rtkApi.version.mockResolvedValue(ccusageRelease({ update_command: null }));
+    render(<UsageSection />);
+    fireEvent.click(await screen.findByTestId('ccusage-update-pill'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('config.update.noCommand(ccusage)');
+    expect(dialog.querySelector('pre')).toBeNull();
+  });
+
+  it('shows no update pill when ccusage is current, and reloads the release with the refresh button', async () => {
+    render(<UsageSection />);
+    expect(await screen.findByTestId('ccusage-release')).toHaveTextContent('config.ccusageVersion(20.0.42|20.0.42)');
+    expect(screen.queryByTestId('ccusage-update-pill')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('usage-refresh')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    await waitFor(() => expect(rtkApi.version).toHaveBeenCalledTimes(2));
   });
 });
