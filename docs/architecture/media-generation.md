@@ -425,7 +425,7 @@ make the film, in what order, and plays them through.
   fetching the following clip while the current one plays. A clip that cannot
   be loaded is announced with a button to skip it. No file is produced:
   cutting and exporting a single video are separate work.
-  [src: file: frontend/src/components/VideoSequenceEditor.tsx:460-541#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:519-523#clipUnavailable]
+  [src: file: frontend/src/components/VideoSequenceEditor.tsx:460-541#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:522-526#clipUnavailable]
 
 ## Local ComfyUI (KT-1381)
 

@@ -258,7 +258,7 @@ again. Run retention never trims nor deletes a run that has such an Artifact.
 [src: file: backend/src/db/workflows.rs:2686-2693#delete_run]
 [src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
 [src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
-[src: file: frontend/src/lib/stepArtifacts.ts:113-119#workflowDeleteImpact]
+[src: file: frontend/src/lib/stepArtifacts.ts:114-120#workflowDeleteImpact]
 
 What each output keeps, so you know what a render can hold: a shadow keeps at
 most 1 000 000 bytes of output and marks a longer one cut, which is then

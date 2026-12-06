@@ -79,10 +79,10 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/components/MessageBubble.tsx:2063-2070#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1835-1849#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1836-1850#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1986-2013#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1987-2014#setPendingFilesCount]
 
 ### Scrolling and streaming
 
@@ -93,7 +93,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:1988-2002#lastSettledDiscIdRef]
 2. For streaming content while stuck to the bottom, the page calls
    `scrollIntoView` no more often than once per 250 ms.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1878-1893#lastScrollRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1879-1894#lastScrollRef]
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
    [src: file: frontend/src/hooks/useRafBatchedStream.ts:20-49#useRafBatchedStream]
