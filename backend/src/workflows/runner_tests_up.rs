@@ -4721,6 +4721,8 @@ mod quota_wait_foreach_runs;
 mod quota_wait_runs;
 #[path = "runner/tests/quota_wait_subworkflow_runs.rs"]
 mod quota_wait_subworkflow_runs;
+#[path = "runner/tests/routed_failure_runs.rs"]
+mod routed_failure_runs;
 #[path = "runner/tests/run_effect_runs.rs"]
 mod run_effect_runs;
 #[path = "runner/tests/run_pin_runs.rs"]

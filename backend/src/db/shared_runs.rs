@@ -295,7 +295,10 @@ pub fn sync_workflow(conn: &Connection, run: &crate::models::WorkflowRun) -> Res
         crate::models::RunStatus::Running
         | crate::models::RunStatus::WaitingApproval
         | crate::models::RunStatus::WaitingQuota => SharedRunStatus::Running,
-        crate::models::RunStatus::Success => SharedRunStatus::Success,
+        // A step's status only (KT-2175); a routed step ended as planned.
+        crate::models::RunStatus::Success | crate::models::RunStatus::Routed => {
+            SharedRunStatus::Success
+        }
         crate::models::RunStatus::Cancelled => SharedRunStatus::Cancelled,
         crate::models::RunStatus::StoppedByGuard => SharedRunStatus::Timeout,
         crate::models::RunStatus::Partial

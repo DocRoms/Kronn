@@ -300,6 +300,8 @@ const WORKFLOW_RUN_STATUS_KEYS: Record<RunStatus, string> = {
   Interrupted: 'run.status.interrupted',
   // KT-1657 — paused, not running: it resumes by itself or by hand.
   WaitingQuota: 'wf.quota.pausedShort',
+  // KT-2175 — a step's status only; never a run's.
+  Routed: 'run.status.routed',
 };
 
 const RUN_FETCH_PAGE_SIZE = 10;

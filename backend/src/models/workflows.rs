@@ -2350,6 +2350,11 @@ pub enum RunStatus {
     /// session limit. The engine resumes it at that step after the announced
     /// reset; without a usable reset it stays parked until a manual resume.
     WaitingQuota,
+    /// KT-2175 — a step's status only, never a run's: the step ended in
+    /// error and one of its own `on_result` rules routed the run on (a Goto or
+    /// a Skip it honoured), e.g. a script's `exit 3` for an empty queue. Not a
+    /// failure anywhere; `condition_result` names the route.
+    Routed,
 }
 
 impl RunStatus {
@@ -2363,7 +2368,8 @@ impl RunStatus {
             | RunStatus::Failed
             | RunStatus::Cancelled
             | RunStatus::StoppedByGuard
-            | RunStatus::Interrupted => true,
+            | RunStatus::Interrupted
+            | RunStatus::Routed => true,
             RunStatus::Pending
             | RunStatus::Running
             | RunStatus::WaitingApproval
