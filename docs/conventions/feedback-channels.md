@@ -40,7 +40,7 @@ below.
   `[src: file: frontend/src/hooks/useToast.tsx:66]`.
 - **Banner — a state of this page.** While run payload retention is off,
   Settings and Workflows show a banner in the page, with a link to the
-  setting `[src: file: frontend/src/components/settings/RunRetentionBanner.tsx:30#RunRetentionBanner]`.
+  setting `[src: file: frontend/src/components/settings/RunRetentionBanner.tsx:31#RunRetentionBanner]`.
   New banners are a `Notice` (`tone` info / warning / danger / success).
 
 ## The toast stack

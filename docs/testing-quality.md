@@ -388,7 +388,7 @@ agent with nothing else to set (OpenCode, Kiro) has no Edit button. Browser
 specs should call `SettingsPage.openAgentConfiguration()` before inspecting
 those controls; it waits for the mounted body and leaves an already-open card
 open without changing any setting.
-[src: file: frontend/e2e/pages/SettingsPage.ts:23-33#openAgentConfiguration]
+[src: file: frontend/e2e/pages/SettingsPage.ts:19-34#openAgentConfiguration]
 
 Media browser specs use `openMediaLauncher()` to open the current panel rail
 and explicitly select the test's local provider slot. Restoring an already-open

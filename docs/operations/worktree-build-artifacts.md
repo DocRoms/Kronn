@@ -1039,7 +1039,7 @@ load, not a performance guarantee.
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11346-11356]
 [src: file: backend/src/core/task_worker_lane_warm.rs:872]
-[src: file: frontend/src/components/settings/WorkersSection.tsx:69#WorkersSection]
+[src: file: frontend/src/components/settings/WorkersSection.tsx:70#WorkersSection]
 
 ## A lane whose validations start no build is not warmed (KT-1980)
 

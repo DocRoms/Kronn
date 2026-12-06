@@ -52,13 +52,13 @@ reads a snapshot once; typing filters locally, without provider discovery.
 
 | Surface | Shared path and source |
 |---|---|
-| Discussion creation and header | `AgentSwitchPicker`. [src: file: frontend/src/components/NewDiscussionForm.tsx:1258#AgentSwitchPicker] [src: file: frontend/src/components/ChatHeader.tsx:335#AgentSwitchPicker] The project audit selector is not on this path: its tier buttons show the model configured in settings (or on the named connection), read without the catalogue. [src: file: frontend/src/components/AuditTimeline.tsx:528-533#tierModel] |
-| Chat and creation mentions | Shared catalogue resolver/search and the agent picker's palette and tier choices (`AgentPickerPalette`, `AgentPickerTierChoices`, KT-1885); keyboard traversal skips unavailable tiers while preserving exact joined-CLI identity. [src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution] [src: file: frontend/src/components/NewDiscussionForm.tsx:211-212#targetTierResolution] [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex] |
-| QP and workflow authoring, including compensation and review | `AgentSwitchPicker` plus `ModelCatalogPicker`/`SearchableSelect` where a model or reasoning override is editable. [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:246#AgentSwitchPicker] [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:312#ModelCatalogPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:383#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4664#ModelCatalogPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4728#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1410#AgentSwitchPicker] [src: file: frontend/src/pages/WorkflowsPage.tsx:3465#AgentSwitchPicker] [src: file: frontend/src/components/AgentCompareSelector.tsx:85#AgentSwitchPicker] |
+| Discussion creation and header | `AgentSwitchPicker`. [src: file: frontend/src/components/NewDiscussionForm.tsx:1256#AgentSwitchPicker] [src: file: frontend/src/components/ChatHeader.tsx:335#AgentSwitchPicker] The project audit selector is not on this path: its tier buttons show the model configured in settings (or on the named connection), read without the catalogue. [src: file: frontend/src/components/AuditTimeline.tsx:528-533#tierModel] |
+| Chat and creation mentions | Shared catalogue resolver/search and the agent picker's palette and tier choices (`AgentPickerPalette`, `AgentPickerTierChoices`, KT-1885); keyboard traversal skips unavailable tiers while preserving exact joined-CLI identity. [src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution] [src: file: frontend/src/components/NewDiscussionForm.tsx:209-210#targetTierResolution] [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex] |
+| QP and workflow authoring, including compensation and review | `AgentSwitchPicker` plus `ModelCatalogPicker`/`SearchableSelect` where a model or reasoning override is editable. [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:243#AgentSwitchPicker] [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:309#ModelCatalogPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:382#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4570#ModelCatalogPicker] [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4634#AgentSwitchPicker] [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1410#AgentSwitchPicker] [src: file: frontend/src/pages/WorkflowsPage.tsx:3698#AgentSwitchPicker] [src: file: frontend/src/components/AgentCompareSelector.tsx:85#AgentSwitchPicker] |
 | Planning launch/reassignment | The same agent and model controls, without clearing unrelated execution policy/history. [src: file: frontend/src/components/TaskLaunchDialog.tsx:258-275#AgentSwitchPicker] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1197-1214#AgentSwitchPicker] |
 | Comparison rerun/reviewer | Shared target picker for new selections; historical identity stays recorded/attested/unknown rather than being replaced by current settings. [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:344#AgentSwitchPicker] [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:414#AgentSwitchPicker] See [comparison identity](compare-model-identity.md). |
-| Agent and Ollama settings | Shared `catalogModelOptions`, exact runtime target and searchable model choices. [src: file: frontend/src/components/settings/AgentsSection.tsx:940#catalogModelOptions] [src: file: frontend/src/components/settings/OllamaCard.tsx:498#catalogModelOptions] See [tier settings](agent-tier-catalogue-settings.md). |
-| HTTP connection draft | Searchable choices come from that draft's test result; missing/untested saved IDs remain visible but unverified. A changed endpoint cannot borrow another saved target's verified catalogue. [src: file: frontend/src/components/settings/ExternalApiSection.tsx:255-263#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:255-265#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:685-691#changeConnection] See [HTTP probe isolation](http-probe-catalogue-isolation.md). |
+| Agent and Ollama settings | Shared `catalogModelOptions`, exact runtime target and searchable model choices. [src: file: frontend/src/components/settings/AgentsSection.tsx:959#catalogModelOptions] [src: file: frontend/src/components/settings/OllamaCard.tsx:503#catalogModelOptions] See [tier settings](agent-tier-catalogue-settings.md). |
+| HTTP connection draft | Searchable choices come from that draft's test result; missing/untested saved IDs remain visible but unverified. A changed endpoint cannot borrow another saved target's verified catalogue. [src: file: frontend/src/components/settings/ExternalApiSection.tsx:260-268#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:260-270#catalogModels] [src: file: frontend/src/components/settings/ExternalApiSection.tsx:691-697#changeConnection] See [HTTP probe isolation](http-probe-catalogue-isolation.md). |
 | Manual catalogue management | Searchable runtime target, model/ID/source filtering and shared derived provenance. Failed refresh/reload retains identities as cached; manual provenance is preserved. [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:104-114#visibleRows] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:272-289#SearchableSelect] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:92-102#rows] |
 
 `ModelCatalogPicker` additionally preserves an unrecognized saved reasoning
@@ -72,11 +72,11 @@ Four provenance/refresh regression cases and four batched-double-click cases
 cover this final table correction, including preserved availability and manual
 neighbours. A subsequent assertion also exposed the delete button's missing
 busy state, now aligned with the other mutation controls.
-[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:66#mutationPending]
+[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:69#mutationPending]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:182-211#save]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:212-229#remove]
-[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:366-375#mutationPending]
-[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:213#remove]
+[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:373-382#mutationPending]
+[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:216#remove]
 [src: file: frontend/src/components/settings/__tests__/ModelCatalogSection.test.tsx:153-186#serializes]
 [src: file: frontend/src/components/settings/__tests__/ModelCatalogSection.test.tsx:188-222#cached]
 
@@ -86,8 +86,8 @@ Ollama download suggestions are installation recommendations, not runtime tier
 fallbacks. The OpenRouter GLM preset selects only a model actually returned by
 its test and preserves an existing choice; it is not an unconditional runtime
 fallback. Neither is removed by this inventory.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:412-442#suggestions]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:713-722#open_router]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:417-447#suggestions]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:719-728#open_router]
 
 This closes the catalogue migration/consumer audit only after its final gates
 pass and the exact change is integrated. It does not qualify KT-619/635,

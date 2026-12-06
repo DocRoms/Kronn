@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:313-314#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:315-316#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -837,7 +837,7 @@ Where a board acts (KT-2210):
 `[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
 `[src: file: backend/src/workflows/task_board_step.rs:510-518#board_project]`
 `[src: file: backend/src/workflows/task_board_step.rs:539-543#board_projects]`
-`[src: file: backend/src/db/planning.rs:499#keep_board_tags]`
+`[src: file: backend/src/db/planning.rs:528#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
 `[src: file: backend/src/db/task_boards.rs:115#task_board_orders]`
@@ -1480,7 +1480,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:604-625#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1075-1118#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1133-1143#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1238-1248#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

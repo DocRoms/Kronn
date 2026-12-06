@@ -235,7 +235,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
   `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
   `[src: file: frontend/src/components/ThreadNotices.tsx:35#ThreadNotices]`
-  `[src: file: frontend/src/components/ChatInput.tsx:1593#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/components/ChatInput.tsx:1596#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
 
@@ -555,7 +555,7 @@ A new section, a moved one or a new setting starts there.
   width); no card carries its own margin. The targets of the guided tour
   share the rule (`[data-tour-id]`), and the tour counts a target's scroll
   margin as covered, so its spotlight never sits on the band.
-  `[src: file: frontend/src/pages/SettingsPage.tsx:155-159#focusSectionHeading]`
+  `[src: file: frontend/src/pages/SettingsPage.tsx:125-129#focusSectionHeading]`
   `[src: file: frontend/src/components/tour/useTourPositioning.ts:95]`
 - **A sub-page is drawn on its first visit and kept**, hidden while another
   is shown, so an edit in progress survives a visit elsewhere.
