@@ -37,7 +37,7 @@ Its three tier controls remain visible offline or without installed models.
 Unknown configured IDs and unavailable rows stay visible and disabled; failed
 or pending snapshot reads and offline health never turn cached data into live
 discovery. Reloading that snapshot or typing a query does not probe Ollama.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:469-471#savedTarget]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:472-474#savedTarget]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:248-298#pickTierModel]
 
 Tier writes reread the complete settings document, merge only the selected
@@ -52,7 +52,7 @@ is appended separately.
 [src: file: frontend/src/components/settings/OllamaCard.tsx:186-214#refresh]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:248-271#pickTierModel]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:273-329#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:716-717#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:719-720#tiersLoadError]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:494-498#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
