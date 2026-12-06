@@ -69,6 +69,12 @@ describe('WorkflowDetail — shadows in the step list', () => {
     expect(screen.getByTestId('wf-shadow-rows-1-twin-merge')).toBeDisabled();
   });
 
+  it('writes each shadow\'s label on its row, so two rows on the same agent can be told apart (KT-2196)', () => {
+    renderDetail();
+    expect(screen.getByTestId('wf-shadow-rows-1-argon-label')).toHaveTextContent('Argon');
+    expect(screen.getByTestId('wf-shadow-rows-1-twin-label')).toHaveTextContent('Qwen identique');
+  });
+
   it('summarises the merged result towards the next step', () => {
     renderDetail();
     expect(screen.getByTestId('wf-shadow-rows-1-merged')).toHaveTextContent('wf.shadow.rows.summary');

@@ -8,7 +8,10 @@
  * KT-1707 — a step with shadows reads as one table. Every row has the same
  * layout, `role · agent · model [badge]`: the highlighted « Principal » row
  * first (the step's own picker, always active, the base of the merge), then the
- * « Shadow » rows indented under it. The shadow's free label is a tooltip.
+ * « Shadow » rows indented under it.
+ *
+ * KT-2196 — a shadow's label is written on its row, and in a narrow card the
+ * row takes two lines instead of cutting the agent and model.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleHelp, Plus, SlidersHorizontal, X } from 'lucide-react';
@@ -208,6 +211,7 @@ export function StepShadowRows({
                 testId={`${rowId}-agent`}
                 onChange={agent => onEdit?.(withShadowChanged(shadows, merge, shadow.id, { ...shadow, agent }))}
               />
+              {shadow.label && <span className="wf-shadow-subrow-label" data-testid={`${rowId}-label`}>{shadow.label}</span>}
             </span>
             <TransportBadge agent={shadow.agent?.agent ?? step.agent} connectionId={shadow.agent ? shadow.agent.connection_id : step.agent_settings?.connection_id} t={t} />
             <span className="wf-shadow-subrow-toggles">
