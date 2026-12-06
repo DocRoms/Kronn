@@ -8,6 +8,7 @@ import { userError } from '../lib/userError';
 import { pluginKind } from '../lib/pluginKind';
 import { PluginScopeEditor } from './plugins/PluginScopeEditor';
 import { Button } from './ui/Button';
+import { IconButton } from './ui/IconButton';
 import { hasAgentScope } from './plugins/mcpPageHelpers';
 import type {
   HostSyncMode,
@@ -328,31 +329,22 @@ export function PluginPortabilityModal({
               ? <><Download size={15} /> {t('mcp.portability.exportTitle')}</>
               : <><Upload size={15} /> {t('mcp.portability.importTitle')}</>}
           </span>
-          <button
-            type="button"
-            className="mcp-icon-btn"
-            onClick={() => void handleClose()}
-            disabled={busy}
-            aria-label={t('common.close')}
-          >
-            <X size={14} />
-          </button>
+          <IconButton size="sm" label={t('common.close')} icon={<X size={14} />} onClick={() => void handleClose()} disabled={busy} />
         </header>
 
         {mode === 'export' ? (
           <>
             <p className="mcp-export-modal-hint">{t('mcp.portability.exportHint')}</p>
             <div className="mcp-portability-select-actions">
-              <button
-                type="button"
-                className="mcp-btn-action"
+              <Button
+                size="sm"
                 onClick={() => {
                   setSelected(new Set(orderedConfigs.map(config => config.id)));
                   setPreview(null);
                 }}
               >
                 {t('mcp.portability.selectAll')}
-              </button>
+              </Button>
               <span>{t('mcp.portability.selectedCount', selected.size)}</span>
             </div>
             <div className="mcp-portability-plugin-list">
@@ -487,14 +479,9 @@ export function PluginPortabilityModal({
                   </label>
                 )}
                 {importHeader.encrypted && !importPreview && (
-                  <button
-                    type="button"
-                    className="mcp-btn-action"
-                    disabled={busy || !passphrase}
-                    onClick={() => void reviewImport()}
-                  >
+                  <Button size="sm" disabled={busy || !passphrase} onClick={() => void reviewImport()}>
                     {t('mcp.portability.reviewBundle')}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}

@@ -12,8 +12,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useT } from '../lib/I18nContext';
 import { apiCallLogs, type ApiCallLogRow, type ApiCallLogsFilter } from '../lib/api';
-import { RefreshCw, Filter, Activity } from 'lucide-react';
+import { RefreshCw, Filter, Activity, Trash2 } from 'lucide-react';
 import { Drawer } from '../components/ui/Drawer';
+import { Button } from '../components/ui/Button';
 import { onActivationKey } from '../lib/keyboardActivation';
 import './ApiCallLogsPage.css';
 
@@ -140,20 +141,17 @@ export function ApiCallLogsPage() {
             />
             <span>{t('apiCallLogs.autoRefresh')}</span>
           </label>
-          <button
-            type="button"
-            className="api-call-logs-refresh-btn"
-            onClick={refresh}
-            data-testid="api-call-logs-refresh"
-          >
-            <RefreshCw size={12} /> {t('apiCallLogs.refresh')}
-          </button>
+          <Button size="sm" icon={<RefreshCw size={12} />} onClick={refresh} data-testid="api-call-logs-refresh">
+            {t('apiCallLogs.refresh')}
+          </Button>
           {/* 0.8.6 — manual purge button. The backend already auto-purges
               rows > 90 days at boot ; this lets the user trim tighter
-              (default 30 days) when they want a fresh start. */}
-          <button
-            type="button"
-            className="api-call-logs-refresh-btn"
+              (default 30 days) when they want a fresh start.
+              KT-1925 — red; the age prompt is its confirmation (cancelling it purges nothing). */}
+          <Button
+            variant="danger"
+            size="sm"
+            icon={<Trash2 size={12} />}
             onClick={async () => {
               const days = parseInt(prompt(t('apiCallLogs.purgePrompt'), '30') ?? '', 10);
               if (Number.isNaN(days) || days < 1) return;
@@ -167,8 +165,8 @@ export function ApiCallLogsPage() {
             }}
             data-testid="api-call-logs-purge"
           >
-            🗑 {t('apiCallLogs.purgeBtn')}
-          </button>
+            {t('apiCallLogs.purgeBtn')}
+          </Button>
         </div>
       </div>
 

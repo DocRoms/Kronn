@@ -14,6 +14,9 @@ import { useT } from '../lib/I18nContext';
 import { userContext as api, type UserContextFile } from '../lib/api';
 import { ChevronRight, Trash2, Plus, Loader2, AlertTriangle, Check, FileText } from 'lucide-react';
 import { MarkdownEditor } from './MarkdownComposerTools';
+import { Button } from './ui/Button';
+import { IconButton } from './ui/IconButton';
+import { useConfirm } from './ui/useConfirm';
 
 type RowState =
   | { kind: 'collapsed' }
@@ -30,6 +33,7 @@ export function UserContextEditor() {
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const refresh = async () => {
     try {
@@ -99,7 +103,7 @@ export function UserContextEditor() {
   };
 
   const onDelete = async (name: string) => {
-    if (!confirm(t('userContext.deleteConfirm', name))) return;
+    if (!(await confirm({ title: t('userContext.deleteConfirm', name), confirmLabel: t('userContext.delete') }))) return;
     try {
       await api.delete(name);
       setRowStates(prev => {
@@ -133,6 +137,7 @@ export function UserContextEditor() {
 
   return (
     <div className="user-context-editor">
+      {confirmDialog}
       <div className="user-context-header set-section-header-lg">
         <FileText size={14} />
         <div>
@@ -152,14 +157,14 @@ export function UserContextEditor() {
           disabled={creating}
           aria-label={t('userContext.newNameAria')}
         />
-        <button
-          className="user-context-add-btn"
+        <Button
+          size="sm"
+          icon={creating ? <Loader2 size={11} className="spin" /> : <Plus size={11} />}
           onClick={onCreate}
           disabled={creating || !newName.trim()}
         >
-          {creating ? <Loader2 size={11} className="spin" /> : <Plus size={11} />}
           {t('userContext.add')}
-        </button>
+        </Button>
       </div>
       {createError && <div className="user-context-error"><AlertTriangle size={11} /> {createError}</div>}
 
@@ -187,15 +192,13 @@ export function UserContextEditor() {
                     <span className="user-context-name">{f.name}</span>
                     <span className="text-xs text-faint">{f.size} B</span>
                   </button>
-                  <button
-                    type="button"
-                    className="user-context-delete"
+                  <IconButton
+                    size="sm"
+                    variant="danger"
+                    label={t('userContext.deleteAria', f.name)}
+                    icon={<Trash2 size={10} />}
                     onClick={() => onDelete(f.name)}
-                    title={t('userContext.delete')}
-                    aria-label={t('userContext.deleteAria', f.name)}
-                  >
-                    <Trash2 size={10} />
-                  </button>
+                  />
                 </div>
                 {state.kind === 'loading' && (
                   <div className="user-context-loading"><Loader2 size={11} className="spin" /> {t('userContext.loading')}</div>
@@ -216,20 +219,18 @@ export function UserContextEditor() {
                       <div className="user-context-error"><AlertTriangle size={11} /> {state.msg}</div>
                     )}
                     <div className="user-context-edit-actions">
-                      <button
-                        type="button"
-                        className="user-context-save"
+                      {/* Neutral: several files can be open at once, each with its own save. */}
+                      <Button
+                        size="sm"
+                        icon={state.kind === 'saving' ? <Loader2 size={11} className="spin" /> : <Check size={11} />}
                         onClick={() => onSave(f.name)}
                         disabled={
                           state.kind === 'saving'
                           || (state.kind === 'editing' && state.current === state.original)
                         }
                       >
-                        {state.kind === 'saving'
-                          ? <Loader2 size={11} className="spin" />
-                          : <Check size={11} />}
                         {t('userContext.save')}
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}

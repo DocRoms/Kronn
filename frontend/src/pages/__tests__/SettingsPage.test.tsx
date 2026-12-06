@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../test/confirmDialog';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -275,20 +276,16 @@ it('confirms and re-arms only the provider reported as quota-blocked', async () 
     { provider: 'ClaudeCode', blocked: true, reset_at: null },
     { provider: 'Codex', blocked: false, reset_at: null },
   ]);
-  const originalConfirm = window.confirm;
-  window.confirm = vi.fn().mockReturnValue(true);
-  try {
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" agents={[sampleAgent]} />);
+  await wrap(<SettingsPage {...defaultProps} subPage="agents" agents={[sampleAgent]} />);
 
-    const button = await screen.findByRole('button', { name: /réarmer le fournisseur/i });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(agentsApi.rearmQuota).toHaveBeenCalledWith('ClaudeCode', expect.any(String)));
-    expect(agentsApi.rearmQuota).toHaveBeenCalledTimes(1);
-    expect(agentsApi.rearmQuota).not.toHaveBeenCalledWith('Codex', expect.any(String));
-  } finally {
-    window.confirm = originalConfirm;
-  }
+  const button = await screen.findByRole('button', { name: /réarmer le fournisseur/i });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  // KT-1925 — asked in a ConfirmDialog rather than window.confirm.
+  await acceptConfirm();
+  await waitFor(() => expect(agentsApi.rearmQuota).toHaveBeenCalledWith('ClaudeCode', expect.any(String)));
+  expect(agentsApi.rearmQuota).toHaveBeenCalledTimes(1);
+  expect(agentsApi.rearmQuota).not.toHaveBeenCalledWith('Codex', expect.any(String));
 });
 
 const wrap = async (ui: React.ReactElement) => {
@@ -620,14 +617,14 @@ describe('SettingsPage', () => {
       card => card.textContent?.includes('Rust'),
     );
     expect(rustCard).toBeTruthy();
-    expect(rustCard!.querySelector('button[title="Modifier ce skill"]')).toBeNull();
+    expect(rustCard!.querySelector('button[aria-label="Modifier ce skill"]')).toBeNull();
 
-    // Custom skill (Security) → Edit button visible with the i18n title.
+    // Custom skill (Security) → Edit button visible with the i18n name.
     const secCard = [...document.querySelectorAll('.set-item-card')].find(
       card => card.textContent?.includes('Security auditing'),
     );
     expect(secCard).toBeTruthy();
-    const editBtn = secCard!.querySelector('button[title="Modifier ce skill"]');
+    const editBtn = secCard!.querySelector('button[aria-label="Modifier ce skill"]');
     expect(editBtn).toBeTruthy();
   });
 
@@ -1032,32 +1029,25 @@ describe('SettingsPage — security and system', () => {
     vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(
       new ApiRequestError('needs a code', 'strong_confirmation_required'),
     );
-    const originalConfirm = window.confirm;
-    window.confirm = vi.fn().mockReturnValue(true);
-    try {
-      await wrap(<SettingsPage {...defaultProps} subPage="security" />);
-      await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
-      await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalled());
-      expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'error');
-    } finally {
-      window.confirm = originalConfirm;
-    }
+    await wrap(<SettingsPage {...defaultProps} subPage="security" />);
+    await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
+    await acceptConfirm();
+    await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalled());
+    expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'error');
   });
 
   it('replaces a token in force only after the confirmation', async () => {
     exposeWithToken();
     vi.mocked(configApi.regenerateAuthToken).mockClear();
-    const originalConfirm = window.confirm;
-    window.confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    try {
-      await wrap(<SettingsPage {...defaultProps} subPage="security" />);
-      fireEvent.click(await screen.findByTestId('settings-auth-replace'));
-      expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Remplacer le token'));
-      expect(configApi.regenerateAuthToken).not.toHaveBeenCalled();
-      await act(async () => { fireEvent.click(screen.getByTestId('settings-auth-replace')); });
-      await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalledTimes(1));
-    } finally {
-      window.confirm = originalConfirm;
-    }
+    await wrap(<SettingsPage {...defaultProps} subPage="security" />);
+    const replace = await screen.findByTestId('settings-auth-replace');
+    // KT-1925 — replacing the token in force is red, and asked in a ConfirmDialog.
+    expect(replace).toHaveAttribute('data-variant', 'danger');
+    fireEvent.click(replace);
+    expect((await dismissConfirm()).textContent).toContain('Remplacer le token');
+    expect(configApi.regenerateAuthToken).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId('settings-auth-replace')); });
+    await acceptConfirm();
+    await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalledTimes(1));
   });
 });

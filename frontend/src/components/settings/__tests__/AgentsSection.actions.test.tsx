@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { buildApiMock } from '../../../test/apiMock';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 import type { AgentDetection, AgentsConfig, AgentType } from '../../../types/generated';
 
 const {
@@ -91,6 +92,7 @@ vi.mock('../../../lib/api', () => buildApiMock({
 }));
 
 import { AgentsSection } from '../AgentsSection';
+import { chooseCardMenuItem, openCardMenuItem } from '../../../test/cardMenu';
 
 const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
@@ -311,19 +313,19 @@ describe('AgentsSection — provider quota re-arm', () => {
 
   it('does not post when the operator cancels confirmation', async () => {
     quotaStatesMock.mockResolvedValue([{ provider: 'Codex', blocked: true }]);
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(false));
     renderSection({ agents: [blockedCodex()] });
     fireEvent.click(await screen.findByRole('button', { name: 'config.quotaRearm' }));
+    await dismissConfirm();
     expect(rearmQuotaMock).not.toHaveBeenCalled();
   });
 
   it('uses one request for two synchronous clicks and refreshes the displayed state', async () => {
     quotaStatesMock.mockResolvedValue([{ provider: 'Codex', blocked: true }]);
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     renderSection({ agents: [blockedCodex()] });
     const rearm = await screen.findByRole('button', { name: 'config.quotaRearm' });
     fireEvent.click(rearm);
     fireEvent.click(rearm);
+    await acceptConfirm('config.quotaRearm');
     await waitFor(() => expect(rearmQuotaMock).toHaveBeenCalledTimes(1));
     expect(rearmQuotaMock).toHaveBeenCalledWith('Codex', expect.any(String));
     await waitFor(() => expect(quotaStatesMock.mock.calls.length).toBeGreaterThanOrEqual(2));
@@ -349,9 +351,9 @@ describe('AgentsSection — provider quota re-arm', () => {
   it('shows an error when the confirmed re-arm is rejected', async () => {
     quotaStatesMock.mockResolvedValue([{ provider: 'Codex', blocked: true }]);
     rearmQuotaMock.mockRejectedValue(new Error('quota re-arm denied'));
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     const { toastFn } = renderSection({ agents: [blockedCodex()] });
     fireEvent.click(await screen.findByRole('button', { name: 'config.quotaRearm' }));
+    await acceptConfirm('config.quotaRearm');
     await waitFor(() => expect(toastFn).toHaveBeenCalledWith(
       'common.actionFailed:quota re-arm denied',
       'error',
@@ -467,46 +469,54 @@ describe('AgentsSection — uninstall action', () => {
     name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true,
   });
 
-  it('renders enable + uninstall controls (no Install button) when installed', () => {
+  it('renders enable + uninstall controls (no Install button) when installed', async () => {
     renderSection({ agents: [installed()] });
     expect(screen.queryByText(/Installer/)).toBeNull();
-    expect(screen.getByLabelText('config.uninstall')).toBeTruthy();
+    // KT-1925 (owner) — Configure is the header's one action; the rest is in « … ».
+    const header = document.querySelector('[data-agent-type="ClaudeCode"] .ui-card-header')!;
+    expect(header.querySelector('[data-testid="agent-configure-ClaudeCode"]')).not.toBeNull();
+    expect(header.querySelectorAll('.ui-header-actions button')).toHaveLength(2);
+    expect(await openCardMenuItem('agent-toggle-ClaudeCode')).toHaveTextContent('config.toggleDisable');
+    const uninstall = screen.getByTestId('agent-uninstall-ClaudeCode');
+    expect(uninstall).toHaveTextContent('config.uninstall');
+    expect(uninstall).toHaveAttribute('data-destructive', 'true');
   });
 
   it('aborts when the confirm() dialog is dismissed', async () => {
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(false));
     renderSection({ agents: [installed()] });
-    fireEvent.click(screen.getByLabelText('config.uninstall'));
-    // Confirm returned false → no API call.
+    // KT-1925 — a red action (the menu's destructive entry), confirmed in a
+    // ConfirmDialog: cancelling it calls nothing.
+    await chooseCardMenuItem('agent-uninstall-ClaudeCode');
+    await dismissConfirm();
     expect(uninstallMock).not.toHaveBeenCalled();
   });
 
   it('calls agentsApi.uninstall + detect + refetch when confirmed', async () => {
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     detectMock.mockResolvedValueOnce([]);
     const { refetchAgents } = renderSection({ agents: [installed()] });
-    fireEvent.click(screen.getByLabelText('config.uninstall'));
+    await chooseCardMenuItem('agent-uninstall-ClaudeCode');
+    await acceptConfirm('config.uninstall');
     await waitFor(() => expect(uninstallMock).toHaveBeenCalledWith('ClaudeCode'));
     await waitFor(() => expect(detectMock).toHaveBeenCalled());
     await waitFor(() => expect(refetchAgents).toHaveBeenCalled());
   });
 
   it('shows a failure toast when the agent is still installed+enabled after uninstall', async () => {
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     // detect() still reports the agent as installed + enabled → uninstall failed.
     detectMock.mockResolvedValueOnce([
       makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true }),
     ]);
     const { toastFn } = renderSection({ agents: [installed()] });
-    fireEvent.click(screen.getByLabelText('config.uninstall'));
+    await chooseCardMenuItem('agent-uninstall-ClaudeCode');
+    await acceptConfirm('config.uninstall');
     await waitFor(() => expect(toastFn).toHaveBeenCalledWith('config.uninstallFailed', 'error'));
   });
 
   it('shows a failure toast when uninstall rejects', async () => {
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     uninstallMock.mockRejectedValueOnce(new Error('boom'));
     const { toastFn } = renderSection({ agents: [installed()] });
-    fireEvent.click(screen.getByLabelText('config.uninstall'));
+    await chooseCardMenuItem('agent-uninstall-ClaudeCode');
+    await acceptConfirm('config.uninstall');
     await waitFor(() => expect(toastFn).toHaveBeenCalledWith('config.uninstallFailed', 'error'));
   });
 });
@@ -516,9 +526,9 @@ describe('AgentsSection — enable/disable toggle', () => {
     const { refetchAgents } = renderSection({
       agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
     });
-    // The toggle button label echoes the enabled state.
-    const toggleBtn = screen.getByTitle('config.toggleDisable');
-    fireEvent.click(toggleBtn);
+    // The menu entry says what it does to the current state (KT-1925: in « … »).
+    expect(await openCardMenuItem('agent-toggle-Codex')).toHaveTextContent('config.toggleDisable');
+    await chooseCardMenuItem('agent-toggle-Codex');
     await waitFor(() => expect(toggleMock).toHaveBeenCalledWith('Codex'));
     await waitFor(() => expect(refetchAgents).toHaveBeenCalled());
   });
@@ -528,8 +538,8 @@ describe('AgentsSection — enable/disable toggle', () => {
     const { toastFn } = renderSection({
       agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: false })],
     });
-    const toggleBtn = screen.getByTitle('config.toggleEnable');
-    fireEvent.click(toggleBtn);
+    expect(await openCardMenuItem('agent-toggle-Codex')).toHaveTextContent('config.toggleEnable');
+    await chooseCardMenuItem('agent-toggle-Codex');
     await waitFor(() => expect(toastFn).toHaveBeenCalledWith('toggle failed', 'error'));
   });
 });
@@ -1141,10 +1151,13 @@ describe('AgentsSection — CLI / Local / External zones', () => {
 
   /// Half the width it had, so the card stops being a left side and a right
   /// side and becomes a stack.
-  it('stacks the card header instead of splitting it in two', () => {
+  /// KT-1925 (owner) — half a column wide, the header no longer stacks: it holds
+  /// one action and the « … » menu, and its badges wrap under the name.
+  it('keeps the half-width card header to one action and a menu, its badges wrapping', () => {
     const css = readFileSync('src/pages/SettingsPage.css', 'utf8');
-    const rule = css.match(/\.set-agent-mode-grid \.set-agent-card-header\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toContain('flex-direction: column');
+    const rule = css.match(/\.set-agent-card-header \.ui-header-title-row,\s*\.set-agent-card-header \.ui-header-status\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toContain('flex-wrap: wrap');
+    expect(css).not.toContain('.set-agent-mode-grid .set-agent-card-header');
   });
 
   /// Every card keeps its column: one spanning both leaves a hole beside it.
@@ -1235,7 +1248,7 @@ describe('AgentsSection — CLI / Local / External zones', () => {
 
   /// An agent available through npx is not "installed", but it has settings —
   /// and briefly lost the only way into them.
-  it('offers the edit control to a runtime-available agent too', () => {
+  it('offers the edit control to a runtime-available agent too', async () => {
     renderSection({
       agents: [makeAgent({
         name: 'AgentGemini', agent_type: 'GeminiCli',
@@ -1243,21 +1256,24 @@ describe('AgentsSection — CLI / Local / External zones', () => {
       })],
     });
 
-    const edit = screen.getByTestId('agent-configure-GeminiCli');
-    fireEvent.click(edit);
+    // KT-1925 (owner) — not installed: Install is the header's action, Configure is in « … ».
+    await chooseCardMenuItem('agent-configure-GeminiCli');
     expect(document.querySelector('#agent-config-GeminiCli')).not.toBeNull();
   });
 
-  /// Edit and delete side by side, as on an external connection.
-  it('pairs edit with delete the way a connection card does', () => {
+  /// Edit in the header, delete in the menu, as on an external connection.
+  it('pairs edit with delete the way a connection card does', async () => {
     renderSection({
       agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true })],
     });
 
     const edit = screen.getByTestId('agent-configure-ClaudeCode');
-    expect(edit).toHaveClass('set-icon-btn');
-    expect(edit.nextElementSibling).toHaveClass('set-icon-btn');
-    expect(edit.nextElementSibling?.getAttribute('aria-label')).toBe('config.uninstall');
+    // KT-1925 (owner) — Configure is the header's IconButton; uninstalling is
+    // the « … » menu's last, red entry.
+    expect(edit).toHaveClass('ui-icon-button');
+    expect(edit.closest('.ui-header-actions')?.querySelector('[data-testid="agent-menu-ClaudeCode"]')).not.toBeNull();
+    const uninstall = await openCardMenuItem('agent-uninstall-ClaudeCode');
+    expect(uninstall).toHaveAttribute('data-destructive', 'true');
   });
 
   it('gives each column its own vertical stack in CSS', () => {

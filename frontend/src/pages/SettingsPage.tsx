@@ -32,6 +32,9 @@ import {
   Minimize2, Maximize2, Maximize, Settings2, Palette,
 } from 'lucide-react';
 import { userError } from '../lib/userError';
+import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
+import { useConfirm } from '../components/ui/useConfirm';
 import { STT_MODELS, getSttModelId, setSttModelId } from '../lib/stt-models';
 import { TTS_VOICES, getTtsVoiceId, setTtsVoiceId } from '../lib/tts-models';
 import { setAuthToken, type NetworkExposure } from '../lib/api';
@@ -253,6 +256,8 @@ export function SettingsPage({
   onOpenAnchor,
 }: SettingsPageProps) {
   const { t, locale, setLocale } = useT();
+  // KT-1925 — a destructive action of Settings asks through a ConfirmDialog.
+  const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   const { theme, setTheme, unlockedThemes, unlockTheme } = useTheme();
   const { density, setDensity } = useLayoutDensity();
 
@@ -512,7 +517,7 @@ export function SettingsPage({
     setExposure(current => current && { ...current, auth_token_set: true });
   };
   const replaceToken = async () => {
-    if (!confirm(t('config.authRegenConfirm'))) return;
+    if (!(await confirmAction({ title: t('config.authRegenConfirm'), confirmLabel: t('config.regenerate') }))) return;
     try {
       adoptToken(await configApi.regenerateAuthToken());
       toast(t('config.authRegenerated'), 'success');
@@ -891,12 +896,13 @@ export function SettingsPage({
                     >
                       {skill.content}
                     </div>
-                    <button
-                      className="set-see-more-btn"
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => setExpandedSkillId(expandedSkillId === skill.id ? null : skill.id)}
                     >
                       {expandedSkillId === skill.id ? t('common.seeLess') : t('common.seeMore')}
-                    </button>
+                    </Button>
                   </div>
                 )}
                 {/* 0.7+ — External skill attribution (vendored from third-party).
@@ -941,11 +947,11 @@ export function SettingsPage({
                 )}
                 {!skill.is_builtin && (
                   <div className="flex-row gap-2">
-                    <button
-                      className="set-icon-btn"
-                      style={{ padding: '2px 6px' }}
-                      title={t('skills.editCustom')}
-                      aria-label={t('skills.editCustom')}
+                    <IconButton
+                      size="sm"
+                      variant="neutral"
+                      label={t('skills.editCustom')}
+                      icon={<Pencil size={10} />}
                       onClick={() => {
                         // Strip the frontmatter before populating the textarea —
                         // the backend re-generates it from the form fields on save.
@@ -960,24 +966,21 @@ export function SettingsPage({
                         setNewSkillContent(body);
                         setShowCreateSkill(true);
                       }}
-                    >
-                      <Pencil size={10} />
-                    </button>
-                    <button
-                      className="set-icon-btn text-error"
-                      style={{ padding: '2px 6px', borderColor: 'rgba(var(--kr-error-rgb), 0.2)' }}
-                      aria-label={t('common.delete')}
+                    />
+                    <IconButton
+                      size="sm"
+                      variant="danger"
+                      label={t('common.delete')}
+                      icon={<Trash2 size={10} />}
                       onClick={async () => {
-                        if (!confirm(t('skills.deleteConfirm'))) return;
+                        if (!(await confirmAction({ title: t('skills.deleteConfirm'), confirmLabel: t('common.delete') }))) return;
                         try {
                           await skillsApi.delete(skill.id);
                           setAvailableSkills(prev => prev.filter(s => s.id !== skill.id));
                           toast(t('skills.remove'), 'success');
                         } catch (err) { toastActionFailed(err); }
                       }}
-                    >
-                      <Trash2 size={10} />
-                    </button>
+                    />
                   </div>
                 )}
               </div>
@@ -985,12 +988,9 @@ export function SettingsPage({
           </div>
 
           {!showCreateSkill ? (
-            <button
-              className="set-action-btn"
-              onClick={() => setShowCreateSkill(true)}
-            >
-              <Plus size={12} /> {t('skills.createCustom')}
-            </button>
+            <Button icon={<Plus size={12} />} onClick={() => setShowCreateSkill(true)}>
+              {t('skills.createCustom')}
+            </Button>
           ) : (
             <div className="set-create-form">
               <div className="set-grid-2">
@@ -1031,9 +1031,8 @@ export function SettingsPage({
                 />
               </div>
               <div className="flex-row gap-4">
-                <button
-                  className="set-action-btn"
-                  style={{ opacity: newSkillName && newSkillContent ? 1 : 0.4 }}
+                <Button
+                  icon={<Check size={12} />}
                   disabled={!newSkillName || !newSkillContent}
                   onClick={async () => {
                     try {
@@ -1065,19 +1064,18 @@ export function SettingsPage({
                     } catch (err) { toastActionFailed(err); }
                   }}
                 >
-                  <Check size={12} /> {editingSkillId ? t('skills.saveChanges') : t('skills.add')}
-                </button>
-                <button
-                  className="set-icon-btn"
-                  aria-label={t('common.cancel')}
+                  {editingSkillId ? t('skills.saveChanges') : t('skills.add')}
+                </Button>
+                <IconButton
+                  variant="neutral"
+                  label={t('common.cancel')}
+                  icon={<X size={12} />}
                   onClick={() => {
                     setShowCreateSkill(false);
                     setEditingSkillId(null);
                     setNewSkillName(''); setNewSkillDesc(''); setNewSkillIcon('Star'); setNewSkillContent('');
                   }}
-                >
-                  <X size={12} />
-                </button>
+                />
               </div>
             </div>
           )}
@@ -1179,12 +1177,13 @@ export function SettingsPage({
                     >
                       {directive.content}
                     </div>
-                    <button
-                      className="set-see-more-btn"
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => setExpandedDirectiveId(expandedDirectiveId === directive.id ? null : directive.id)}
                     >
                       {expandedDirectiveId === directive.id ? t('common.seeLess') : t('common.seeMore')}
-                    </button>
+                    </Button>
                   </div>
                 )}
                 {directive.source_url && (
@@ -1208,21 +1207,20 @@ export function SettingsPage({
                   </div>
                 )}
                 {!directive.is_builtin && (
-                  <button
-                    className="set-icon-btn text-error"
-                    style={{ padding: '2px 6px', borderColor: 'rgba(var(--kr-error-rgb), 0.2)' }}
-                    aria-label={t('common.delete')}
+                  <IconButton
+                    size="sm"
+                    variant="danger"
+                    label={t('common.delete')}
+                    icon={<Trash2 size={10} />}
                     onClick={async () => {
-                      if (!confirm(t('directives.deleteConfirm'))) return;
+                      if (!(await confirmAction({ title: t('directives.deleteConfirm'), confirmLabel: t('common.delete') }))) return;
                       try {
                         await directivesApi.delete(directive.id);
                         setAvailableDirectives(prev => prev.filter(d => d.id !== directive.id));
                         toast(t('directives.remove'), 'success');
                       } catch (err) { toastActionFailed(err); }
                     }}
-                  >
-                    <Trash2 size={10} />
-                  </button>
+                  />
                 )}
               </div>
             ))}
@@ -1230,12 +1228,9 @@ export function SettingsPage({
 
           {/* Create custom directive form */}
           {!showCreateDirective ? (
-            <button
-              className="set-action-btn"
-              onClick={() => setShowCreateDirective(true)}
-            >
-              <Plus size={12} /> {t('directives.createCustom')}
-            </button>
+            <Button icon={<Plus size={12} />} onClick={() => setShowCreateDirective(true)}>
+              {t('directives.createCustom')}
+            </Button>
           ) : (
             <div className="set-create-form">
               <div className="set-grid-2">
@@ -1281,9 +1276,8 @@ export function SettingsPage({
                 />
               </div>
               <div className="flex-row gap-4">
-                <button
-                  className="set-action-btn"
-                  style={{ opacity: newDirectiveName && newDirectiveContent ? 1 : 0.4 }}
+                <Button
+                  icon={<Check size={12} />}
                   disabled={!newDirectiveName || !newDirectiveContent}
                   onClick={async () => {
                     try {
@@ -1303,15 +1297,14 @@ export function SettingsPage({
                     } catch (err) { toastActionFailed(err); }
                   }}
                 >
-                  <Check size={12} /> {t('directives.createCustom')}
-                </button>
-                <button
-                  className="set-icon-btn"
-                  aria-label={t('common.cancel')}
+                  {t('directives.createCustom')}
+                </Button>
+                <IconButton
+                  variant="neutral"
+                  label={t('common.cancel')}
+                  icon={<X size={12} />}
                   onClick={() => { setShowCreateDirective(false); setNewDirectiveName(''); setNewDirectiveIcon('📋'); setNewDirectiveContent(''); setNewDirectiveConflicts(''); }}
-                >
-                  <X size={12} />
-                </button>
+                />
               </div>
             </div>
           )}
@@ -1528,14 +1521,13 @@ export function SettingsPage({
                     autoComplete="off"
                     spellCheck={false}
                   />
-                  <button
-                    type="button"
-                    className="set-choice-btn"
+                  <Button
+                    size="sm"
                     onClick={handleUnlockSubmit}
                     disabled={secretSubmitting || !secretCode.trim()}
                   >
                     {t('config.secretSubmit')}
-                  </button>
+                  </Button>
                 </div>
               </section>
             )}
@@ -1685,18 +1677,17 @@ export function SettingsPage({
             {scanPaths.map((p, i) => (
               <div key={i} className="flex-row gap-4 py-2">
                 <code className="set-code text-sm flex-1 truncate">{p}</code>
-                <button
-                  className="set-icon-btn"
-                  style={{ padding: '2px 4px' }}
-                  aria-label={t('common.delete')}
+                {/* KT-1925 — taking a path out of the list loses nothing (it can be added back): a ghost, no confirmation. */}
+                <IconButton
+                  size="sm"
+                  label={t('common.delete')}
+                  icon={<X size={12} />}
                   onClick={async () => {
                     const updated = scanPaths.filter((_, j) => j !== i);
                     setScanPaths(updated);
                     try { await configApi.setScanPaths(updated); } catch (err) { setScanPaths(cur => (cur === updated ? scanPaths : cur)); toastActionFailed(err); }
                   }}
-                >
-                  <Trash2 size={10} className="text-error" style={{ opacity: 0.5 }} />
-                </button>
+                />
               </div>
             ))}
             <div className="flex-row gap-3 mt-4">
@@ -1717,10 +1708,10 @@ export function SettingsPage({
                   }
                 }}
               />
-              <button
-                className="set-icon-btn text-accent"
-                style={{ padding: '4px 8px' }}
-                aria-label={t('common.add')}
+              <IconButton
+                variant="neutral"
+                label={t('common.add')}
+                icon={<Plus size={12} />}
                 onClick={async () => {
                   if (!newScanPath.trim()) return;
                   if (scanPaths.includes(newScanPath.trim())) return;
@@ -1729,9 +1720,7 @@ export function SettingsPage({
                   setNewScanPath('');
                   try { await configApi.setScanPaths(updated); } catch (err) { setScanPaths(cur => (cur === updated ? scanPaths : cur)); toastActionFailed(err); }
                 }}
-              >
-                <Plus size={12} />
-              </button>
+              />
             </div>
           </div>
 
@@ -1785,10 +1774,10 @@ export function SettingsPage({
                   }
                 }}
               />
-              <button
-                className="set-icon-btn text-accent"
-                style={{ padding: '4px 8px' }}
-                aria-label={t('common.add')}
+              <IconButton
+                variant="neutral"
+                label={t('common.add')}
+                icon={<Plus size={12} />}
                 onClick={async () => {
                   if (!newIgnorePattern.trim()) return;
                   const updated = [...scanIgnore, newIgnorePattern.trim()];
@@ -1796,9 +1785,7 @@ export function SettingsPage({
                   setNewIgnorePattern('');
                   try { await configApi.setScanIgnore(updated); } catch (err) { setScanIgnore(cur => (cur === updated ? scanIgnore : cur)); toastActionFailed(err); }
                 }}
-              >
-                <Plus size={12} />
-              </button>
+              />
             </div>
           </div>
         </div>
@@ -1850,20 +1837,15 @@ export function SettingsPage({
                     <code className="set-code flex-1 text-xs truncate">
                       {authVisible ? authToken : '••••••••••••••••••••'}
                     </code>
-                    <button className="set-icon-btn" aria-label={authVisible ? 'Hide token' : 'Show token'} onClick={() => setAuthVisible(!authVisible)}>
-                      {authVisible ? <EyeOff size={11} /> : <Eye size={11} />}
-                    </button>
-                    <button className="set-icon-btn" aria-label={t('disc.copy')} onClick={() => { navigator.clipboard.writeText(authToken); toast(t('config.authCopied'), 'success'); }}>
-                      <Copy size={11} />
-                    </button>
-                    <button className="set-icon-btn" aria-label={t('config.regenerate')} onClick={() => void replaceToken()} data-testid="settings-auth-replace">
-                      <RefreshCw size={11} />
-                    </button>
+                    <IconButton size="sm" label={authVisible ? 'Hide token' : 'Show token'} icon={authVisible ? <EyeOff size={11} /> : <Eye size={11} />} onClick={() => setAuthVisible(!authVisible)} />
+                    <IconButton size="sm" label={t('disc.copy')} icon={<Copy size={11} />} onClick={() => { navigator.clipboard.writeText(authToken); toast(t('config.authCopied'), 'success'); }} />
+                    {/* Replacing the token revokes the old one: red, and confirmed. */}
+                    <IconButton size="sm" variant="danger" label={t('config.regenerate')} icon={<RefreshCw size={11} />} onClick={() => void replaceToken()} data-testid="settings-auth-replace" />
                   </div>
                 ) : (
-                  <button type="button" className="btn btn-ghost" onClick={() => void replaceToken()} data-testid="settings-auth-replace">
-                    <RefreshCw size={12} /> {t('config.regenerate')}
-                  </button>
+                  <Button size="sm" variant="danger" icon={<RefreshCw size={12} />} onClick={() => void replaceToken()} data-testid="settings-auth-replace">
+                    {t('config.regenerate')}
+                  </Button>
                 )}
                 <div className="set-hint-xs">
                   {t('config.authHint')}
@@ -1872,7 +1854,7 @@ export function SettingsPage({
             )}
             {tokenSet === false && (
               <div>
-                <button type="button" className="btn btn-ghost" onClick={async () => {
+                <Button size="sm" icon={<Shield size={12} />} onClick={async () => {
                   try {
                     const newToken = await configApi.regenerateAuthToken();
                     adoptToken(newToken);
@@ -1881,8 +1863,8 @@ export function SettingsPage({
                     toast(t('config.authActivated'), 'success');
                   } catch (error) { if (!cancelledConfirmation(error)) toast(t('config.authRegenError'), 'error'); }
                 }} data-testid="settings-auth-create">
-                  <Shield size={12} /> {t('config.authActivate')}
-                </button>
+                  {t('config.authActivate')}
+                </Button>
                 <div className="set-hint-xs">
                   {t('config.authDisabledHint')}
                 </div>
@@ -1904,14 +1886,12 @@ export function SettingsPage({
                 placeholder="kronn.local"
                 aria-label={t('config.domain')}
               />
-              <button className="set-icon-btn" aria-label={t('config.domainSave')} onClick={async () => {
+              <IconButton variant="neutral" label={t('config.domainSave')} icon={<Save size={11} />} onClick={async () => {
                 try {
                   await configApi.setServerConfig({ domain: serverDomain });
                   toast(t('config.domainSaved'), 'success');
                 } catch { toast(t('config.domainError'), 'error'); }
-              }}>
-                <Save size={11} />
-              </button>
+              }} />
             </div>
             <div className="set-hint-xs">
               {t('config.domainHint')}
@@ -2070,12 +2050,9 @@ export function SettingsPage({
             </span>
           </div>
           <div className="flex-row gap-4">
-            <button
-              className="set-action-btn"
-              onClick={() => exportAndDownload(configApi.exportData, toast, t)}
-            >
-              <Download size={12} /> {t('config.export')}
-            </button>
+            <Button icon={<Download size={12} />} onClick={() => exportAndDownload(configApi.exportData, toast, t)}>
+              {t('config.export')}
+            </Button>
             {/* DB snapshot — calls the SQLite online-backup API on the
              *  live DB (consistent even while the backend is running).
              *  Writes to <data_dir>/backups/kronn-YYYYMMDD-HHMMSS.db.
@@ -2084,8 +2061,8 @@ export function SettingsPage({
              *  stop && cp ... ~/.config/kronn/kronn.db && kronn start`.
              *  Export is a structured ZIP without secrets, for
              *  cross-host migration. */}
-            <button
-              className="set-action-btn"
+            <Button
+              icon={<HardDrive size={12} />}
               data-testid="db-backup-btn"
               onClick={async () => {
                 try {
@@ -2097,10 +2074,12 @@ export function SettingsPage({
                 }
               }}
             >
-              <HardDrive size={12} /> {t('config.dbBackup')}
-            </button>
-            <button
-              className="set-action-btn"
+              {t('config.dbBackup')}
+            </Button>
+            {/* KT-1925 — an import replaces every current datum: red, and confirmed. */}
+            <Button
+              variant="danger"
+              icon={<Upload size={12} />}
               onClick={() => {
                 const input = document.createElement('input');
                 input.type = 'file';
@@ -2122,7 +2101,7 @@ export function SettingsPage({
                       return;
                     }
                   }
-                  if (!confirm(t('config.importConfirm'))) return;
+                  if (!(await confirmAction({ title: t('config.import'), message: t('config.importConfirm'), confirmLabel: t('config.import') }))) return;
                   try {
                     const result = await configApi.importData(file);
                     refetchProjects();
@@ -2145,8 +2124,8 @@ export function SettingsPage({
                 input.click();
               }}
             >
-              <Upload size={12} /> {t('config.import')}
-            </button>
+              {t('config.import')}
+            </Button>
           </div>
         </div>
       </div>
@@ -2163,23 +2142,23 @@ export function SettingsPage({
             {t('config.configFile')} : <code className="set-code">~/.config/kronn/config.toml</code>
           </p>
           <div className="set-inner-divider" style={{ paddingTop: 16 }}>
-            <button className="set-action-btn" onClick={() => {
+            <Button icon={<HelpCircle size={12} />} onClick={() => {
               clearTourProgress();
               window.location.reload();
             }}>
-              <HelpCircle size={12} /> {t('tour.replay')}
-            </button>
+              {t('tour.replay')}
+            </Button>
           </div>
           <div className="set-inner-divider" style={{ paddingTop: 16 }}>
             <p className="set-hint">
               {t('config.resetHint')}
             </p>
-            <button className="set-danger-btn" onClick={() => {
-              if (!confirm(t('config.resetConfirm'))) return;
+            <Button variant="danger" icon={<Trash2 size={12} />} onClick={async () => {
+              if (!(await confirmAction({ title: t('config.reset'), message: t('config.resetConfirm'), confirmLabel: t('config.reset') }))) return;
               onReset();
             }}>
-              <Trash2 size={12} /> {t('config.reset')}
-            </button>
+              {t('config.reset')}
+            </Button>
           </div>
         </div>
       </div>
@@ -2195,6 +2174,7 @@ export function SettingsPage({
   return (
     <SettingsFoldContext.Provider value={foldState}>
     <div className="settings-page">
+      {confirmDialog}
       <div className="set-layout">
         {/* The title sits in the list column, so the content starts at the top
             instead of below a full-width title band. */}

@@ -5,6 +5,8 @@ import type {
 } from '../../types/generated';
 import { AGENT_LABELS, ALL_AGENT_TYPES } from '../../lib/constants';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { ruleForKind, sameEndpoint, type Kind } from './accessPolicy';
 
 const KINDS: Kind[] = ['all', 'agents', 'local_only', 'blocked'];
@@ -138,9 +140,8 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
               </select>
               {own && <RuleEditor t={t} testId={`mcp-access-endpoint-${endpoint.method}-${endpoint.path}`} rule={own.access} onChange={rule => setEndpointRule(endpoint, rule)} />}
               {isExtra && (
-                <button type="button" className="mcp-icon-btn" aria-label={t('mcp.access.removeEndpoint')} onClick={() => setEndpointRule(endpoint, null)}>
-                  <Trash2 size={12} />
-                </button>
+                // Drops an unsaved rule row: nothing is lost until Save.
+                <IconButton size="sm" label={t('mcp.access.removeEndpoint')} icon={<Trash2 size={12} />} onClick={() => setEndpointRule(endpoint, null)} />
               )}
             </div>
           );
@@ -156,15 +157,15 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
             value={newPath}
             onChange={e => setNewPath(e.target.value)}
           />
-          <button type="button" className="mcp-btn-action" onClick={addExtra} disabled={!newPath.trim()}>
-            <Plus size={12} />{t('mcp.access.addEndpoint')}
-          </button>
+          <Button size="sm" icon={<Plus size={12} />} onClick={addExtra} disabled={!newPath.trim()}>
+            {t('mcp.access.addEndpoint')}
+          </Button>
         </div>
       </>}
       <div className="mcp-advanced-actions">
-        <button type="button" className="mcp-btn-action" data-testid="mcp-access-save" disabled={!dirty} onClick={() => void save()}>
-          <Save size={12} />{t('mcp.save')}
-        </button>
+        <Button size="sm" icon={<Save size={12} />} data-testid="mcp-access-save" disabled={!dirty} onClick={() => void save()}>
+          {t('mcp.save')}
+        </Button>
       </div>
     </section>
   );

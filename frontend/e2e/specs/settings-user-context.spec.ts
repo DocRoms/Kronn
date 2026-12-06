@@ -145,7 +145,6 @@ test.describe('Settings — user context editor', () => {
       { name: 'about-me.md', size: 5, content: 'hello' },
       { name: 'keep-me.md', size: 4, content: 'keep' },
     ]);
-    page.on('dialog', dialog => dialog.accept());
 
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
@@ -155,7 +154,11 @@ test.describe('Settings — user context editor', () => {
     await section.scrollIntoViewIfNeeded();
 
     const row = section.locator('li.user-context-row', { hasText: 'about-me.md' });
-    await row.locator('button.user-context-delete').click();
+    await row.getByRole('button', { name: /^(Supprimer|Delete) about-me\.md$/ }).click();
+    // KT-1925 — the delete goes through the in-app ConfirmDialog, not window.confirm.
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByRole('button', { name: /^(Supprimer|Delete)$/ }).click();
+    await expect(confirm).toBeHidden();
 
     await expect(section.getByText('about-me.md')).toBeHidden();
     await expect(section.getByText('keep-me.md')).toBeVisible();
@@ -165,7 +168,6 @@ test.describe('Settings — user context editor', () => {
     installUserContextStubs(page, [
       { name: 'about-me.md', size: 5, content: 'hello' },
     ]);
-    page.on('dialog', dialog => dialog.dismiss());
 
     const dashboard = new DashboardPage(page);
     await dashboard.goto();
@@ -175,7 +177,10 @@ test.describe('Settings — user context editor', () => {
     await section.scrollIntoViewIfNeeded();
 
     const row = section.locator('li.user-context-row', { hasText: 'about-me.md' });
-    await row.locator('button.user-context-delete').click();
+    await row.getByRole('button', { name: /^(Supprimer|Delete) about-me\.md$/ }).click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByRole('button', { name: /^(Annuler|Cancel)$/ }).click();
+    await expect(confirm).toBeHidden();
 
     // File remains because the dialog was dismissed.
     await expect(section.getByText('about-me.md')).toBeVisible();

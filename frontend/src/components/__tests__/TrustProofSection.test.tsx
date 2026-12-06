@@ -22,6 +22,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { I18nProvider } from '../../lib/I18nContext';
+import { acceptConfirm, dismissConfirm } from '../../test/confirmDialog';
 import { TrustProofSection } from '../settings/TrustProofSection';
 
 const PATHS = {
@@ -86,6 +87,8 @@ describe('TrustProofSection', () => {
     expect(cancel).toBeDisabled();
     fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: ' kr-admin-secret ' } });
     fireEvent.click(cancel);
+    // KT-1925 — cancelling the enrolment is destructive: it is confirmed first.
+    await acceptConfirm();
     await waitFor(() => expect(trustMock.disableProof).toHaveBeenCalledWith(undefined, 'kr-admin-secret'));
     await waitFor(() => expect(screen.queryByTestId('trust-proof-cancel-pending')).toBeNull());
   });
@@ -142,6 +145,7 @@ describe('TrustProofSection', () => {
 
     fireEvent.change(screen.getByTestId('trust-proof-action-code'), { target: { value: 'abcd-efgh-ij0k' } });
     fireEvent.click(screen.getByTestId('trust-proof-disable'));
+    await acceptConfirm();
     await waitFor(() => expect(trustMock.disableProof).toHaveBeenCalledWith('abcd-efgh-ij0k'));
   });
 
@@ -192,7 +196,30 @@ describe('TrustProofSection', () => {
     const disable = screen.getByTestId('trust-proof-disable');
     expect(disable).toBeEnabled();
     fireEvent.click(disable);
+    await acceptConfirm();
     await waitFor(() => expect(trustMock.disableProof).toHaveBeenCalledWith('abcd-efgh-ijkl'));
+  });
+
+  it('KT-1925: Cancel in the confirmation disables nothing and cancels no pending enrolment', async () => {
+    trustMock.overview.mockResolvedValue(overview(ENROLLED));
+    wrap();
+    await screen.findByTestId('trust-proof-status');
+    fireEvent.change(screen.getByTestId('trust-proof-action-code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('trust-proof-disable'));
+    await dismissConfirm();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(trustMock.disableProof).not.toHaveBeenCalled();
+    cleanup();
+
+    trustMock.overview.mockResolvedValue(overview({ ...NONE, pending: true }));
+    wrap();
+    const cancel = await screen.findByTestId('trust-proof-cancel-pending');
+    fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
+    fireEvent.click(cancel);
+    await dismissConfirm();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(trustMock.disableProof).not.toHaveBeenCalled();
+    expect(screen.getByTestId('trust-proof-cancel-pending')).toBeTruthy();
   });
 
   it('tells how to reset it from the host, in the data folder the server names', async () => {

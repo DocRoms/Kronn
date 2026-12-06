@@ -14,18 +14,27 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 | list | `ListHeader` | `h1` | top of a list page (and of Settings): the page title, its count under it, the page actions (create, import) | `--kr-type-2xl` / `-xl` |
 | detail | `DetailHeader` | `h1` | top of the object a list opens (KT-1898): back (under 640 px), icon, name, favourite, copyable id, state, what it is; then the primary action, two secondary ones, « Details » and the « … » menu, Delete last | `-xl` / `-lg` |
 | drawer | `DrawerHeader` | `h2` | top of a side panel or a drawer: names the layer (`titleId` → `aria-labelledby`), carries its status badges, ends with its one close button | `-xl` / `-lg` |
-| card | `CardHeader` | `h2` | top of one card of a grid or a list: names the card (`titleId`), its state as `StatusBadge`s, one action or a menu | `-lg` / `-md` |
+| card | `CardHeader` | `h2` (`level` when nested) | top of one card of a grid or a list: names the card (`titleId`), its state as `StatusBadge`s, one action or a menu | `-lg` / `-md` |
 | tab | `TabHeader` | `h3` | under the tab bar of a detail: what the tab holds, its count, the actions on the whole tab | `-lg` / `-md` |
 | section | `SectionHeader` | `h3` | a group inside a detail, a tab or a drawer: its name, a hint, one or two actions | `-lg` / `-md` |
 
 `[src: file: frontend/src/components/ui/headerKinds.ts:9#HEADER_LEVELS]`
 
 - **One heading, one level.** Each kind renders exactly one heading, at the
-  level of the table; there is no prop to change it. The levels follow where
+  level of the table; only the card has a prop to change it. The levels follow where
   a kind sits, so a page read heading by heading never skips one:
   list, detail (1) > drawer, card (2) > tab, section (3). A detail is the
   page's `h1` (owner, KT-1898): the list beside it has no heading of its own.
   A card is an `h2` because it most often sits right under the page's `h1`.
+  A card inside a section takes the level under it with `level` (owner,
+  KT-1925): Settings' agent, Ollama, ComfyUI and external API cards sit in
+  `h3` sections, so they are `h4`.
+- **A card header holds one action** (owner, KT-1925): the one that moves the
+  card forward (Install, else Configure, on an agent; Refresh on Ollama and
+  ComfyUI; Test on an external API connection). Every other action goes into
+  the « … » `Menu` after it, the destructive one last, red and confirmed.
+  Fields (an agent's concurrency) and notes are not actions: they go under
+  the header.
 - **Never stacked.** One header per surface. A view inside a side panel draws
   no header of its own: it hands its count and its actions to the panel's
   header (below). Two headers on top of each other are a bug.

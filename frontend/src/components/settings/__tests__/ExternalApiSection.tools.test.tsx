@@ -28,6 +28,7 @@ vi.mock('../../../lib/api', () =>
 );
 
 import { ExternalApiSection } from '../ExternalApiSection';
+import { chooseCardMenuItem } from '../../../test/cardMenu';
 
 const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
@@ -95,11 +96,11 @@ describe('ExternalApiSection — Kronn tools switch (KT-1600)', () => {
       conn({ id: 'off', endpoint: 'https://b.example.test', tools_enabled: false }),
     ]);
     renderSection();
-    await screen.findByTestId('ext-api-edit-off');
+    await screen.findByTestId('ext-api-menu-off');
     expect(screen.getByTestId('ext-api-tools-off-off')).toHaveTextContent('agents.toolsOff');
     expect(screen.queryByTestId('ext-api-tools-off-plain')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('ext-api-edit-off'));
+    await chooseCardMenuItem('ext-api-edit-off');
     expect((screen.getByTestId('ext-api-tools') as HTMLInputElement).checked).toBe(false);
     fireEvent.click(screen.getByTestId('ext-api-tools'));
     fireEvent.click(screen.getByTestId('ext-api-save'));
@@ -130,7 +131,7 @@ describe('ExternalApiSection — Kronn tools switch (KT-1600)', () => {
   it('opens an unset saved connection with the switch on', async () => {
     listMock.mockResolvedValue([conn({ id: 'plain', endpoint: 'https://a.example.test' })]);
     renderSection();
-    fireEvent.click(await screen.findByTestId('ext-api-edit-plain'));
+    await chooseCardMenuItem('ext-api-edit-plain');
     expect((screen.getByTestId('ext-api-tools') as HTMLInputElement).checked).toBe(true);
   });
 });

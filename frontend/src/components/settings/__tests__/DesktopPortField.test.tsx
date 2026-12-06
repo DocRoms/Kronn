@@ -42,7 +42,7 @@ describe('DesktopPortField', () => {
   it('refuses out-of-range and non-numeric values', async () => {
     setup();
     const input = await screen.findByLabelText('settings.desktopPort');
-    const save = screen.getByText('settings.desktopPortSave');
+    const save = screen.getByRole('button', { name: 'settings.desktopPortSave' });
     for (const bad of ['80', '1023', '65536', 'abc', '', '4.5']) {
       fireEvent.change(input, { target: { value: bad } });
       expect(save).toBeDisabled();

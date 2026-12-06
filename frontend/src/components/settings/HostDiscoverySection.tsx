@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import type { DiscoveredHostMcp, HostScope, KronnOwnership } from '../../types/generated';
 import { CheckCircle2, Cpu, Eye, RefreshCw, AlertTriangle, FileText, Plus, X } from 'lucide-react';
 import '../../pages/SettingsPage.css';
@@ -185,15 +186,15 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
             Aucun fichier n'est modifié par cette page.
           </p>
         </div>
-        <button
-          className="btn btn-ghost"
+        <IconButton
+          size="sm"
+          variant="neutral"
+          label="Re-scanner les fichiers home"
+          icon={<RefreshCw size={14} className={loading ? 'spin' : ''} />}
           onClick={refresh}
           disabled={loading}
           style={{ marginLeft: 'auto' }}
-          title="Re-scanner les fichiers home"
-        >
-          <RefreshCw size={14} className={loading ? 'spin' : ''} />
-        </button>
+        />
       </div>
 
       {error && (
@@ -257,14 +258,14 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
                   </td>
                   <td style={{ padding: '6px 8px' }}>
                     {entry.managed_by_kronn.type === 'NotManaged' && (
-                      <button
-                        className="btn btn-xs btn-ghost"
+                      <Button
+                        size="sm"
+                        icon={<Plus size={11} />}
                         onClick={() => { setAdoptError(null); setAdoptTarget(entry); }}
                         title="Importer dans Kronn (ne touche pas au fichier home — l'entrée externe reste telle quelle)"
                       >
-                        <Plus size={11} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
                         Importer
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -324,9 +325,7 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <h3 style={{ margin: 0 }}>Importer "{entry.name}" dans Kronn ?</h3>
-          <button className="btn btn-ghost" onClick={onCancel} disabled={loading} title="Annuler">
-            <X size={16} />
-          </button>
+          <IconButton size="sm" label="Annuler" icon={<X size={16} />} onClick={onCancel} disabled={loading} />
         </div>
 
         {/* Plain-language preview */}
@@ -410,7 +409,7 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
         )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn btn-ghost" onClick={onCancel} disabled={loading}>Annuler</button>
+          <Button onClick={onCancel} disabled={loading}>Annuler</Button>
           <Button variant="primary" onClick={onConfirm} disabled={loading}>
             {loading ? 'Import en cours…' : 'Importer'}
           </Button>

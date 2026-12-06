@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { acceptConfirm } from '../../../test/confirmDialog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiMock } from '../../../test/apiMock';
 
@@ -174,13 +175,16 @@ describe('ModelCatalogSection', () => {
       button.click();
       button.click();
     });
-    expect(mutation).toHaveBeenCalledTimes(1);
+    // KT-1925 — a delete asks first: both clicks lead to one confirmation.
+    if (operation === 'delete') await acceptConfirm('common.delete');
+    await waitFor(() => expect(mutation).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
     expect(button).toBeDisabled();
     await act(async () => { rejectReload(new Error('Reload unavailable')); });
     expect(await screen.findByText('Error: Reload unavailable')).toBeInTheDocument();
     expect(button).toBeEnabled();
     fireEvent.click(button);
+    if (operation === 'delete') await acceptConfirm('common.delete');
     await waitFor(() => expect(mutation).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('Error: Reload unavailable')).not.toBeInTheDocument());
   });

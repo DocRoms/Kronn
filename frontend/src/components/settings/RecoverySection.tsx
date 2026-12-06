@@ -17,6 +17,8 @@ import type { RecoveryStatus } from '../../types/generated';
 import { clearCredentialLabel } from '../../lib/clearCredentials';
 import { dropNotice } from '../../lib/notifications';
 import { generateRecoveryPhrase } from '../../lib/recoveryPhrase';
+import { Button } from '../ui/Button';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 interface RecoverySectionProps {
@@ -34,6 +36,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
   const [status, setStatus] = useState<RecoveryStatus | null>(null);
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   // Replacing an existing passphrase must prove the current one (backend refuses otherwise).
   const [current, setCurrent] = useState('');
   // A recovery.key from before 0.14.3 may be replaced without its passphrase
@@ -130,7 +133,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
   // credential in it is verified, and the strong confirmation applies.
   const [deleting, setDeleting] = useState<string | null>(null);
   const deleteSetAside = async (name: string) => {
-    if (!window.confirm(t('settings.recovery.deleteSetAsideConfirm', name))) return;
+    if (!(await askConfirm({ title: t('settings.recovery.deleteSetAsideConfirm', name), confirmLabel: t('settings.recovery.deleteSetAside') }))) return;
     setDeleting(name);
     try {
       await configApi.deleteSetAsideFile(name);
@@ -157,6 +160,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
 
   return (
     <div id="settings-recovery" className="set-card">
+      {confirmDialog}
       <div className="set-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <KeyRound size={14} className="text-accent" />
@@ -233,9 +237,9 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
               </span>
               {!configured && generated === null && (
                 <div>
-                  <button className="set-action-btn" onClick={() => setGenerated(generateRecoveryPhrase())} data-testid="recovery-generate">
+                  <Button onClick={() => setGenerated(generateRecoveryPhrase())} data-testid="recovery-generate">
                     {t('notif.protect.create')}
-                  </button>
+                  </Button>
                 </div>
               )}
               {generated !== null && (
@@ -243,15 +247,15 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
                   <span className="set-hint-xs">{t('settings.recovery.generatedHint')}</span>
                   <code data-testid="recovery-generated-phrase">{generated}</code>
                   <div className="flex-row gap-4">
-                    <button className="set-action-btn" onClick={copyGenerated} data-testid="recovery-generated-copy">
-                      <Copy size={12} /> {t('common.copy')}
-                    </button>
-                    <button className="set-action-btn" disabled={saving} onClick={storeGenerated} data-testid="recovery-generated-stored">
+                    <Button variant="ghost" icon={<Copy size={12} />} onClick={copyGenerated} data-testid="recovery-generated-copy">
+                      {t('common.copy')}
+                    </Button>
+                    <Button disabled={saving} onClick={storeGenerated} data-testid="recovery-generated-stored">
                       {t('settings.recovery.generatedStored')}
-                    </button>
-                    <button className="set-action-btn" disabled={saving} onClick={() => setGenerated(null)} data-testid="recovery-generated-cancel">
+                    </Button>
+                    <Button disabled={saving} onClick={() => setGenerated(null)} data-testid="recovery-generated-cancel">
                       {t('common.cancel')}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
@@ -300,14 +304,14 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
                   </span>
                 )}
                 <div className="flex-row gap-4">
-                  <button
-                    className="set-action-btn"
+                  <Button
+                    variant="danger"
                     disabled={!file.deletable || deleting !== null}
                     onClick={() => deleteSetAside(file.name)}
                     data-testid={`recovery-set-aside-delete-${file.name}`}
                   >
                     {t('settings.recovery.deleteSetAside')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
@@ -352,15 +356,15 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
             </div>
             <code className="set-recovery-code" data-testid="recovery-code">{recoveryCode}</code>
             <div className="flex-row gap-8 mt-4">
-              <button className="set-action-btn" onClick={copyCode}>
-                <Copy size={13} /> {t('common.copy')}
-              </button>
-              <button className="set-action-btn" onClick={downloadCode}>
-                <Download size={13} /> {t('settings.recovery.download')}
-              </button>
-              <button className="btn btn-ghost" onClick={() => setRecoveryCode(null)}>
+              <Button variant="ghost" icon={<Copy size={13} />} onClick={copyCode}>
+                {t('common.copy')}
+              </Button>
+              <Button icon={<Download size={13} />} onClick={downloadCode}>
+                {t('settings.recovery.download')}
+              </Button>
+              <Button onClick={() => setRecoveryCode(null)}>
                 {t('settings.recovery.doneSaved')}
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -430,11 +434,12 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
               <p className="set-hint-xs">{t('settings.recovery.mismatch')}</p>
             )}
             <div className="flex-row gap-4">
-              <button className="set-action-btn" disabled={!canSave} onClick={save} data-testid="recovery-save">
+              {/* KT-1925 — the section's one solid action: it sets the passphrase. */}
+              <Button variant="primary" disabled={!canSave} onClick={save} data-testid="recovery-save">
                 {saving
                   ? t('common.loading')
                   : (configured ? t('settings.recovery.replaceBtn') : t('settings.recovery.setBtn'))}
-              </button>
+              </Button>
             </div>
           </div>
         )}

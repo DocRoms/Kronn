@@ -5,6 +5,9 @@ import type { AgentProfile } from '../../types/generated';
 import type { ToastFn } from '../../hooks/useToast';
 import { Plus, Trash2, Check, X } from 'lucide-react';
 import { CapabilityOriginBadge, type CapabilityOrigin } from './CapabilityOriginBadge';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 interface ProfilesSectionProps {
@@ -14,6 +17,7 @@ interface ProfilesSectionProps {
 }
 
 export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSectionProps) {
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [availableProfiles, setAvailableProfiles] = useState<AgentProfile[]>([]);
   const [showCreateProfile, setShowCreateProfile] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
@@ -45,6 +49,7 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
 
   return (
     <div>
+      {confirmDialog}
       <div>
 
         <div className="flex-wrap mb-8" style={{ gap: 12, maxHeight: 400, overflowY: 'auto', overflowX: 'hidden' }}>
@@ -125,13 +130,13 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
                     {expandedProfileDesc === profile.id ? profile.persona_prompt : profile.persona_prompt.slice(0, 150)}
                   </div>
                   {profile.persona_prompt.length > 100 && (
-                    <button
-                      className="set-see-more-btn"
-                      style={{ color: profile.color }}
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => setExpandedProfileDesc(expandedProfileDesc === profile.id ? null : profile.id)}
                     >
                       {expandedProfileDesc === profile.id ? t('common.seeLess') : t('common.seeMore')}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -145,21 +150,20 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
                 )}
                 <div className="flex-1" />
                 {!profile.is_builtin && (
-                  <button
-                    className="set-icon-btn text-error"
-                    style={{ padding: '2px 6px', borderColor: 'rgba(var(--kr-error-rgb), 0.2)' }}
-                    aria-label={t('common.delete')}
+                  <IconButton
+                    size="sm"
+                    variant="danger"
+                    label={t('common.delete')}
+                    icon={<Trash2 size={10} />}
                     onClick={async () => {
-                      if (!confirm(t('profiles.deleteConfirm'))) return;
+                      if (!(await confirm({ title: t('profiles.deleteConfirm'), confirmLabel: t('common.delete') }))) return;
                       try {
                         await profilesApi.delete(profile.id);
                         setAvailableProfiles(prev => prev.filter(p => p.id !== profile.id));
                         toast(t('common.delete'), 'success');
                       } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
                     }}
-                  >
-                    <Trash2 size={10} />
-                  </button>
+                  />
                 )}
               </div>
             </div>
@@ -167,12 +171,9 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
         </div>
 
         {!showCreateProfile ? (
-          <button
-            className="set-action-btn"
-            onClick={() => setShowCreateProfile(true)}
-          >
-            <Plus size={12} /> {t('profiles.createCustom')}
-          </button>
+          <Button icon={<Plus size={12} />} onClick={() => setShowCreateProfile(true)}>
+            {t('profiles.createCustom')}
+          </Button>
         ) : (
           <div className="set-create-form">
             <div className="set-grid-2">
@@ -224,9 +225,8 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
               />
             </div>
             <div className="flex-row gap-4">
-              <button
-                className="set-action-btn"
-                style={{ opacity: newProfileName && newProfilePersona ? 1 : 0.4 }}
+              <Button
+                icon={<Check size={12} />}
                 disabled={!newProfileName || !newProfilePersona}
                 onClick={async () => {
                   try {
@@ -246,15 +246,14 @@ export function ProfilesSection({ originFilter = 'all', toast, t }: ProfilesSect
                   } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
                 }}
               >
-                <Check size={12} /> {t('profiles.createCustom')}
-              </button>
-              <button
-                className="set-icon-btn"
-                aria-label={t('common.cancel')}
+                {t('profiles.createCustom')}
+              </Button>
+              <IconButton
+                variant="neutral"
+                label={t('common.cancel')}
+                icon={<X size={12} />}
                 onClick={() => { setShowCreateProfile(false); setNewProfileName(''); setNewProfilePersonaName(''); setNewProfileRole(''); setNewProfileAvatar('\uD83E\uDD16'); setNewProfileColor('#c8a0ff'); setNewProfilePersona(''); }}
-              >
-                <X size={12} />
-              </button>
+              />
             </div>
           </div>
         )}

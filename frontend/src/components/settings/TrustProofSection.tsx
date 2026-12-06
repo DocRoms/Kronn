@@ -12,6 +12,9 @@ import { useLockExpiry } from '../../hooks/useLockExpiry';
 import type { ToastFn } from '../../hooks/useToast';
 import type { TrustEnrolment, TrustOverview, TrustProofView } from '../../types/generated';
 import { TRUST_PROOF_SECTION } from '../TrustLevel';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useConfirm } from '../ui/useConfirm';
 import '../TrustLevel.css';
 
 const CHANGED = 'kronn:trust-changed';
@@ -70,9 +73,7 @@ function CopyablePath({ value, testId }: { value: string; testId: string }) {
   return (
     <span className="trust-path">
       <code ref={ref} className="set-code" data-testid={testId}>{value}</code>
-      <button type="button" className="set-icon-btn" aria-label={t('disc.copy')} onClick={copy}>
-        <Copy size={11} />
-      </button>
+      <IconButton size="sm" label={t('disc.copy')} icon={<Copy size={11} />} onClick={copy} />
     </span>
   );
 }
@@ -94,6 +95,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
 
   const load = useCallback(() => {
     Promise.resolve()
@@ -190,6 +192,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
 
   return (
     <div id={TRUST_PROOF_SECTION} className="set-card" data-testid="trust-proof-section">
+      {confirmDialog}
       <div className="set-section trust-proof-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <KeyRound size={14} className="text-accent" aria-hidden="true" />
@@ -206,22 +209,16 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
               {recovery.map(item => <li key={item}><code>{item}</code></li>)}
             </ul>
             <div className="trust-actions">
-              <button
-                type="button"
-                className="trust-btn"
+              <Button
+                variant="ghost"
                 onClick={() => void navigator.clipboard?.writeText(recovery.join('\n'))}
                 data-testid="trust-proof-copy"
               >
                 {t('trust.proof.copy')}
-              </button>
-              <button
-                type="button"
-                className="trust-btn"
-                onClick={() => setRecovery(null)}
-                data-testid="trust-proof-saved"
-              >
+              </Button>
+              <Button onClick={() => setRecovery(null)} data-testid="trust-proof-saved">
                 {t('trust.proof.saved')}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -260,15 +257,15 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
                 data-testid="trust-proof-code"
               />
             </label>
-            <button
-              type="button"
-              className="trust-btn"
+            {/* KT-1925 — while enrolling, confirming the first code is the section's one solid action. */}
+            <Button
+              variant="primary"
               disabled={busy || code.trim() === '' || adminSecret.trim() === ''}
               onClick={() => void confirm()}
               data-testid="trust-proof-confirm"
             >
               {t('trust.proof.confirm')}
-            </button>
+            </Button>
           </div>
         )}
 
@@ -290,25 +287,28 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
               <p className="set-meta" data-testid="trust-proof-lost">{withSlot(t('trust.proof.adminSecretLost'), dirSlot)}</p>
             )}
             <div className="trust-actions">
-              <button
-                type="button"
-                className="trust-btn"
+              {/* Before an enrolment, starting it is the section's one solid action. */}
+              <Button
+                variant="primary"
                 disabled={busy || adminSecret.trim() === ''}
                 onClick={() => void begin()}
                 data-testid="trust-proof-begin"
               >
                 {t('trust.proof.begin')}
-              </button>
+              </Button>
               {status.pending && (
-                <button
-                  type="button"
-                  className="trust-btn"
+                // Cancelling revokes the enrolment in progress: red, and confirmed.
+                <Button
+                  variant="danger"
                   disabled={busy || adminSecret.trim() === ''}
-                  onClick={() => void cancelPending()}
+                  onClick={async () => {
+                    if (!(await askConfirm({ title: t('trust.proof.cancelPendingConfirm'), confirmLabel: t('trust.proof.cancelPending') }))) return;
+                    void cancelPending();
+                  }}
                   data-testid="trust-proof-cancel-pending"
                 >
                   {t('trust.proof.cancelPending')}
-                </button>
+                </Button>
               )}
             </div>
           </>
@@ -346,54 +346,49 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
             <div className="trust-actions">
               {replacing ? (
                 <>
-                  <button
-                    type="button"
-                    className="trust-btn"
+                  <Button
                     disabled={busy || proof.trim() === '' || adminSecret.trim() === ''}
                     onClick={() => void begin()}
                     data-testid="trust-proof-replace"
                   >
                     {t('trust.proof.replaceStart')}
-                  </button>
-                  <button
-                    type="button"
-                    className="trust-btn"
+                  </Button>
+                  <Button
                     disabled={busy}
                     onClick={() => { setReplacing(false); setAdminSecret(''); }}
                     data-testid="trust-proof-replace-cancel"
                   >
                     {t('trust.proof.replaceCancel')}
-                  </button>
+                  </Button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="trust-btn"
+                <Button
                   disabled={busy}
                   onClick={() => setReplacing(true)}
                   data-testid="trust-proof-replace-open"
                 >
                   {t('trust.proof.replace')}
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                className="trust-btn"
+              <Button
                 disabled={busy || proof.trim() === ''}
                 onClick={() => void renew()}
                 data-testid="trust-proof-renew"
               >
                 {t('trust.proof.renew')}
-              </button>
-              <button
-                type="button"
-                className="trust-btn trust-btn-danger"
+              </Button>
+              {/* KT-1925 — turning the authenticator off revokes it: red, and confirmed. */}
+              <Button
+                variant="danger"
                 disabled={busy || proof.trim() === ''}
-                onClick={() => void disable()}
+                onClick={async () => {
+                  if (!(await askConfirm({ title: t('trust.proof.disableConfirm'), confirmLabel: t('trust.proof.disable') }))) return;
+                  void disable();
+                }}
                 data-testid="trust-proof-disable"
               >
                 {t('trust.proof.disable')}
-              </button>
+              </Button>
             </div>
             <p className="set-meta" data-testid="trust-proof-reset">
               {withSlot(t('trust.proof.reset'), dirSlot ?? t('trust.proof.dataDirFallback'))}

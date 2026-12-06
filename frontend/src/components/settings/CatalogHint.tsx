@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Button } from '../ui/Button';
 
 /** Why a catalogue could not be refreshed, as the backend names it. */
 const STALE_REASONS = [
@@ -31,7 +32,7 @@ export function CatalogHint({ t, loading, failed, empty, stale, reason, reloadin
     parts.push(
       <span key="failed" role="alert">
         {t('modelCatalog.loadError')}{' '}
-        <button type="button" className="set-icon-btn" disabled={reloading} onClick={onReload}>{t('modelCatalog.reload')}</button>
+        <Button size="sm" disabled={reloading} onClick={onReload}>{t('modelCatalog.reload')}</Button>
       </span>,
     );
   }

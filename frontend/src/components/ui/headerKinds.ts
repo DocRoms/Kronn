@@ -5,7 +5,12 @@ import type { ReactNode } from 'react';
 
 export type HeaderKind = 'list' | 'detail' | 'tab' | 'section' | 'drawer' | 'card';
 
-/** The heading level of each kind, fixed: a caller cannot change it. */
+/** A heading level, h1 to h6. */
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** The heading level of each kind. Fixed, except the card's: a card nested in
+ *  a section (Settings' agent cards in an h3 section) takes the level under
+ *  it through `CardHeader`'s `level` (KT-1925, owner decision). */
 export const HEADER_LEVELS: Readonly<Record<HeaderKind, 1 | 2 | 3>> = {
   // A level is set by where the kind sits, so a page read heading by heading
   // never skips one: list, detail (1) > drawer, card (2) > tab, section (3).

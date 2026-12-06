@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { media } from '../../lib/api';
 import type { MediaModality, MediaModelCapabilities } from '../../types/generated';
+import { Button } from '../ui/Button';
 
 interface Props {
   connectionId: string;
@@ -73,8 +74,8 @@ export function MediaReferenceSettings({ connectionId, model, modality, t }: Pro
           </div>
           <p className="set-hint">{t('media.references.hint')}</p>
           <div className="flex-row gap-2">
-            <button type="button" className="btn btn-sm" disabled={saving || invalid || !ready} onClick={() => void save()}>{t('media.references.save')}</button>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => { setError(null); setRevision(value => value + 1); }}>{t('media.references.refresh')}</button>
+            <Button size="sm" disabled={saving || invalid || !ready} onClick={() => void save()}>{t('media.references.save')}</Button>
+            <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(null); setRevision(value => value + 1); }}>{t('media.references.refresh')}</Button>
           </div>
         </>}
         {(error || current?.error) && <p role="alert" className="set-ollama-context-error">{error || current?.error}</p>}

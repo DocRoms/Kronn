@@ -5,6 +5,7 @@ import { Dropdown } from '../Dropdown';
 import { SecretField } from '../SecretField';
 import { Trash2, Plus, X, Check } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import { effectiveTestEndpoint, isTestableEndpoint } from './testEndpoint';
 import type { McpPageState } from './useMcpPageState';
@@ -133,26 +134,19 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
                 return entries.find(e => e.key === slugEnvKey(f.label))?.masked_value ?? null;
               }}
             />
-            <button
-              type="button"
-              className="mcp-icon-btn"
+            <IconButton
+              size="sm"
+              label={t('mcp.custom.fieldRemove')}
+              icon={<Trash2 size={12} />}
               onClick={() => setCustomFields(prev => prev.filter((_, i) => i !== idx))}
               disabled={customFields.length === 1}
-              aria-label={t('mcp.custom.fieldRemove')}
-              title={t('mcp.custom.fieldRemove')}
-            >
-              <Trash2 size={12} />
-            </button>
+            />
           </div>
           );
         })}
-        <button
-          type="button"
-          className="mcp-btn-action"
-          onClick={() => setCustomFields(prev => [...prev, { label: '', value: '' }])}
-        >
-          <Plus size={12} /> {t('mcp.custom.fieldAdd')}
-        </button>
+        <Button size="sm" icon={<Plus size={12} />} onClick={() => setCustomFields(prev => [...prev, { label: '', value: '' }])}>
+          {t('mcp.custom.fieldAdd')}
+        </Button>
       </div>
       {/* 0.8.6 — endpoints declared at creation time. The AI helper
           (button further below) can populate this list after fetching
@@ -209,24 +203,17 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               onChange={(ev) => setCustomEndpoints(prev => prev.map((row, i) => i === idx ? { ...row, description: ev.target.value } : row))}
               placeholder={t('mcp.custom.endpoints.descPlaceholder')}
             />
-            <button
-              type="button"
-              className="mcp-icon-btn"
+            <IconButton
+              size="sm"
+              label={t('mcp.custom.endpoints.remove')}
+              icon={<X size={12} />}
               onClick={() => setCustomEndpoints(prev => prev.filter((_, i) => i !== idx))}
-              aria-label={t('mcp.custom.endpoints.remove')}
-              title={t('mcp.custom.endpoints.remove')}
-            >
-              <X size={12} />
-            </button>
+            />
           </div>
         ))}
-        <button
-          type="button"
-          className="mcp-btn-action"
-          onClick={() => setCustomEndpoints(prev => [...prev, { path: '', method: 'GET', description: '' }])}
-        >
-          <Plus size={12} /> {t('mcp.custom.endpoints.add')}
-        </button>
+        <Button size="sm" icon={<Plus size={12} />} onClick={() => setCustomEndpoints(prev => [...prev, { path: '', method: 'GET', description: '' }])}>
+          {t('mcp.custom.endpoints.add')}
+        </Button>
       </div>
       {/* 0.8.6 — Auth section. MVP exposes 3 of the 7 runtime
           variants (None, Bearer, TokenExchange) — others (Header,
@@ -410,24 +397,17 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               placeholder={t('mcp.custom.headers.valuePlaceholder')}
               aria-label={t('mcp.custom.headers.valuePlaceholder')}
             />
-            <button
-              type="button"
-              className="mcp-icon-btn"
+            <IconButton
+              size="sm"
+              label={t('mcp.custom.headers.remove')}
+              icon={<X size={12} />}
               onClick={() => setCustomHeaders(prev => prev.filter((_, i) => i !== idx))}
-              aria-label={t('mcp.custom.headers.remove')}
-              title={t('mcp.custom.headers.remove')}
-            >
-              <X size={12} />
-            </button>
+            />
           </div>
         ))}
-        <button
-          type="button"
-          className="mcp-btn-action"
-          onClick={() => setCustomHeaders(prev => [...prev, { name: '', value: '' }])}
-        >
-          <Plus size={12} /> {t('mcp.custom.headers.add')}
-        </button>
+        <Button size="sm" icon={<Plus size={12} />} onClick={() => setCustomHeaders(prev => [...prev, { name: '', value: '' }])}>
+          {t('mcp.custom.headers.add')}
+        </Button>
       </div>
       {/* Single reusable scope editor (KT-831) — same component as the
           registry add flow, the fiche and bundle import. Custom API
@@ -462,9 +442,9 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
           {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
         </Button>
         {/* Adding: back to the catalogue, as from a registry plugin's step. Editing: leave the edit. */}
-        <button className="mcp-btn-action" onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
+        <Button onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
           {t('mcp.back')}
-        </button>
+        </Button>
         {/* AI helper bubble: pre-fills the form from a curl, a docs link
             or a freeform description. Same UX as the workflow ApiCall
             helper (header agent dropdown, top context chip, welcome

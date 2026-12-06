@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { configApi } = vi.hoisted(() => ({
   configApi: { dbUsage: vi.fn(), dbCompact: vi.fn() },
@@ -115,8 +116,6 @@ describe('DbUsageChart', () => {
     it('asks first, then reports the size before and after and measures again', async () => {
       // KT-984 — a purge only frees pages inside the file; the VACUUM that
       // gives them back pauses writes, so it is never run without consent.
-      const confirm = vi.fn(() => true);
-      window.confirm = confirm as never;
       configApi.dbCompact.mockResolvedValue({
         file_bytes_before: 4_118 * MB,
         wal_bytes_before: 0,
@@ -127,17 +126,18 @@ describe('DbUsageChart', () => {
       const button = await measured(3_273 * MB);
       fireEvent.click(button);
       fireEvent.click(button);
+      // KT-1925 — the question is a ConfirmDialog, not window.confirm.
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent('config.dbCompact.confirm');
+      await acceptConfirm();
 
       expect(await screen.findByRole('status')).toHaveTextContent('config.dbCompact.done 4.02 Go | 833.0 Mo');
-      expect(confirm).toHaveBeenCalledWith('config.dbCompact.confirm');
       expect(configApi.dbCompact).toHaveBeenCalledTimes(1);
       expect(configApi.dbUsage).toHaveBeenCalledTimes(2);
     });
 
     it('does nothing when the confirmation is declined', async () => {
-      const confirm = vi.fn(() => false);
-      window.confirm = confirm as never;
       fireEvent.click(await measured(900 * MB));
+      await dismissConfirm();
       expect(configApi.dbCompact).not.toHaveBeenCalled();
     });
 
@@ -146,10 +146,9 @@ describe('DbUsageChart', () => {
     });
 
     it('shows why the backend refused', async () => {
-      const confirm = vi.fn(() => true);
-      window.confirm = confirm as never;
       configApi.dbCompact.mockRejectedValue(new Error('workflow runs are in progress'));
       fireEvent.click(await measured(900 * MB));
+      await acceptConfirm();
       expect(await screen.findByText('workflow runs are in progress')).toBeInTheDocument();
     });
   });

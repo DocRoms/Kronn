@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import { Archive, Database, Minimize2, Trash2 } from 'lucide-react';
 import { diskApi } from '../../lib/api';
 import { useConfirm } from '../ui/useConfirm';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import type { BackupFile, BackupInventory, DatabaseDiskReport, RetentionHold, RetentionProgress } from '../../types/generated';
 import { formatBytes } from '../../lib/weightFormat';
 import { formatResourceDate } from '../../lib/formatResourceDate';
@@ -108,15 +110,14 @@ export function DiskDatabase({ database, busy, reload, toast, t }: DatabaseProps
       <p className="set-hint">{t(database.incremental_vacuum ? 'settings.disk.db.incremental' : 'settings.disk.db.notIncremental')}</p>
 
       <div className="flex-row flex-wrap gap-4 mb-8">
-        <button
-          className="set-action-btn"
+        <Button
+          icon={<Minimize2 size={14} />}
           onClick={compactNow}
           disabled={busy || starting || progress.running}
           data-testid="disk-compact-now"
         >
-          <Minimize2 size={14} />
           {t('settings.disk.db.compactNow', estimate)}
-        </button>
+        </Button>
         <small className="text-dim" data-testid="disk-db-progress">
           {progress.running
             ? t(
@@ -257,8 +258,10 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
         </p>
       )}
       {partials.length > 0 && (
-        <button
-          className="set-action-btn mb-8"
+        <Button
+          variant="danger"
+          icon={<Trash2 size={14} />}
+          className="mb-8"
           onClick={() => purge(
             partials,
             t('settings.disk.backups.partialsTitle'),
@@ -268,9 +271,8 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
           disabled={busy}
           data-testid="disk-backups-purge-partials"
         >
-          <Trash2 size={14} />
           {t('settings.disk.backups.purgePartials', partials.length, formatBytes(backups.partial_bytes))}
-        </button>
+        </Button>
       )}
       {backups.files.length === 0 ? (
         <p className="set-hint">{t('settings.disk.backups.none')}</p>
@@ -294,8 +296,10 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
                   <td className="set-db-usage-num">{formatBytes(file.bytes)}</td>
                   <td>{dateLabel(file.modified_at)}</td>
                   <td className="set-db-usage-action">
-                    <button
-                      className="set-action-btn"
+                    <IconButton
+                      size="sm"
+                      variant="danger"
+                      icon={<Trash2 size={12} />}
                       onClick={() => purge(
                         [file],
                         t('settings.disk.backups.deleteTitle', file.name),
@@ -303,11 +307,9 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
                         t('settings.disk.backups.delete', file.name),
                       )}
                       disabled={busy}
-                      aria-label={t('settings.disk.backups.delete', file.name)}
+                      label={t('settings.disk.backups.delete', file.name)}
                       data-testid="disk-delete-backup"
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                    />
                   </td>
                 </tr>
               ))}

@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 import type { HumanCredential } from '../../../types/generated';
 
 // `vi.mock` is hoisted above every declaration, so the mocks it closes over
@@ -254,15 +255,16 @@ describe('PublicationCredentialsSection', () => {
   it('asks before rotating the admin secret, and does nothing when refused', async () => {
     const user = userEvent.setup();
     list.mockResolvedValue([credential()]);
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     mount();
     await unlock(user);
     await screen.findByRole('table');
 
-    await user.click(screen.getByRole('button', { name: /settings.credentials.rotateAdmin/ }));
+    const rotate = screen.getByRole('button', { name: /settings.credentials.rotateAdmin/ });
+    // KT-1925 — red, and asked in a ConfirmDialog.
+    expect(rotate).toHaveAttribute('data-variant', 'danger');
+    await user.click(rotate);
+    await dismissConfirm();
 
-    expect(confirm).toHaveBeenCalled();
     // A rotation nobody confirmed would invalidate the secret the operator is
     // holding, from a single misplaced click.
     expect(rotateAdmin).not.toHaveBeenCalled();
@@ -271,14 +273,13 @@ describe('PublicationCredentialsSection', () => {
   it('locks back to the form after rotating, and says where the new secret went', async () => {
     const user = userEvent.setup();
     list.mockResolvedValue([credential()]);
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
     rotateAdmin.mockResolvedValue({ path: '/data/kronn/human-admin-secret' });
     mount();
     await unlock(user);
     await screen.findByRole('table');
 
     await user.click(screen.getByRole('button', { name: /settings.credentials.rotateAdmin/ }));
+    await acceptConfirm();
 
     // The authority just typed is dead; leaving the screen unlocked would show
     // a session that no longer exists.
@@ -293,14 +294,13 @@ describe('PublicationCredentialsSection', () => {
   it('leaves the operator where they were when the rotation is refused', async () => {
     const user = userEvent.setup();
     list.mockResolvedValue([credential()]);
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
     rotateAdmin.mockRejectedValue(new Error('forbidden'));
     mount();
     await unlock(user);
     await screen.findByRole('table');
 
     await user.click(screen.getByRole('button', { name: /settings.credentials.rotateAdmin/ }));
+    await acceptConfirm();
 
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith('settings.credentials.rotateAdminFailed', 'error'),

@@ -56,6 +56,7 @@ import {
   DEFAULT_RATE_LIMIT_WAIT_MIN, MAX_RATE_LIMIT_WAIT_MIN, MIN_RATE_LIMIT_WAIT_MIN, validRateLimitWait,
 } from '../../lib/rateLimitWait';
 import { LaneWarmFields } from '../LaneWarmFields';
+import { Button } from '../ui/Button';
 import {
   EMPTY_LANE_WARM_DRAFT, configOf, draftOf, draftProblem, sameDraft,
   type LaneWarmDraft,
@@ -277,15 +278,16 @@ export function WorkersSection({ t }: Props) {
             />
             <span className="text-sm">{t('config.workers.unlimited')}</span>
           </label>
-          <button
-            type="button"
-            className="set-icon-btn text-accent"
+          {/* KT-1925 — the section's one solid action: it saves every worker setting. */}
+          <Button
+            variant="primary"
+            size="sm"
             disabled={saved === null || !valid || unchanged}
             onClick={() => void save()}
             data-testid="workers-save"
           >
             {t('common.save')}
-          </button>
+          </Button>
         </div>
         {!unlimited && !validCount && (
           <p role="alert" className="default-docs-dir-error" data-testid="workers-invalid">
@@ -518,15 +520,15 @@ export function WorkersSection({ t }: Props) {
             onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
             data-testid="workers-junk-input"
           />
-          <button
-            type="button"
-            className="set-icon-btn"
+          {/* Refills the field only; nothing is saved until Save: neutral, no confirmation. */}
+          <Button
+            size="sm"
             disabled={saved === null || junk === formatOsJunkPatterns(DEFAULT_OS_JUNK_PATTERNS)}
             onClick={() => setJunk(formatOsJunkPatterns(DEFAULT_OS_JUNK_PATTERNS))}
             data-testid="workers-junk-reset"
           >
             {t('config.workers.osJunkReset')}
-          </button>
+          </Button>
         </div>
         {!validJunk && (
           <p role="alert" className="default-docs-dir-error" data-testid="workers-junk-invalid">

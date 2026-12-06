@@ -3,6 +3,7 @@ import { config as configApi, type DesktopPortInfo } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { userError } from '../../lib/userError';
 import type { ToastFn } from '../../hooks/useToast';
+import { Button } from '../ui/Button';
 
 interface Props {
   toast: ToastFn;
@@ -51,9 +52,9 @@ export function DesktopPortField({ toast, onRestart }: Props) {
           aria-invalid={!valid}
           onChange={event => setValue(event.target.value)}
         />
-        <button type="button" className="btn btn-ghost" disabled={!valid || unchanged} onClick={save}>
+        <Button size="sm" disabled={!valid || unchanged} onClick={save}>
           {t('settings.desktopPortSave')}
-        </button>
+        </Button>
       </div>
       <small className={valid ? undefined : 'text-error'}>
         {valid ? t('settings.desktopPortHint', info.current) : t('settings.desktopPortInvalid', info.min, info.max)}
@@ -61,9 +62,9 @@ export function DesktopPortField({ toast, onRestart }: Props) {
       {pending && (
         <div className="set-expose-restart" role="status">
           <span>{t('settings.desktopPortRestart')}</span>
-          <button type="button" className="btn btn-ghost" onClick={onRestart}>
+          <Button size="sm" onClick={onRestart}>
             {t('settings.desktopPortRestartBtn')}
-          </button>
+          </Button>
         </div>
       )}
     </div>

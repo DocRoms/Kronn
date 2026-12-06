@@ -377,8 +377,11 @@ test.describe.serial('publication authority, end to end', () => {
     await section.getByRole('button', { name: 'Déverrouiller' }).click();
     await expect(section.getByRole('table')).toBeVisible();
 
-    page.once('dialog', (dialog) => dialog.accept());
     await section.getByRole('button', { name: 'Renouveler le secret admin' }).click();
+    // KT-1925 — the rotation is confirmed in the in-app ConfirmDialog.
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByRole('button', { name: 'Renouveler le secret admin' }).click();
+    await expect(confirm).toBeHidden();
 
     // A path, never a secret — and the screen goes back to the lock, because
     // the authority just typed no longer authenticates anything.

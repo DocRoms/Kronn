@@ -1689,7 +1689,7 @@ describe('McpPage', () => {
     // Direct API credentials are explicitly distinguished from local CLI auth.
     expect(container.textContent).toContain("Identifiants utilisés par l’API");
     // Edit pencil button should exist (title = "Modifier les clés")
-    const editBtn = container.querySelector('button[title="Modifier les clés"]');
+    const editBtn = container.querySelector('button[aria-label="Modifier les clés"]');
     expect(editBtn).toBeTruthy();
   });
 
@@ -1704,7 +1704,7 @@ describe('McpPage', () => {
     openPlugin('GitLab');
 
     // Eye buttons should be present for each env field (title = "Afficher")
-    const eyeButtons = container.querySelectorAll('button[title="Afficher"]');
+    const eyeButtons = container.querySelectorAll('button[aria-label="Afficher"]');
     expect(eyeButtons.length).toBe(2);
   });
 
@@ -1722,7 +1722,7 @@ describe('McpPage', () => {
     openPlugin('GitLab');
 
     // Click pencil edit button
-    const editBtn = container.querySelector('button[title="Modifier les clés"]') as HTMLElement;
+    const editBtn = container.querySelector('button[aria-label="Modifier les clés"]') as HTMLElement;
     await act(async () => { fireEvent.click(editBtn); });
 
     // Save/cancel buttons should appear
@@ -1730,7 +1730,7 @@ describe('McpPage', () => {
     expect(container.textContent).toContain('Annuler');
 
     // Pencil button should be hidden while editing
-    const editBtnAfter = container.querySelector('button[title="Modifier les clés"]');
+    const editBtnAfter = container.querySelector('button[aria-label="Modifier les clés"]');
     expect(editBtnAfter).toBeNull();
   });
 
@@ -1752,7 +1752,7 @@ describe('McpPage', () => {
     expect(inputBefore.type).toBe('password');
 
     // Click eye button (triggers edit mode + toggle visibility)
-    const eyeBtn = container.querySelector('button[title="Afficher"]') as HTMLElement;
+    const eyeBtn = container.querySelector('button[aria-label="Afficher"]') as HTMLElement;
     await act(async () => { fireEvent.click(eyeBtn); });
 
     // Input should now be text (visible)
@@ -1774,14 +1774,14 @@ describe('McpPage', () => {
     openPlugin('TestMCP');
 
     // Click eye to reveal (enters edit mode + shows)
-    const eyeBtn = container.querySelector('button[title="Afficher"]') as HTMLElement;
+    const eyeBtn = container.querySelector('button[aria-label="Afficher"]') as HTMLElement;
     await act(async () => { fireEvent.click(eyeBtn); });
 
     const input = container.querySelector('input.mcp-input-mono') as HTMLInputElement;
     expect(input.type).toBe('text');
 
     // Click eye again to hide (title is now "Masquer")
-    const hideBtn = container.querySelector('button[title="Masquer"]') as HTMLElement;
+    const hideBtn = container.querySelector('button[aria-label="Masquer"]') as HTMLElement;
     fireEvent.click(hideBtn);
 
     expect(input.type).toBe('password');
@@ -1799,7 +1799,7 @@ describe('McpPage', () => {
 
     // Open detail, enter edit mode
     openPlugin('TestMCP');
-    const editBtn = container.querySelector('button[title="Modifier les clés"]') as HTMLElement;
+    const editBtn = container.querySelector('button[aria-label="Modifier les clés"]') as HTMLElement;
     await act(async () => { fireEvent.click(editBtn); });
 
     expect(container.textContent).toContain('Annuler');
@@ -1809,7 +1809,7 @@ describe('McpPage', () => {
 
     // Save/cancel should disappear, pencil should reappear
     expect(container.textContent).not.toContain('Sauvegarder');
-    const editBtnBack = container.querySelector('button[title="Modifier les clés"]');
+    const editBtnBack = container.querySelector('button[aria-label="Modifier les clés"]');
     expect(editBtnBack).toBeTruthy();
   });
 
@@ -1840,7 +1840,7 @@ describe('McpPage', () => {
     openPlugin('GitLab');
 
     // Click pencil edit button
-    const editBtn = container.querySelector('button[title="Modifier les clés"]') as HTMLElement;
+    const editBtn = container.querySelector('button[aria-label="Modifier les clés"]') as HTMLElement;
     await act(async () => { fireEvent.click(editBtn); });
 
     // Warning message should be visible
@@ -1862,7 +1862,7 @@ describe('McpPage', () => {
     openPlugin('TestMCP');
 
     // Click eye button
-    const eyeBtn = container.querySelector('button[title="Afficher"]') as HTMLElement;
+    const eyeBtn = container.querySelector('button[aria-label="Afficher"]') as HTMLElement;
     await act(async () => { fireEvent.click(eyeBtn); });
 
     // Edit mode should be active (user can type new values)

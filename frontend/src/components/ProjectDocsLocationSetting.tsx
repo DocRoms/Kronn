@@ -4,6 +4,7 @@ import { BookOpen, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { Button } from './ui/Button';
 import type { ProjectDocsLocation } from '../types/generated';
 
 interface Props {
@@ -79,25 +80,24 @@ export function ProjectDocsLocationSetting({ projectId, t }: Props) {
           onKeyDown={e => { if (e.key === 'Enter' && !unchanged) void save(trimmed || null); }}
           data-testid="project-docs-location-input"
         />
-        <button
-          type="button"
-          className="set-icon-btn"
+        <Button
+          size="sm"
           disabled={!state || saving || unchanged}
           onClick={() => void save(trimmed || null)}
           data-testid="project-docs-location-save"
         >
           {t('common.save')}
-        </button>
+        </Button>
         {state?.override_dir && (
-          <button
-            type="button"
-            className="set-icon-btn"
+          // Back to the default location: the files stay where they are, nothing is lost.
+          <Button
+            size="sm"
             disabled={saving}
             onClick={() => void save(null)}
             data-testid="project-docs-location-reset"
           >
             {t('projects.docsLocation.reset')}
-          </button>
+          </Button>
         )}
       </div>
       {error && <p role="alert" className="project-docs-location-error">{error}</p>}

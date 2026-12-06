@@ -5,6 +5,10 @@ import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyU
 import { SearchableSelect } from '../SearchableSelect';
 import { comfyUiSlotOptions } from '../../lib/comfyUi';
 import { MediaReferenceSettings } from './MediaReferenceSettings';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { CardHeader } from '../ui/CardHeader';
+import { StatusBadge } from '../ui/StatusBadge';
 import './FallbackRow.css';
 import './AgentFallbackControl.css';
 
@@ -258,20 +262,23 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
 
   return (
     <div className="set-ollama-card" data-testid="comfyui-card">
-      <div className="set-ollama-header">
-        <div className="flex-row gap-4" style={{ alignItems: 'center' }}>
-          <div className="set-dot" data-on={online} aria-hidden="true" />
-          <span className="font-semibold text-base">ComfyUI</span>
-          <span className="set-ollama-status" data-state={status?.state}>
-            {loading ? <Loader2 size={10} className="spin" /> : statusLabel}
+      {/* KT-1925 (owner) — title, status badge, ONE action: Refresh. */}
+      <CardHeader
+        className="set-ollama-header"
+        level={4}
+        title={t('comfyui.title')}
+        status={
+          <span data-state={status?.state} data-testid="comfyui-status">
+            <StatusBadge
+              tone={online ? 'success' : status?.state === 'offline' ? 'warning' : 'neutral'}
+              icon={loading ? <Loader2 size={10} className="spin" /> : undefined}
+            >
+              {loading ? t('common.loading') : statusLabel}
+            </StatusBadge>
           </span>
-          <div className="set-ollama-header-actions">
-            <button className="set-icon-btn" onClick={() => void refresh()} disabled={loading || saving !== null} title={t('ollama.refresh')} aria-label={t('ollama.refresh')}>
-              <RefreshCw size={11} className={loading ? 'spin' : ''} />
-            </button>
-          </div>
-        </div>
-      </div>
+        }
+        actions={<IconButton size="sm" variant="neutral" onClick={() => void refresh()} disabled={loading || saving !== null} label={t('ollama.refresh')} icon={<RefreshCw size={11} className={loading ? 'spin' : ''} />} />}
+      />
 
       {pickers && (modelsBlock ? modelsBlock(pickers) : (
         <div className="set-agent-fallback" data-testid="comfyui-models">
@@ -373,19 +380,19 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
                         {suggestion.installed ? (
                           <span className="set-ollama-fresh">{t('comfyui.installed')}</span>
                         ) : running ? (
-                          <button type="button" className="set-ollama-pull-cancel" onClick={cancelPull}>
-                            <X size={11} /> {t('ollama.pullCancel')}
-                          </button>
+                          <Button size="sm" icon={<X size={11} />} onClick={cancelPull}>
+                            {t('ollama.pullCancel')}
+                          </Button>
                         ) : suggestion.downloadable ? (
-                          <button
-                            type="button"
-                            className="set-ollama-pull-button"
+                          <Button
+                            size="sm"
+                            icon={<Download size={12} />}
                             disabled={pull?.active === true}
                             onClick={() => startPull(suggestion)}
                             data-testid={`comfyui-pull-${suggestion.id}`}
                           >
-                            <Download size={12} /> {t('comfyui.download')}
-                          </button>
+                            {t('comfyui.download')}
+                          </Button>
                         ) : (
                           <span className="set-ollama-suggestion-desc">{t('comfyui.notDownloadable')}</span>
                         )}
@@ -517,16 +524,17 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
               </div>
               <p className="set-ollama-context-hint">{t('comfyui.settings.hint')}</p>
               {settingsError && <div className="set-ollama-context-error" role="alert">{settingsError}</div>}
-              <button
-                type="button"
-                className="set-ollama-context-action"
+              {/* KT-1925 — the section's one solid action: it applies the generation settings. */}
+              <Button
+                variant="primary"
+                size="sm"
                 disabled={savingSettings || draft === null}
                 onClick={() => void saveSettings()}
                 data-testid="comfyui-settings-save"
+                icon={savingSettings ? <Loader2 size={11} className="spin" /> : <Save size={11} />}
               >
-                {savingSettings ? <Loader2 size={11} className="spin" /> : <Save size={11} />}
                 {t('comfyui.settings.save')}
-              </button>
+              </Button>
             </details>
           )}
         </div>

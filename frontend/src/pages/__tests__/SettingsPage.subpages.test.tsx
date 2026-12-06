@@ -73,7 +73,9 @@ const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 2, 'settings-
  * default access, and the default access is set with one select instead of three level buttons.
  */
 const ACCESS_REWORK: Record<string, ControlCount> = {
-  'settings-agent-config': { buttons: -1, fields: 0, links: 1 },
+  // KT-1925 (owner): the agent card's header holds one action and a « … » menu; the
+  // enable toggle and Uninstall became entries of that menu (3 buttons → 2).
+  'settings-agent-config': { buttons: -2, fields: 0, links: 1 },
   'settings-trust': { buttons: -3, fields: 1, links: 0 },
 };
 

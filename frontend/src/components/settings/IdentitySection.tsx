@@ -10,6 +10,8 @@ import type { ToastFn } from '../../hooks/useToast';
 import { ContextHelp } from '../ContextHelp';
 import { DesktopPortField } from './DesktopPortField';
 import { Dropdown } from '../Dropdown';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import '../../pages/SettingsPage.css';
 
 function GravatarPreview({ email, alt }: { email: string; alt: string }) {
@@ -383,25 +385,23 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                       onChange={event => setProxyOrigin(event.target.value)}
                     />
                     <div className="set-expose-proxy-actions">
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
+                      <Button
+                        size="sm"
                         data-testid="expose-proxy-save"
                         disabled={proxyBusy || !proxyOrigin.trim()}
                         onClick={() => declareProxy(true)}
                       >
                         {t('settings.exposeProxySave')}
-                      </button>
+                      </Button>
                       {exposure.tls_terminated_by_proxy && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
+                        <Button
+                          size="sm"
                           data-testid="expose-proxy-withdraw"
                           disabled={proxyBusy}
                           onClick={() => declareProxy(false)}
                         >
                           {t('settings.exposeProxyWithdraw')}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </>
@@ -412,9 +412,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
               <div className="set-expose-restart" role="alert">
                 <span>{t('settings.exposeRestartRequired')}</span>
                 {isTauri ? (
-                  <button type="button" className="btn btn-ghost" onClick={restartApp}>
+                  <Button size="sm" onClick={restartApp}>
                     {t('settings.exposeRestartBtn')}
-                  </button>
+                  </Button>
                 ) : (
                   <code className="set-ollama-cmd">./kronn restart</code>
                 )}
@@ -490,46 +490,41 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                 <div className="set-invite-code-row">
                   <AtSign size={14} aria-hidden="true" />
                   <code className="set-invite-code">{inviteCode}</code>
-                  <button
+                  <IconButton
+                    size="sm"
                     onClick={() => {
                       if (!inviteCode) return;
                       navigator.clipboard.writeText(inviteCode);
                       toast(t('disc.copy'), 'success');
                     }}
-                    className="set-icon-btn"
-                    title={t('disc.copy')}
-                    aria-label={t('disc.copy')}
-                  >
-                    <Copy size={12} />
-                  </button>
+                    label={t('disc.copy')}
+                    icon={<Copy size={12} />}
+                  />
                 </div>
                 <div className="set-hint-xs">{t('contacts.pairingHint')}</div>
                 <div className="set-invite-code-row">
-                  <button
-                    type="button"
-                    className="set-ip-btn"
+                  <Button
+                    size="sm"
                     onClick={generatePairingCode}
                     disabled={pairingBusy}
                     data-testid="pairing-code-generate"
                   >
                     {t('contacts.pairingGenerate')}
-                  </button>
+                  </Button>
                 </div>
                 {pairingCode && (
                   <div className="set-invite-code-row">
                     <AtSign size={14} aria-hidden="true" />
                     <code className="set-invite-code" data-testid="pairing-code">{pairingCode}</code>
-                    <button
+                    <IconButton
+                      size="sm"
                       onClick={() => {
                         navigator.clipboard.writeText(pairingCode);
                         toast(t('disc.copy'), 'success');
                       }}
-                      className="set-icon-btn"
-                      title={t('disc.copy')}
-                      aria-label={t('disc.copy')}
-                    >
-                      <Copy size={12} />
-                    </button>
+                      label={t('disc.copy')}
+                      icon={<Copy size={12} />}
+                    />
                   </div>
                 )}
                 {networkInfo?.tailscale_ip && networkInfo.advertised_host === networkInfo.tailscale_ip && (

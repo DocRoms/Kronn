@@ -5,7 +5,7 @@
 // The frame is plain content: never sticky, never fixed, never over the page.
 // Where it sits (top of a page, of a drawer, of a card) is the caller's layout.
 import type { ReactNode } from 'react';
-import { HEADER_LEVELS, hasSlot, type HeaderKind } from './headerKinds';
+import { HEADER_LEVELS, hasSlot, type HeaderKind, type HeadingLevel } from './headerKinds';
 import './headerFrame.css';
 
 export interface HeaderSlots {
@@ -31,14 +31,17 @@ export interface HeaderSlots {
 
 interface HeaderFrameProps extends HeaderSlots {
   kind: HeaderKind;
+  /** The heading level, when the kind lets the caller set it (the card's,
+   *  KT-1925): otherwise the kind's own, from `HEADER_LEVELS`. */
+  level?: HeadingLevel;
   /** Placed after `actions`, always last (the drawer's close button). */
   trailing?: ReactNode;
 }
 
 export function HeaderFrame({
-  kind, title, titleId, leading, meta, status, description, actions, trailing, compact = false, className, testId,
+  kind, level, title, titleId, leading, meta, status, description, actions, trailing, compact = false, className, testId,
 }: HeaderFrameProps) {
-  const Heading = `h${HEADER_LEVELS[kind]}` as 'h1' | 'h2' | 'h3';
+  const Heading = `h${level ?? HEADER_LEVELS[kind]}` as `h${HeadingLevel}`;
   const hasActions = hasSlot(actions) || hasSlot(trailing);
   return (
     <div

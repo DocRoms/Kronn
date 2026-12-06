@@ -23,6 +23,11 @@ import { RefreshCw, ExternalLink, Download, AlertTriangle, Loader2, Save, Rotate
 import { suggestedModelsFor } from './ollamaModels';
 import { SearchableSelect } from '../SearchableSelect';
 import { CatalogHint } from './CatalogHint';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { CardHeader } from '../ui/CardHeader';
+import { StatusBadge } from '../ui/StatusBadge';
+import type { StatusTone } from '../ui/statusTones';
 import './FallbackRow.css';
 import '../../pages/SettingsPage.css';
 
@@ -121,9 +126,9 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
         <code className="set-ollama-model-name">{model}</code>
         <span>{progress.status}</span>
         {active && (
-          <button type="button" className="set-ollama-pull-cancel" onClick={() => onCancel(model)}>
+          <Button size="sm" onClick={() => onCancel(model)}>
             {t('ollama.pullCancel')}
-          </button>
+          </Button>
         )}
       </div>
       {progress.total != null && (
@@ -396,11 +401,11 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     pullControllers.current.forEach(controller => controller.abort());
   }, []);
 
-  const statusColor = health?.status === 'online'
-    ? 'var(--kr-success)'
+  const statusTone: StatusTone = health?.status === 'online'
+    ? 'success'
     : health?.status === 'offline' || health?.status === 'unreachable'
-      ? 'var(--kr-warning)'
-      : 'var(--kr-text-ghost)';
+      ? 'warning'
+      : 'neutral';
 
   const statusLabel = health?.status === 'online'
     ? `${t('ollama.online')} — ${health.models_count} ${t('ollama.models')}`
@@ -526,22 +531,20 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
 
   return (
     <div className="set-ollama-card">
-      {/* Header with status pill */}
-      <div className="set-ollama-header">
-        <div className="flex-row gap-4" style={{ alignItems: 'center' }}>
-          <div className="set-dot" data-on={health?.status === 'online'} aria-hidden="true" />
-          {title ?? <span className="font-semibold text-base">Ollama</span>}
-          <span className="set-ollama-status" style={{ color: statusColor }}>
-            {loading ? <Loader2 size={10} className="spin" /> : statusLabel}
-          </span>
-          <div className="set-ollama-header-actions">
-            {headerAccessory}
-            <button className="set-icon-btn" onClick={refresh} disabled={loading || savingTier !== null || savingContext !== null} title={t('ollama.refresh')} aria-label={t('ollama.refresh')}>
-              <RefreshCw size={11} className={loading ? 'spin' : ''} />
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* KT-1925 (owner) — title, status badge, ONE action: Refresh. The
+          concurrency field is not an action: it sits under the header. */}
+      <CardHeader
+        className="set-ollama-header"
+        level={4}
+        title={title ?? 'Ollama'}
+        status={
+          <StatusBadge tone={statusTone} icon={loading ? <Loader2 size={10} className="spin" /> : undefined}>
+            {loading ? t('common.loading') : statusLabel}
+          </StatusBadge>
+        }
+        actions={<IconButton size="sm" variant="neutral" onClick={refresh} disabled={loading || savingTier !== null || savingContext !== null} label={t('ollama.refresh')} icon={<RefreshCw size={11} className={loading ? 'spin' : ''} />} />}
+      />
+      {headerAccessory && <div className="set-ollama-header-accessory">{headerAccessory}</div>}
 
       {modelsBlock ? modelsBlock(pickers, catalogHint) : (
         <div className="set-agent-fallback" data-testid="ollama-models">
@@ -661,15 +664,14 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                         {sizeOf(m.name) && (
                           <span className="set-ollama-suggestion-desc">{sizeOf(m.name)}</span>
                         )}
-                        <button
-                          type="button"
-                          className="set-ollama-pull-button"
+                        <Button
+                          size="sm"
                           disabled={activePulls.has(m.name) || installed}
                           onClick={() => startPull(m.name)}
+                          icon={activePulls.has(m.name) ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
                         >
-                          {activePulls.has(m.name) ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
                           {installed ? t('ollama.pullInstalled') : t('ollama.pullButton')}
-                        </button>
+                        </Button>
                       </div>
                       <span className="set-ollama-suggestion-desc">{t(m.descKey)}</span>
                     </div>
@@ -689,16 +691,15 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                           {/* A model the registry confirmed current has nothing to update;
                               "not checked" keeps the action, since nothing was confirmed. */}
                           {(freshnessOf(model.name) !== 'up_to_date' || activePulls.has(model.name)) && (
-                            <button
-                              type="button"
-                              className="set-ollama-pull-button"
+                            <Button
+                              size="sm"
                               disabled={activePulls.has(model.name)}
                               aria-label={t('ollama.updateFor', model.name)}
                               onClick={() => startPull(model.name)}
+                              icon={activePulls.has(model.name) ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
                             >
-                              {activePulls.has(model.name) ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
                               {t('ollama.updateButton')}
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -760,24 +761,23 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                             [model.name]: event.target.value,
                           }))}
                         />
-                        <button
-                          type="button"
-                          className="set-ollama-context-action"
+                        <Button
+                          size="sm"
                           disabled={savingContext !== null}
                           onClick={() => saveContextOverride(model)}
+                          icon={isSaving ? <Loader2 size={11} className="spin" /> : <Save size={11} />}
                         >
-                          {isSaving ? <Loader2 size={11} className="spin" /> : <Save size={11} />}
                           {t('ollama.contextSave')}
-                        </button>
-                        <button
-                          type="button"
-                          className="set-ollama-context-action"
+                        </Button>
+                        {/* « Auto » gives the context back to Kronn: nothing is lost, so neutral. */}
+                        <Button
+                          size="sm"
                           disabled={savingContext !== null || model.context_override == null}
                           onClick={() => saveContextOverride(model, true)}
+                          icon={<RotateCcw size={11} />}
                         >
-                          <RotateCcw size={11} />
                           {t('ollama.contextReset')}
-                        </button>
+                        </Button>
                       </div>
                       {feedback?.error && (
                         <div className="set-ollama-context-error" role="alert">{feedback.error}</div>

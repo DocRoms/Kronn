@@ -1,6 +1,7 @@
 import { AlertTriangle, Key } from 'lucide-react';
 import type { McpAuthFailure } from '../../types/generated';
 import type { PluginHealthTranslate } from './pluginHealth';
+import { Button } from '../ui/Button';
 
 /** KT-1524 — the connection card says the provider refuses its token (or that
  *  the token could not be renewed), when it happened, what the provider
@@ -24,9 +25,9 @@ export function TokenRefusedNotice({
         <strong>{t(`mcp.authFailure.title.${failure.kind}`)}{status}</strong>
         <p>{t('mcp.authFailure.since', when)}</p>
         {failure.message && <p className="mcp-token-refused-message">{t('mcp.authFailure.provider', failure.message)}</p>}
-        <button type="button" className="mcp-btn-action" onClick={onUpdate} data-testid="mcp-token-refused-update">
-          <Key size={12} /> {t('mcp.authFailure.update')}
-        </button>
+        <Button size="sm" icon={<Key size={12} />} onClick={onUpdate} data-testid="mcp-token-refused-update">
+          {t('mcp.authFailure.update')}
+        </Button>
       </div>
     </div>
   );

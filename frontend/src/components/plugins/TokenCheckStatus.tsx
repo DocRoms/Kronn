@@ -2,6 +2,7 @@ import { KeyRound, RefreshCw } from 'lucide-react';
 import type { McpConfigDisplay } from '../../types/generated';
 import type { PluginHealthTranslate } from './pluginHealth';
 import { tokenCheckSummary } from './tokenCheckSummary';
+import { Button } from '../ui/Button';
 
 /** The connection card's token line and its "Check" action (only for a
  *  connection that has a probe). */
@@ -25,10 +26,9 @@ export function TokenCheckStatus({
         <p className="mcp-token-refused-message">{cfg.token_check.detail}</p>
       )}
       {cfg.token_probe ? (
-        <button type="button" className="mcp-btn-action" onClick={onCheck} disabled={checking} data-testid="mcp-token-check-button">
-          <RefreshCw size={12} className={checking ? 'spin' : undefined} />
+        <Button size="sm" icon={<RefreshCw size={12} className={checking ? 'spin' : undefined} />} onClick={onCheck} disabled={checking} data-testid="mcp-token-check-button">
           {t(checking ? 'mcp.tokenCheck.checking' : 'mcp.tokenCheck.check')}
-        </button>
+        </Button>
       ) : (
         <small data-testid="mcp-token-check-noprobe">{t('mcp.tokenCheck.noProbe')}</small>
       )}

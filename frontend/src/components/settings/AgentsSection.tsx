@@ -63,8 +63,15 @@ import {
   Plus, Trash2, Download, Check,
   Loader2, RefreshCw, X, Eye, EyeOff, Play, StopCircle,
   ExternalLink, FolderSearch, ArrowUpCircle, Copy, Gauge, FileText, Palette, GitFork, Info, Layers,
-  Pencil, Terminal, HardDrive, Shuffle,
+  Pencil, Terminal, HardDrive, Shuffle, Circle,
 } from 'lucide-react';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { CardHeader } from '../ui/CardHeader';
+import { Menu, type MenuItem } from '../ui/Menu';
+import { StatusBadge } from '../ui/StatusBadge';
+import type { StatusTone } from '../ui/statusTones';
+import { useConfirm } from '../ui/useConfirm';
 import {
   ALL_USAGE_FILTER,
   CCUSAGE_GITHUB_URL,
@@ -73,6 +80,16 @@ import {
   usageModels,
 } from './usageFilters';
 import '../../pages/SettingsPage.css';
+
+/** KT-1925 — the state an agent card's status badge says. */
+type AgentCardState = 'ready' | 'disabled' | 'auth-required' | 'missing';
+const AGENT_STATE_TONE: Record<AgentCardState, StatusTone> = {
+  ready: 'success', disabled: 'neutral', 'auth-required': 'warning', missing: 'neutral',
+};
+const AGENT_STATE_LABEL = {
+  ready: 'config.enabled', disabled: 'config.disabled', 'auth-required': 'config.agentAuthRequired', missing: 'config.agentNotInstalled',
+} as const satisfies Record<AgentCardState, string>;
+
 
 function formatObservedCost(usdPerMillion: number): string {
   if (usdPerMillion === 0) return '$0.00';
@@ -228,6 +245,8 @@ export function AgentsSection({
   // model tiers. Shown at once for seven agents that was 1 500px of settings to
   // scroll past; folded, the fleet reads as a fleet and the configuring happens
   // on the one card you came for.
+  // KT-1925 — uninstalling an agent or deleting a key asks through a ConfirmDialog.
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(() => {
     // A System CTA deep-links to one agent's tier picker, which lives in the
     // fold. Opening it at mount means the focus effect below finds its target
@@ -489,7 +508,7 @@ export function AgentsSection({
   };
 
   const rearmProviderQuota = useAsyncGuard(async (provider: AgentType) => {
-    if (!confirm(t('config.quotaRearmConfirm', AGENT_LABELS[provider]))) return;
+    if (!(await confirm({ title: t('config.quotaRearmConfirm', AGENT_LABELS[provider]), confirmLabel: t('config.quotaRearm'), tone: 'primary' }))) return;
     setRearmingProvider(provider);
     try {
       await agentsApi.rearmQuota(provider, crypto.randomUUID());
@@ -923,12 +942,12 @@ export function AgentsSection({
             aria-label={t('disc.modelTier') + ' ' + field}
           />
           {current && (
-            <button
-              className="set-icon-btn"
-              style={{ fontSize: 10 }}
+            <Button
+              variant="ghost"
+              size="sm"
               title={probe ? probe.detail : t('config.nvidiaVerifyModel')}
               onClick={() => probeNvidiaModel(current)}
-            >{badge || '🔍'}</button>
+            >{badge || '🔍'}</Button>
           )}
         </div>
       );
@@ -1062,14 +1081,15 @@ export function AgentsSection({
             <datalist id="nvidia-model-catalogue">
               {(nvidiaCatalogue ?? []).map(id => <option key={id} value={id} />)}
             </datalist>
-            <button
-              className="set-icon-btn text-2xs"
+            <Button
+              variant="ghost"
+              size="sm"
               disabled={nvidiaLoading}
               title={t('config.nvidiaLoadCatalogue')}
               onClick={() => loadNvidiaCatalogue()}
             >
               {nvidiaCatalogue ? `${nvidiaCatalogue.length} ⟳` : (nvidiaLoading ? '…' : '⟳')}
-            </button>
+            </Button>
           </>
         )}
         {modelsUrl && (
@@ -1105,25 +1125,60 @@ export function AgentsSection({
           // An agent with nothing to set (OpenCode, Kiro) has no Edit button; a hidden
           // copy keeps its place so the row's actions line up with the other cards.
           const configureButton = !(agent.installed || agent.runtime_available) ? null : !tf ? (
-            <span className="set-icon-btn set-icon-btn-slot" aria-hidden="true" data-testid={`agent-configure-slot-${agent.agent_type}`}>
-              <Pencil size={11} />
-            </span>
+            <span className="set-agent-configure-slot" aria-hidden="true" data-testid={`agent-configure-slot-${agent.agent_type}`} />
           ) : (
-            <button
-              type="button"
-              className="set-icon-btn"
+            // KT-1925 — the card's one action, in its header.
+            <IconButton
+              size="sm"
+              variant="neutral"
               data-testid={`agent-configure-${agent.agent_type}`}
               onClick={() => toggleAgentExpanded(agent.agent_type)}
               aria-expanded={expandedAgents.has(agent.agent_type)}
               aria-controls={`agent-config-${agent.agent_type}`}
-              title={t(expandedAgents.has(agent.agent_type)
-                ? 'config.agentConfigureHide'
-                : 'config.agentConfigureShow')}
-              aria-label={t('config.agentConfigure')}
-            >
-              <Pencil size={11} />
-            </button>
+              label={t('config.agentConfigure')}
+              icon={<Pencil size={11} />}
+            />
           );
+
+          const agentState: AgentCardState = !agent.enabled
+            ? 'disabled'
+            : !authReady
+              ? 'auth-required'
+              : agent.installed || agent.runtime_available
+                ? 'ready'
+                : 'missing';
+          const updateAvailable = Boolean(agent.installed && agent.version && agent.latest_version
+            && isUpdateAvailable(agent.version, agent.latest_version));
+          const agentMenuItems: MenuItem[] = [
+            // Not installed yet but runnable through npx: Install is the header's
+            // action, configuring it is still reachable here.
+            ...(!agent.installed && configureButton && tf ? [{
+              id: 'configure', label: t('config.agentConfigure'), icon: <Pencil size={14} />,
+              testId: `agent-configure-${agent.agent_type}`,
+              onSelect: () => toggleAgentExpanded(agent.agent_type),
+            }] : []),
+            ...(agent.installed ? [{
+              id: 'toggle',
+              label: agent.enabled ? t('config.toggleDisable') : t('config.toggleEnable'),
+              icon: agent.enabled ? <StopCircle size={14} /> : <Play size={14} />,
+              disabled: installing !== null,
+              testId: `agent-toggle-${agent.agent_type}`,
+              onSelect: () => void (async () => {
+                try {
+                  await agentsApi.toggle(agent.agent_type);
+                } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
+                refetchAgents();
+              })(),
+            }] : []),
+            ...(updateAvailable ? [{
+              id: 'update',
+              label: t('config.agentUpdateModalTitle', agent.name),
+              icon: <ArrowUpCircle size={14} />,
+              hint: t('config.agentUpdateAvailableTitle', agent.version ?? '', agent.latest_version ?? ''),
+              testId: `agent-update-${agent.agent_type}`,
+              onSelect: () => setUpdateModalFor(agent),
+            }] : []),
+          ];
 
           return (
           <React.Fragment key={agent.name}>
@@ -1132,62 +1187,40 @@ export function AgentsSection({
             data-agent-type={agent.agent_type}
             style={{ '--agent-color': agentColor(agent.agent_type, mentionColors) } as CSSProperties}
           >
-            <div className="set-agent-card-header">
-              <div className="set-agent-identity">
-                <div
-                  className="set-dot"
-                  data-state={!agent.enabled
-                    ? 'disabled'
-                    : !authReady
-                      ? 'auth-required'
-                      : agent.installed || agent.runtime_available
-                        ? 'ready'
-                        : 'missing'}
-                  aria-hidden="true"
-                />
-                <span className="set-sr-only">
-                  {!authReady && agent.enabled
-                    ? t('config.agentAuthRequired')
-                    : agent.enabled && (agent.installed || agent.runtime_available)
-                      ? t('config.enabled')
-                    : t('config.disabled')}
+            {/* KT-1925 (owner) — title, status badge, ONE action that moves the
+                card forward (Install while the agent is not installed, otherwise
+                Configure); every other action in the « … » menu, Uninstall last,
+                red and confirmed. The concurrency field and the runtime notes are
+                not header actions: they sit under it. */}
+            <CardHeader
+              className="set-agent-card-header"
+              level={4}
+              title={renderAgentNameControl(agent.agent_type, agent.name)}
+              meta={<>
+                <span className="set-origin-badge">{agent.origin}</span>
+                {agent.version && <code className="set-code text-xs">v{agent.version}</code>}
+                {agent.installed && agent.host_managed && (
+                  <span className="text-2xs text-faint" title={t('config.hostManaged')}>{agent.host_label ?? 'host'}</span>
+                )}
+              </>}
+              status={<>
+                <span className="set-agent-status" data-state={agentState} data-testid={`agent-status-${agent.agent_type}`}>
+                  <StatusBadge tone={AGENT_STATE_TONE[agentState]}>{t(AGENT_STATE_LABEL[agentState])}</StatusBadge>
                 </span>
-                <div className="set-agent-heading">
-                  <div className="set-agent-title-row">
-                  {renderAgentNameControl(agent.agent_type, agent.name)}
-                  <span className="set-origin-badge">{agent.origin}</span>
-                  {agent.version && <code className="set-code text-xs">v{agent.version}</code>}
+                {updateAvailable && (
+                  <span className="set-agent-update" title={t('config.agentUpdateAvailableTitle', agent.version ?? '', agent.latest_version ?? '')}>
+                    <StatusBadge tone="info" icon={<ArrowUpCircle size={10} />}>{agent.latest_version}</StatusBadge>
+                  </span>
+                )}
+              </>}
+              description={
+                <div className="set-agent-title-row">
                   {agent.version_check_error && (
                     <span className="set-origin-badge set-agent-release-error" title={agent.version_check_error}>{t('config.releaseCheckFailed', agent.version_check_error)}</span>
                   )}
                   {agent.version_source_url && (
                     <a className="set-origin-badge" href={agent.version_source_url} target="_blank" rel="noreferrer" title={agent.version_checked_at ?? agent.version_source_url}>{t('config.releaseSource')}</a>
                   )}
-                  {/* Lenient semver compare (mirror of backend `versions.rs`).
-                   *  Pre-fix this used `!==` which fired on `v2.0.51` vs
-                   *  `2.0.51` etc. Now clicking the pill opens an upgrade
-                   *  modal with a copyable command (= the agent's
-                   *  install_command, since npm/curl install scripts are
-                   *  idempotent re-runs). */}
-                  {agent.installed && agent.version && agent.latest_version
-                    && isUpdateAvailable(agent.version, agent.latest_version) && (
-                    <button
-                      type="button"
-                      className="set-update-badge set-update-badge-cta"
-                      onClick={() => setUpdateModalFor(agent)}
-                      aria-label={t('config.agentUpdateAvailableAria', agent.name, agent.latest_version)}
-                      title={t('config.agentUpdateAvailableTitle', agent.version, agent.latest_version)}
-                    >
-                      <ArrowUpCircle size={10} /> {agent.latest_version}
-                    </button>
-                  )}
-                  {/* Provider account / usage dashboard — handy for "am I
-                   *  about to hit my rate limit / quota?" without leaving
-                   *  Kronn for the docs. User-reported 2026-05-10. Each
-                   *  link opens in a new tab; we only surface it when we
-                   *  have a meaningful URL for the agent. Kiro's "account"
-                   *  is AWS Builder ID — same console as the install
-                   *  flow. */}
                   {(() => {
                     const accountUrl = ({
                       ClaudeCode:  'https://console.anthropic.com/settings/usage',
@@ -1263,7 +1296,58 @@ export function AgentsSection({
                       </a>
                     );
                   })()}
-                  </div>
+                </div>
+              }
+              actions={<>
+                {agent.installed ? configureButton : (
+                  <Button
+                    size="sm"
+                    className="set-agent-install-btn"
+                    onClick={() => handleInstallAgent(agent)}
+                    disabled={installing !== null || inDocker}
+                    title={inDocker ? t('config.dockerInstallTooltip', agent.install_command ?? '') : undefined}
+                    icon={installing === agent.name ? <Loader2 size={10} className="set-spin" /> : <Download size={10} />}
+                  >
+                    {installing === agent.name ? '...' : 'Installer'}
+                  </Button>
+                )}
+                {(agentMenuItems.length > 0 || agent.installed) && (
+                  <Menu
+                    label={t('settings.cardActions', agent.name)}
+                    size="sm"
+                    triggerTestId={`agent-menu-${agent.agent_type}`}
+                    items={agentMenuItems}
+                    destructiveItem={agent.installed ? {
+                      id: 'uninstall',
+                      label: t('config.uninstall'),
+                      icon: <Trash2 size={14} />,
+                      disabled: installing !== null,
+                      testId: `agent-uninstall-${agent.agent_type}`,
+                      onSelect: () => void (async () => {
+                      if (!(await confirm({ title: t('config.uninstallConfirm', agent.name), confirmLabel: t('config.uninstall') }))) return;
+                      setInstalling(agent.name);
+                      try {
+                        await agentsApi.uninstall(agent.agent_type);
+                        const updated = await agentsApi.detect();
+                        const still = updated?.find((a: AgentDetection) => a.agent_type === agent.agent_type);
+                        if (still?.installed && still?.enabled) {
+                          toast(t('config.uninstallFailed'), 'error');
+                        }
+                      } catch {
+                        toast(t('config.uninstallFailed'), 'error');
+                      } finally {
+                        refetchAgents();
+                        setInstalling(null);
+                      }
+                      })(),
+                    } : undefined}
+                  />
+                )}
+              </>}
+            />
+            {renderConcurrencyControl(agent.agent_type) && (
+              <div className="set-agent-header-fields">{renderConcurrencyControl(agent.agent_type)}</div>
+            )}
                   <div className="set-agent-runtime-state">
                     {agent.agent_type === 'Nvidia' && (
                       <div className="text-xs mt-2">
@@ -1325,14 +1409,13 @@ export function AgentsSection({
                             </>
                           )}
                         </span>
-                        <button
-                          type="button"
-                          className="set-compression-copy-btn"
+                        <Button
+                          size="sm"
                           onClick={() => void rearmProviderQuota(agent.agent_type)}
                           disabled={rearmingProvider === agent.agent_type}
                         >
                           {rearmingProvider === agent.agent_type ? t('common.loading') : t('config.quotaRearm')}
-                        </button>
+                        </Button>
                       </div>
                     )}
                     {!authReady && agent.enabled && (
@@ -1344,96 +1427,22 @@ export function AgentsSection({
                           {t('config.agentAuthRequiredHint')}
                         </span>
                         {agent.auth_setup_command && (
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             className="set-agent-auth-command"
+                            icon={<Copy size={11} />}
                             onClick={() => {
                               navigator.clipboard.writeText(agent.auth_setup_command ?? '').catch(() => {});
                               toast(t('common.copied'), 'success');
                             }}
                           >
-                            <Copy size={11} aria-hidden="true" />
                             <code>{agent.auth_setup_command}</code>
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
                   </div>
-                </div>
-                </div>
-              {/* Only a binary actually installed in the container gets the
-                  enable/uninstall controls. An agent reachable only via the
-                  npx runtime is NOT considered installed — it keeps the
-                  "runtime OK — via npx" hint above and is offered for a real
-                  install, so the user isn't told an agent they never installed
-                  is "Activé". */}
-              <div className="set-agent-actions">
-                {renderConcurrencyControl(agent.agent_type)}
-                {agent.installed ? (
-                  <>
-                  <button
-                    className="set-enable-btn"
-                    data-on={agent.enabled}
-                    title={agent.enabled ? t('config.toggleDisable') : t('config.toggleEnable')}
-                    onClick={async () => {
-                      try {
-                        await agentsApi.toggle(agent.agent_type);
-                      } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
-                      refetchAgents();
-                    }}
-                    disabled={installing !== null}
-                  >
-                    {agent.enabled ? t('config.enabled') : t('config.disabled')}
-                  </button>
-                  {agent.host_managed && (
-                    <span className="text-2xs text-faint" style={{ marginLeft: 2 }} title={t('config.hostManaged')}>{agent.host_label ?? 'host'}</span>
-                  )}
-                  {configureButton}
-                  <button
-                    className="set-icon-btn text-ghost"
-                    title={t('config.uninstall')}
-                    aria-label={t('config.uninstall')}
-                    onClick={async () => {
-                      if (!confirm(t('config.uninstallConfirm', agent.name))) return;
-                      setInstalling(agent.name);
-                      try {
-                        await agentsApi.uninstall(agent.agent_type);
-                        const updated = await agentsApi.detect();
-                        const still = updated?.find((a: AgentDetection) => a.agent_type === agent.agent_type);
-                        if (still?.installed && still?.enabled) {
-                          toast(t('config.uninstallFailed'), 'error');
-                        }
-                      } catch {
-                        toast(t('config.uninstallFailed'), 'error');
-                      } finally {
-                        refetchAgents();
-                        setInstalling(null);
-                      }
-                    }}
-                    disabled={installing !== null}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                  </>
-                ) : (
-                  <>
-                  {configureButton}
-                  <button
-                    className="set-install-btn set-agent-install-btn"
-                    onClick={() => handleInstallAgent(agent)}
-                    disabled={installing !== null || inDocker}
-                    title={inDocker ? t('config.dockerInstallTooltip', agent.install_command ?? '') : undefined}
-                  >
-                    {installing === agent.name ? (
-                      <><Loader2 size={10} className="set-spin" /> ...</>
-                    ) : (
-                      <><Download size={10} /> Installer</>
-                    )}
-                  </button>
-                  </>
-                )}
-              </div>
-            </div>
             {renderModelsBlock(agent)}
             {hasAccessLevel && (agent.installed || agent.runtime_available) && (
               <div className="set-agent-access-row">
@@ -1480,19 +1489,15 @@ export function AgentsSection({
                 {providerKeys.length > 0 && (
                   <div className="flex-row gap-3 mb-2">
                     <Key size={10} className="text-ghost flex-shrink-0" />
-                    <button
-                      className="set-icon-btn set-icon-btn-bare"
-                      title={isDisabled ? t('config.enableOverride') : t('config.disableOverride')}
-                      aria-label={isDisabled ? t('config.enableOverride') : t('config.disableOverride')}
+                    <IconButton
+                      size="sm"
+                      label={isDisabled ? t('config.enableOverride') : t('config.disableOverride')}
                       onClick={async () => {
                         try { await configApi.toggleTokenOverride(tf.key); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
                         refetchTokens();
                       }}
-                    >
-                      {isDisabled
-                        ? <Play size={10} className="text-ghost" />
-                        : <StopCircle size={10} style={{ color: 'rgba(var(--kr-success-rgb), 0.5)' }} />}
-                    </button>
+                      icon={isDisabled ? <Play size={10} /> : <StopCircle size={10} />}
+                    />
                     <span className="text-xs" style={{ color: isDisabled ? 'var(--kr-text-ghost)' : 'rgba(var(--kr-success-rgb), 0.6)' }}>
                       {isDisabled ? t('config.overrideDisabled') : t('config.overrideActive')}
                     </span>
@@ -1507,10 +1512,9 @@ export function AgentsSection({
                     {k.active ? (
                       <Check size={9} style={{ color: 'rgba(var(--kr-success-rgb), 0.7)' }} className="flex-shrink-0" />
                     ) : (
-                      <button className="set-icon-btn set-icon-btn-bare" title={t('config.activateKey')} aria-label={t('config.activateKey')}
-                        onClick={async () => { try { await configApi.activateApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); } refetchTokens(); }}>
-                        <div style={{ width: 9, height: 9, borderRadius: '50%', border: '1px solid var(--kr-text-ghost)' }} />
-                      </button>
+                      <IconButton size="sm" label={t('config.activateKey')}
+                        onClick={async () => { try { await configApi.activateApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); } refetchTokens(); }}
+                        icon={<Circle size={9} />} />
                     )}
                     <span className="text-xs text-tertiary truncate" style={{ minWidth: 60 }}>
                       {k.name}
@@ -1521,23 +1525,21 @@ export function AgentsSection({
                     >
                       {isVis ? k.masked_value : k.masked_value.replace(/[^.]/g, '\u2022')}
                     </span>
-                    <button className="set-icon-btn set-icon-btn-bare" title={isVis ? 'Hide' : 'Show'} aria-label={isVis ? 'Hide API key' : 'Show API key'}
+                    <IconButton size="sm" label={isVis ? 'Hide API key' : 'Show API key'}
                       onClick={() => setTokenVisible(prev => {
                         const next = new Set(prev);
                         if (next.has(k.id)) next.delete(k.id); else next.add(k.id);
                         return next;
-                      })}>
-                      {isVis ? <EyeOff size={9} className="text-accent" /> : <Eye size={9} className="text-ghost" />}
-                    </button>
-                    <button className="set-icon-btn set-icon-btn-bare" title={t('config.deleteKey')} aria-label={t('config.deleteKey')}
+                      })}
+                      icon={isVis ? <EyeOff size={9} /> : <Eye size={9} />} />
+                    <IconButton size="sm" variant="danger" label={t('config.deleteKey')}
                       onClick={async () => {
-                        if (confirm(t('config.deleteKeyConfirm').replace('{0}', k.name))) {
+                        if (await confirm({ title: t('config.deleteKeyConfirm').replace('{0}', k.name), confirmLabel: t('config.deleteKey') })) {
                           try { await configApi.deleteApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
                           refetchTokens();
                         }
-                      }}>
-                      <Trash2 size={9} className="text-error" style={{ opacity: 0.5 }} />
-                    </button>
+                      }}
+                      icon={<Trash2 size={9} />} />
                   </div>
                   );
                 })}
@@ -1570,7 +1572,7 @@ export function AgentsSection({
                       onChange={e => setNewKeyInputs(prev => ({ ...prev, [tf.key]: { ...newInput, value: e.target.value } }))}
                     />
                     {newInput.value && (
-                      <button className="set-icon-btn text-accent" style={{ fontSize: 10 }} aria-label="Save API key"
+                      <IconButton size="sm" variant="neutral" label="Save API key" icon={<Save size={10} />}
                         onClick={async () => {
                           try {
                             await configApi.saveApiKey({
@@ -1582,7 +1584,7 @@ export function AgentsSection({
                             setNewKeyInputs(prev => ({ ...prev, [tf.key]: { name: '', value: '' } }));
                             setAddingKeyFor(null);
                             refetchTokens();
-                            if (confirm(t('config.syncTokensConfirm'))) {
+                            if (await confirm({ title: t('config.syncTokensConfirm'), confirmLabel: t('config.syncTokensAction'), cancelLabel: t('config.syncTokensSkip'), tone: 'primary' })) {
                               const synced = await configApi.syncAgentTokens();
                               if (synced.length > 0) {
                                 toast(t('config.syncTokensDone').replace('{0}', synced.join(', ')), 'success');
@@ -1591,18 +1593,16 @@ export function AgentsSection({
                               }
                             }
                           } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
-                        }}>
-                        <Save size={10} />
-                      </button>
+                        }} />
                     )}
-                    <button className="set-icon-btn set-icon-btn-bare" onClick={() => setAddingKeyFor(null)} aria-label="Cancel">
-                      <X size={10} className="text-dim" />
-                    </button>
+                    <IconButton size="sm" variant="neutral" onClick={() => setAddingKeyFor(null)} label="Cancel" icon={<X size={10} />} />
                   </div>
                 ) : (
-                  <button
-                    className="set-icon-btn text-dim"
-                    style={{ fontSize: 10, padding: '2px 0 0 16px', gap: 4 }}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="set-agent-add-key"
+                    icon={<Plus size={9} />}
                     onClick={() => {
                       setAddingKeyFor(tf.key);
                       setNewKeyInputs(prev => ({
@@ -1611,8 +1611,8 @@ export function AgentsSection({
                       }));
                     }}
                   >
-                    <Plus size={9} /> {t('config.addKey')}
-                  </button>
+                    {t('config.addKey')}
+                  </Button>
                 )}
               </div>
               );
@@ -1658,6 +1658,7 @@ export function AgentsSection({
 
   const agentsPart = (
     <div className="set-agents-section">
+        {confirmDialog}
         {(() => {
           const isWSL = agents.some(a => a.host_label === 'WSL');
           const hasDockerAgent = agents.some(a => a.installed && !a.host_managed);
@@ -1883,9 +1884,9 @@ export function AgentsSection({
             <p className="set-hint">{t('config.agentFleetHint')}</p>
           </div>
           <div className="set-agent-list-actions">
-            <button
-              className="set-discover-btn"
-              title={t('config.discoverKeys')}
+            <Button
+              size="sm"
+              icon={<FolderSearch size={10} />}
               onClick={async () => {
                 try {
                   const res = await configApi.discoverKeys();
@@ -1900,11 +1901,9 @@ export function AgentsSection({
                 } catch { toast(t('config.discoverKeysNone'), 'error'); }
               }}
             >
-              <FolderSearch size={10} /> {t('config.discoverKeys')}
-            </button>
-            <button className="set-icon-btn" onClick={() => void recheckVersions()} disabled={checkingVersions} title={t('config.recheckVersions')} aria-label={t('config.recheckVersions')}>
-              <RefreshCw size={12} />
-            </button>
+              {t('config.discoverKeys')}
+            </Button>
+            <IconButton size="sm" variant="neutral" onClick={() => void recheckVersions()} disabled={checkingVersions} label={t('config.recheckVersions')} icon={<RefreshCw size={12} />} />
           </div>
         </div>
 
@@ -2058,13 +2057,7 @@ export function AgentsSection({
               <h3 id="agent-update-title" className="dash-modal-title">
                 {t('config.agentUpdateModalTitle', updateModalFor.name)}
               </h3>
-              <button
-                onClick={() => setUpdateModalFor(null)}
-                className="dash-modal-close"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
+              <IconButton onClick={() => setUpdateModalFor(null)} label="Close" icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>
@@ -2074,14 +2067,14 @@ export function AgentsSection({
               </p>
               <div className="set-compression-install-label">{t('config.rtk.installCommand')}</div>
               <pre className="set-compression-install-cmd">{updateModalFor.install_command ?? ''}</pre>
-              <button
-                type="button"
-                className="set-compression-copy-btn"
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Copy size={12} />}
                 onClick={() => navigator.clipboard.writeText(updateModalFor.install_command ?? '').catch(() => {})}
-                aria-label={t('common.copy')}
               >
-                <Copy size={12} /> {t('common.copy')}
-              </button>
+                {t('common.copy')}
+              </Button>
             </div>
           </div>
         </div>

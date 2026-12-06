@@ -22,6 +22,8 @@ import type { ToastFn } from '../../hooks/useToast';
 // `simple-icons` if we ever want to re-add them.
 import { AlertTriangle, Bug, Copy, ExternalLink, HardDrive, MessageSquare, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { SettingsFold } from './SettingsFold';
+import { Button } from '../ui/Button';
+import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 
 /** KT-1923 — the anchor and the fold of the log viewer (`settings-debug-logs` in lib/routes). */
@@ -53,6 +55,7 @@ export function DebugSection({
   toast,
   t,
 }: DebugSectionProps) {
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [lines, setLines] = useState<string[]>([]);
   const [buffered, setBuffered] = useState(0);
   const [capacity, setCapacity] = useState(0);
@@ -224,6 +227,7 @@ export function DebugSection({
 
   return (
     <div id="settings-debug" className="set-card">
+      {confirmDialog}
       <div className="set-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <Bug size={14} className="text-accent" />
@@ -381,9 +385,8 @@ export function DebugSection({
                   onChange={e => setRedMib(e.target.value)}
                 />
               </label>
-              <button
-                type="button"
-                className="btn btn-ghost"
+              <Button
+                size="sm"
                 disabled={!weightEnabled || weightSaving}
                 data-testid="disc-weight-save"
                 onClick={async () => {
@@ -396,7 +399,7 @@ export function DebugSection({
                 }}
               >
                 {t('common.save')}
-              </button>
+              </Button>
             </div>
             {weightError && (
               <div className="set-hint-xs text-error" role="alert" data-testid="disc-weight-error">
@@ -414,46 +417,46 @@ export function DebugSection({
           <SettingsFold id={DEBUG_LOGS_FOLD_ID} title={t('settings.debugLogsTitle')} anchored>
           <div className="flex-row gap-4 mb-3" style={{ alignItems: 'center' }}>
             <div className="flex-row gap-2" style={{ marginLeft: 'auto', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => setFollow(f => !f)}
-                title={follow ? t('settings.debugLogsStopFollow') : t('settings.debugLogsStartFollow')}
                 aria-pressed={follow}
+                icon={follow ? <Pause size={12} /> : <Play size={12} />}
               >
-                {follow ? <Pause size={12} /> : <Play size={12} />}
-                <span className="text-xs">{follow ? t('settings.debugLogsStopFollow') : t('settings.debugLogsStartFollow')}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
+                {follow ? t('settings.debugLogsStopFollow') : t('settings.debugLogsStartFollow')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => void refresh()}
                 disabled={loading}
-                title={t('settings.debugLogsRefresh')}
+                icon={<RefreshCw size={12} className={loading ? 'animate-spin' : ''} />}
               >
-                <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
-                <span className="text-xs">{t('settings.debugLogsRefresh')}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
+                {t('settings.debugLogsRefresh')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => void handleCopy()}
                 disabled={lines.length === 0}
-                title={t('settings.debugLogsCopy')}
+                icon={<Copy size={12} />}
               >
-                <Copy size={12} />
-                <span className="text-xs">{t('settings.debugLogsCopy')}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => void handleClear()}
+                {t('settings.debugLogsCopy')}
+              </Button>
+              {/* KT-1925 — clearing drops the buffered backend logs (a bug report no longer carries them): red, and confirmed. */}
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={async () => {
+                  if (!(await confirm({ title: t('settings.debugLogsClearConfirm'), confirmLabel: t('settings.debugLogsClear') }))) return;
+                  void handleClear();
+                }}
                 disabled={buffered === 0}
-                title={t('settings.debugLogsClear')}
+                icon={<Trash2 size={12} />}
               >
-                <Trash2 size={12} />
-                <span className="text-xs">{t('settings.debugLogsClear')}</span>
-              </button>
+                {t('settings.debugLogsClear')}
+              </Button>
             </div>
           </div>
 
@@ -487,16 +490,15 @@ export function DebugSection({
               this one ships info OUT to GitHub). Secret redaction happens
               client-side inside `buildIssueUrl`. */}
           <div className="mt-8 flex-row gap-3" style={{ alignItems: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-accent"
+            {/* KT-1925 — the section's one solid action. */}
+            <Button
+              variant="primary"
               onClick={() => void handleReportBug()}
               disabled={reporting}
-              title={t('settings.debugReportHint')}
+              icon={<ExternalLink size={13} />}
             >
-              <ExternalLink size={13} />
-              <span>{t('settings.debugReportCta')}</span>
-            </button>
+              {t('settings.debugReportCta')}
+            </Button>
             <span className="set-hint-xs" style={{ flex: 1 }}>
               {t('settings.debugReportHint')}{' '}
               <a

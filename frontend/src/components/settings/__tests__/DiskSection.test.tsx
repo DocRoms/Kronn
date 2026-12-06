@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { diskApi, configApi } = vi.hoisted(() => ({
   diskApi: { report: vi.fn(), purgeOrphans: vi.fn(), purgeEntries: vi.fn() },
@@ -135,15 +136,14 @@ describe('DiskSection', () => {
       available_bytes_before: 29 * GB,
       available_bytes_after: 32 * GB,
     });
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    window.confirm = confirm as never;
-
+    expect(screen.getByTestId('disk-purge-orphans')).toHaveAttribute('data-variant', 'danger');
     fireEvent.click(screen.getByTestId('disk-purge-orphans'));
+    await dismissConfirm();
     expect(diskApi.purgeOrphans).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('disk-purge-orphans'));
+    await acceptConfirm();
     await waitFor(() => expect(diskApi.purgeOrphans).toHaveBeenCalledTimes(1));
-    expect(confirm).toHaveBeenCalledTimes(2);
     expect(diskApi.purgeEntries).not.toHaveBeenCalled();
     await waitFor(() => expect(diskApi.report).toHaveBeenCalledTimes(2));
     // One removed folder reads in the singular (French by default).
@@ -166,18 +166,20 @@ describe('DiskSection', () => {
       available_bytes_before: null,
       available_bytes_after: null,
     });
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    window.confirm = confirm as never;
     const button = within(screen.getAllByTestId('disk-entry')[0]).getByTestId('disk-delete-entry');
+    // KT-1925 — a red action whose ConfirmDialog names the entry.
+    expect(button).toHaveAttribute('data-variant', 'danger');
 
     fireEvent.click(button);
+    await dismissConfirm();
     expect(diskApi.purgeEntries).not.toHaveBeenCalled();
     fireEvent.click(button);
+    const dialog = await acceptConfirm();
 
     await waitFor(() =>
       expect(diskApi.purgeEntries).toHaveBeenCalledWith(['/repo/target/wt-kt-1-aaaa'], 'p1'),
     );
-    expect(String(confirm.mock.calls[1][0])).toContain('/repo/target/wt-kt-1-aaaa');
+    expect(dialog.textContent).toContain('/repo/target/wt-kt-1-aaaa');
   });
 
   it('says so when the pressure line is crossed', async () => {
@@ -250,12 +252,15 @@ describe('DiskSection', () => {
       mode: 'entries', items: [{ path: 'p', purged: true, bytes: 1, unique_bytes: 1, bytes_are_partial: false, reason: null }],
       freed_bytes: 1, freed_unique_bytes: 1, kept: 0, available_bytes_before: null, available_bytes_after: null,
     });
-    const confirm = vi.fn().mockReturnValue(false);
-    window.confirm = confirm as never;
-    for (const row of rows.slice(0, 3)) fireEvent.click(within(row).getByTestId('disk-delete-entry'));
+    const questions: string[] = [];
+    for (const row of rows.slice(0, 3)) {
+      fireEvent.click(within(row).getByTestId('disk-delete-entry'));
+      const dialog = await dismissConfirm();
+      questions.push(String(within(dialog).getByRole('heading').textContent).split('(')[0]);
+    }
     // Nothing is deleted on a declined confirmation, and each case asked its own question.
     expect(diskApi.purgeEntries).not.toHaveBeenCalled();
-    expect(confirm.mock.calls.map(call => String(call[0]).split('(')[0])).toEqual([
+    expect(questions).toEqual([
       'settings.disk.confirmForeign',
       'settings.disk.confirmStalled',
       'settings.disk.confirmOwnerless',

@@ -124,10 +124,12 @@ test('captures the media slots on the connection card', async ({ page }) => {
   // itself: a full-page capture of Settings is unreadable.
   // The row carries the connection id in its test hook, which is stabler than
   // matching a display name that also appears in prose.
-  const edit = page.getByTestId(`ext-api-edit-${CONNECTION}`);
-  await expect(edit).toBeVisible({ timeout: 60_000 });
-  await edit.scrollIntoViewIfNeeded();
-  await edit.click();
+  // KT-1925 (owner) — Edit is an entry of the card's « … » menu.
+  const menu = page.getByTestId(`ext-api-menu-${CONNECTION}`);
+  await expect(menu).toBeVisible({ timeout: 60_000 });
+  await menu.scrollIntoViewIfNeeded();
+  await menu.click();
+  await page.getByTestId(`ext-api-edit-${CONNECTION}`).click();
   const form = page.getByTestId('ext-api-form');
   await expect(form).toBeVisible();
   const mediaPanel = page.getByTestId('ext-api-media-panel');

@@ -32,4 +32,16 @@ describe('CardHeader', () => {
     const results = await act(() => runAxe(document.body));
     expect(describeViolations(results)).toEqual([]);
   });
+
+  it('KT-1925: takes the level under its section, and keeps h2 by default', () => {
+    render(
+      <section aria-labelledby="sec">
+        <h3 id="sec">Agents</h3>
+        <CardHeader title="Claude Code" level={4} />
+        <CardHeader title="Default" />
+      </section>,
+    );
+    expect(screen.getByRole('heading', { level: 4, name: 'Claude Code' })).toHaveClass('ui-header-title');
+    expect(screen.getByRole('heading', { level: 2, name: 'Default' })).toBeInTheDocument();
+  });
 });
