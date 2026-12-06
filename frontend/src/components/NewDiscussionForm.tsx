@@ -6,13 +6,12 @@ import { useAccessLevel } from '../hooks/useAccessLevel';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import '../pages/DiscussionsPage.css';
-import { ProfileTooltip } from './ProfileTooltip';
 import { MediaGenerateForm } from './MediaGenerateForm';
 import { AgentPickerPalette, AgentSwitchPicker, type AgentPickerPaletteRow, type AgentSwitchTarget } from './AgentSwitchPicker';
 import { agentPaletteFieldAria } from '../lib/agentPickerPalette';
 import { MarkdownEditor } from './MarkdownComposerTools';
 import { SearchableSelect } from './SearchableSelect';
-import { DiscussionSkillPicker } from './DiscussionSkillPicker';
+import { ContextPicker } from './ContextPicker';
 import { withoutForeignRepositorySkills } from '../lib/discussionSkills';
 import { skills as skillsApi, profiles as profilesApi, directives as directivesApi, config as configApi, agents as agentsApi } from '../lib/api';
 import { AgentReadinessPanel } from './AgentReadinessPanel';
@@ -43,7 +42,7 @@ import {
 import {
   Folder, ChevronRight, GitBranch,
   MessageSquare, X, AlertTriangle,
-  Settings, Check, Zap, UserCircle, FileText, Paperclip, Image,
+  Settings, FileText, Paperclip, Image,
   Clapperboard,
 } from 'lucide-react';
 
@@ -176,7 +175,6 @@ export function NewDiscussionForm({
   const [newDiscPrompt, setNewDiscPrompt] = useState(() => initialDraft?.text ?? '');
   const [newDiscPrefilled, setNewDiscPrefilled] = useState(false);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
-  const [expandedAdvanced, setExpandedAdvanced] = useState<'skills' | 'profiles' | 'directives' | null>(null);
 
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
   const [newDiscSkillIds, setNewDiscSkillIds] = useState<string[]>([]);
@@ -1520,102 +1518,28 @@ export function NewDiscussionForm({
 
             {showAdvancedOptions && (
               <div className="disc-advanced-panel">
-
-                {/* Skills accordion */}
-                {availableSkills.length > 0 && (
-                  <div className="disc-advanced-section">
-                    <button type="button" className="disc-advanced-section-toggle" onClick={() => setExpandedAdvanced(prev => prev === 'skills' ? null : 'skills')}>
-                      <ChevronRight size={9} className="disc-chevron" data-expanded={expandedAdvanced === 'skills'} />
-                      <Zap size={10} />
-                      <span>{t('skills.selectSkills')}</span>
-                      {newDiscSkillIds.length > 0 && <span className="disc-advanced-count">{newDiscSkillIds.length}</span>}
-                    </button>
-                    {expandedAdvanced === 'skills' && (
-                      <DiscussionSkillPicker
-                        projectId={newDiscProjectId || null}
-                        projects={projects}
-                        catalog={availableSkills}
-                        selectedIds={newDiscSkillIds}
-                        onToggle={skillId => setNewDiscSkillIds(prev => (
-                          prev.includes(skillId) ? prev.filter(id => id !== skillId) : [...prev, skillId]
-                        ))}
-                        t={t}
-                        chipClassName="disc-chip"
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Profiles accordion */}
-                {availableProfiles.length > 0 && (
-                  <div className="disc-advanced-section" data-tour-id="disc-form-profiles">
-                    <button
-                      type="button"
-                      className="disc-advanced-section-toggle"
-                      data-tour-id="disc-form-profiles-toggle"
-                      onClick={() => setExpandedAdvanced(prev => prev === 'profiles' ? null : 'profiles')}
-                    >
-                      <ChevronRight size={9} className="disc-chevron" data-expanded={expandedAdvanced === 'profiles'} />
-                      <UserCircle size={10} />
-                      <span>{t('profiles.select')}</span>
-                      {newDiscProfileIds.length > 0 && <span className="disc-advanced-count">{newDiscProfileIds.length}</span>}
-                    </button>
-                    {expandedAdvanced === 'profiles' && (
-                      <div className="disc-advanced-chips">
-                        <button type="button" className="disc-chip" data-active={newDiscProfileIds.length === 0} data-color="purple" onClick={() => setNewDiscProfileIds([])}>
-                          {t('profiles.none')}
-                        </button>
-                        {availableProfiles.map((profile, idx) => {
-                          const selected = newDiscProfileIds.includes(profile.id);
-                          return (
-                            <ProfileTooltip key={profile.id} profile={profile}>
-                              <button
-                                type="button"
-                                className="disc-chip"
-                                data-active={selected}
-                                data-color="purple"
-                                // First chip gets a stable tour id so the
-                                // guided tour can anchor on a real element.
-                                {...(idx === 0 ? { 'data-tour-id': 'disc-form-profile-chip' } : {})}
-                                onClick={() => setNewDiscProfileIds(prev => selected ? prev.filter(id => id !== profile.id) : [...prev, profile.id])}
-                                style={selected && profile.color ? { borderColor: profile.color, background: `${profile.color}15`, color: profile.color } : undefined}
-                              >
-                                {selected && <Check size={9} />} {profile.avatar} {profile.persona_name || profile.name}
-                              </button>
-                            </ProfileTooltip>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Directives accordion */}
-                {availableDirectives.length > 0 && (
-                  <div className="disc-advanced-section">
-                    <button type="button" className="disc-advanced-section-toggle" onClick={() => setExpandedAdvanced(prev => prev === 'directives' ? null : 'directives')}>
-                      <ChevronRight size={9} className="disc-chevron" data-expanded={expandedAdvanced === 'directives'} />
-                      <FileText size={10} />
-                      <span>{t('directives.title')}</span>
-                      {newDiscDirectiveIds.length > 0 && <span className="disc-advanced-count">{newDiscDirectiveIds.length}</span>}
-                    </button>
-                    {expandedAdvanced === 'directives' && (
-                      <div className="disc-advanced-chips">
-                        {availableDirectives.map(directive => {
-                          const selected = newDiscDirectiveIds.includes(directive.id);
-                          return (
-                            <button key={directive.id} type="button" className="disc-chip" data-active={selected} data-color="warning"
-                              onClick={() => setNewDiscDirectiveIds(prev => selected ? prev.filter(id => id !== directive.id) : [...prev, directive.id])}
-                              title={directive.description || directive.name}
-                            >
-                              {selected && <Check size={9} />} {directive.icon} {directive.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
+                {/* KT-1924 — one picker for the three kinds; the project's skills first. */}
+                <ContextPicker
+                  t={t}
+                  projectId={newDiscProjectId || null}
+                  projects={projects}
+                  chipClassName="disc-chip"
+                  skills={availableSkills.length > 0 || newDiscProjectId ? {
+                    catalog: availableSkills,
+                    selectedIds: newDiscSkillIds,
+                    onChange: setNewDiscSkillIds,
+                  } : undefined}
+                  profiles={availableProfiles.length > 0 ? {
+                    catalog: availableProfiles,
+                    selectedIds: newDiscProfileIds,
+                    onChange: setNewDiscProfileIds,
+                  } : undefined}
+                  directives={availableDirectives.length > 0 ? {
+                    catalog: availableDirectives,
+                    selectedIds: newDiscDirectiveIds,
+                    onChange: setNewDiscDirectiveIds,
+                  } : undefined}
+                />
               </div>
             )}
           </div>

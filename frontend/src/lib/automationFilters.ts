@@ -3,14 +3,16 @@
 // list, the counters of the chips and the tests all read one definition of
 // "matches".
 
-export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills';
+export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills' | 'profiles' | 'directives';
 export type AutomationKindFilter = AutomationKind | 'all';
 /** How the sidebar list is split into groups: one per type, one per project,
  *  or one flat list. */
 export type AutomationGroupBy = 'kind' | 'project' | 'none';
 
 /** Order of the type chips and of the type groups. */
-export const AUTOMATION_KIND_FILTERS: AutomationKind[] = ['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills'];
+/** KT-1924 — skills, profiles and directives close the list: together they are
+ *  « Consignes des agents ». */
+export const AUTOMATION_KIND_FILTERS: AutomationKind[] = ['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills', 'profiles', 'directives'];
 /** i18n key of each type's name: on the type chip, in its list and on the
  *  group headers. */
 export const AUTOMATION_KIND_LABEL_KEYS = {
@@ -19,6 +21,8 @@ export const AUTOMATION_KIND_LABEL_KEYS = {
   quickApis: 'wf.tabQuickApis',
   quickExecs: 'wf.tabQuickExecs',
   skills: 'wf.tabSkills',
+  profiles: 'wf.tabProfiles',
+  directives: 'wf.tabDirectives',
 } as const satisfies Record<AutomationKind, string>;
 export const AUTOMATION_GROUP_BYS: AutomationGroupBy[] = ['kind', 'project', 'none'];
 export const DEFAULT_AUTOMATION_GROUP_BY: AutomationGroupBy = 'kind';
@@ -91,8 +95,12 @@ export function automationProjectIds(resource: Pick<FilterableAutomation, 'proje
   return [...ids];
 }
 
+/** KT-1924 — profiles and directives have no project scope (owner decision):
+ *  they stay available everywhere, so a project filter keeps all of them. */
+export const UNSCOPED_AUTOMATION_KINDS: readonly AutomationKind[] = ['profiles', 'directives'];
+
 export function matchesAutomationProject(resource: FilterableAutomation, projectId: string): boolean {
-  if (projectId === 'all') return true;
+  if (projectId === 'all' || UNSCOPED_AUTOMATION_KINDS.includes(resource.kind)) return true;
   const ids = automationProjectIds(resource);
   return projectId === AUTOMATION_NO_PROJECT ? ids.length === 0 : ids.includes(projectId);
 }
@@ -136,7 +144,7 @@ export function countAutomationKinds(
   filters: AutomationFilters,
 ): Record<AutomationKindFilter, number> {
   const counts: Record<AutomationKindFilter, number> = {
-    all: 0, workflows: 0, quickPrompts: 0, quickApis: 0, quickExecs: 0, skills: 0,
+    all: 0, workflows: 0, quickPrompts: 0, quickApis: 0, quickExecs: 0, skills: 0, profiles: 0, directives: 0,
   };
   for (const resource of resources) {
     if (!matchesAutomationFilters(resource, filters, ['kind'])) continue;

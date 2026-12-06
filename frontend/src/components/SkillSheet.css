@@ -43,6 +43,14 @@
   font-size: var(--kr-fs-sm);
 }
 .skill-sheet-view { display: flex; gap: 4px; }
+/* KT-1924 — « Consignes des agents »: its title over the shared Tabs, and the
+   project checklists of a skill's scope and of a profile's default projects. */
+.instruction-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--kr-sp-2) var(--kr-sp-4); margin-bottom: var(--kr-sp-4); }
+.instruction-tabs-title { margin: 0; color: var(--kr-text-primary); font-size: var(--kr-fs-lg); font-weight: 600; }
+.instruction-project-list { display: flex; flex-direction: column; gap: var(--kr-sp-2); margin: var(--kr-sp-2) 0 0; padding: 0; list-style: none; }
+.instruction-project-list label { display: inline-flex; align-items: center; gap: var(--kr-sp-2); color: var(--kr-text-secondary); font-size: var(--kr-fs-sm); cursor: pointer; }
+.instruction-project-list input { accent-color: var(--kr-accent); }
+.instruction-project-list small { color: var(--kr-text-muted); }
 .skill-sheet-chip,
 .skill-sheet-action {
   display: inline-flex;
@@ -84,3 +92,20 @@
 .skill-group { display: flex; flex-direction: column; gap: var(--kr-sp-4); }
 .skill-group-title { margin: 0; color: var(--kr-text-muted); font-size: var(--kr-fs-sm); font-weight: 600; }
 .skill-group-title > span { color: var(--kr-text-faint); font-weight: 400; }
+
+/* At phone width the sheet header wraps onto several lines (lot 3 rule):
+   the name keeps the first line, the controls and the #id go below it
+   instead of running out of the card. */
+.skill-sheet-header > .qp-card-header {
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .skill-sheet-header > .qp-card-header {
+    flex-wrap: wrap;
+    row-gap: var(--kr-sp-3);
+  }
+  .skill-sheet-header .qp-card-head-controls {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}

@@ -225,14 +225,6 @@
       "count": 2
     }
   },
-  "src/components/ProjectSkills.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 3
-    },
-    "ui-guards/no-off-scale-style": {
-      "count": 7
-    }
-  },
   "src/components/RecoveryRestorePanel.tsx": {
     "ui-guards/control-has-name": {
       "count": 2
@@ -429,17 +421,6 @@
   "src/components/settings/OllamaCard.tsx": {
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    }
-  },
-  "src/components/settings/ProfilesSection.tsx": {
-    "ui-guards/control-has-name": {
-      "count": 8
-    },
-    "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
     }
   },
   "src/components/settings/PublicationCredentialsSection.tsx": {
@@ -657,10 +638,10 @@
   },
   "src/pages/SettingsPage.tsx": {
     "ui-guards/no-literal-ui-string": {
-      "count": 10
+      "count": 4
     },
     "ui-guards/no-off-scale-style": {
-      "count": 2
+      "count": 1
     }
   },
   "src/pages/SetupWizard.tsx": {

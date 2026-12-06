@@ -30,8 +30,9 @@ testers out-of-band.
   `GET /api/profiles/:id`.
 - **Frontend** — `ThemeContext` gates theme usage on the unlocked
   list, persists additions, and dispatches `kronn:profiles-changed`
-  when a profile unlock lands so every consumer (`ProfilesSection`,
-  `NewDiscussionForm`, `DiscussionsPage`, `WorkflowWizard`) refetches
+  when a profile unlock lands so every consumer (Automation ›
+  « Consignes des agents », `NewDiscussionForm`, `DiscussionsPage`,
+  `WorkflowWizard`) refetches
   live. The picker in Settings > Appearance shows unlocked themes; a
   Konami-gated "Secret Code" input submits the code.
 - **CSS** — each theme has its own `:root[data-theme="<name>"]` block

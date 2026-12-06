@@ -1067,7 +1067,7 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(values()).toContain('wf-1');
   });
 
-  it('keeps optional agent context compact and reveals each selector on demand', async () => {
+  it('keeps optional agent context compact and reveals the shared picker on demand (KT-1924)', async () => {
     skillListMock.mockResolvedValue([{ id: 'skill-rust', name: 'rust' }]);
     profileListMock.mockResolvedValue([{ id: 'profile-kai', name: 'Kai', persona_name: 'Kai', avatar: '🏗️', role: 'Architect', color: '#8b5cf6' }]);
     directiveListMock.mockResolvedValue([{ id: 'directive-code', name: 'Code Only', icon: '💻' }]);
@@ -1077,12 +1077,16 @@ describe('WorkflowWizard — step-type swaps', () => {
     const firstCard = document.querySelector('.wf-step-edit-card') as HTMLElement;
     const context = firstCard.querySelector('.wf-agent-context-config') as HTMLDetailsElement;
     expect(context.open).toBe(false);
-    expect(context.querySelectorAll('.wf-agent-context-group')).toHaveLength(3);
+    // One picker for the three kinds, not three copies.
+    const picker = within(context).getByTestId('wf-step-context-picker-0');
+    expect(picker.querySelector('[data-section="profiles"]')).not.toBeNull();
+    expect(picker.querySelector('[data-section="directives"]')).not.toBeNull();
 
     fireEvent.click(context.querySelector('.wf-agent-context-summary') as HTMLElement);
-    const skillsGroup = context.querySelector('.wf-agent-context-group') as HTMLDetailsElement;
-    fireEvent.click(skillsGroup.querySelector('summary') as HTMLElement);
-    fireEvent.click(screen.getAllByRole('button', { name: 'rust' })[0]);
+    // The workflow's project comes first; the rest of the catalog waits behind its fold.
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'automation.skill.availableToggle:1' })).toBeInTheDocument());
+    fireEvent.click(within(picker).getByRole('button', { name: 'automation.skill.availableToggle:1' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'rust' }));
 
     expect(context.textContent).toContain('wiz.agentContextSkillsCount:1');
   });
@@ -1100,13 +1104,14 @@ describe('WorkflowWizard — step-type swaps', () => {
     fireEvent.click(context.querySelector('.wf-agent-context-summary') as HTMLElement);
 
     const card = within(firstCard);
+    const picked = await card.findByRole('button', { name: 'contextPicker.remove:picked' });
+    await waitFor(() => expect(picked).toHaveAttribute('data-missing', 'true'));
+    expect(picked).toHaveAttribute('title', 'skills.otherProject');
+    fireEvent.click(card.getByRole('button', { name: 'automation.skill.availableToggle:1' }));
     expect(card.getByRole('button', { name: 'rust' })).toBeInTheDocument();
     expect(card.queryByRole('button', { name: 'mine' })).toBeNull();
-    const picked = card.getByRole('button', { name: 'picked' });
-    expect(picked).toHaveAttribute('data-foreign', 'true');
-    expect(picked).toHaveAttribute('title', 'skills.otherProject');
     fireEvent.click(picked);
-    expect(card.queryByRole('button', { name: 'picked' })).toBeNull();
+    expect(card.queryByRole('button', { name: 'contextPicker.remove:picked' })).toBeNull();
   });
 
   it('offers the workflow project\'s repository skills, which a run reads from the default branch', async () => {
@@ -1120,9 +1125,9 @@ describe('WorkflowWizard — step-type swaps', () => {
     const firstCard = document.querySelector('.wf-step-edit-card') as HTMLElement;
     fireEvent.click(firstCard.querySelector('.wf-agent-context-summary') as HTMLElement);
     const card = within(firstCard);
-    await waitFor(() => expect(card.getByRole('button', { name: 'Block migration' })).toBeInTheDocument());
-    expect(card.queryByRole('button', { name: 'Elsewhere' })).toBeNull();
-    fireEvent.click(card.getByRole('button', { name: 'Block migration' }));
+    await waitFor(() => expect(card.getByRole('button', { name: /Block migration/ })).toBeInTheDocument());
+    expect(card.queryByRole('button', { name: /Elsewhere/ })).toBeNull();
+    fireEvent.click(card.getByRole('button', { name: /Block migration/ }));
     expect(firstCard.textContent).toContain('wiz.agentContextSkillsCount:1');
   });
 
@@ -1136,10 +1141,10 @@ describe('WorkflowWizard — step-type swaps', () => {
     const firstCard = document.querySelector('.wf-step-edit-card') as HTMLElement;
     fireEvent.click(firstCard.querySelector('.wf-agent-context-summary') as HTMLElement);
     const card = within(firstCard);
-    const picked = await card.findByRole('button', { name: 'Review' });
-    expect(picked).toHaveAttribute('data-foreign', 'true');
+    const picked = await card.findByRole('button', { name: 'contextPicker.remove:review' });
+    expect(picked).toHaveAttribute('data-missing', 'true');
     fireEvent.click(picked);
-    expect(card.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(card.queryByRole('button', { name: 'contextPicker.remove:review' })).toBeNull();
     expect(firstCard.textContent).not.toContain('wiz.agentContextSkillsCount');
     expect(firstCard.textContent).toContain('wiz.agentContextEmpty');
   });

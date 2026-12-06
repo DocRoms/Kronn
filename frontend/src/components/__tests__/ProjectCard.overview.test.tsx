@@ -247,6 +247,12 @@ describe('ProjectCard — repository overview', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.tab.overview' }));
     fireEvent.click(screen.getByRole('button', { name: /projects\.skills/ }));
+    // KT-1924 — the skills count opens on the skills that apply, with their origin;
+    // the repository's view keeps its Skills tab selected for the next visit.
+    expect(await screen.findByRole('tab', { name: 'projects.instructions.applying' }))
+      .toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('project-instructions')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'projects.instructions.inRepository' }));
     expect(await screen.findByRole('tab', { name: /projects\.repositoryResources\.tab\.skills/ }))
       .toHaveAttribute('aria-selected', 'true');
 

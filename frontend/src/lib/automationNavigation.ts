@@ -9,7 +9,7 @@ export interface AutomationLastVisit {
   resourceId: string | null;
 }
 
-export const AUTOMATION_TABS: readonly AutomationTab[] = ['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills'];
+export const AUTOMATION_TABS: readonly AutomationTab[] = ['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills', 'profiles', 'directives'];
 const STORAGE_KEY = 'kronn:automationNavigation';
 const FIRST_VISIT: AutomationLastVisit = { tab: 'workflows', resourceId: null };
 

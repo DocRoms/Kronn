@@ -219,7 +219,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   {
     id: 'settings-capabilities', page: 'agents', title: 'config.capabilities',
     fields: ['skills.title', 'profiles.title', 'directives.title', 'config.externalMcps'],
-    anchors: ['settings-skills', 'settings-profiles', 'settings-directives', 'settings-host-mcps'],
+    anchors: ['settings-host-mcps'],
   },
   // Travail
   {
@@ -450,6 +450,23 @@ export function legacyDesignSystemLocation(anchor: string | null | undefined): D
 }
 
 /**
+ * KT-1924 — skills, profiles and directives left Configuration for
+ * Automation › « Consignes des agents »: their old anchors
+ * (`/config/agents#settings-skills`…) land on the tab they name.
+ */
+const LEGACY_INSTRUCTION_ANCHORS = {
+  'settings-skills': 'skills',
+  'settings-profiles': 'profiles',
+  'settings-directives': 'directives',
+} as const satisfies Record<string, AutomationTab>;
+
+/** The « Consignes des agents » tab an old Configuration anchor names, or null. */
+export function legacyInstructionTab(anchor: string | null | undefined): 'skills' | 'profiles' | 'directives' | null {
+  if (!anchor || !Object.hasOwn(LEGACY_INSTRUCTION_ANCHORS, anchor)) return null;
+  return LEGACY_INSTRUCTION_ANCHORS[anchor as keyof typeof LEGACY_INSTRUCTION_ANCHORS];
+}
+
+/**
  * Why a page reports a selection. `change`: the reader's pick, a step Back
  * can undo. `restore`: the page's own adjustment — its first report, or
  * dropping a resource the loaded list does not know — which replaces the
@@ -458,7 +475,7 @@ export function legacyDesignSystemLocation(anchor: string | null | undefined): D
 export type SelectionReason = 'change' | 'restore';
 
 /** The tabs of the Automation page. */
-export type AutomationTab = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills';
+export type AutomationTab = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills' | 'profiles' | 'directives';
 
 /** The workflow wizard: creating a new workflow, or editing the one open. */
 export type AutomationEditor = 'create' | 'edit';
@@ -496,6 +513,8 @@ const AUTOMATION_SEGMENTS: Record<Exclude<AutomationTab, 'workflows'>, string> =
   quickApis: 'qa',
   quickExecs: 'qe',
   skills: 'skills',
+  profiles: 'profiles',
+  directives: 'directives',
 };
 
 /** The address of an Automation selection. */

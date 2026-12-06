@@ -1,13 +1,12 @@
 /**
- * Settings page — Directive cards (Caveman built-in) attribution + see-more.
+ * Automation › « Consignes des agents » — the Caveman directive's attribution.
  *
- * Regression guards (Sprint 1.5) :
- *   - Caveman directive shipped with `source_url` exposes a clickable
- *     "🔗 Source" link.
- *   - The "Adapted from <url> (<license>)." attribution suffix is rendered
- *     visually distinct from the rest of the description (italic + lower
- *     opacity, separate paragraph).
- *   - The full body has a "See more / See less" toggle.
+ * KT-1924: directives are read and managed in Automation › « Consignes des
+ * agents », no longer in Settings. The Caveman directive, shipped with a
+ * `source_url`, still exposes on its sheet:
+ *   - a clickable "Source" link to its upstream project,
+ *   - the "Adapted from <url> (<license>)." attribution in its description,
+ *   - its full body, rendered or as source.
  *
  * Caveman is shipped with the backend regardless of the 0.7+ external
  * skills bundling, so this spec works against any backend version.
@@ -15,55 +14,45 @@
 
 import { test, expect } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
-import { SettingsPage } from '../pages/SettingsPage';
+import { WorkflowsPage } from '../pages/WorkflowsPage';
 
-test.describe('Settings — Caveman directive attribution', () => {
-  test('Caveman card has source link + attribution + see-more', async ({ page }) => {
+test.describe('Consignes des agents — Caveman directive attribution', () => {
+  test('Caveman sheet has its source link, attribution and body', async ({ page }) => {
     const dashboard = new DashboardPage(page);
-    const settings = new SettingsPage(page);
+    const automation = new WorkflowsPage(page);
 
     await dashboard.goto();
-    await dashboard.openSettings('agents');
-    await settings.openDirectivesAccordion();
+    await automation.openInstruction('directives', /^(Ouvrir|Open) .*Caveman/i);
 
-    const card = settings.directiveCard(/Caveman/i);
-    await expect(card).toBeVisible({ timeout: 5_000 });
+    const sheet = page.getByTestId('directive-sheet');
+    await expect(sheet).toBeVisible({ timeout: 5_000 });
 
-    // 1. Source link is rendered + targets the upstream project URL.
-    const source = settings.sourceLink(card);
+    const source = sheet.getByRole('link', { name: /Source/i });
     await expect(source).toBeVisible();
     await expect(source).toHaveAttribute('href', /github\.com\/JuliusBrussee\/caveman/i);
 
-    // 2. Attribution line is visually distinct (italic), and contains the
-    //    canonical "Adapted from <url> (<license>)." string.
-    const attribution = settings.attributionLine(card);
-    await expect(attribution).toBeVisible();
-    await expect(attribution).toContainText(/Adapted from .+ \(MIT\)\./);
-
-    // 3. See more button is rendered (Caveman body is > 100 chars).
-    const seeMore = settings.seeMoreButton(card);
-    await expect(seeMore).toBeVisible();
+    await expect(sheet).toContainText(/Adapted from .+ \(MIT\)\./);
+    // Built in: read-only, nothing to edit or delete.
+    await expect(sheet.getByRole('button', { name: /^(Modifier|Edit)$/ })).toHaveCount(0);
   });
 
-  test('See-more toggle reveals + hides Caveman body', async ({ page }) => {
-    // Locks the expand/collapse contract so a future refactor (e.g. inline
-    // markdown rendering instead of pre-wrap) keeps the toggle working.
+  test('the body switches between rendered and source', async ({ page }) => {
     const dashboard = new DashboardPage(page);
-    const settings = new SettingsPage(page);
+    const automation = new WorkflowsPage(page);
 
     await dashboard.goto();
-    await dashboard.openSettings('agents');
-    await settings.openDirectivesAccordion();
+    await automation.openInstruction('directives', /^(Ouvrir|Open) .*Caveman/i);
 
-    const card = settings.directiveCard(/Caveman/i);
-    const seeMore = settings.seeMoreButton(card);
+    const content = page.getByTestId('directive-sheet').getByTestId('instruction-content');
+    const source = content.getByRole('button', { name: /^(Source|Code source)$/i });
+    await source.click();
+    await expect(source).toHaveAttribute('aria-pressed', 'true');
+  });
 
-    await seeMore.click();
-    // After expand, the button label flips to "See less" / "Voir moins".
-    await expect(seeMore).toHaveText(/Moins|Less/i);
-
-    await seeMore.click();
-    // Back to "See more" / "Voir plus".
-    await expect(seeMore).toHaveText(/Plus|More/i);
+  test('the old Settings anchor lands on the Directives tab', async ({ page }) => {
+    await page.goto('/config/agents#settings-directives');
+    await page.waitForURL(/\/workflows\/directives$/);
+    const automation = new WorkflowsPage(page);
+    await expect(automation.instructionTabs.getByRole('tab', { name: /Directives/ })).toHaveAttribute('aria-selected', 'true');
   });
 });

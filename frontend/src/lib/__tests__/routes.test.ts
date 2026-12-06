@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PAGE, DESIGN_SYSTEM_PATH, DESIGN_SYSTEM_TABS, PAGE_PATHS, STANDALONE_PATHS, automationEditorFromPath,
-  designSystemAnchorTab, designSystemPath, designSystemTabFromSegment, legacyDesignSystemLocation, automationPath, automationTabFromPath, discussionPath, isAppPath, pathToPage,
+  designSystemAnchorTab, designSystemPath, designSystemTabFromSegment, legacyDesignSystemLocation, legacyInstructionTab, automationPath, automationTabFromPath, discussionPath, isAppPath, pathToPage,
   livePagePath, planningTaskPath, pluginPath, projectLocation, projectPath, sameAutomationSelection, settingsSectionPath, standalonePagePath, workflowPath, workflowShadowSettingsPath, type AutomationSelection, type DashboardPage,
   DEFAULT_SETTINGS_SUB_PAGE, EMBED_SETTINGS_PATH, SETTINGS_SECTIONS, SETTINGS_SUB_PAGES, embedSettingsPath, settingsFoldOf,
   settingsRedirectPath, settingsSectionOf, settingsSectionsOf, settingsSubPageFromSegment, settingsSubPagePath,
@@ -225,9 +225,6 @@ describe('Configuration sections (KT-1923: five sub-pages)', () => {
     ['settings-agent-handoffs', 'agents'],
     ['settings-usage', 'agents'],
     ['settings-capabilities', 'agents'],
-    ['settings-skills', 'agents'],
-    ['settings-profiles', 'agents'],
-    ['settings-directives', 'agents'],
     ['settings-host-mcps', 'agents'],
     ['settings-scan', 'work'],
     ['settings-workers', 'work'],
@@ -329,6 +326,17 @@ describe('Configuration sections (KT-1923: five sub-pages)', () => {
     expect(DESIGN_SYSTEM_PATH).toBe('/config/design-system');
     expect(settingsSubPageFromSegment('artifacts')).toBeNull();
     expect(legacyDesignSystemLocation('settings-appearance')).toBeNull();
+  });
+
+  it('sends the old skills, profiles and directives anchors to « Consignes des agents » (KT-1924)', () => {
+    expect(legacyInstructionTab('settings-skills')).toBe('skills');
+    expect(legacyInstructionTab('settings-profiles')).toBe('profiles');
+    expect(legacyInstructionTab('settings-directives')).toBe('directives');
+    expect(legacyInstructionTab('settings-capabilities')).toBeNull();
+    expect(legacyInstructionTab('toString')).toBeNull();
+    expect(legacyInstructionTab(null)).toBeNull();
+    // Configuration no longer holds them: no sub-page claims them.
+    expect(settingsSectionOf('settings-skills')).toBeNull();
   });
 });
 

@@ -53,7 +53,7 @@ export class DashboardPage {
 
   /**
    * KT-1923 — opens the sub-page that holds a section (or an anchor inside
-   * one: `settings-skills`, `settings-debug-logs`), opens every fold of that
+   * one: `settings-host-mcps`, `settings-debug-logs`), opens every fold of that
    * sub-page, and brings the anchor into view.
    */
   async openSettingsSection(anchor: string): Promise<Locator> {

@@ -77,6 +77,10 @@ const ACCESS_REWORK: Record<string, ControlCount> = {
   // enable toggle and Uninstall became entries of that menu (3 buttons → 2).
   'settings-agent-config': { buttons: -2, fields: 0, links: 1 },
   'settings-trust': { buttons: -3, fields: 1, links: 0 },
+  // KT-1924: skills, profiles and directives are managed in Automation ›
+  // « Consignes des agents ». The card keeps its help and the MCP accordion,
+  // and its filters and three accordions became one link per kind.
+  'settings-capabilities': { buttons: -11, fields: 0, links: 3 },
 };
 
 /** The sections of each sub-page, as the owner validated the grouping on 2026-11-21. */

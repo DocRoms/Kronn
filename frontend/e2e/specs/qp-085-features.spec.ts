@@ -119,15 +119,22 @@ test.describe('0.8.5 — QP AI Improver + bindings (frontend wiring)', () => {
     await expect(bindings).toBeVisible({ timeout: 15_000 });
     await bindings.scrollIntoViewIfNeeded();
 
-    // Pin the contract: AT LEAST the skills toggle must be there
-    // (builtin skills always ship). Profile + directive sections are
-    // visible only when those catalogs have entries — both come pre-
-    // seeded in fresh dev DBs but could be wiped by a prior spec.
-    await expect(bindings.locator('[data-testid="qp-bindings-skills-toggle"]')).toBeVisible();
+    // KT-1924 — one ContextPicker for skills, profiles and directives. Pin
+    // the contract: AT LEAST its skills section is there (builtin skills
+    // always ship). Profile + directive sections are visible only when
+    // those catalogs have entries.
+    const picker = bindings.locator('[data-testid="qp-bindings-picker"]');
+    await expect(picker).toBeVisible();
+    const skills = picker.locator('[data-section="skills"]');
+    await expect(skills).toBeVisible();
 
-    // Opening the skills section expands the chip row — this is the
-    // load-bearing UX behaviour the test really cares about.
-    await bindings.locator('[data-testid="qp-bindings-skills-toggle"]').click();
-    await expect(bindings.locator('[data-testid="qp-bindings-skills-chips"]')).toBeVisible();
+    // A project's skills come first and the catalog waits behind its fold;
+    // without a project the catalog is listed by category. Either way,
+    // ticking a skill picks it — the load-bearing behaviour.
+    const fold = skills.locator('.skill-picker-fold');
+    if (await fold.isVisible()) await fold.click();
+    const chip = skills.locator('button[data-kind="skills"][data-active="false"]').first();
+    await chip.click();
+    await expect(picker.locator('[data-section="picked"] button[data-kind="skills"]').first()).toBeVisible();
   });
 });

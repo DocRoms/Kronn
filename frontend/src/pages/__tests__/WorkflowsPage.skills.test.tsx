@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, act, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, act, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import { WorkflowsPage } from '../WorkflowsPage';
 import type { Project, ProjectUsedSkill, QuickPrompt, Skill, WorkflowSummary } from '../../types/generated';
@@ -18,6 +18,12 @@ const mockSkillsApi = vi.hoisted(() => ({
 const mockProjectsApi = vi.hoisted(() => ({
   usedSkills: vi.fn(),
   usedSkillFile: vi.fn(),
+  setDefaultSkills: vi.fn(),
+  setDefaultProfile: vi.fn(),
+}));
+const mockAutoTriggersApi = vi.hoisted(() => ({
+  listDisabled: vi.fn().mockResolvedValue([]),
+  toggle: vi.fn(),
 }));
 const mockWorkflowsApi = vi.hoisted(() => ({
   list: vi.fn(),
@@ -59,6 +65,7 @@ vi.mock('../../lib/api', () => ({
   workflows: mockWorkflowsApi,
   skills: mockSkillsApi,
   projects: mockProjectsApi,
+  autoTriggersApi: mockAutoTriggersApi,
   profiles: { list: vi.fn().mockResolvedValue([]), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   directives: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
   quickPrompts: mockQuickPromptsApi,
@@ -186,7 +193,7 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     await wrap(page());
     const options = Array.from(typeSelect().options, option => option.textContent);
     // 1 workflow + 1 Quick Prompt + the 2 skills a project uses: the 2 others wait behind « Voir les skills disponibles ».
-    expect(options).toEqual(['Tout (4)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (2)']);
+    expect(options).toEqual(['Tout (4)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (2)', 'Profils (0)', 'Directives (0)']);
   });
 
   it('counts the library title with the skills a project uses', async () => {
@@ -364,11 +371,35 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Rust' })).toBeInTheDocument();
   });
 
-  it('sends the reader to Settings, the one place a skill is edited', async () => {
-    const onNavigateSettings = vi.fn();
-    await wrap(page({ onNavigateSettings, selection: skillSelection('review') }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir dans Réglages' }));
-    expect(onNavigateSettings).toHaveBeenCalledTimes(1);
+  it('edits a skill here, the one place it is managed: no Settings link, the projects it loads in ticked here (KT-1924)', async () => {
+    mockProjectsApi.setDefaultSkills.mockResolvedValue(undefined);
+    const toast = vi.fn();
+    await wrap(page({ toast, selection: skillSelection('review') }));
+    expect(screen.queryByRole('button', { name: 'Ouvrir dans Réglages' })).toBeNull();
+    const scope = screen.getByTestId('skill-scope');
+    expect(within(scope).getByText('Portée')).toBeInTheDocument();
+    const beta = within(scope).getByRole('checkbox', { name: 'Beta' });
+    expect(beta).toBeChecked();
+    await act(async () => { fireEvent.click(beta); });
+    expect(mockProjectsApi.setDefaultSkills).toHaveBeenCalledWith('p-beta', []);
+    expect(toast).toHaveBeenCalledWith('Skill détaché de Beta', 'success');
+    expect(within(scope).getByRole('checkbox', { name: 'Beta' })).not.toBeChecked();
+  });
+
+  it('switches a skill\'s auto-activation here, where Settings used to (KT-1924)', async () => {
+    mockSkillsApi.list.mockResolvedValue(SKILLS.map(entry => (
+      entry.id === 'rust' ? { ...entry, auto_triggers: { common: ['Cargo.toml'] } } as Skill : entry
+    )));
+    mockAutoTriggersApi.listDisabled.mockResolvedValue([]);
+    mockAutoTriggersApi.toggle.mockResolvedValue({ skill_id: 'rust', disabled: true });
+    await wrap(page({ selection: skillSelection('rust') }));
+    const section = screen.getByTestId('skill-auto-activation');
+    const toggle = within(section).getByRole('switch', { name: 'Auto-activation' });
+    expect(toggle).toBeChecked();
+    mockAutoTriggersApi.listDisabled.mockResolvedValue(['rust']);
+    await act(async () => { fireEvent.click(toggle); });
+    expect(mockAutoTriggersApi.toggle).toHaveBeenCalledWith('rust');
+    await waitFor(() => expect(within(section).getByRole('switch', { name: 'Auto-activation' })).not.toBeChecked());
   });
 
   it('creates a skill from the Automation menu, for the project picked or for every project', async () => {

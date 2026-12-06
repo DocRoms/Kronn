@@ -64,7 +64,7 @@ import {
   Send, X, AlertTriangle, Users,
   Square, StopCircle, RotateCcw, Loader2,
   Cpu, Mic, MicOff,
-  Check, Zap, FileText, Paperclip, Image, Reply,
+  Zap, FileText, Paperclip, Image, Reply,
   AtSign, Terminal,
 } from 'lucide-react';
 import { IconButton } from './ui/IconButton';
@@ -84,7 +84,10 @@ import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
 import { externalAgentTargets } from '../lib/externalAgentIdentity';
-import { SkillVariablesBadge } from './SkillVariablesBadge';
+import { ContextPicker } from './ContextPicker';
+
+/** Recommended for a debate, offered first and ticked when it opens. */
+const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
 
 let sttWorker: Worker | null = null;
 function getSttWorker(): Worker {
@@ -696,7 +699,7 @@ export function ChatInput({
   const toggleWritingHelp = useCallback(() => editorControls.current?.toggleHelp(), []);
   const [debateAgents, setDebateAgents] = useState<AgentType[]>([]);
   const [debateRounds, setDebateRounds] = useState(2);
-  const [debateSkillIds, setDebateSkillIds] = useState<string[]>(['token-saver', 'devils-advocate']);
+  const [debateSkillIds, setDebateSkillIds] = useState<string[]>(DEBATE_SKILL_IDS);
   const [debateDirectiveIds, setDebateDirectiveIds] = useState<string[]>([]);
 
   // Esc-to-close on the debate popover. Pre-fix the popover had no
@@ -2367,74 +2370,28 @@ export function ChatInput({
                   </button>
                 ))}
               </div>
-              {/* Recommended skills for debate */}
-              {(() => {
-                const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
-                const discSkillIds = discussion?.skill_ids ?? [];
-                const relevantIds = [...new Set([...DEBATE_SKILL_IDS, ...discSkillIds])];
-                const relevantSkills = relevantIds
-                  .map(id => availableSkills.find(s => s.id === id))
-                  .filter((s): s is Skill => !!s);
-                if (relevantSkills.length === 0) return null;
-                return (
-                  <div className="disc-debate-section">
-                    <div className="disc-debate-section-label">
-                      <Zap size={10} /> {t('skills.title')}
-                    </div>
-                    <div className="flex-wrap gap-2">
-                      {relevantSkills.map(skill => {
-                        const active = debateSkillIds.includes(skill.id);
-                        return (
-                          <button
-                            key={skill.id}
-                            title={skill.description || skill.name}
-                            className="disc-debate-chip"
-                            data-active={active}
-                            data-color="accent"
-                            onClick={() => setDebateSkillIds(prev =>
-                              prev.includes(skill.id)
-                                ? prev.filter(id => id !== skill.id)
-                                : [...prev, skill.id]
-                            )}
-                          >
-                            {active && <Check size={8} />}
-                            {skill.name}
-                            <SkillVariablesBadge skill={skill} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-              {/* Directives for debate */}
-              {availableDirectives.length > 0 && (
+              {/* KT-1924 — the shared picker: the debate's recommended
+                  skills and the discussion's own are offered, a search
+                  reaches the rest of the catalog. */}
+              {(availableSkills.length > 0 || availableDirectives.length > 0) && (
                 <div className="disc-debate-section">
-                  <div className="disc-debate-section-label">
-                    <FileText size={10} /> {t('directives.title')}
-                  </div>
-                  <div className="flex-wrap gap-2">
-                    {availableDirectives.map(directive => {
-                      const active = debateDirectiveIds.includes(directive.id);
-                      return (
-                        <button
-                          key={directive.id}
-                          title={directive.description || directive.name}
-                          className="disc-debate-chip"
-                          data-active={active}
-                          data-color="warning"
-                          onClick={() => setDebateDirectiveIds(prev =>
-                            prev.includes(directive.id)
-                              ? prev.filter(id => id !== directive.id)
-                              : [...prev, directive.id]
-                          )}
-                        >
-                          {active && <Check size={8} />}
-                          {directive.icon} {directive.name}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <ContextPicker
+                    t={t}
+                    projectId={discussion?.project_id ?? null}
+                    chipClassName="disc-debate-chip"
+                    testId="debate-context-picker"
+                    skills={availableSkills.length > 0 ? {
+                      catalog: availableSkills,
+                      offeredIds: [...new Set([...DEBATE_SKILL_IDS, ...(discussion?.skill_ids ?? [])])],
+                      selectedIds: debateSkillIds,
+                      onChange: setDebateSkillIds,
+                    } : undefined}
+                    directives={availableDirectives.length > 0 ? {
+                      catalog: availableDirectives,
+                      selectedIds: debateDirectiveIds,
+                      onChange: setDebateDirectiveIds,
+                    } : undefined}
+                  />
                 </div>
               )}
               {debateAgents.some(a => isAgentRestricted(a)) && (

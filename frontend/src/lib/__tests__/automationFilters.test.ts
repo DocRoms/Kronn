@@ -107,17 +107,17 @@ describe('automation filters', () => {
 
   it('counts each type given the other filters', () => {
     expect(countAutomationKinds(library, filters())).toEqual({
-      all: 6, workflows: 2, quickPrompts: 2, quickApis: 1, quickExecs: 1, skills: 0,
+      all: 6, workflows: 2, quickPrompts: 2, quickApis: 1, quickExecs: 1, skills: 0, profiles: 0, directives: 0,
     });
     // The chosen type does not shrink its own list of types: they all stay reachable.
     expect(countAutomationKinds(library, filters({ kind: 'workflows', pinned: true }))).toEqual({
-      all: 2, workflows: 1, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0,
+      all: 2, workflows: 1, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0, profiles: 0, directives: 0,
     });
     expect(countAutomationKinds(library, filters({ projectId: 'alpha', query: 'prompt' }))).toEqual({
-      all: 1, workflows: 0, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0,
+      all: 1, workflows: 0, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0, profiles: 0, directives: 0,
     });
     expect(countAutomationKinds(library, filters({ recent: true }))).toEqual({
-      all: 3, workflows: 2, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0,
+      all: 3, workflows: 2, quickPrompts: 1, quickApis: 0, quickExecs: 0, skills: 0, profiles: 0, directives: 0,
     });
   });
 
@@ -160,7 +160,8 @@ describe('grouping the automation list (KT-916)', () => {
   });
 
   it('groups by type in the order of the type list, leaving out the empty ones', () => {
-    expect(AUTOMATION_KIND_FILTERS).toEqual(['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills']);
+    // KT-1924 — profiles and directives follow skills: « Consignes des agents ».
+    expect(AUTOMATION_KIND_FILTERS).toEqual(['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills', 'profiles', 'directives']);
     expect(summary('kind')).toEqual([
       'kind:workflows=Nightly|Weekly',
       'kind:quickPrompts=Review prompt',
@@ -221,13 +222,14 @@ describe('skills in the automation filters (KT-914)', () => {
   );
 
   it('offers Skills as a type, last, next to the four existing ones', () => {
-    expect(AUTOMATION_KIND_FILTERS).toEqual(['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills']);
+    // KT-1924 — profiles and directives follow skills: « Consignes des agents ».
+    expect(AUTOMATION_KIND_FILTERS).toEqual(['workflows', 'quickPrompts', 'quickApis', 'quickExecs', 'skills', 'profiles', 'directives']);
     expect(first(filters({ kind: 'skills' }))).toEqual(['Review', 'Rust', 'Orphan']);
   });
 
   it('counts the skills once each, whatever the number of projects they belong to', () => {
     expect(countAutomationKinds(mixed, filters())).toEqual({
-      all: 4, workflows: 1, quickPrompts: 0, quickApis: 0, quickExecs: 0, skills: 3,
+      all: 4, workflows: 1, quickPrompts: 0, quickApis: 0, quickExecs: 0, skills: 3, profiles: 0, directives: 0,
     });
     expect(countAutomationProjects(mixed, filters())).toEqual({
       all: 4, alpha: 3, beta: 1, [AUTOMATION_NO_PROJECT]: 1,
@@ -255,5 +257,23 @@ describe('skills in the automation filters (KT-914)', () => {
     expect(automationProjectIds({ projectId: null })).toEqual([]);
     expect(automationProjectIds({ projectId: 'alpha' })).toEqual(['alpha']);
     expect(automationProjectIds({ projectId: null, projectIds: ['alpha', 'beta', 'alpha'] })).toEqual(['alpha', 'beta']);
+  });
+
+  // KT-1924 — profiles and directives have no project scope (owner): a project
+  // filter keeps every one of them, while it still narrows the other kinds.
+  it('keeps every profile and directive under any project filter', () => {
+    const instructions = [
+      item({ kind: 'profiles', searchText: 'Kai', projectIds: ['alpha'] }),
+      item({ kind: 'profiles', searchText: 'Rae' }),
+      item({ kind: 'directives', searchText: 'Terse' }),
+      item({ kind: 'quickPrompts', searchText: 'Review', projectId: 'alpha' }),
+      item({ kind: 'quickPrompts', searchText: 'Other', projectId: 'beta' }),
+    ];
+    const kept = (projectId: string) => instructions
+      .filter(entry => matchesAutomationFilters(entry, filters({ projectId })))
+      .map(entry => entry.searchText);
+    expect(kept('alpha')).toEqual(['Kai', 'Rae', 'Terse', 'Review']);
+    expect(kept('beta')).toEqual(['Kai', 'Rae', 'Terse', 'Other']);
+    expect(kept(AUTOMATION_NO_PROJECT)).toEqual(['Kai', 'Rae', 'Terse']);
   });
 });

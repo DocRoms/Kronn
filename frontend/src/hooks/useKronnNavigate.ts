@@ -9,6 +9,7 @@ import {
   type SettingsIntent,
   type SettingsSubPage,
 } from '../lib/routes';
+import { instructionsPath, type InstructionKind } from '../lib/agentInstructions';
 
 export interface KronnNavigateOptions {
   /** Replace the current history entry instead of adding one (redirects). */
@@ -35,6 +36,9 @@ export interface KronnNavigate {
   toAutomation: (selection: AutomationSelection, options?: KronnNavigateOptions & { intent?: AutomationIntent }) => void;
   /** The Automation page as it was left, and what to do on arrival. */
   toWorkflows: (intent?: AutomationIntent) => void;
+  /** KT-1924 — Automation › « Consignes des agents » on one kind's tab,
+   *  optionally filtered on a project. */
+  toInstructions: (kind?: InstructionKind, projectId?: string | null, options?: KronnNavigateOptions) => void;
   /** Configuration, scrolled to one of its anchors (a section or a field), and what to do there on arrival. */
   toSettingsSection: (sectionId: string, intent?: SettingsIntent, options?: KronnNavigateOptions) => void;
   /** KT-1923 — one of the five sub-pages of Settings, at its top. */
@@ -100,6 +104,9 @@ export function useKronnNavigate(): KronnNavigate {
     },
     toWorkflows: (intent = {}) => {
       void navigateRef.current(PAGE_PATHS.workflows, { state: intent.preset ? { preset: intent.preset } : null });
+    },
+    toInstructions: (kind = 'skills', projectId = null, options) => {
+      void navigateRef.current(instructionsPath(kind, projectId), { replace: options?.replace });
     },
     toSettingsSection: (sectionId, intent = {}, options) => {
       const state: SettingsIntent = {};

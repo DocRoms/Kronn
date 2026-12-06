@@ -274,7 +274,6 @@ describe('Configuration anchors — the old single page lands on the sub-pages (
     ['settings-agent-handoffs', 'agents'],
     ['settings-usage', 'agents'],
     ['settings-capabilities', 'agents'],
-    ['settings-skills', 'agents'],
     ['settings-host-mcps', 'agents'],
     ['settings-scan', 'work'],
     ['settings-workers', 'work'],
@@ -317,6 +316,19 @@ describe('Configuration anchors — the old single page lands on the sub-pages (
     await waitFor(() => expect(document.activeElement?.tagName).toBe('H3'));
     expect(document.getElementById('settings-usage')).toContainElement(document.activeElement as HTMLElement);
     await waitFor(() => expect(scrolled).toHaveBeenCalledWith('settings-usage', { behavior: 'smooth', block: 'start' }), { timeout: 3000 });
+  });
+
+  // KT-1924 — skills, profiles and directives are managed in Automation ›
+  // « Consignes des agents »: their old anchors land on the tab they name.
+  it.each([
+    ['/config#settings-skills', '/workflows/skills'],
+    ['/config/agents#settings-profiles', '/workflows/profiles'],
+    ['/config/agents#settings-directives', '/workflows/directives'],
+  ])('%s lands on %s, the tab that manages it now', async (address, path) => {
+    await renderDashboard(address);
+
+    await waitFor(() => expect(window.location.pathname).toBe(path));
+    expect(window.location.hash).toBe('');
   });
 
   it('opens the first sub-page on an unknown anchor, without an error', async () => {

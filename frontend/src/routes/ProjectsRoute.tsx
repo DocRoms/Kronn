@@ -52,6 +52,9 @@ export function ProjectsRoute() {
           nav.toPlugin(target.slice('mcps:'.length));
         } else if (target.startsWith('planning:')) {
           nav.toPlanningTask(target.slice('planning:'.length));
+        } else if (target.startsWith('instructions:')) {
+          // KT-1924 — « Gérer »: Automation › « Consignes des agents », on the project.
+          nav.toInstructions('skills', target.slice('instructions:'.length));
         } else {
           nav.toPage(target as DashboardPage);
         }

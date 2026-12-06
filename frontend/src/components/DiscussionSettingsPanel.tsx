@@ -44,8 +44,7 @@ import type {
   Project,
   Skill,
 } from '../types/generated';
-import { ProfileTooltip } from './ProfileTooltip';
-import { DiscussionSkillPicker } from './DiscussionSkillPicker';
+import { ContextPicker } from './ContextPicker';
 import { DiscussionDetailsSection } from './DiscussionDetailsSection';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import './DiscussionToolPanel.css';
@@ -71,7 +70,7 @@ interface Props {
 
 const noop = () => {};
 
-type ConfigSection = 'profiles' | 'skills' | 'directives' | null;
+type ConfigSection = 'instructions' | null;
 
 export function DiscussionSettingsPanel({
   discussion,
@@ -375,105 +374,37 @@ export function DiscussionSettingsPanel({
             </select>
           </label>
 
-          {availableProfiles.length > 0 && (
-            <ConfigAccordion
-              icon={<UserCircle size={12} />}
-              title={t('profiles.select')}
-              count={profileCount}
-              expanded={expandedSection === 'profiles'}
-              onToggle={() => setExpandedSection(current => current === 'profiles' ? null : 'profiles')}
-            >
-              {availableProfiles.map(profile => {
-                const active = (discussion.profile_ids ?? []).includes(profile.id);
-                return (
-                  <ProfileTooltip key={profile.id} profile={profile}>
-                    <button
-                      type="button"
-                      className="disc-toggle-pill"
-                      data-active={active}
-                      data-color="purple"
-                      style={{
-                        borderColor: active ? (profile.color || 'rgba(var(--kr-purple-rgb), 0.4)') : undefined,
-                        background: active ? `${profile.color}15` : undefined,
-                        color: active ? (profile.color || 'var(--kr-purple-soft)') : undefined,
-                      }}
-                      onClick={() => {
-                        const current = discussion.profile_ids ?? [];
-                        void updateDiscussion({
-                          profile_ids: active
-                            ? current.filter(id => id !== profile.id)
-                            : [...current, profile.id],
-                        });
-                      }}
-                    >
-                      {active && <Check size={8} />}
-                      {profile.avatar} {profile.persona_name || profile.name}
-                    </button>
-                  </ProfileTooltip>
-                );
-              })}
-            </ConfigAccordion>
-          )}
-
-          {(availableSkills.length > 0 || discussion.project_id) && (
+          {(availableProfiles.length > 0 || availableSkills.length > 0 || availableDirectives.length > 0 || discussion.project_id) && (
             <ConfigAccordion
               icon={<Zap size={12} />}
-              title={t('skills.selectSkills')}
-              count={skillCount}
-              expanded={expandedSection === 'skills'}
-              onToggle={() => setExpandedSection(current => current === 'skills' ? null : 'skills')}
+              title={t('contextPicker.title')}
+              count={profileCount + skillCount + directiveCount}
+              expanded={expandedSection === 'instructions'}
+              onToggle={() => setExpandedSection(current => current === 'instructions' ? null : 'instructions')}
               bare
             >
-              <DiscussionSkillPicker
+              {/* KT-1924 — the shared picker; each pick is saved at once. */}
+              <ContextPicker
+                t={t}
                 projectId={discussion.project_id}
                 projects={projects}
-                catalog={availableSkills}
-                selectedIds={discussion.skill_ids ?? []}
-                onToggle={skillId => {
-                  const current = discussion.skill_ids ?? [];
-                  void updateDiscussion({
-                    skill_ids: current.includes(skillId)
-                      ? current.filter(id => id !== skillId)
-                      : [...current, skillId],
-                  });
-                }}
-                t={t}
                 chipClassName="disc-toggle-pill"
+                skills={{
+                  catalog: availableSkills,
+                  selectedIds: discussion.skill_ids ?? [],
+                  onChange: ids => { void updateDiscussion({ skill_ids: ids }); },
+                }}
+                profiles={availableProfiles.length > 0 ? {
+                  catalog: availableProfiles,
+                  selectedIds: discussion.profile_ids ?? [],
+                  onChange: ids => { void updateDiscussion({ profile_ids: ids }); },
+                } : undefined}
+                directives={availableDirectives.length > 0 ? {
+                  catalog: availableDirectives,
+                  selectedIds: discussion.directive_ids ?? [],
+                  onChange: ids => { void updateDiscussion({ directive_ids: ids }); },
+                } : undefined}
               />
-            </ConfigAccordion>
-          )}
-
-          {availableDirectives.length > 0 && (
-            <ConfigAccordion
-              icon={<FileText size={12} />}
-              title={t('directives.title')}
-              count={directiveCount}
-              expanded={expandedSection === 'directives'}
-              onToggle={() => setExpandedSection(current => current === 'directives' ? null : 'directives')}
-            >
-              {availableDirectives.map(directive => {
-                const active = (discussion.directive_ids ?? []).includes(directive.id);
-                return (
-                  <button
-                    key={directive.id}
-                    type="button"
-                    className="disc-toggle-pill"
-                    data-active={active}
-                    data-color="warning"
-                    onClick={() => {
-                      const current = discussion.directive_ids ?? [];
-                      void updateDiscussion({
-                        directive_ids: active
-                          ? current.filter(id => id !== directive.id)
-                          : [...current, directive.id],
-                      });
-                    }}
-                  >
-                    {active && <Check size={8} />}
-                    {directive.icon} {directive.name}
-                  </button>
-                );
-              })}
             </ConfigAccordion>
           )}
 

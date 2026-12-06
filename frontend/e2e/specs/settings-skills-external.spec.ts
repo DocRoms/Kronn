@@ -1,81 +1,66 @@
 /**
- * Settings page — vendored external skills.
+ * Automation › « Consignes des agents » — vendored external skills.
  *
- * Regression guards (Sprint 1 / 0.7+) :
- *   - Each of the 8 obra/superpowers skills bundled in
- *     `backend/src/skills/external/` exposes:
- *       1. A clickable "Source" link pointing at github.com/obra/superpowers
- *       2. The "Adapted from <url> (MIT)." attribution rendered as a
- *          visually distinct line (italic + lower opacity, separate <div>).
- *       3. The full SKILL.md body is reachable via See-more.
- *   - The pattern matches the Caveman directive precedent (same UI helper).
+ * KT-1924: skills are no longer edited in Settings; they are read and managed
+ * in Automation › « Consignes des agents ». Each vendored obra/superpowers
+ * skill (`backend/src/skills/external/`) still exposes, on its sheet:
+ *   1. its External origin,
+ *   2. a clickable "Source" link pointing at github.com/obra/superpowers,
+ *   3. the "Adapted from <url> (MIT)." attribution in its description,
+ *   4. its full SKILL.md body.
  *
- * NB: the "🔗 External" badge is rendered in `ProjectSkills.tsx` (the
- * compact chip view used when attaching skills to a discussion), NOT in
- * the Settings card. This spec doesn't cover ProjectSkills because that
- * UI surface needs an active discussion to render — out of scope for the
- * Settings spec.
- *
- * Requires the backend to ship the 0.7+ external skills (rebuild after
- * Sprint 1 J2).
+ * Settings only points there: its old `#settings-skills` anchor lands on
+ * the Skills tab.
  */
 
 import { test, expect } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
-import { SettingsPage } from '../pages/SettingsPage';
+import { WorkflowsPage } from '../pages/WorkflowsPage';
 
-// One representative vendored skill per category — we don't test all 8
-// individually (token waste), but pick the most distinct ones to catch a
-// regression where (say) only TDD ships its frontmatter correctly.
+// One representative vendored skill per category — not all 8 (token waste).
 const VENDORED_SKILLS = [
   'test-driven-development',
   'systematic-debugging',
   'verification-before-completion',
 ];
 
-test.describe('Settings — vendored external skills', () => {
+test.describe('Consignes des agents — vendored external skills', () => {
   for (const skillName of VENDORED_SKILLS) {
-    test(`${skillName} card has External badge + Source link + attribution`, async ({ page }) => {
+    test(`${skillName} sheet has its External origin, Source link and attribution`, async ({ page }) => {
       const dashboard = new DashboardPage(page);
-      const settings = new SettingsPage(page);
+      const automation = new WorkflowsPage(page);
 
       await dashboard.goto();
-      await dashboard.openSettings('agents');
-      await settings.openSkillsAccordion();
+      await automation.openInstruction('skills', skillName);
 
-      const card = settings.skillCard(skillName);
-      await expect(card).toBeVisible({ timeout: 5_000 });
+      const sheet = page.getByTestId('skill-sheet');
+      await expect(sheet).toBeVisible({ timeout: 5_000 });
+      await expect(sheet.getByRole('heading', { level: 2, name: skillName })).toBeVisible();
 
-      // 1. Source link → upstream URL.
-      const source = settings.sourceLink(card);
+      const source = sheet.getByRole('link', { name: /Source/i });
       await expect(source).toBeVisible();
       await expect(source).toHaveAttribute('href', /github\.com\/obra\/superpowers/i);
 
-      // 2. Attribution line (italic, separate from main description).
-      await expect(settings.attributionLine(card)).toContainText(
+      await expect(sheet.getByTestId('skill-description')).toContainText(
         /Adapted from github\.com\/obra\/superpowers \(MIT\)\./
       );
     });
   }
 
-  test('See-more reveals the full SKILL.md body', async ({ page }) => {
-    // Lock the expand contract on a vendored skill (TDD is the largest,
-    // ~370 lines — the see-more body must scroll independently rather
-    // than blow up the page). Same toggle as Caveman directive but on
-    // the skills accordion.
+  test('the sheet shows the full SKILL.md body', async ({ page }) => {
     const dashboard = new DashboardPage(page);
-    const settings = new SettingsPage(page);
+    const automation = new WorkflowsPage(page);
 
     await dashboard.goto();
-    await dashboard.openSettings('agents');
-    await settings.openSkillsAccordion();
+    await automation.openInstruction('skills', 'test-driven-development');
+    // The canonical "Iron Law" block of TDD: the body is rendered, not just its description.
+    await expect(page.getByTestId('skill-content')).toContainText(/NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST/);
+  });
 
-    const card = settings.skillCard('test-driven-development');
-    const seeMore = settings.seeMoreButton(card);
-    await seeMore.click();
-    // The expanded body shows the canonical "Iron Law" block of TDD —
-    // a unique string from the upstream SKILL.md that confirms the
-    // content is rendered (not just the description).
-    await expect(card).toContainText(/NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST/);
+  test('the old Settings anchor lands on the Skills tab', async ({ page }) => {
+    await page.goto('/config/agents#settings-skills');
+    await page.waitForURL(/\/workflows\/skills$/);
+    const automation = new WorkflowsPage(page);
+    await expect(automation.instructionTabs.getByRole('tab', { name: /Skills/ })).toHaveAttribute('aria-selected', 'true');
   });
 });
