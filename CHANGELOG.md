@@ -258,6 +258,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: on a narrow screen a message header (human, agent, orchestrator
+  or system) moves its author, chips, #id and time to the next line instead of
+  splitting their words letter by letter (« Orc/hes/trat/eur »; KT-2255).
 - Discussions: a question waiting for your answer is drawn in the attention
   colour (the card, the pinned banner and the list's decision badge), no longer
   in red. Red stays for failures: a refused question fence is the one red card

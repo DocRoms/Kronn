@@ -2060,6 +2060,14 @@ button.disc-contact-open {
   box-sizing: border-box;
 }
 
+/* KT-2255 — the author's kind (« · humain », « · suivi automatisé ») is a
+   small muted aside, never larger than the author name it follows. */
+.disc-msg-author-kind {
+  font-size: var(--kr-fs-xs);
+  font-weight: 400;
+  opacity: 0.55;
+}
+
 .disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-name,
 .disc-msg-bubble[data-role="orchestrator"] .disc-msg-author-kind {
   color: rgb(var(--kr-purple-rgb));
@@ -2161,6 +2169,7 @@ button.disc-contact-open {
 
 .disc-msg-agent-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   font-size: var(--kr-fs-xs);
@@ -2210,16 +2219,25 @@ button.disc-contact-open {
   opacity: 0.65;
 }
 
+/* KT-2255 — the header wraps between its pieces, never inside a word. The
+   bubble's `word-break: break-word` shrinks a label's min-content to one
+   letter, so on a narrow bubble a one-line header crushed « Orchestrateur »
+   into « Orc/hes/trat/eur ». Here a word only breaks when it alone is longer
+   than the line; the identity keeps 10rem before the #id and the time move
+   to their own line, on the right. */
 .disc-msg-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--kr-sp-5);
+  gap: var(--kr-sp-1) var(--kr-sp-5);
   margin-bottom: 4px;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .disc-msg-header-main {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 
@@ -2231,8 +2249,15 @@ button.disc-contact-open {
 .disc-msg-header-actions {
   display: inline-flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kr-sp-2);
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.disc-msg-header-actions > * {
+  white-space: nowrap;
 }
 
 .disc-msg-routing-receipt {
@@ -2254,11 +2279,15 @@ button.disc-contact-open {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .disc-msg-routing-target {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 3px;
   padding: 1px 6px;
   border: 1px solid rgba(var(--kr-accent-rgb), 0.2);
@@ -2307,9 +2336,23 @@ button.disc-contact-open {
 /* ── Author info in user message ──────────────────────── */
 .disc-msg-author {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--kr-sp-3);
+  gap: 2px var(--kr-sp-3);
+  min-width: 0;
   margin-bottom: 4px;
+}
+
+/* KT-2255 — the author, its kind and the routing chip wrap as whole pieces;
+   one longer than the line shrinks to it and wraps between its words. */
+.disc-msg-author > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.disc-msg-author > .disc-msg-author-avatar,
+.disc-msg-author > .disc-msg-author-initials {
+  flex: 0 0 auto;
 }
 
 .disc-msg-author-avatar {

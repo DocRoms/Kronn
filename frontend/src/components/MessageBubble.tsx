@@ -749,11 +749,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     · {t('disc.orchestratorKind')}
                   </span>
                 ) : (
-                  <span
-                    className="disc-msg-author-kind"
-                    style={{ fontSize: 'var(--kr-fs-xs)', fontWeight: 400, opacity: 0.55 }}
-                    title="Message humain — saisi dans Kronn"
-                  >
+                  <span className="disc-msg-author-kind" title="Message humain — saisi dans Kronn">
                     · humain
                   </span>
                 )}
