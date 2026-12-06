@@ -6,13 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AgentProfile, Directive, Project, ProjectUsedSkill, Skill, SkillCategory } from '../../types/generated';
 
-const { skillsList, usedSkills, skillHistory } = vi.hoisted(() => ({
+const { skillsList, usedSkills, skillHistory, securityAll } = vi.hoisted(() => ({
   skillsList: vi.fn(),
   usedSkills: vi.fn(),
   skillHistory: vi.fn(),
+  securityAll: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
-  skills: { list: skillsList, history: skillHistory },
+  skills: { list: skillsList, history: skillHistory, securityAll },
   projects: { usedSkills },
 }));
 vi.mock('../../lib/I18nContext', () => ({
@@ -95,6 +96,7 @@ beforeEach(() => {
   skillsList.mockReset().mockResolvedValue(CATALOG);
   usedSkills.mockReset().mockResolvedValue([used()]);
   skillHistory.mockReset().mockResolvedValue([]);
+  securityAll.mockReset().mockResolvedValue([]);
 });
 
 describe('ContextPicker — skills with a project', () => {
@@ -374,5 +376,47 @@ describe('ContextPicker — security slot (KT-2257)', () => {
     await settled();
     expect(within(screen.getByRole('button', { name: /Rust/ })).getByTestId('security-rust')).toBeInTheDocument();
     expect(screen.queryByText(/safe/i)).not.toBeInTheDocument();
+  });
+});
+
+// KT-2268 — a skill chip shows the KT-2257 scan state; « no signal » draws
+// nothing, so no chip ever reads as safe.
+describe('ContextPicker — skill scan state', () => {
+  const status = (skillId: string, state: 'blocked' | 'flagged' | 'no_signal' | 'unscanned') => ({
+    skill_id: skillId, subject: skillId, hash: 'h', report: { state, findings: [], complete: state !== 'unscanned', incomplete_reasons: [] },
+  });
+
+  it('marks blocked, flagged and unscanned chips, and nothing for no signal', async () => {
+    securityAll.mockResolvedValue([
+      status('rust', 'blocked'), status('security', 'flagged'), status('seo', 'unscanned'), status('devops', 'no_signal'),
+    ]);
+    renderPicker({ projectId: null });
+    await settled();
+    const fold = screen.queryByRole('button', { name: /automation.skill.availableToggle/ });
+    if (fold) fireEvent.click(fold);
+
+    const mark = (name: RegExp) => within(screen.getByRole('button', { name })).queryByTestId('skill-scan-mark');
+    expect(mark(/Rust/)).toHaveAttribute('data-state', 'blocked');
+    expect(mark(/Rust/)).toHaveAccessibleName('scan.state.blocked');
+    expect(mark(/Security/)).toHaveAttribute('data-state', 'flagged');
+    expect(mark(/SEO/)).toHaveAttribute('data-state', 'unscanned');
+    expect(mark(/DevOps/)).toBeNull();
+  });
+
+  it('draws the surface\'s own securityOf instead, without reading the scan', async () => {
+    render(
+      <ContextPicker
+        t={t}
+        projectId={null}
+        skills={{ catalog: CATALOG, selectedIds: [], onChange: vi.fn(), securityOf: skill => <i data-testid="own-mark">{skill.id}</i> }}
+      />,
+    );
+    await settled();
+    const fold = screen.queryByRole('button', { name: /automation.skill.availableToggle/ });
+    if (fold) fireEvent.click(fold);
+
+    expect(screen.getAllByTestId('own-mark').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('skill-scan-mark')).toBeNull();
+    expect(securityAll).not.toHaveBeenCalled();
   });
 });
