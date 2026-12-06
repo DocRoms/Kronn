@@ -41,7 +41,7 @@ vi.mock('../../lib/I18nContext', () => ({
 import { PlanningPage } from '../PlanningPage';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
-import type { Discussion, PlanningTaskDetail, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
+import type { Discussion, JsonValue, PlanningTaskDetail, PlanningTaskEvent, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
 
 function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSummary {
   return {
@@ -571,9 +571,10 @@ describe('PlanningPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('task-1'));
     fireEvent.click(within(item).getByRole('button', { name: 'collection.moreActions · Upgrade PHP' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'disc.archive' }));
-    // KT-1895 — a row's archive asks too, in a ConfirmDialog naming the task.
+    // KT-1895 — a row's archive asks too, in a ConfirmDialog naming the task;
+    // KT-2243 — which says how to get it back.
     const dialog = await screen.findByRole('alertdialog', { name: 'planning.bulk.archiveTitle:1' });
-    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Upgrade PHP');
+    expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Upgrade PHP planning.archiveConfirm.message');
     fireEvent.click(within(dialog).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' }));
 
@@ -1494,7 +1495,7 @@ describe('PlanningPage', () => {
       await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo' }));
     });
 
-    it('unblocks a blocked task and reopens an archived one, both secondary', async () => {
+    it('unblocks a blocked task and restores an archived one, both secondary', async () => {
       const blocked = detail(summary({ status: 'blocked' }));
       blocked.blocked_reason = 'Waiting for the vendor.';
       const first = await openTask(blocked);
@@ -1503,9 +1504,95 @@ describe('PlanningPage', () => {
       await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'todo', blocked_reason: null }));
       cleanup();
 
+      // An archive that recorded no previous status (older than KT-2243) restores to Todo.
       const second = await openTask(detail(summary({ status: 'archived' })));
-      fireEvent.click(within(second.actions).getByRole('button', { name: 'planning.action.reopen' }));
+      const restore = within(second.actions).getByRole('button', { name: 'planning.action.restore' });
+      expect(restore).toHaveAttribute('data-variant', 'neutral');
+      fireEvent.click(restore);
       await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', { status: 'todo' }));
+    });
+
+    // KT-2243 — a task is removed by archiving it, from the header's « … » menu.
+    const archivedEvent = (id: string, changes: { [key: string]: JsonValue }, created_at: string): PlanningTaskEvent => ({
+      id, action: 'updated', actor_kind: 'human' as const, actor_id: null, actor_session_id: null,
+      changes, source_message_id: null, created_at,
+    });
+
+    it('restores an archived task to the status it had before its latest archive', async () => {
+      const task = detail(summary({ status: 'archived' }));
+      // Newest first: the latest archive left "blocked", an older one "done".
+      task.events = [
+        archivedEvent('ev-3', { status: 'archived', previous_status: 'blocked' }, '2026-12-05T10:00:00Z'),
+        archivedEvent('ev-2', { status: 'blocked' }, '2026-12-04T10:00:00Z'),
+        archivedEvent('ev-1', { status: 'archived', previous_status: 'done' }, '2026-12-03T10:00:00Z'),
+      ];
+      const { actions } = await openTask(task);
+      // Nothing left to archive: the status step restores it, no « … » menu.
+      expect(screen.queryByTestId('planning-detail-menu-btn')).toBeNull();
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.action.restore' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', { status: 'blocked' }));
+    });
+
+    it('ends the header\'s « … » menu with Archive, which asks first and says the task can be restored', async () => {
+      const toast = vi.fn();
+      mocks.get.mockResolvedValue(detail(summary({ status: 'in_progress' })));
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Upgrade PHP' });
+      fireEvent.click(screen.getByTestId('planning-detail-menu-btn'));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+      expect(items.at(-1)).toHaveTextContent('planning.archive');
+      fireEvent.click(items.at(-1)!);
+
+      const dialog = await screen.findByRole('alertdialog', { name: 'planning.bulk.archiveTitle:1' });
+      expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Upgrade PHP planning.archiveConfirm.message');
+      // Cancel archives nothing.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(mocks.update).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('planning-detail-menu-btn'));
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'planning.archive' }));
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
+      // The existing status write, through the existing update route.
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'archived' }));
+      expect(mocks.update).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('collection.archiveSuccess:1', 'success'));
+      // The archived task leaves the detail, as from a row.
+      await waitFor(() => expect(heading).not.toBeInTheDocument());
+    });
+
+    it('does not archive a task whose execution runs, and the dialog says why', async () => {
+      mocks.get.mockResolvedValue(detail(summary({
+        status: 'in_progress',
+        assignees: [{
+          kind: 'cli', agent_type: 'ClaudeCode', source: 'execution',
+          execution_id: 'exec-1', execution_status: 'Working',
+        }],
+      })));
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      await screen.findByRole('heading', { level: 1, name: 'Upgrade PHP' });
+      fireEvent.click(screen.getByTestId('planning-detail-menu-btn'));
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'planning.archive' }));
+
+      const dialog = await screen.findByRole('alertdialog', { name: 'planning.archiveBlocked.title:KT-1' });
+      expect(dialog).toHaveAccessibleDescription('planning.archiveBlocked.message');
+      // No way to archive from here: only Close.
+      expect(within(dialog).queryByRole('button', { name: /archiveAction/ })).toBeNull();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'common.close' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(mocks.update).not.toHaveBeenCalled();
+    });
+
+    it('says why when the backend refuses to archive a running task', async () => {
+      const toast = vi.fn();
+      mocks.update.mockRejectedValueOnce(new Error('KT-1 cannot be archived while its execution exec-9 is running (Pending): cancel the execution or let it finish first'));
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={[]} toast={toast} onNavigateDiscussion={vi.fn()} />);
+      await screen.findByRole('heading', { level: 1, name: 'Upgrade PHP' });
+      fireEvent.click(screen.getByTestId('planning-detail-menu-btn'));
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'planning.archive' }));
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'planning.bulk.archiveAction:1' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('cannot be archived while its execution exec-9 is running'), 'error'));
+      expect(screen.getByRole('heading', { level: 1, name: 'Upgrade PHP' })).toBeInTheDocument();
     });
 
     it('hands the task to an agent through its linked discussion, in the plan panel\'s launch dialog', async () => {

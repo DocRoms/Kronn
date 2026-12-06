@@ -138,7 +138,7 @@ pub const TASK_EVENTS_BRIEF_CAP: usize = 10;
 
 /// Keys of an `updated` event's changes that report what the update did
 /// besides its fields (KT-2210): a board tag it kept, rooms a migration moved.
-const EVENT_NOTES: &[&str] = &["kept_board_tags", "moved_rooms"];
+const EVENT_NOTES: &[&str] = &["kept_board_tags", "moved_rooms", "previous_status"];
 
 /// An `updated` event's brief: the fields it changed, without their bodies,
 /// and its notes on their own (they are not task fields).

@@ -39,6 +39,17 @@ The storage model must allow future statuses such as `Abandoned`; the first UI
 only exposes the initial set. Archiving is the default removal action and hard
 deletion remains secondary. `[src: user: 2026-07-24: status and archive decisions]`
 
+KT-2243 — a task has no hard delete at all: the task detail's « … » menu ends
+with Archive, which sets the `archived` status through the ordinary update
+route after a confirmation. The `updated` event that archives a task records
+its `previous_status`, and « Restore » (the archived task's status step) puts
+that status back, or `todo` when an older archive recorded none. Subtasks,
+blockers, events and discussion links are untouched. A task with a
+non-terminal execution is never archived: the update is refused in the
+transaction that would write the status, and the tech-debt sweep leaves such a
+task as it is. `[src: user: 2026-12-05: KT-2243 option A, archive instead of delete]`
+`[src: file: backend/src/db/planning.rs:445-458#live_execution_of_task]`
+
 Initial priorities:
 
 - `Critical`
