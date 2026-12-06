@@ -1800,6 +1800,18 @@
         <figcaption><strong>Change the model without touching the prompt</strong>: you pick the agent and its tier (Eco, Standard or Advanced: three levels you set per agent, each with a default model if you leave it alone). Kronn tells you which ones it found on the machine and which ones still need configuring.</figcaption>
       </figure>
       <figure class="gallery-card">
+        <a href="screenshots/kronn-analyse-securite.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-analyse-securite.png" width="1600" height="1000" loading="lazy" alt="Security scan of an MCP plugin: a critical signal (invisible characters hiding an instruction), decoded base64 that pipes a download into a shell, and a package not pinned to a version" />
+        </a>
+        <figcaption><strong>What a plugin hides, shown in plain text</strong>: Kronn reads the launch command, the tool list and every version of a skill, and shows what it finds (invisible characters, encoded content, a download piped into a shell). Never a “safe” badge: at best, “no signal found”. Agents get the finding, never the decoded hidden text.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-outils-modifies.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-outils-modifies.png" width="1600" height="1000" loading="lazy" alt="An MCP server's tool list changed since it was pinned: one tool added, a rewritten description asking to call that tool, and changed parameters" />
+        </a>
+        <figcaption><strong>A server that changes later is seen</strong>: the first tool list is pinned by hash. If the server adds a tool or rewrites a description, Kronn says so and shows the before and after, even if the server later changes back.</figcaption>
+      </figure>
+      <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
           <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="A workflow in detail: the branch map on the left, and on the right its eleven steps: an AI decision before the agent step, and three shadows on that step" />
         </a>

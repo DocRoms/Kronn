@@ -1798,6 +1798,18 @@
         <figcaption><strong>Cambiar de modelo sin tocar el prompt</strong>: eliges el agente y su nivel (Eco, Estándar o Avanzado: tres niveles configurables agente por agente, con un modelo por defecto si no los tocas). Kronn te dice cuáles ha encontrado en la máquina y cuáles siguen sin configurar.</figcaption>
       </figure>
       <figure class="gallery-card">
+        <a href="screenshots/kronn-analyse-securite.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-analyse-securite.png" width="1600" height="1000" loading="lazy" alt="Análisis de seguridad de un plugin MCP: una señal crítica (caracteres invisibles que esconden una instrucción), un contenido base64 decodificado que envía una descarga a un shell y un paquete sin versión fija" />
+        </a>
+        <figcaption><strong>Lo que esconde un plugin, mostrado en claro</strong>: Kronn lee el comando de arranque, la lista de herramientas y cada versión de un skill, y muestra lo que encuentra (caracteres invisibles, contenido codificado, una descarga enviada a un shell). Nunca una insignia «seguro»: como mucho, «ninguna señal encontrada». Los agentes reciben la alerta, nunca el texto oculto decodificado.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-outils-modifies.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-outils-modifies.png" width="1600" height="1000" loading="lazy" alt="La lista de herramientas de un servidor MCP cambió desde que se fijó: una herramienta añadida, una descripción reescrita que pide llamarla y parámetros cambiados" />
+        </a>
+        <figcaption><strong>Un servidor que cambia después se ve</strong>: la primera lista de herramientas queda fijada por huella. Si el servidor añade una herramienta o reescribe una descripción, Kronn lo indica y muestra el antes y el después, aunque el servidor vuelva atrás más tarde.</figcaption>
+      </figure>
+      <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
           <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Detalle de un workflow: el mapa de ramas a la izquierda y a la derecha sus once pasos: una decisión de IA antes del paso agente, y tres shadows en ese paso" />
         </a>

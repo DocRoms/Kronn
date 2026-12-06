@@ -1846,6 +1846,18 @@
         <figcaption><strong>Changer de modèle sans toucher au prompt</strong>&#8239;: vous choisissez l'agent et son palier (Éco, Standard ou Avancé : trois niveaux réglables agent par agent, avec un modèle par défaut si vous n'y touchez pas). Kronn vous dit lesquels il a trouvés sur la machine et lesquels demandent encore une configuration.</figcaption>
       </figure>
       <figure class="gallery-card">
+        <a href="screenshots/kronn-analyse-securite.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-analyse-securite.png" width="1600" height="1000" loading="lazy" alt="Analyse de sécurité d'un plugin MCP : un signal critique (caractères invisibles qui cachent une consigne), un contenu base64 décodé qui télécharge un script vers un shell, et un paquet non figé sur une version" />
+        </a>
+        <figcaption><strong>Ce que cache un plugin, montré en clair</strong>&#8239;: Kronn lit la commande de démarrage, la liste d'outils et chaque version d'un skill, et montre ce qu'il trouve (caractères invisibles, contenu encodé, téléchargement envoyé dans un shell). Jamais de badge «&#8239;sûr&#8239;»&#8239;: au mieux, «&#8239;aucun signal trouvé&#8239;». Les agents reçoivent l'alerte, jamais le texte caché décodé.</figcaption>
+      </figure>
+      <figure class="gallery-card">
+        <a href="screenshots/kronn-outils-modifies.png" target="_blank" rel="noopener">
+          <img src="screenshots/kronn-outils-modifies.png" width="1600" height="1000" loading="lazy" alt="Liste d'outils d'un serveur MCP modifiée depuis son épinglage : un outil ajouté, une description réécrite qui demande d'appeler cet outil, et des paramètres changés" />
+        </a>
+        <figcaption><strong>Un serveur qui change après coup se voit</strong>&#8239;: la première liste d'outils est épinglée par empreinte. Si le serveur ajoute un outil ou réécrit une description, Kronn le signale et montre l'avant et l'après, même si le serveur revient ensuite en arrière.</figcaption>
+      </figure>
+      <figure class="gallery-card">
         <a href="screenshots/workflows.png" target="_blank" rel="noopener">
           <img src="screenshots/workflows.png" width="1600" height="1000" loading="lazy" alt="Détail d'un workflow : la carte de branchement à gauche, et à droite ses onze étapes : une décision IA avant l'étape agent, et trois shadows sur cette étape" />
         </a>
