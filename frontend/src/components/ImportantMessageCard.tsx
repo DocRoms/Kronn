@@ -15,9 +15,9 @@ import {
 import type { ImportantCategory } from '../types/generated';
 import './ImportantMessageCard.css';
 
-function formatDate(value: string): string {
+function formatDate(value: string, locale: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale);
 }
 
 export interface ImportantMessageCardProps {
@@ -34,7 +34,7 @@ export interface ImportantMessageCardProps {
  * rendering raw JSON at the reader, and beats rendering nothing at all.
  */
 export function ImportantMessageCard({ discussionId, sourceMessageId, serverEventOnly = false }: ImportantMessageCardProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { items, loaded } = useImportantMessages(discussionId);
   const card = useMemo(
     () => items.find((item) => item.message_id === sourceMessageId),
@@ -74,7 +74,7 @@ export function ImportantMessageCard({ discussionId, sourceMessageId, serverEven
         <h3 className="disc-important-title">{card.title}</h3>
         <span className="disc-important-meta">
           {t(`disc.important.author.${card.author_kind}`)} · {card.author_label} ·{' '}
-          {formatDate(card.created_at)}
+          {formatDate(card.created_at, locale)}
         </span>
       </div>
 

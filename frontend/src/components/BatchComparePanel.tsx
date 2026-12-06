@@ -116,7 +116,7 @@ export function BatchComparePanel({
   t,
 }: BatchComparePanelProps) {
   // AgentIdentity's own words (the unknown model state) come from the locale.
-  const { t: tUi } = useT();
+  const { t: tUi, locale } = useT();
   const [columnOrder, setColumnOrder] = useState<string[]>([]);
   const [showDetails, setShowDetails] = useState(false);
 
@@ -207,7 +207,7 @@ export function BatchComparePanel({
             const agentLabel = compareAgentLabel(discussion, externalConnections);
             const duration = formatDuration(answer?.duration_ms);
             const tokens = answer?.tokens_used != null && answer.tokens_used > 0
-              ? answer.tokens_used.toLocaleString()
+              ? answer.tokens_used.toLocaleString(locale)
               : null;
             return (
               <article key={discussion.id} className="disc-compare-column" data-running={running}>

@@ -5,13 +5,13 @@ import './WatchStatusLine.css';
 
 /** Poll history of a Watch workflow on its card: polls create no run, so this is their only trace. */
 export function WatchStatusLine({ status }: { status: WatchStatus }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   return (
     <div className="wf-watch-status" data-testid="watch-status" data-failing={status.failing}>
       <Eye size={11} aria-hidden />
       <span>
         {status.last_poll_at
-          ? t('wf.watch.lastPoll', new Date(status.last_poll_at).toLocaleString())
+          ? t('wf.watch.lastPoll', new Date(status.last_poll_at).toLocaleString(locale))
           : t('wf.watch.neverPolled')}
       </span>
       {status.last_result && (

@@ -13,6 +13,7 @@
 // never waits on it, and anything it could not confirm reads as "not checked",
 // never as "up to date".
 
+import { useT } from '../../lib/I18nContext';
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { ollama as ollamaApi, config as configApi, modelCatalogApi, type OllamaPullProgress } from '../../lib/api';
 import { useApi } from '../../hooks/useApi';
@@ -62,13 +63,13 @@ const CONTEXT_OVERRIDE_MAX = 1_048_576;
 /** The user's own fold of the download block; absent until they touch it. */
 const DOWNLOAD_FOLD_KEY = 'kronn:ollamaDownloadOpen';
 
-function formatContextTokens(value: number | null): string {
-  return value == null ? '—' : value.toLocaleString();
+function formatContextTokens(value: number | null, locale: string): string {
+  return value == null ? '—' : value.toLocaleString(locale);
 }
 
-function formatDownloadBytes(value: number | null): string {
+function formatDownloadBytes(value: number | null, locale: string): string {
   if (value == null) return '—';
-  return `${(value / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
+  return `${(value / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
 }
 
 // Hardware tier of a suggested model — drives a badge so users don't pull a
@@ -119,6 +120,7 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
   onCancel: (model: string) => void;
   t: OllamaCardProps['t'];
 }) {
+  const { locale } = useT();
   const { progress, error } = state;
   return (
     <div className="set-ollama-pull-progress" role="status">
@@ -135,7 +137,7 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
         <progress value={progress.completed ?? 0} max={progress.total ?? undefined} />
       )}
       <span className="set-ollama-suggestion-desc">
-        {formatDownloadBytes(progress.completed)} / {formatDownloadBytes(progress.total)}
+        {formatDownloadBytes(progress.completed, locale)} / {formatDownloadBytes(progress.total, locale)}
         {progress.total != null && ` · ${Math.round(((progress.completed ?? 0) / (progress.total ?? 1)) * 100)}%`}
       </span>
       {error && <div className="set-ollama-context-error" role="alert">{error}</div>}
@@ -144,6 +146,7 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
 }
 
 export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, toolsControl, title }: OllamaCardProps) {
+  const { locale } = useT();
   const [health, setHealth] = useState<OllamaHealthResponse | null>(null);
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -734,8 +737,8 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                         <span className="text-2xs text-muted">{model.size}</span>
                       </div>
                       <div className="set-ollama-context-metrics">
-                        <span>{t('ollama.contextAdvertised')} <strong>{formatContextTokens(model.advertised_context)}</strong></span>
-                        <span>{t('ollama.contextCeiling')} <strong>{formatContextTokens(model.context_ceiling)}</strong></span>
+                        <span>{t('ollama.contextAdvertised')} <strong>{formatContextTokens(model.advertised_context, locale)}</strong></span>
+                        <span>{t('ollama.contextCeiling')} <strong>{formatContextTokens(model.context_ceiling, locale)}</strong></span>
                         <span>{t('ollama.contextOriginLabel')} <strong>{t(`ollama.contextOrigin.${model.context_origin}`)}</strong></span>
                       </div>
                       {model.context_origin === 'portable_fallback' && (

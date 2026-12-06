@@ -21,14 +21,14 @@ const run = (over: Partial<ActiveRunSummary>): ActiveRunSummary => ({
 describe('quotaPauseLabel', () => {
   it('names the wake time when the engine will resume the run on its own', () => {
     const wake = '2026-11-11T02:02:00Z';
-    expect(quotaPauseLabel(t, { wake_at: wake })).toBe(
-      `wf.quota.pausedUntil:${new Date(wake).toLocaleString()}`,
+    expect(quotaPauseLabel(t, { wake_at: wake }, 'fr')).toBe(
+      `wf.quota.pausedUntil:${new Date(wake).toLocaleString('fr')}`,
     );
   });
 
   it('says a person resumes a parked run, and stays "paused" when nothing is known', () => {
-    expect(quotaPauseLabel(t, { wake_at: null })).toBe('wf.quota.pausedParked');
-    expect(quotaPauseLabel(t, undefined)).toBe('wf.quota.paused');
+    expect(quotaPauseLabel(t, { wake_at: null }, 'fr')).toBe('wf.quota.pausedParked');
+    expect(quotaPauseLabel(t, undefined, 'fr')).toBe('wf.quota.paused');
   });
 });
 

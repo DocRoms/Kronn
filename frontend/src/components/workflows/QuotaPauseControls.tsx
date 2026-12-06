@@ -63,11 +63,11 @@ export function QuotaPauseNotice({
   resumeRunId: string;
   onResumed?: () => void;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   return (
     <div className="wf-quota-pause" data-testid="quota-pause-notice" data-parked={quota && !quota.wake_at ? 'true' : undefined}>
       <Clock size={11} aria-hidden />
-      <span className="wf-quota-pause-label">{quotaPauseLabel(t, quota)}</span>
+      <span className="wf-quota-pause-label">{quotaPauseLabel(t, quota, locale)}</span>
       <QuotaResumeButton runId={resumeRunId} onResumed={onResumed} />
     </div>
   );

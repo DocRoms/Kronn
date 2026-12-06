@@ -306,7 +306,7 @@ const RUN_FETCH_PAGE_SIZE = 10;
 const RUN_FETCH_MAX_PAGE_SIZE = 500;
 
 function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configLanguage, onNavigateDiscussion, onBatchLaunched, selection, onSelectionChange, addressToken, onNavigateToBatch, toast: toastProp, pendingPreset, onPendingPresetConsumed, highlightQuickPromptId = null, onHighlightConsumed, onNavigatePage, onNavigateMcp, onNavigateSettings, onNavigateSettingsAnchor }: WorkflowsPageProps) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   const heavyOutputKb = useHeavyOutputThreshold();
   // The 380px workflow list plus the detail panel needs substantially more
   // room than a phone-only breakpoint. Switch to the existing single-pane
@@ -2340,7 +2340,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setLaunching(true);
     try {
       const firstVal = qp.variables.map(v => launchVars[v.name]).find(v => v?.trim());
-      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const stamp = new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
       const batchName = firstVal
         ? `🤝 ${qp.name} — ${firstVal} — ${stamp}`
         : `🤝 ${qp.name} — ${stamp}`;
@@ -3402,7 +3402,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                               {wf.last_run.status === 'WaitingQuota' ? t('wf.quota.pausedShort') : wf.last_run.status}
                             </span>
                             <span className="wf-card-run-date">
-                              {new Date(wf.last_run.started_at).toLocaleString()}
+                              {new Date(wf.last_run.started_at).toLocaleString(locale)}
                             </span>
                             {wf.last_run.tokens_used > 0 && (
                               <span className="wf-card-run-tokens">

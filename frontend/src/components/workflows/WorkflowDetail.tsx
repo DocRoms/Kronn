@@ -55,7 +55,7 @@ import '../../pages/WorkflowsPage.css';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [metadata, setMetadata] = useState<ExecutionVariableMetadata | null>(null);
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
@@ -91,7 +91,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
       <Eye size={12} /> {t('executionVariables.inspect')}
     </button>
     {open && metadata && <div className="wf-run-group-body" role="region" aria-label={t('executionVariables.regionAria')}>
-      <p className="text-2xs text-ghost">{t('executionVariables.resolvedAt')} {new Date(metadata.resolved_at).toLocaleString()} · {t('executionVariables.snapshot')} {metadata.id}</p>
+      <p className="text-2xs text-ghost">{t('executionVariables.resolvedAt')} {new Date(metadata.resolved_at).toLocaleString(locale)} · {t('executionVariables.snapshot')} {metadata.id}</p>
       {metadata.provenance.map(item => <div className="qp-launch-field" key={item.name}>
         <label className="qp-launch-label">{item.name}</label>
         <input className="wf-input flex-1" readOnly value={revealed[item.name] ?? '••••••'} aria-label={revealed[item.name] === undefined ? t('executionVariables.masked', item.name) : t('executionVariables.revealed', item.name)} />
@@ -1696,7 +1696,7 @@ function SubWorkflowOverview({
 }
 
 export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
   // KT-2185 — the access sits in the side panel, opened from Details or the header chip.
@@ -2721,7 +2721,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   <AlertTriangle size={10} aria-hidden /> {t('wf.possibleSecrets.badge')}
                 </span>
               )}
-              <span className="wf-run-compact-time">{new Date(run.started_at).toLocaleString()}</span>
+              <span className="wf-run-compact-time">{new Date(run.started_at).toLocaleString(locale)}</span>
               <span className="wf-run-compact-meta">
                 {durMs != null && formatDurationCompact(durMs)}
                 {runTokens(run) > 0 && ` · ${runTokens(run)} tk`}
@@ -2740,7 +2740,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             {foldNoOpRuns(groups).map(item => {
               if (item.kind === 'noop') {
                 const open = openNoOpFolds.has(item.key);
-                const since = new Date(item.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const since = new Date(item.since).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
                 return (
                   <div key={item.key} className="wf-run-noop-fold" data-testid="wf-run-noop-fold">
                     <button
@@ -2772,7 +2772,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                     >
                       <ChevronRight size={12} className={gExpanded ? 'wf-chevron-rotated' : 'wf-chevron'} />
                       <span className="wf-run-group-title">
-                        {g.tickAt ? new Date(g.tickAt).toLocaleString() : (g.parentName ?? t('wf.runs.groupFallback'))}
+                        {g.tickAt ? new Date(g.tickAt).toLocaleString(locale) : (g.parentName ?? t('wf.runs.groupFallback'))}
                       </span>
                       <span className="wf-run-group-meta">
                         {t('wf.runs.groupSummary', g.runs.length)}

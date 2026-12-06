@@ -158,6 +158,7 @@ export function WorkflowScopeEditor({
   toast: ToastFn;
   t: T;
 }) {
+  const { locale } = useT();
   const { scope, setLoaded } = useWorkflowScope(workflowId);
   const [draft, setDraft] = useState<{ id: string; levels: Record<string, ScopeAccess>; all: Level } | null>(null);
   const [query, setQuery] = useState('');
@@ -322,7 +323,7 @@ export function WorkflowScopeEditor({
             <footer className="wfs-actions">
               {scope?.validated_by && (
                 <span className="wfs-meta">
-                  {t('wf.scopeValidatedBy', scope.validated_by, scope.validated_at ? new Date(scope.validated_at).toLocaleString() : '?')}
+                  {t('wf.scopeValidatedBy', scope.validated_by, scope.validated_at ? new Date(scope.validated_at).toLocaleString(locale) : '?')}
                 </span>
               )}
               {changed && (

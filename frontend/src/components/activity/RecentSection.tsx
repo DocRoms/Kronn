@@ -42,7 +42,7 @@ function outageLength(t: (key: string, ...args: (string | number)[]) => string, 
  * first, then the session's history with its own clear action. Hidden when empty.
  */
 export function RecentSection({ notifications, now, filter, unread, onLinkFollowed, sectionRef }: RecentSectionProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { outage, history } = notifications;
   const items = recentItems(notifications);
   const visible = filter === 'all' ? items : items.filter(item => item.category === filter);
@@ -81,7 +81,7 @@ export function RecentSection({ notifications, now, filter, unread, onLinkFollow
             <span className="notif-title" data-testid="notif-outage-title">
               {t('notif.outage.title', outageLength(t, now - outage.since))}
             </span>
-            <span className="notif-meta">{t('notif.outage.since', formatTimeOfDay(outage.since))}</span>
+            <span className="notif-meta">{t('notif.outage.since', formatTimeOfDay(outage.since, locale))}</span>
           </div>
           <button
             type="button"
@@ -192,7 +192,7 @@ function NoticeRow({ entry, unread, onLinkFollowed }: { entry: NoticeEntry; unre
 }
 
 function ServerErrorRow({ entry, unread }: { entry: ServerErrorEntry; unread: boolean }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [copied, setCopied] = useState(false);
 
   const copy = () => {
@@ -212,7 +212,7 @@ function ServerErrorRow({ entry, unread }: { entry: ServerErrorEntry; unread: bo
         <span className="notif-title">
           {`HTTP ${entry.status} · ${entry.method} ${entry.route}`}
           {entry.count > 1 && <span className="notif-count" data-testid="notif-error-count">{` · ×${entry.count}`}</span>}
-          {` · ${formatTimeOfDay(entry.lastAt)}`}
+          {` · ${formatTimeOfDay(entry.lastAt, locale)}`}
         </span>
         {entry.message && <span className="notif-meta notif-message">{entry.message}</span>}
         <span className="notif-actions">
@@ -236,14 +236,14 @@ function ServerErrorRow({ entry, unread }: { entry: ServerErrorEntry; unread: bo
 }
 
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   if (entry.kind === 'outage') {
     return (
       <li className="notif-row notif-row-resolved" data-testid="notif-history" data-kind="outage" data-category={entry.category}>
         <Check size={13} aria-hidden="true" className="notif-resolved-icon" />
         <div className="notif-body">
           <span className="notif-title">{t('notif.outage.resolved', outageLength(t, entry.resolvedAt - entry.since))}</span>
-          <span className="notif-meta">{t('notif.outage.resolvedAt', formatTimeOfDay(entry.since), formatTimeOfDay(entry.resolvedAt))}</span>
+          <span className="notif-meta">{t('notif.outage.resolvedAt', formatTimeOfDay(entry.since, locale), formatTimeOfDay(entry.resolvedAt, locale))}</span>
         </div>
       </li>
     );
@@ -257,7 +257,7 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
           {`HTTP ${error.status} · ${error.method} ${error.route}`}
           {error.count > 1 && ` · ×${error.count}`}
         </span>
-        <span className="notif-meta">{t('notif.error.acknowledgedAt', formatTimeOfDay(entry.resolvedAt))}</span>
+        <span className="notif-meta">{t('notif.error.acknowledgedAt', formatTimeOfDay(entry.resolvedAt, locale))}</span>
       </div>
     </li>
   );

@@ -41,8 +41,8 @@ interface Props {
   onOpenAgent?: (agent: AgentType) => void;
 }
 
-const clockTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clockTime = (iso: string, locale: string) =>
+  new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 
 const REASONS: Record<string, string> = {
   quota_exhausted: 'quota exhausted',
@@ -59,7 +59,7 @@ const REASONS: Record<string, string> = {
  *  the provider cannot serve it. A discussion or a workflow step can override a
  *  mode; with no override this one applies. */
 export function AgentFallbackControl({ agentType, modes, pickers, extras, tools, hint, extraRows, options, chains, cooldown, onChange, onOpenAgent }: Props) {
-  const { t } = useT();
+  const { t, locale } = useT();
   return (
     <div className="set-agent-fallback" data-testid={`agent-fallback-${agentType}`}>
       <div className="set-agent-fallback-head">
@@ -99,7 +99,7 @@ export function AgentFallbackControl({ agentType, modes, pickers, extras, tools,
       {extraRows}
       {cooldown && (
         <div className="set-agent-fallback-cooldown" data-testid={`agent-fallback-cooldown-${agentType}`}>
-          {t('agents.fallbackCooldown', clockTime(cooldown.until), REASONS[cooldown.reason] ?? cooldown.reason)}
+          {t('agents.fallbackCooldown', clockTime(cooldown.until, locale), REASONS[cooldown.reason] ?? cooldown.reason)}
         </div>
       )}
     </div>

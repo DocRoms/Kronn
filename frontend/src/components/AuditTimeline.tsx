@@ -1154,7 +1154,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   {t(
                     'auditTimeline.repo.summary',
                     repoRun.started_by,
-                    new Date(repoRun.started_at).toLocaleDateString(),
+                    new Date(repoRun.started_at).toLocaleDateString(locale),
                     stepRanges(repoRun.done_steps) || t('auditTimeline.repo.none'),
                     stepRanges(repoRun.resume_steps) || t('auditTimeline.repo.none'),
                     stepRanges(repoRun.recheck_steps) || t('auditTimeline.repo.none'),

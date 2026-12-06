@@ -14,9 +14,9 @@ export interface QuotaWakeInfo {
  * wording when no wake-up is scheduled (a human resumes it). With no wait
  * known yet, the plain paused label: still never "running".
  */
-export function quotaPauseLabel(t: Translate, quota?: QuotaWakeInfo | null): string {
+export function quotaPauseLabel(t: Translate, quota: QuotaWakeInfo | null | undefined, locale: string): string {
   if (!quota) return t('wf.quota.paused');
-  if (quota.wake_at) return t('wf.quota.pausedUntil', new Date(quota.wake_at).toLocaleString());
+  if (quota.wake_at) return t('wf.quota.pausedUntil', new Date(quota.wake_at).toLocaleString(locale));
   return t('wf.quota.pausedParked');
 }
 

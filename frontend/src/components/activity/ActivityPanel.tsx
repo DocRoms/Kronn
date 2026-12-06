@@ -96,7 +96,7 @@ export function ActivityPanel({
   pinned = false,
   onTogglePin,
 }: ActivityPanelProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [now, setNow] = useState(() => Date.now());
   // A synchronous per-action guard as well as the disabled button: two clicks
   // in one frame must not stop or resume twice.
@@ -251,7 +251,7 @@ export function ActivityPanel({
         <ActivityFilterChips value={filter} counts={counts} onChange={changeFilter} />
         {outage && lastKnown !== null && (
           <div className="activity-note activity-stale-note" role="status" data-testid="activity-stale">
-            {t('activity.stale.asOf', formatTimeOfDay(lastKnown))}
+            {t('activity.stale.asOf', formatTimeOfDay(lastKnown, locale))}
           </div>
         )}
         <div className="activity-panel-scroll">

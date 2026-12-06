@@ -263,11 +263,11 @@ describe('TaskExecutionCard', () => {
       />
     );
     const row = screen.getByTestId('orch-exec-in-app-tokens');
-    expect(row.textContent).toContain((358_194).toLocaleString());
-    expect(row.textContent).toContain((24_851_584).toLocaleString());
-    expect(row.textContent).toContain((51_617).toLocaleString());
+    expect(row.textContent).toContain((358_194).toLocaleString('fr'));
+    expect(row.textContent).toContain((24_851_584).toLocaleString('fr'));
+    expect(row.textContent).toContain((51_617).toLocaleString('fr'));
     // The ambiguous total is not what the row leads with any more.
-    expect(row.textContent).not.toContain((25_261_395).toLocaleString());
+    expect(row.textContent).not.toContain((25_261_395).toLocaleString('fr'));
     expect(screen.queryByTestId('orch-exec-in-app-split-partial')).toBeNull();
   });
 
@@ -290,7 +290,7 @@ describe('TaskExecutionCard', () => {
       />
     );
     const row = screen.getByTestId('orch-exec-in-app-tokens');
-    expect(row.textContent).toContain((30_000).toLocaleString());
+    expect(row.textContent).toContain((30_000).toLocaleString('fr'));
     expect(screen.getByTestId('orch-exec-in-app-split-partial')).toBeTruthy();
   });
 

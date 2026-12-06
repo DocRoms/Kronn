@@ -8,6 +8,7 @@ import { RTK_APPLICABLE } from '../../lib/constants';
 import { ContextHelp } from '../ContextHelp';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
+import { useT } from '../../lib/I18nContext';
 
 interface CompressionSectionProps {
   agents: AgentDetection[];
@@ -37,6 +38,7 @@ function formatTokens(n: number): string {
 }
 
 export function CompressionSection({ agents, onActivated, toast, ignoredAgents, t }: CompressionSectionProps) {
+  const { locale } = useT();
   const [activating, setActivating] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -338,7 +340,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
             </div>
             <div className="set-compression-stat">
               <div className="set-compression-stat-label">{t('config.rtk.statSamples')}</div>
-              <div className="set-compression-stat-value">{visibleSavings.samples.toLocaleString()}</div>
+              <div className="set-compression-stat-value">{visibleSavings.samples.toLocaleString(locale)}</div>
             </div>
           </div>
         )}

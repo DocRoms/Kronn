@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, type CSSProperties, type ReactNode } from 'react';
+import { useT } from '../../lib/I18nContext';
 import { config as configApi, agents as agentsApi, usage as usageApi, nvidia as nvidiaApi, externalApi, comfyui as comfyuiApi } from '../../lib/api';
 import { catalogModelOptions, modelRuntimeTargetId } from '../../lib/modelCatalogSelection';
 import { userError } from '../../lib/userError';
@@ -171,12 +172,12 @@ const AGENT_MODELS_URL: Partial<Record<keyof ModelTiersConfig, string>> = {
 
 /** KT-838 — the provider's announced reset instant as a local "16:20", or
  *  null when it announced none (or something unreadable). Display only. */
-function formatQuotaResetTime(resetAt: string | null | undefined): string | null {
+function formatQuotaResetTime(resetAt: string | null | undefined, locale: string): string | null {
   if (!resetAt) return null;
   const at = new Date(resetAt);
   return Number.isNaN(at.getTime())
     ? null
-    : at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    : at.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 }
 
 function editableTiers(tiers: ModelTiersConfig) {
@@ -200,6 +201,7 @@ export function AgentsSection({
   revealAgent = null,
   sections,
 }: AgentsSectionProps) {
+  const { locale } = useT();
   // The tier to point at, kept until it is found: the arrival intent is
   // acknowledged at once (a reload or a Back must not replay it), while the
   // picker only renders once the agents and the catalogue have loaded.
@@ -1120,7 +1122,7 @@ export function AgentsSection({
           const authReady = agent.auth_ready !== false;
           const quotaState = providerQuotaStates?.find(state => state.provider === agent.agent_type && state.blocked);
           const quotaBlocked = quotaState !== undefined;
-          const quotaResetTime = formatQuotaResetTime(quotaState?.reset_at);
+          const quotaResetTime = formatQuotaResetTime(quotaState?.reset_at, locale);
 
           // An agent with nothing to set (OpenCode, Kiro) has no Edit button; a hidden
           // copy keeps its place so the row's actions line up with the other cards.

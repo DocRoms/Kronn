@@ -22,28 +22,28 @@ const checked = (outcome: 'ok' | 'refused' | 'inconclusive', detail = '') => ({
 
 describe('tokenCheckSummary', () => {
   it('reads the last probe of a connection that has one', () => {
-    expect(tokenCheckSummary(withProbe(checked('ok')), t).state).toBe('ok');
-    expect(tokenCheckSummary(withProbe(checked('refused')), t).state).toBe('refused');
-    expect(tokenCheckSummary(withProbe(checked('inconclusive')), t).state).toBe('inconclusive');
+    expect(tokenCheckSummary(withProbe(checked('ok')), t, 'fr').state).toBe('ok');
+    expect(tokenCheckSummary(withProbe(checked('refused')), t, 'fr').state).toBe('refused');
+    expect(tokenCheckSummary(withProbe(checked('inconclusive')), t, 'fr').state).toBe('inconclusive');
   });
 
   it('says a probed connection never checked has never been checked', () => {
-    expect(tokenCheckSummary(withProbe(undefined), t)).toEqual({ state: 'never', text: 'mcp.tokenCheck.never' });
+    expect(tokenCheckSummary(withProbe(undefined), t, 'fr')).toEqual({ state: 'never', text: 'mcp.tokenCheck.never' });
   });
 
   it('shows the date of the last good call of a connection without a probe', () => {
     const summary = tokenCheckSummary(
       withoutProbe({ detail: '', last_good_at: '2026-11-10T08:00:00Z' }),
-      t,
+      t, 'fr',
     );
     expect(summary.state).toBe('not_checked');
     expect(summary.text).toContain('mcp.tokenCheck.notChecked');
-    expect(summary.text).toContain(new Date('2026-11-10T08:00:00Z').toLocaleString());
+    expect(summary.text).toContain(new Date('2026-11-10T08:00:00Z').toLocaleString('fr'));
   });
 
   it('says a connection without a probe and without a good call never checked', () => {
-    expect(tokenCheckSummary(withoutProbe(undefined), t).state).toBe('never');
-    expect(tokenCheckSummary(withoutProbe({ detail: '' }), t).state).toBe('never');
+    expect(tokenCheckSummary(withoutProbe(undefined), t, 'fr').state).toBe('never');
+    expect(tokenCheckSummary(withoutProbe({ detail: '' }), t, 'fr').state).toBe('never');
   });
 });
 

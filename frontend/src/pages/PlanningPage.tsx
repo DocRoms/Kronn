@@ -1490,7 +1490,7 @@ function taskEventLabel(action: string, t: (key: string, ...args: (string | numb
 /** KT-1900 — the task's events, newest first, in its side panel: one compact
  *  row each, what happened, then who and when in muted text. */
 function TaskActivity({ task }: { task: PlanningTaskDetail }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   if (task.events.length === 0) {
     return <p className="planning-detail-events-empty" data-testid="task-activity-empty">{t('planning.noActivity')}</p>;
   }
@@ -1504,7 +1504,7 @@ function TaskActivity({ task }: { task: PlanningTaskDetail }) {
               ? event.actor_id ?? t('planning.agentActor')
               : t('planning.humanActor')}
             {' · '}
-            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+            <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString(locale)}</time>
           </small>
         </li>
       ))}

@@ -13,6 +13,7 @@ import type {
 import { AgentSwitchPicker } from './AgentSwitchPicker';
 import type { AgentSwitchTarget } from './AgentSwitchPicker';
 import type { ExternalApiConnectionView } from '../lib/api';
+import { useT } from '../lib/I18nContext';
 import { externalAgentTargets, externalConnectionForDiscussion } from '../lib/externalAgentIdentity';
 
 type RankingMetric = 'weighted' | 'ai' | 'human' | 'duration' | 'tokens';
@@ -116,6 +117,7 @@ export function BatchCompareDetailsPanel({
   onClose,
   t,
 }: BatchCompareDetailsPanelProps) {
+  const { locale } = useT();
   const [details, setDetails] = useState<BatchCompareDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -258,7 +260,7 @@ export function BatchCompareDetailsPanel({
       const seconds = value / 1000;
       return seconds < 60 ? `${seconds.toFixed(1)} s` : `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
     }
-    if (metric === 'tokens') return Math.round(value).toLocaleString();
+    if (metric === 'tokens') return Math.round(value).toLocaleString(locale);
     return `${value.toFixed(value % 1 === 0 ? 0 : 2)} / 5`;
   };
 
@@ -375,7 +377,7 @@ export function BatchCompareDetailsPanel({
               <div className="disc-compare-judge-status" data-status={judge.status.toLowerCase()}>
                 {judge.status === 'Completed' ? <CheckCircle2 size={13} /> : judge.status === 'Failed' ? <MinusCircle size={13} /> : <Loader2 size={13} className="spin" />}
                 <span>{AGENT_LABELS[judge.judge_agent] ?? judge.judge_agent} · {judge.rubric_version}</span>
-                {judge.tokens_used != null && <span><Hash size={11} />{judge.tokens_used.toLocaleString()}</span>}
+                {judge.tokens_used != null && <span><Hash size={11} />{judge.tokens_used.toLocaleString(locale)}</span>}
                 {judge.duration_ms != null && <span><Clock3 size={11} />{(judge.duration_ms / 1000).toFixed(1)} s</span>}
                 {judge.error && <small>{judge.error}</small>}
                 {judge.self_evaluation && <small data-kind="warning">{t('disc.compare.selfJudgeWarning')}</small>}
@@ -459,7 +461,7 @@ export function BatchCompareDetailsPanel({
               const weighted = weightedQuality(evaluation, humanWeight);
               const failureCause = answer ? null : lastSystemCause(discussion);
               const tokens = answer?.tokens_used && answer.tokens_used > 0
-                ? answer.tokens_used.toLocaleString()
+                ? answer.tokens_used.toLocaleString(locale)
                 : '—';
               const partialWeighted = metric === 'weighted'
                 && (manualScore == null || ai?.score == null)

@@ -610,6 +610,50 @@ const noAdhocAgentIdentity = {
   },
 };
 
+// ── no-implicit-locale (KT-2248) ───────────────────────────────────────────
+// A date or a number formatted with the browser's locale reads « 12/5/2026,
+// 12:35:51 PM » in a French UI opened in an English browser.
+
+const LOCALE_METHODS = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
+const LOCALE_FORMATTERS = new Set(['DateTimeFormat', 'NumberFormat']);
+
+/** No argument, `undefined` or `[]`: the browser decides. */
+function lacksLocale(args) {
+  const first = args[0];
+  if (!first) return true;
+  if (first.type === 'Identifier' && first.name === 'undefined') return true;
+  return first.type === 'ArrayExpression' && first.elements.length === 0;
+}
+
+const noImplicitLocale = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'A date or a number is formatted with the UI locale, never the browser default.' },
+    schema: [],
+    messages: {
+      method: `toLocale*String() without a locale formats in the browser's language, not Kronn's: pass the UI locale (useT().locale, or a locale parameter from the caller). ${DOC}`,
+      formatter: `Intl.DateTimeFormat/NumberFormat without a locale formats in the browser's language, not Kronn's: pass the UI locale. ${DOC}`,
+    },
+  },
+  create(context) {
+    const isIntl = callee => callee.type === 'MemberExpression' && !callee.computed
+      && callee.object.type === 'Identifier' && callee.object.name === 'Intl'
+      && callee.property.type === 'Identifier' && LOCALE_FORMATTERS.has(callee.property.name);
+    return {
+      CallExpression(node) {
+        const c = node.callee;
+        if (c.type === 'MemberExpression' && !c.computed && c.property.type === 'Identifier'
+          && LOCALE_METHODS.has(c.property.name) && lacksLocale(node.arguments)) {
+          context.report({ node, messageId: 'method' });
+        }
+      },
+      NewExpression(node) {
+        if (isIntl(node.callee) && lacksLocale(node.arguments)) context.report({ node, messageId: 'formatter' });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: 'ui-guards', version: '1.0.0' },
   rules: {
@@ -619,5 +663,6 @@ export default {
     'no-foreign-page-stylesheet': noForeignPageStylesheet,
     'no-off-scale-style': noOffScaleStyle,
     'no-adhoc-agent-identity': noAdhocAgentIdentity,
+    'no-implicit-locale': noImplicitLocale,
   },
 };

@@ -54,7 +54,7 @@ describe('QuotaPauseNotice', () => {
     await wrap(<QuotaPauseNotice quota={{ wake_at: wake }} resumeRunId="parent-9" onResumed={onResumed} />);
 
     const notice = screen.getByTestId('quota-pause-notice');
-    expect(notice).toHaveTextContent(`En pause — quota du fournisseur, reprise automatique à ${new Date(wake).toLocaleString()}`);
+    expect(notice).toHaveTextContent(`En pause — quota du fournisseur, reprise automatique à ${new Date(wake).toLocaleString('fr')}`);
     expect(notice.dataset.parked).toBeUndefined();
 
     await act(async () => { fireEvent.click(screen.getByTestId('quota-resume-now')); });

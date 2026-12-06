@@ -363,6 +363,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
     onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, projectId, quotaResumed = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], t } = props;
+  const { locale } = useT();
   const [fileOpenRequest, setFileOpenRequest] = useState<{ assetId: string; nonce: number } | null>(null);
   const fileLinkContext = useMemo<MessageFileLinkContextValue>(() => ({
     attachments: discussionMedia ?? attachments,
@@ -616,8 +617,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
 
   // Memoize formatted time
   const formattedTime = useMemo(() =>
-    new Date(msg.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
-    [msg.timestamp]
+    new Date(msg.timestamp).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
+    [msg.timestamp, locale]
   );
 
   // kronn-internal tool-call trace — System messages emitted by the
@@ -1092,7 +1093,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             className="disc-execution-context"
             icon={<KeyRound />}
             title={t('executionVariables.contextAria')}
-            meta={<><strong>{executionContext.run_kind}</strong> · {new Date(executionContext.resolved_at).toLocaleString()}</>}
+            meta={<><strong>{executionContext.run_kind}</strong> · {new Date(executionContext.resolved_at).toLocaleString(locale)}</>}
           >
             <div>{executionContext.purged ? t('executionVariables.purged') : t('executionVariables.encryptedMasked')}</div>
             <ul>
@@ -1397,7 +1398,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   );
   const footerInfo = (
           <>
-            {msg.tokens_used > 0 && <span className="disc-msg-token-count">{msg.tokens_used.toLocaleString()} tok</span>}
+            {msg.tokens_used > 0 && <span className="disc-msg-token-count">{msg.tokens_used.toLocaleString(locale)} tok</span>}
             {/* KT-190 — a joined CLI's spend cannot be cut per message: between
                 two room messages it also reads files, runs tests, and may answer
                 in another room. So this is the SESSION's running total at this
@@ -1414,7 +1415,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   + 'fichiers et lancé des tests. Croissant par construction.'
                 }
               >
-                session&nbsp;: {msg.session_tokens_at_message.toLocaleString()} tok
+                session&nbsp;: {msg.session_tokens_at_message.toLocaleString(locale)} tok
               </span>
             )}
             {msg.auth_mode && <span className="disc-msg-auth-mode" data-mode={msg.auth_mode === 'override' ? 'override' : 'local'}>{msg.auth_mode === 'override' ? 'API key' : 'auth locale'}</span>}
@@ -2072,7 +2073,7 @@ const LARGE_MSG_DISPLAY_CHARS = 100_000;
 /** Plain-text fallback for a pathologically large message — no markdown, no
  *  highlight, so it renders instantly instead of crashing the tab. */
 const LargeMessageFallback = memo(({ content }: { content: string }) => {
-  const { t } = useT();
+  const { t, locale } = useT();
   const kb = Math.round(content.length / 1024);
   const truncated = content.length > LARGE_MSG_DISPLAY_CHARS;
   const shown = truncated ? content.slice(0, LARGE_MSG_DISPLAY_CHARS) : content;
@@ -2089,7 +2090,7 @@ const LargeMessageFallback = memo(({ content }: { content: string }) => {
         }}
       >
         <AlertTriangle size={12} />
-        <span>{t('disc.largeMessage', kb.toLocaleString())}</span>
+        <span>{t('disc.largeMessage', kb.toLocaleString(locale))}</span>
       </div>
       <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0 }}>
         {shown}{truncated ? `\n\n${t('disc.largeMessageTruncated')}` : ''}
