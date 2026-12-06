@@ -9,6 +9,7 @@ import {
   tPlural,
 } from './i18n';
 import { config as configApi } from './api';
+import { syncDesktopLanguage } from './tauri';
 
 interface I18nContextValue {
   locale: UILocale;
@@ -75,6 +76,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
+    void syncDesktopLanguage(locale);
   }, [locale]);
 
   const translate = useCallback((key: string, ...args: (string | number)[]) => {

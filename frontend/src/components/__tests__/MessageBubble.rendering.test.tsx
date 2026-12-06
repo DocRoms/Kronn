@@ -138,7 +138,7 @@ describe('MessageBubble — role-based bubble variant', () => {
     expect(bubble).toHaveClass('disc-msg-bubble-full');
     expect(screen.getByText('disc.orchestrator')).toBeInTheDocument();
     expect(screen.getByText(/disc\.orchestratorKind/)).toBeInTheDocument();
-    expect(screen.queryByText(/· humain/)).toBeNull();
+    expect(screen.queryByText(/· disc\.authorKindHuman/)).toBeNull();
     expect(screen.getByText('Execution KT-42 completed')).toBeInTheDocument();
     expect(screen.queryByText('Technical delivery details')).toBeNull();
 
@@ -365,8 +365,8 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
     const { container } = renderBubble(makeMessage({ role: 'User', content: 'hello' }));
     const author = container.querySelector('.disc-msg-author');
     expect(author).not.toBeNull();
-    expect(author?.textContent).toContain('anonyme');
-    expect(author?.textContent).toContain('humain');
+    expect(author?.textContent).toContain('disc.authorAnonymous');
+    expect(author?.textContent).toContain('authorKindHuman');
   });
 
   it('does not label the Orchestrateur system persona as a human', () => {
@@ -377,7 +377,7 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
     }));
     const author = container.querySelector('.disc-msg-author');
     expect(author).toHaveTextContent('disc.orchestrator');
-    expect(author).not.toHaveTextContent('humain');
+    expect(author).not.toHaveTextContent('authorKindHuman');
     expect(container.querySelector('.disc-msg-author-kind')).toHaveTextContent('disc.orchestratorKind');
   });
 });
@@ -877,14 +877,14 @@ describe('MessageBubble — footer chips', () => {
     const { container } = renderBubble(makeMessage({ role: 'Agent', auth_mode: 'override' }));
     const chip = container.querySelector('.disc-msg-auth-mode');
     expect(chip?.getAttribute('data-mode')).toBe('override');
-    expect(chip?.textContent).toContain('API key');
+    expect(chip?.textContent).toContain('disc.authApiKey');
   });
 
   it('renders the auth-mode chip as "auth locale" for any other mode', () => {
     const { container } = renderBubble(makeMessage({ role: 'Agent', auth_mode: 'local' }));
     const chip = container.querySelector('.disc-msg-auth-mode');
     expect(chip?.getAttribute('data-mode')).toBe('local');
-    expect(chip?.textContent).toContain('auth locale');
+    expect(chip?.textContent).toContain('disc.authLocal');
   });
 
   it('renders a duration chip for an Agent message with prevUserTs', () => {

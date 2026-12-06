@@ -13,6 +13,7 @@
   },
   "permissions": [
     "allow-restart-app",
-    "allow-pick-folders"
+    "allow-pick-folders",
+    "allow-set-tray-language"
   ]
 }
