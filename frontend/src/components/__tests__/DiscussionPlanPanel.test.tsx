@@ -546,8 +546,9 @@ describe('DiscussionPlanPanel', () => {
     it('offers to launch the task again once its execution was stopped', async () => {
       withExecution('Cancelled');
       render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" toast={vi.fn()} />);
-      expect(await screen.findByRole('button', { name: 'orch.launch' })).toBeInTheDocument();
-      expect(screen.getByTestId('orch-exec-card')).toBeInTheDocument();
+      // The button shows once the task is selected; the card waits for its execution to load.
+      expect(await screen.findByTestId('orch-exec-card')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'orch.launch' })).toBeInTheDocument();
     });
   });
 
