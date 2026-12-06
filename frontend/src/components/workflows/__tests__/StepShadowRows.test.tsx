@@ -64,17 +64,17 @@ const withShadows = (extra: Partial<WorkflowStep> = {}) =>
   step({ shadows: [argon, twin], shadow_merge: merge({ shadows: ['argon'], timeout_secs: 600 }), ...extra });
 
 describe('StepShadowRows — the sub-rows', () => {
-  it('shows a Shadow row per shadow: role, agent · model, transport badge — and no free label', () => {
+  it('shows a Shadow row per shadow: role, agent · model, transport badge and its label (KT-2196)', () => {
     renderRows(withShadows());
     const rowArgon = screen.getByTestId('wf-shadow-rows-argon');
     expect(within(rowArgon).getByText('wf.shadow.rows.roleShadow')).toBeInTheDocument();
     expect(within(rowArgon).getByTestId('wf-shadow-rows-argon-agent')).toHaveTextContent('LiteLLM · gemini-4-argon');
     expect(within(rowArgon).getByText('wf.shadow.rows.transport.http')).toBeInTheDocument();
-    expect(rowArgon).not.toHaveTextContent('Argon');
-    // The free label stays reachable as the row's tooltip.
+    // The label is written on the row, so two rows on the same agent read apart.
+    expect(within(rowArgon).getByTestId('wf-shadow-rows-argon-label')).toHaveTextContent('Argon');
     expect(rowArgon).toHaveAttribute('title', 'Argon');
     const rowTwin = screen.getByTestId('wf-shadow-rows-twin');
-    expect(rowTwin).not.toHaveTextContent('Qwen identique');
+    expect(within(rowTwin).getByTestId('wf-shadow-rows-twin-label')).toHaveTextContent('Qwen identique');
     expect(rowTwin).toHaveAttribute('title', 'Qwen identique');
     // Without an agent of its own the shadow shows the principal's, resolved, with a muted « = principal ».
     const twinAgent = within(rowTwin).getByTestId('wf-shadow-rows-twin-agent');

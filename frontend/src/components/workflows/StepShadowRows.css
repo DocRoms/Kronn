@@ -51,7 +51,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wf-shadow-subrow-agent { display: flex; align-items: center; min-width: 0; }
+.wf-shadow-subrow-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+/* KT-2196 — the shadow's own label, after its agent and model. */
+.wf-shadow-subrow-label { flex-basis: 100%; min-width: 0; color: var(--kr-text-muted); font-size: var(--kr-fs-2xs); overflow-wrap: anywhere; }
 .wf-shadow-static { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--kr-text-primary); }
 
 .wf-shadow-subrow-toggles {
@@ -273,3 +275,32 @@
   white-space: nowrap;
 }
 .wf-run-compact-shadows[data-merge='partial'] { border-color: var(--kr-warning-amber); color: var(--kr-warning-amber); }
+
+/* KT-2196 — the agent and model are never cut inside a name: they wrap, and
+   the « Personnalisé » chip keeps its whole word. */
+.wf-shadow-rows .kr-agent-switch-btn { height: auto; white-space: normal; text-align: start; }
+.wf-shadow-rows .wf-shadow-picker-btn { flex-wrap: wrap; }
+.wf-shadow-rows .kr-agent-switch-name,
+.wf-shadow-rows .wf-shadow-picker-btn > span,
+.wf-shadow-rows .kr-agent-switch-identity.ui-agent-identity .ui-agent-identity-name,
+.wf-shadow-rows .kr-agent-switch-identity.ui-agent-identity .ui-agent-identity-model {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wf-shadow-rows .kr-agent-switch-identity { flex-wrap: wrap; }
+.wf-shadow-rows .kr-agent-switch-custom { flex: none; }
+
+/* In a narrow card (the workflow overview's step column) the role and the
+   agent · model fill the first line, the badge and the switches follow and
+   wrap in turn, so nothing is cut and nothing leaves the card. */
+.wf-shadow-rows { container-type: inline-size; }
+@container (width < 640px) {
+  .wf-shadow-subrow { display: flex; flex-wrap: wrap; }
+  .wf-shadow-subrow > .wf-shadow-subrow-name { flex: 0 0 4.5rem; }
+  .wf-shadow-subrow > .wf-shadow-subrow-agent { flex: 1 1 calc(100% - 4.5rem - 8px); }
+  .wf-shadow-subrow > .wf-shadow-transport { margin-inline-start: auto; }
+  .wf-shadow-subrow-toggles { flex-wrap: wrap; }
+  .wf-shadow-subrow > .wf-shadow-load { flex-basis: 100%; }
+}
