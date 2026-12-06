@@ -192,6 +192,9 @@ pub fn create_live_page_in_transaction(
                 dataset.name
             );
         }
+        if let Some(initial) = dataset.initial.as_ref() {
+            ensure_dataset_write_fits(&dataset.name, initial)?;
+        }
         tx.execute(
             "INSERT INTO live_page_datasets (
                  id, page_id, name, kind, current_json, schema_json,
@@ -837,6 +840,9 @@ pub fn add_live_page_dataset(
         );
     }
 
+    if let Some(initial) = dataset.initial.as_ref() {
+        ensure_dataset_write_fits(&dataset.name, initial)?;
+    }
     let tx = conn.unchecked_transaction()?;
     let canonical_page_id =
         resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
@@ -983,6 +989,7 @@ pub fn publish_live_page(
             )
             .optional()?
             .ok_or_else(|| anyhow!("Unknown dataset '{}'", write.dataset))?;
+        ensure_dataset_write_fits(&write.dataset, &write.value)?;
         let write_changed = match write.operation {
             LivePageWriteOperation::Replace => {
                 if dataset.kind == LivePageDatasetKind::TimeSeries {
@@ -1085,6 +1092,7 @@ pub fn publish_live_page(
                 let merged = upsert_collection(current.clone(), &write.value, key_field)?;
                 let changed = merged != current;
                 if changed {
+                    ensure_dataset_write_fits(&write.dataset, &merged)?;
                     tx.execute(
                         "UPDATE live_page_datasets SET current_json = ?2, updated_at = ?3 WHERE id = ?1",
                         params![dataset.id, serde_json::to_string(&merged)?, published_at.to_rfc3339()],
@@ -1296,6 +1304,51 @@ fn map_dataset(row: &Row<'_>) -> rusqlite::Result<LivePageDataset> {
         max_age_days: row.get(7)?,
         updated_at: parse_datetime_sql(row.get(8)?)?,
     })
+}
+
+/// Default cap on one dataset write, in bytes of serialized JSON (#893).
+pub const DEFAULT_MAX_DATASET_WRITE_BYTES: usize = 8 * 1024 * 1024;
+/// Environment override of [`DEFAULT_MAX_DATASET_WRITE_BYTES`]; `0` or an
+/// unparsable value falls back to the default.
+pub const MAX_DATASET_WRITE_BYTES_ENV: &str = "KRONN_PAGE_DATASET_MAX_BYTES";
+
+fn max_dataset_write_bytes() -> usize {
+    crate::core::child_env::var(MAX_DATASET_WRITE_BYTES_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .filter(|limit| *limit > 0)
+        .unwrap_or(DEFAULT_MAX_DATASET_WRITE_BYTES)
+}
+
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Refuse a NEW dataset write whose serialized value exceeds the limit. Every
+/// reader downloads the whole dataset on each page load, so heavy media belongs
+/// behind a URL, not inline. Values already stored are never re-checked.
+fn ensure_dataset_write_fits(dataset: &str, value: &serde_json::Value) -> Result<()> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    let limit = max_dataset_write_bytes();
+    if counter.0 > limit {
+        bail!(
+            "Dataset '{dataset}': this write is {size} bytes, over the {limit}-byte limit \
+             (set {MAX_DATASET_WRITE_BYTES_ENV} to change it). Every page load ships the whole \
+             dataset: keep heavy media (audio, images, base64) out of it and store a URL or an \
+             asset reference instead.",
+            size = counter.0
+        );
+    }
+    Ok(())
 }
 
 fn validate_dataset_name(name: &str) -> Result<()> {
@@ -2219,6 +2272,190 @@ pub mod tests {
             .unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].id, "wf-old-slug");
+    }
+
+    fn heavy() -> serde_json::Value {
+        serde_json::json!({"audio_b64": "A".repeat(DEFAULT_MAX_DATASET_WRITE_BYTES + 1)})
+    }
+
+    fn write(
+        dataset: &str,
+        operation: LivePageWriteOperation,
+        value: serde_json::Value,
+    ) -> PublishLivePageRequest {
+        PublishLivePageRequest {
+            workflow_id: None,
+            workflow_run_id: None,
+            writes: vec![LivePageWrite {
+                dataset: dataset.into(),
+                operation,
+                value,
+                observed_at: None,
+                dedupe_key: Some("k".into()),
+                key_field: Some("id".into()),
+            }],
+        }
+    }
+
+    fn new_dataset(initial: Option<serde_json::Value>) -> CreateLivePageDataset {
+        CreateLivePageDataset {
+            name: "suno".into(),
+            kind: LivePageDatasetKind::Snapshot,
+            initial,
+            schema: None,
+            max_points: None,
+            max_age_days: None,
+        }
+    }
+
+    #[test]
+    fn publish_refuses_an_upsert_that_fits_alone_but_pushes_the_collection_over() {
+        let conn = test_connection();
+        fixture(&conn);
+        // `[{"id":1,"b":"…"}]` is the string plus 17 bytes: 13 under the limit.
+        let near =
+            serde_json::json!([{"id": 1, "b": "A".repeat(DEFAULT_MAX_DATASET_WRITE_BYTES - 30)}]);
+        publish_live_page(
+            &conn,
+            "page-1",
+            &write("alerts", LivePageWriteOperation::Upsert, near),
+        )
+        .unwrap();
+        let small = serde_json::json!([{"id": 2, "v": "small"}]);
+        let error = publish_live_page(
+            &conn,
+            "page-1",
+            &write("alerts", LivePageWriteOperation::Upsert, small),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("Dataset 'alerts'") && error.contains("byte limit"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn publish_refuses_an_oversized_write_and_accepts_a_small_one() {
+        let conn = test_connection();
+        fixture(&conn);
+        for (name, op) in [
+            ("summary", LivePageWriteOperation::Replace),
+            ("traffic", LivePageWriteOperation::Append),
+            ("alerts", LivePageWriteOperation::Upsert),
+        ] {
+            let value = if name == "alerts" {
+                serde_json::json!([{"id": 1, "b": heavy()}])
+            } else {
+                heavy()
+            };
+            let error = publish_live_page(&conn, "page-1", &write(name, op, value))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&format!("Dataset '{name}'")), "{error}");
+            assert!(
+                error.contains("byte limit") && error.contains("URL"),
+                "{error}"
+            );
+        }
+        let ok = serde_json::json!([{"id": 1, "v": "small"}]);
+        publish_live_page(
+            &conn,
+            "page-1",
+            &write("alerts", LivePageWriteOperation::Upsert, ok.clone()),
+        )
+        .unwrap();
+        publish_live_page(
+            &conn,
+            "page-1",
+            &write(
+                "summary",
+                LivePageWriteOperation::Replace,
+                serde_json::json!({"v": 1}),
+            ),
+        )
+        .unwrap();
+        publish_live_page(
+            &conn,
+            "page-1",
+            &write(
+                "traffic",
+                LivePageWriteOperation::Append,
+                serde_json::json!({"v": 1}),
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn add_dataset_refuses_an_oversized_initial_value() {
+        let conn = test_connection();
+        fixture(&conn);
+        let error = add_live_page_dataset(&conn, "page-1", &new_dataset(Some(heavy())))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Dataset 'suno'") && error.contains("byte limit"),
+            "{error}"
+        );
+        let stored: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM live_page_datasets WHERE name = 'suno'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 0);
+        add_live_page_dataset(
+            &conn,
+            "page-1",
+            &new_dataset(Some(serde_json::json!({"url": "https://x/a.mp3"}))),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn create_refuses_an_oversized_initial_value() {
+        let conn = test_connection();
+        let now = Utc::now();
+        let page = LivePage {
+            id: "page-big".into(),
+            project_id: None,
+            title: "Big".into(),
+            slug: "big".into(),
+            current_revision_id: "rev-big".into(),
+            data_revision: 0,
+            created_at: now,
+            updated_at: now,
+            last_published_at: None,
+            pinned: false,
+            archived: false,
+            html_size_bytes: 0,
+        };
+        let revision = LivePageRevision {
+            id: "rev-big".into(),
+            page_id: page.id.clone(),
+            revision: 1,
+            html: "<!doctype html>".into(),
+            created_by_agent: None,
+            created_at: now,
+        };
+        let error = create_live_page(&conn, &page, &revision, &[new_dataset(Some(heavy()))], None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Dataset 'suno'"), "{error}");
+        let pages: i64 = conn
+            .query_row("SELECT COUNT(*) FROM live_pages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pages, 0);
+        create_live_page(
+            &conn,
+            &page,
+            &revision,
+            &[new_dataset(Some(serde_json::json!({"ok": 1})))],
+            None,
+        )
+        .unwrap();
     }
 }
 
