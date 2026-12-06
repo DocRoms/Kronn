@@ -120,53 +120,39 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     ).not.toBeNull();
   });
 
-  it('renders all three section toggles but no chip walls by default', () => {
+  it('renders one instructions toggle and no chip wall by default (KT-1924)', () => {
     renderPanel();
-    // Toggles visible.
-    expect(screen.getByText('profiles.select')).toBeInTheDocument();
-    expect(screen.getByText('skills.selectSkills')).toBeInTheDocument();
-    expect(screen.getByText('directives.title')).toBeInTheDocument();
-    // Chip walls collapsed: no chip text rendered yet.
+    expect(screen.getByText('contextPicker.title')).toBeInTheDocument();
+    // The old one-per-kind accordions are gone.
+    expect(screen.queryByText('skills.selectSkills')).not.toBeInTheDocument();
     expect(screen.queryByText('tdd')).not.toBeInTheDocument();
     expect(screen.queryByText(/Architect/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Caveman/)).not.toBeInTheDocument();
   });
 
-  it('expanding the Skills section reveals only its chips, not the others', () => {
+  it('expanding it reveals the shared picker with skills, profiles and directives', async () => {
     renderPanel();
-    fireEvent.click(screen.getByText('skills.selectSkills'));
-    expect(screen.getByText('tdd')).toBeInTheDocument();
-    expect(screen.getByText('systematic-debugging')).toBeInTheDocument();
-    // Profiles + Directives still collapsed.
-    expect(screen.queryByText(/Architect/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Caveman/)).not.toBeInTheDocument();
-  });
-
-  it('opening another section auto-collapses the previous one', () => {
-    renderPanel();
-    fireEvent.click(screen.getByText('skills.selectSkills'));
-    expect(screen.getByText('tdd')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText('profiles.select'));
-    expect(screen.queryByText('tdd')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('contextPicker.title'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(screen.getByTestId('context-picker')).toBeInTheDocument();
     expect(screen.getByText(/Architect/)).toBeInTheDocument();
+    expect(screen.getByText(/Caveman/)).toBeInTheDocument();
   });
 
-  it('clicking the same toggle twice collapses the section back', () => {
+  it('clicking the toggle twice collapses the picker back', () => {
     renderPanel();
-    fireEvent.click(screen.getByText('directives.title'));
+    fireEvent.click(screen.getByText('contextPicker.title'));
     expect(screen.getByText(/Caveman/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('directives.title'));
+    fireEvent.click(screen.getByText('contextPicker.title'));
     expect(screen.queryByText(/Caveman/)).not.toBeInTheDocument();
   });
 
-  it('shows the active count next to a toggle when items are selected', () => {
-    const disc = makeDiscussion({ skill_ids: ['s1', 's2'] } as any);
+  it('shows the count of every picked instruction next to the toggle', () => {
+    const disc = makeDiscussion({ skill_ids: ['s1', 's2'], directive_ids: ['caveman'] } as any);
     renderPanel(disc);
-    // The count badge sits inside the toggle: look for "2" near "skills.selectSkills".
-    const skillsToggle = screen.getByText('skills.selectSkills').closest('button');
-    expect(skillsToggle).not.toBeNull();
-    expect(skillsToggle!.textContent).toContain('2');
+    const toggle = screen.getByText('contextPicker.title').closest('button');
+    expect(toggle).not.toBeNull();
+    expect(toggle!.textContent).toContain('3');
   });
 
   it('shares from the settings panel without rendering a header popover', () => {
@@ -312,7 +298,7 @@ describe('DiscussionSettingsPanel — skill picker', () => {
         toast={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByText('skills.selectSkills'));
+    fireEvent.click(screen.getByText('contextPicker.title'));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   };
 
@@ -320,13 +306,13 @@ describe('DiscussionSettingsPanel — skill picker', () => {
     vi.mocked(projectsApi.usedSkills).mockResolvedValue([blockMigration]);
     await openSkills(makeDiscussion({ skill_ids: ['security'] }), [project]);
 
-    const used = document.querySelector('[data-section="used"]') as HTMLElement;
+    const used = document.querySelector('[data-section="skills"]') as HTMLElement;
     expect(used).toHaveTextContent('disc.skillsUsedByProject');
     expect(used).toHaveTextContent('Block migration');
     // (This file's `t` drops the arguments: the origin names its folder in the picker's own test.)
     expect(used).toHaveTextContent('automation.skill.originRepository');
-    // Ticked skills come next, the catalog last and folded.
-    expect(document.querySelector('[data-section="ticked"]')).toHaveTextContent('Security');
+    // What is picked reads as removable chips; the catalog last and folded.
+    expect(document.querySelector('[data-section="picked"]')).toHaveTextContent('Security');
     expect(screen.queryByRole('button', { name: /Rust/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'automation.skill.availableToggle' }));
     expect(screen.getByRole('button', { name: /Rust/ })).toBeInTheDocument();
@@ -337,7 +323,7 @@ describe('DiscussionSettingsPanel — skill picker', () => {
     vi.mocked(projectsApi.usedSkills).mockResolvedValue([blockMigration]);
     await openSkills(makeDiscussion(), [project]);
 
-    fireEvent.change(screen.getByRole('searchbox', { name: 'disc.skillSearch' }), { target: { value: 'threat' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'contextPicker.search' }), { target: { value: 'threat' } });
     expect(screen.getByRole('button', { name: /Security/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Block migration/ })).not.toBeInTheDocument();
   });

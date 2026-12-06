@@ -350,8 +350,8 @@ describe('SettingsPage', () => {
     expect(body).toContain('Skills');
     // Directives section
     expect(body).toContain('Directives');
-    // Profiles section
-    expect(body).toContain('Profils agent');
+    // Profiles: a link to Automation › « Consignes des agents » (KT-1924)
+    expect(body).toContain('Profils');
     expect(body).toContain('chaque step Agent');
     expect(body).toContain('chaque carte agent');
     // Database section: on the System sub-page, not drawn before its first visit.
@@ -463,8 +463,9 @@ describe('SettingsPage', () => {
     expect(head.textContent).toContain('Ce qui vous décrit et la façon dont Kronn se présente à vous.');
   });
 
-  it('separates agent skills from MCP connections in the capabilities card', async () => {
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" agents={[sampleAgent]} />);
+  it('points to Automation › « Consignes des agents » for skills, profiles and directives, and keeps the MCP connections (KT-1924)', async () => {
+    const onOpenInstructions = vi.fn();
+    await wrap(<SettingsPage {...defaultProps} subPage="agents" agents={[sampleAgent]} onOpenInstructions={onOpenInstructions} />);
 
     const capabilities = document.querySelector('#settings-capabilities');
     expect(capabilities).toBeTruthy();
@@ -474,12 +475,17 @@ describe('SettingsPage', () => {
       .filter(child => child.classList.contains('set-capabilities-group'));
     expect(groups).toHaveLength(2);
     expect(groups[0]).toHaveAttribute('data-kind', 'agent');
-    expect(groups[0].textContent).toContain('Compétences et comportements');
-    expect([...groups[0].querySelectorAll('.set-accordion-section')].map(section => section.id)).toEqual([
-      'settings-skills',
-      'settings-profiles',
-      'settings-directives',
-    ]);
+    expect(groups[0].textContent).toContain('Consignes des agents');
+    // Nothing is edited here any more: no accordion, no form, no filter.
+    expect(groups[0].querySelectorAll('.set-accordion-section, input, textarea')).toHaveLength(0);
+    expect(document.querySelector('#settings-skills, #settings-profiles, #settings-directives')).toBeNull();
+    const links = within(groups[0] as HTMLElement).getAllByRole('link');
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['/workflows/skills', '/workflows/profiles', '/workflows/directives']);
+    // The counts read the catalog: 2 skills, no profile, 1 directive.
+    expect(links.map(link => link.querySelector('.set-accordion-count')?.textContent)).toEqual(['2', '0', '1']);
+    fireEvent.click(links[1]);
+    expect(onOpenInstructions).toHaveBeenCalledWith('profiles');
+
     expect(groups[1]).toHaveAttribute('data-kind', 'mcp');
     expect(groups[1].textContent).toContain('Connexions MCP');
     expect(groups[1].querySelector('#settings-host-mcps')).toBeTruthy();
@@ -494,35 +500,6 @@ describe('SettingsPage', () => {
     expect(screen.getByText(/Directive : règle/)).toBeInTheDocument();
     expect(screen.getByText(/actuellement globales/)).toBeInTheDocument();
   });
-
-  it('filters the unified capability area by origin and type', async () => {
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" agents={[sampleAgent]} />);
-    document.querySelectorAll('.set-accordion-header').forEach(button => fireEvent.click(button));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-
-    const originGroup = screen.getByRole('group', { name: 'Provenance' });
-    const personalButton = [...originGroup.querySelectorAll('button')]
-      .find(button => button.textContent === 'Personnel');
-    fireEvent.click(personalButton!);
-
-    expect(document.body.textContent).not.toContain('Systems programming');
-    expect(document.body.textContent).toContain('Security auditing');
-    expect(document.body.textContent).not.toContain('Short answers');
-
-    const typeGroup = screen.getByRole('group', { name: 'Type' });
-    const directivesButton = [...typeGroup.querySelectorAll('button')]
-      .find(button => button.textContent === 'Directives');
-    fireEvent.click(directivesButton!);
-    expect(document.querySelector('#settings-skills')).toBeNull();
-    expect(document.querySelector('#settings-profiles')).toBeNull();
-    expect(document.querySelector('#settings-directives')).toBeTruthy();
-
-    const allOriginsButton = [...originGroup.querySelectorAll('button')]
-      .find(button => button.textContent === 'Tous');
-    fireEvent.click(allOriginsButton!);
-    expect(document.body.textContent).toContain('Short answers');
-  });
-
   it('shows the current version and local Ko-fi support card under the settings menu', async () => {
     await wrap(<SettingsPage {...defaultProps} />);
 
@@ -579,69 +556,6 @@ describe('SettingsPage', () => {
     expect(screen.queryAllByTestId('settings-tour-progress')).toHaveLength(0);
   });
 
-  it('renders skill cards after opening accordion', async () => {
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" />);
-    // Skills are behind an accordion — find and click the header
-    const allButtons = document.querySelectorAll('.set-accordion-header');
-    // Open ALL accordions to make content visible
-    allButtons.forEach(btn => fireEvent.click(btn));
-    // Wait for re-render
-    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-    const body = document.body.textContent!;
-
-    expect(body).toContain('Rust');
-    expect(body).toContain('Systems programming');
-    expect(body).toContain('Security');
-    expect(body).toContain('Security auditing');
-
-    const rustCard = [...document.querySelectorAll('.set-item-card')]
-      .find(card => card.textContent?.includes('Systems programming'));
-    const securityCard = [...document.querySelectorAll('.set-item-card')]
-      .find(card => card.textContent?.includes('Security auditing'));
-    expect(rustCard).toHaveAttribute('data-origin', 'kronn');
-    expect(rustCard?.textContent).toContain('Kronn');
-    expect(securityCard).toHaveAttribute('data-origin', 'personal');
-    expect(securityCard?.textContent).toContain('Personnel');
-  });
-
-  it('custom skill card exposes Edit + Delete; builtin only Delete', async () => {
-    // Regression: before 2026-04-17, custom skills could only be deleted,
-    // not edited — users had to delete+recreate for a typo fix.
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" />);
-    const allButtons = document.querySelectorAll('.set-accordion-header');
-    allButtons.forEach(btn => fireEvent.click(btn));
-    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-
-    // Builtin skill (Rust) → no action buttons at all in its card header.
-    const rustCard = [...document.querySelectorAll('.set-item-card')].find(
-      card => card.textContent?.includes('Rust'),
-    );
-    expect(rustCard).toBeTruthy();
-    expect(rustCard!.querySelector('button[aria-label="Modifier ce skill"]')).toBeNull();
-
-    // Custom skill (Security) → Edit button visible with the i18n name.
-    const secCard = [...document.querySelectorAll('.set-item-card')].find(
-      card => card.textContent?.includes('Security auditing'),
-    );
-    expect(secCard).toBeTruthy();
-    const editBtn = secCard!.querySelector('button[aria-label="Modifier ce skill"]');
-    expect(editBtn).toBeTruthy();
-  });
-
-  it('renders directive cards after opening accordion', async () => {
-    await wrap(<SettingsPage {...defaultProps} subPage="agents" />);
-    // Directives are behind an accordion — open all
-    const allButtons = document.querySelectorAll('.set-accordion-header');
-    allButtons.forEach(btn => fireEvent.click(btn));
-    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-    const body = document.body.textContent!;
-
-    expect(body).toContain('Terse');
-    expect(body).toContain('Short answers');
-    const directiveCard = [...document.querySelectorAll('.set-item-card')]
-      .find(card => card.textContent?.includes('Short answers'));
-    expect(directiveCard).toHaveAttribute('data-origin', 'kronn');
-  });
 
   it('DB info shows all counters when > 0', async () => {
     await wrap(<SettingsPage {...defaultProps} subPage="system" />);

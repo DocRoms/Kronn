@@ -1,6 +1,18 @@
-/* Discussion skill picker (KT-923): shared by the new-discussion form and the
-   discussion settings. The chips keep the class of the surface they sit in
-   (`.disc-chip`, `.disc-toggle-pill`); this file lays out what surrounds them. */
+/* Agent instructions picker (KT-923, KT-1924): shared by every surface that
+   picks skills, profiles or directives. The chips keep the class of the surface
+   they sit in (`.disc-chip`, `.disc-toggle-pill`, `.wf-chip`); this file lays
+   out what surrounds them. */
+.context-picker-version {
+  margin-left: 2px;
+  color: var(--kr-text-tertiary);
+  font-size: var(--kr-fs-2xs);
+  font-weight: 500;
+}
+
+.skill-picker-chips > button[data-conflict="true"] {
+  border-style: dashed;
+}
+
 .skill-picker {
   display: flex;
   flex-direction: column;
@@ -62,7 +74,7 @@
 .skill-picker-heading span,
 .skill-picker-category span {
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--kr-radius-pill);
   background: var(--kr-accent-bg);
   color: var(--kr-accent-ink);
   font-size: var(--kr-fs-2xs);

@@ -3,7 +3,7 @@ import type { Page, Locator } from '@playwright/test';
 /** The automation types of the list's Type filter, as the options of its
  *  select spell them (`AUTOMATION_KIND_FILTERS` in the app). `all` stands for
  *  the empty "All" option, the select's resting value. */
-export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills';
+export type AutomationKind = 'workflows' | 'quickPrompts' | 'quickApis' | 'quickExecs' | 'skills' | 'profiles' | 'directives';
 export type AutomationKindFilter = AutomationKind | 'all';
 
 /**
@@ -64,6 +64,26 @@ export class WorkflowsPage {
     return this.creationDialog.getByRole('button', {
       name: /Importer|Import|Importar/i,
     });
+  }
+
+  // ─── « Consignes des agents » (KT-1924) ────────────────────────────
+  /** The three tabs (Skills, Profiles, Directives) over the detail pane. */
+  get instructionTabs(): Locator {
+    return this.page.getByTestId('instruction-tabs');
+  }
+
+  /** Open a skill, a profile or a directive from the list, by its name. A
+   *  skill no project uses waits behind « Voir les skills disponibles ». */
+  async openInstruction(kind: 'skills' | 'profiles' | 'directives', name: string | RegExp) {
+    await this.page.goto(`/workflows/${kind}`);
+    const label = typeof name === 'string' ? new RegExp(`^(Ouvrir|Open) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : name;
+    const row = this.page.getByRole('button', { name: label }).first();
+    const fold = this.page.getByRole('button', { name: /^(Voir les skills disponibles|Show available skills)/ }).first();
+    await row.or(fold).first().waitFor({ state: 'visible' });
+    if (!(await row.isVisible()) && (await fold.isVisible())) {
+      if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+    }
+    await row.click();
   }
 
   // ─── Actions ────────────────────────────────────────────────────────

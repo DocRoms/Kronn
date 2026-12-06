@@ -2643,8 +2643,7 @@
   cursor: pointer;
 }
 
-.wf-agent-context-summary::-webkit-details-marker,
-.wf-agent-context-group > summary::-webkit-details-marker {
+.wf-agent-context-summary::-webkit-details-marker {
   display: none;
 }
 
@@ -2681,8 +2680,7 @@
   gap: 4px;
 }
 
-.wf-agent-context-badges > span,
-.wf-agent-context-count {
+.wf-agent-context-badges > span {
   padding: 2px 6px;
   border: 1px solid var(--kr-accent-border-light);
   border-radius: var(--kr-r-pill);
@@ -2704,66 +2702,14 @@
   transition: transform 0.16s ease;
 }
 
-.wf-agent-context-config[open] > .wf-agent-context-summary .wf-agent-context-chevron,
-.wf-agent-context-group[open] > summary > svg:last-child {
+.wf-agent-context-config[open] > .wf-agent-context-summary .wf-agent-context-chevron {
   transform: rotate(180deg);
 }
 
 .wf-agent-context-body {
   display: grid;
   gap: var(--kr-sp-3);
-  padding: 0 13px 13px;
-  border-top: 1px solid var(--kr-border-light);
-}
-
-.wf-agent-context-group {
-  overflow: hidden;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-surface);
-}
-
-.wf-agent-context-group:first-child {
-  margin-top: 12px;
-}
-
-.wf-agent-context-group > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  padding: 9px 10px;
-  list-style: none;
-  color: var(--kr-text-secondary);
-  cursor: pointer;
-}
-
-.wf-agent-context-group > summary:hover {
-  color: var(--kr-text-primary);
-  background: var(--kr-bg-hover);
-}
-
-.wf-agent-context-group > summary > span:first-child {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  min-width: 0;
-  flex: 1;
-  font-size: var(--kr-fs-xs);
-  font-weight: 650;
-}
-
-.wf-agent-context-group > summary > svg:last-child {
-  color: var(--kr-text-muted);
-  transition: transform 0.16s ease;
-}
-
-.wf-agent-context-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-  max-height: 220px;
-  overflow-y: auto;
-  padding: 10px;
+  padding: 12px 13px 13px;
   border-top: 1px solid var(--kr-border-light);
 }
 
@@ -3434,54 +3380,34 @@
   transition: all 0.15s;
 }
 
-.wf-chip-skill[data-selected="true"] {
+/* KT-1924 — drawn by the shared ContextPicker: `data-active` says picked,
+   `data-color` the kind (accent: skill, purple: profile, warning: directive). */
+.wf-chip[data-active="false"] {
+  font-weight: 400;
+  border: 1px solid var(--kr-border-light);
+  background: var(--kr-bg-hover);
+  color: var(--kr-text-muted);
+}
+
+.wf-chip[data-color="accent"][data-active="true"] {
   font-weight: 600;
   border: 1px solid rgba(var(--kr-accent-rgb), 0.4);
   background: rgba(var(--kr-accent-rgb), 0.1);
   color: var(--kr-accent);
 }
 
-.wf-chip-skill[data-selected="false"] {
-  font-weight: 400;
-  border: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-muted);
-}
-
-.wf-chip-profile-none[data-selected="true"] {
+.wf-chip[data-color="purple"][data-active="true"] {
   font-weight: 600;
   border: 1px solid rgba(var(--kr-purple-rgb), 0.4);
   background: rgba(var(--kr-purple-rgb), 0.1);
   color: var(--kr-purple-soft);
 }
 
-.wf-chip-profile-none[data-selected="false"] {
-  font-weight: 400;
-  border: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-muted);
-}
-
-/* Profile chips with dynamic color need inline style for color */
-.wf-chip-profile[data-selected="false"] {
-  font-weight: 400;
-  border: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-muted);
-}
-
-.wf-chip-directive[data-selected="true"] {
+.wf-chip[data-color="warning"][data-active="true"] {
   font-weight: 600;
   border: 1px solid rgba(var(--kr-warning-amber-rgb), 0.4);
   background: rgba(var(--kr-warning-amber-rgb), 0.1);
   color: var(--kr-warning-soft);
-}
-
-.wf-chip-directive[data-selected="false"] {
-  font-weight: 400;
-  border: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-muted);
 }
 
 /* ── Selector label ────────────────────────────────────── */

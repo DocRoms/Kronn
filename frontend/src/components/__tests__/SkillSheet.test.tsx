@@ -98,42 +98,58 @@ describe('SkillSheet', () => {
     expect(screen.getByText('automation.skill.editHint')).toBeInTheDocument();
   });
 
-  it('leads to the existing Settings screen, where a skill is edited', () => {
-    const onOpenSettings = vi.fn();
-    renderSheet({ onOpenSettings });
-    fireEvent.click(screen.getByRole('button', { name: 'automation.skill.openSettings' }));
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  // KT-1924 — the sheet is the one place a skill is attached to a project.
+  it('attaches the skill to a project and detaches it, from its scope section', async () => {
+    const onToggleAttached = vi.fn().mockResolvedValue(undefined);
+    renderSheet({ onToggleAttached });
+    const scope = screen.getByTestId('skill-scope');
+    expect(within(scope).getByText('instructions.skill.scopeAll')).toBeInTheDocument();
+    const boxes = within(scope).getAllByRole('checkbox');
+    expect(boxes.map(box => (box as HTMLInputElement).checked)).toEqual([true, true, false]);
+
+    await act(async () => { fireEvent.click(within(scope).getByRole('checkbox', { name: 'Gamma' })); });
+    expect(onToggleAttached).toHaveBeenCalledWith('gamma', true);
+    expect(within(scope).getByRole('checkbox', { name: 'Gamma' })).toBeChecked();
+
+    await act(async () => { fireEvent.click(within(scope).getByRole('checkbox', { name: 'Alpha' })); });
+    expect(onToggleAttached).toHaveBeenLastCalledWith('alpha', false);
+    expect(within(scope).getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
   });
 
-  it.each([
-    ['a Ctrl-click', { ctrlKey: true }],
-    ['a Cmd-click', { metaKey: true }],
-  ])('opens Configuration in a new tab on %s, and leaves this page where it is', (_name, modifier) => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    const onOpenSettings = vi.fn();
-    renderSheet({ onOpenSettings });
-
-    fireEvent.click(screen.getByRole('button', { name: 'automation.skill.openSettings' }), modifier);
-
-    expect(open).toHaveBeenCalledWith(`${window.location.origin}/config`, '_blank', 'noopener,noreferrer');
-    expect(onOpenSettings).not.toHaveBeenCalled();
-    open.mockRestore();
+  it('offers a project-scoped skill to its project only, and reports a failed attach', async () => {
+    const onError = vi.fn();
+    const onToggleAttached = vi.fn().mockRejectedValue(new Error('offline'));
+    renderSheet({ skill: skill({ project_id: 'gamma' }), onToggleAttached, onError });
+    const scope = screen.getByTestId('skill-scope');
+    expect(within(scope).getByText('instructions.skill.scopeProject:Gamma')).toBeInTheDocument();
+    expect(within(scope).getAllByRole('checkbox')).toHaveLength(1);
+    await act(async () => { fireEvent.click(within(scope).getByRole('checkbox', { name: 'Gamma' })); });
+    expect(onError).toHaveBeenCalledWith('offline');
+    expect(within(scope).getByRole('checkbox', { name: 'Gamma' })).not.toBeChecked();
   });
 
-  it('opens Configuration in a new tab on a middle click', () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    const onOpenSettings = vi.fn();
-    renderSheet({ onOpenSettings });
+  it('switches the auto-activation of a skill that declares triggers (moved from Settings)', () => {
+    const onToggle = vi.fn();
+    const { rerender } = renderSheet({ skill: skill({ auto_triggers: { common: ['pdf'] } } as Partial<Skill>), autoActivation: { enabled: true, onToggle } });
+    const section = screen.getByTestId('skill-auto-activation');
+    const toggle = within(section).getByRole('switch', { name: 'instructions.skill.autoActivation' });
+    expect(toggle).toBeChecked();
+    expect(within(section).getByText('skills.autoTriggerHint')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
 
-    fireEvent(screen.getByRole('button', { name: 'automation.skill.openSettings' }),
-      new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-
-    expect(open).toHaveBeenCalledWith(`${window.location.origin}/config`, '_blank', 'noopener,noreferrer');
-    expect(onOpenSettings).not.toHaveBeenCalled();
-    open.mockRestore();
+    rerender(<SkillSheet skill={skill()} projects={projects} pinned={false} onTogglePinned={noop} autoActivation={{ enabled: true, onToggle }} />);
+    expect(screen.queryByTestId('skill-auto-activation')).toBeNull();
   });
 
-  it('offers no Settings link when the page has nowhere to send it', () => {
+  it('leaves a security slot the follow-up fills, and draws nothing without it (KT-2257)', () => {
+    const { rerender } = renderSheet();
+    expect(screen.queryByTestId('skill-security')).toBeNull();
+    rerender(<SkillSheet skill={skill()} projects={projects} pinned={false} onTogglePinned={noop} security={<span>state</span>} />);
+    expect(screen.getByTestId('skill-security')).toHaveTextContent('state');
+  });
+
+  it('no longer sends anyone to Settings to edit a skill', () => {
     renderSheet();
     expect(screen.queryByRole('button', { name: 'automation.skill.openSettings' })).toBeNull();
   });

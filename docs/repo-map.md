@@ -227,13 +227,15 @@ Kronn/
 │       │   ├── SourceCodeViewer.tsx # Text-source tree/read/search, reversible folder exclusions, syntax/occurrence navigation, branch + blame
 │       │   ├── ProjectList.tsx   # Compact filterable/sortable project master list + responsive detail selection
 │       │   ├── ProjectCard.tsx   # Project detail views — overview, discussions, docs/audit, code, Docker, Git and resources
+│       │   ├── ProjectInstructionsPanel.tsx # Project › AI & automation › « Consignes qui s'appliquent »: skills with origin, default profile, directives (read-only)
+│       │   ├── ContextPicker.tsx # The one skill/profile/directive picker (new discussion, discussion settings, wizard agent step, Quick Prompt, debate)
+│       │   ├── AgentInstructionSheets.tsx # Automation › « Consignes des agents »: tabs, profile and directive sheets and forms
 │       │   ├── ProjectDockerPanel.tsx # Compose status, project/service lifecycle controls, published hosts, host-file diagnostics and logs
 │       │   ├── SearchableSelect.tsx # Shared searchable, keyboard-accessible project/model picker with portaled dropdown
 │       │   └── settings/
 │       │       ├── AgentsSection.tsx  # Agent config (tokens, keys, model tiers, install/uninstall)
 │       │       ├── UsageSection.tsx   # Usage dashboard (summary cards, provider bar, project bars, daily chart, top-5 lists, tokens/cost toggle, disc/wf filter)
 │       │       ├── IdentitySection.tsx # User identity (pseudo, avatar, invite code)
-│       │       ├── ProfilesSection.tsx # Profile management
 │       │       └── OllamaCard.tsx     # Ollama setup wizard (0.4.0) — 4-state card (install/launch/pull/picker) with contextual OS hints
 │       ├── styles/
 │       │   ├── tokens.css        # CSS custom properties (--kr-bg-*, --kr-text-*, --kr-accent-*, --kr-sp-*, --kr-r-*, --kr-fs-*). `:root` is the default dark theme (VS Code Dark Modern); includes :root[data-theme="arcade"] (former purple default, the only theme with neon.css/atmosphere.css effects), :root[data-theme="matrix"], :root[data-theme="sakura"], :root[data-theme="gotham"] secret-theme blocks gated via POST /api/themes/unlock

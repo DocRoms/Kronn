@@ -989,7 +989,7 @@ describe('WorkflowWizard — JsonData parse error', () => {
 // ── Skills / Profiles / Directives selectors ────────────────────────
 
 describe('WorkflowWizard — agent selectors (skills / profiles / directives)', () => {
-  it('toggles skills, profile and directive chips on an Agent step', async () => {
+  it('toggles skills, profile and directive chips on an Agent step, in the shared picker (KT-1924)', async () => {
     skillsListMock.mockResolvedValue([{ id: 'sk-1', name: 'SkillOne' } as unknown as Skill]);
     profilesListMock.mockResolvedValue([
       { id: 'pr-1', name: 'ProfileOne', avatar: '🧑', role: 'dev', color: '#abc', persona_name: null } as unknown as AgentProfile,
@@ -1002,23 +1002,31 @@ describe('WorkflowWizard — agent selectors (skills / profiles / directives)', 
     renderWizard({ editWorkflow: mkWorkflow({ trigger: { type: 'Cron', schedule: '*/5 * * * *' }, steps: [mkStep()] }) });
     fireEvent.click(screen.getByText('wiz.next')); // → Trigger
     fireEvent.click(screen.getByText('wiz.next')); // → Steps
-    // Wait for the API lists to populate.
-    const skillChip = await screen.findByText('SkillOne');
-    fireEvent.click(skillChip.closest('button')!);
-    expect(skillChip.closest('button')).toHaveAttribute('data-selected', 'true');
-    // Toggle off (covers the de-select branch).
-    fireEvent.click(skillChip.closest('button')!);
+    const picker = await screen.findByTestId('wf-step-context-picker-0');
+    // A project's skills come first: the catalog waits behind its fold.
+    const fold = await waitFor(() => {
+      const button = picker.querySelector('.skill-picker-fold') as HTMLButtonElement | null;
+      if (!button && !within(picker).queryByText('SkillOne')) throw new Error('skills not listed yet');
+      return button;
+    });
+    if (fold) fireEvent.click(fold);
+    // A ticked chip moves up among the ticked ones: look it up again each time.
+    const skillChip = () => within(picker.querySelector('[data-section="skills"]') as HTMLElement).getByText('SkillOne').closest('button')!;
+    fireEvent.click(skillChip());
+    expect(skillChip()).toHaveAttribute('data-active', 'true');
+    // Removed from the picked chips (covers the de-select branch).
+    fireEvent.click(within(picker).getByRole('button', { name: 'contextPicker.remove:SkillOne' }));
+    expect(within(picker).queryByRole('button', { name: 'contextPicker.remove:SkillOne' })).toBeNull();
     // Profile chip.
-    const profileChip = await screen.findByText(/ProfileOne/);
-    fireEvent.click(profileChip.closest('button')!);
-    expect(profileChip.closest('button')).toHaveAttribute('data-selected', 'true');
-    // Profile "none" reset.
-    fireEvent.click(screen.getByText('profiles.none'));
+    const profileChip = within(picker.querySelector('[data-section="profiles"]') as HTMLElement).getByText(/ProfileOne/).closest('button')!;
+    fireEvent.click(profileChip);
+    expect(profileChip).toHaveAttribute('data-active', 'true');
     // Directive chip.
-    const dirChip = await screen.findByText(/DirOne/);
-    fireEvent.click(dirChip.closest('button')!);
-    expect(dirChip.closest('button')).toHaveAttribute('data-selected', 'true');
-    fireEvent.click(dirChip.closest('button')!);
+    const dirChip = within(picker.querySelector('[data-section="directives"]') as HTMLElement).getByText(/DirOne/).closest('button')!;
+    fireEvent.click(dirChip);
+    expect(dirChip).toHaveAttribute('data-active', 'true');
+    fireEvent.click(dirChip);
+    expect(dirChip).toHaveAttribute('data-active', 'false');
   });
 });
 

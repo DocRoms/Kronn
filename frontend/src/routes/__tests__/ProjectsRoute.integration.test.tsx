@@ -17,6 +17,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { pages as pagesApi, projects as projectsApi } from '../../lib/api';
+import { listing, resource } from '../../components/__tests__/repositoryResourceFixtures';
 import { Dashboard } from '../../pages/Dashboard';
 
 const project: Project = {
@@ -179,5 +180,35 @@ describe('Projects route — the file open in the code view', () => {
     expect(await screen.findByText('contents of README.md')).toBeInTheDocument();
 
     expect(vi.mocked(projectsApi.listSourceFiles).mock.calls).toHaveLength(treeRequests);
+  });
+});
+
+// KT-1924 — « AI & automatisation »: what applies to the project (read-only),
+// or its repository's sync. The tab's badge counts what « Dans le dépôt »
+// holds, so a badged tab lands there.
+describe('Projects route — the AI & automation tab (KT-1924)', () => {
+  const subTab = (name: string) => screen.getByRole('tab', { name });
+
+  it('lands on « Dans le dépôt » when something there needs handling', async () => {
+    vi.mocked(projectsApi.repositoryResources).mockResolvedValue(listing({
+      resources: [resource({ id: 'a', name: 'Clash', kind: 'workflow', status: 'conflict' })],
+    }));
+    await renderDashboard('/projects/p1/resources');
+
+    await waitFor(() => expect(subTab('Dans le dépôt')).toHaveAttribute('aria-selected', 'true'));
+    expect(document.querySelector('[data-testid="project-instructions"]')).toBeNull();
+  });
+
+  it('lands on the instructions that apply otherwise, and « Gérer » opens the management place on the project', async () => {
+    vi.mocked(projectsApi.repositoryResources).mockResolvedValue(listing({ resources: [] }));
+    await renderDashboard('/projects/p1/resources');
+
+    await waitFor(() => expect(projectsApi.repositoryResources).toHaveBeenCalled());
+    expect(await screen.findByTestId('project-instructions')).toBeInTheDocument();
+    expect(subTab('Consignes qui s’appliquent')).toHaveAttribute('aria-selected', 'true');
+
+    await act(async () => { fireEvent.click(screen.getByTestId('project-instructions-manage')); });
+    await waitFor(() => expect(address()).toBe('/workflows/skills?project=p1'));
+    expect(await screen.findByTestId('instruction-tabs')).toBeInTheDocument();
   });
 });

@@ -778,7 +778,7 @@ describe('WorkflowsPage', () => {
       const { sidebar, typeOptions } = await showLibrary();
       expect(automationTypeSelect()).toHaveValue('');
       expect(typeOptions()).toEqual([
-        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)',
+        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       await chooseAutomationType('Quick Prompts (2)');
@@ -803,7 +803,7 @@ describe('WorkflowsPage', () => {
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Gamma prompt']));
       // The type counts now read within the pinned ones only.
       expect(typeOptions()).toEqual([
-        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (0)',
+        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       // + type: only the pinned workflow is left.

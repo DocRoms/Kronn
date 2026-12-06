@@ -30,7 +30,9 @@ const BEFORE: Record<string, string[]> = {
   'settings-compression': ['À propos du "mode économique"', 'Revérifier les versions disponibles', 'Installer RTK puis activer'],
   'settings-catalogue': ['Masquer Catalogue de modèles', 'Ajouter un modèle'],
   'settings-usage': ['Masquer Consommation des agents', 'Que mesure ce rapport ?', 'Quotidien', 'Hebdomadaire', 'Mensuel', 'Rafraîchir'],
-  'settings-capabilities': ['Comprendre les capacités', 'Tous', 'Kronn', 'Personnel', 'Externe', 'Tous', 'Skills', 'Profils agent', 'Directives', 'Skills2', 'Profils agent', 'Directives1', 'MCP externes détectés'],
+  // KT-1924: the filters and the skills, profiles and directives accordions left for
+  // Automation › « Consignes des agents » (their actions: WorkflowsPage and AgentInstructionSheets tests).
+  'settings-capabilities': ['Comprendre les capacités', 'MCP externes détectés'],
   'settings-scan': ['Supprimer', 'Ajouter', 'Sauvegarder', 'Supprimer', 'Supprimer', 'Ajouter'],
   'settings-workers': ['Sauvegarder', 'Valeurs par défaut'],
   'settings-worktrees': ['Copier les assets générés dans les worktrees de tâche', 'Adopter automatiquement les seeds suggérés par Kronn', 'Confirmation forte pour modifier les lane seeds'],
@@ -70,7 +72,7 @@ const DANGER: Record<string, string[]> = {
 const STATE_CONTROLS = [
   'set-choice-btn', 'set-radio-option', 'set-voice-btn', 'set-agent-choice', 'set-agent-handoff-toggle',
   'set-enable-btn', 'set-identity-network-toggle', 'set-identity-guide-toggle', 'set-usage-toggle-btn',
-  'set-capability-filter-btn', 'set-accordion-header', 'set-agent-access-switch', 'set-beta-reference-toggle',
+  'set-accordion-header', 'set-agent-access-switch', 'set-beta-reference-toggle',
   'set-beta-feature-switch', 'api-call-logs-chip', 'kr-context-help-trigger', 'kr-dropdown-trigger',
   'fbr-add', 'set-ignore-chip-x',
 ];

@@ -1,0 +1,99 @@
+/* KT-1924 — Project › AI & automation › « Consignes qui s'appliquent »:
+   read-only lists, the management place one link away. */
+.project-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-5);
+  min-width: 0;
+}
+
+.project-instructions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-sp-3);
+}
+
+.project-instructions-head p {
+  margin: 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-sm);
+}
+
+.project-instructions-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  min-height: 32px;
+  padding: 0 var(--kr-sp-4);
+  border: 1px solid var(--kr-accent-border);
+  border-radius: var(--kr-r-pill);
+  color: var(--kr-accent-text);
+  font-size: var(--kr-fs-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.project-instructions-manage:hover { background: var(--kr-accent-bg); }
+.project-instructions-manage:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
+
+.project-instructions-group {
+  padding: var(--kr-sp-4) var(--kr-sp-5);
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-lg);
+  background: var(--kr-bg-card);
+}
+
+.project-instructions-group h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  margin: 0 0 var(--kr-sp-3);
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+}
+
+.project-instructions-group h3 span {
+  color: var(--kr-text-muted);
+  font-weight: 400;
+}
+
+.project-instructions-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  margin: var(--kr-sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-instructions-group li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--kr-sp-1) var(--kr-sp-3);
+  font-size: var(--kr-fs-sm);
+}
+
+.project-instructions-name {
+  color: var(--kr-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.project-instructions-origin {
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+}
+
+.project-instructions-empty {
+  margin: 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-sm);
+}
+
+/* The two views of the tab: what applies, and the repository's sync. */
+.project-instructions-views {
+  margin-bottom: var(--kr-sp-4);
+}

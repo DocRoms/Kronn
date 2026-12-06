@@ -48,6 +48,8 @@ import { Button } from './ui/Button';
 import { DetailHeader } from './ui/DetailHeader';
 import { Dialog } from './ui/Dialog';
 import { StatusBadge } from './ui/StatusBadge';
+import { Tabs } from './ui/Tabs';
+import { ProjectInstructionsPanel } from './ProjectInstructionsPanel';
 import type { StatusTone } from './ui/statusTones';
 import { ProjectCodePanel } from './ProjectCodePanel';
 import { ProjectGitPanel } from './ProjectGitPanel';
@@ -178,6 +180,14 @@ export function ProjectCard({
   // The address owns the view when it names one (`/projects/<id>/<view>`);
   // a bare project address opens on the view the reader used last.
   const [ownDetailView, setOwnDetailView] = useState<ProjectDetailView>(readProjectDetailView);
+  // KT-1924 — AI & automation: what applies to the project, or its repository's
+  // sync. Until the reader picks one, it opens where something needs handling
+  // (see `resourcesView` below).
+  // The pick holds for the project it was made on; on another project the tab
+  // opens again where something needs handling.
+  const [chosenResources, setChosenResources] = useState<{ projectId: string; view: 'applying' | 'repository' } | null>(null);
+  const chooseResourcesView = (view: 'applying' | 'repository') => setChosenResources({ projectId: proj.id, view });
+  const chosenResourcesView = chosenResources?.projectId === proj.id ? chosenResources.view : null;
   const detailView = location?.view ?? ownDetailView;
   // The code file and line to open: named by the address when it names a
   // view, else the one this card was asked to open.
@@ -246,6 +256,9 @@ export function ProjectCard({
     (count: number) => setResourcesAttention({ projectId: proj.id, count }),
     [proj.id],
   );
+  const resourcesAttentionCount = resourcesAttention?.projectId === proj.id ? resourcesAttention.count : 0;
+  // The tab's badge counts what « Dans le dépôt » holds: a badged tab opens on it.
+  const resourcesView = chosenResourcesView ?? (resourcesAttentionCount > 0 ? 'repository' : 'applying');
   const [visibleDiscussionCount, setVisibleDiscussionCount] = useState(10);
   const [discussionLoadAmount, setDiscussionLoadAmount] = useState<'10' | '50' | 'all'>('10');
   const [auditEvidence, setAuditEvidence] = useState<AuditEvidenceResponse | null>(null);
@@ -1742,7 +1755,7 @@ export function ProjectCard({
               ['code', t('projects.master.tab.code'), Code2, undefined],
               ['docker', t('projects.master.tab.docker'), Container, undefined],
               ['git', t('projects.master.tab.git'), GitBranch, undefined],
-              ['resources', t('projects.master.tab.resources'), Package, resourcesAttention?.projectId === proj.id && resourcesAttention.count > 0 ? resourcesAttention.count : undefined],
+              ['resources', t('projects.master.tab.resources'), Package, resourcesAttentionCount > 0 ? resourcesAttentionCount : undefined],
             ] as const).map(([view, label, Icon, count]) => (
               <button
                 key={view}
@@ -2395,6 +2408,7 @@ export function ProjectCard({
                 </button>
                 <button type="button" onClick={() => {
                   rememberProjectRepositoryResourcesTab('automation');
+                  chooseResourcesView('repository');
                   selectDetailView('resources');
                 }}>
                   <Workflow size={16} />
@@ -2402,7 +2416,9 @@ export function ProjectCard({
                   <span>{t('projects.workflows')}</span>
                 </button>
                 <button type="button" onClick={() => {
+                  // The skills that apply, with their origin (KT-1924).
                   rememberProjectRepositoryResourcesTab('skills');
+                  chooseResourcesView('applying');
                   selectDetailView('resources');
                 }}>
                   <Zap size={16} />
@@ -2497,12 +2513,34 @@ export function ProjectCard({
             </section>
           )}
           {detailMode && detailView === 'resources' && (
-            <ProjectRepositoryResourcesPanel
-              projectId={proj.id}
-              onAttentionChange={reportResourcesAttention}
-              onOpenGit={() => selectDetailView('git')}
-              onAddKey={() => onNavigate('mcps')}
-            />
+            <>
+              {/* KT-1924 — the instructions that apply, read-only (managed in
+                  Automation › « Consignes des agents »), then the repository's
+                  own resources and their sync. The repository panel stays
+                  mounted: it reports what needs attention on the tab. */}
+              <Tabs
+                className="project-instructions-views"
+                label={t('projects.master.tab.resources')}
+                size="sm"
+                value={resourcesView}
+                onChange={id => chooseResourcesView(id === 'repository' ? 'repository' : 'applying')}
+                tabs={[
+                  { id: 'applying', label: t('projects.instructions.applying') },
+                  { id: 'repository', label: t('projects.instructions.inRepository') },
+                ]}
+              />
+              {resourcesView === 'applying' && (
+                <ProjectInstructionsPanel project={proj} onManage={() => onNavigate(`instructions:${proj.id}`)} />
+              )}
+              <div hidden={resourcesView !== 'repository'}>
+                <ProjectRepositoryResourcesPanel
+                  projectId={proj.id}
+                  onAttentionChange={reportResourcesAttention}
+                  onOpenGit={() => selectDetailView('git')}
+                  onAddKey={() => onNavigate('mcps')}
+                />
+              </div>
+            </>
           )}
           {detailMode && detailView === 'tasks' && (
             <section className="project-detail-section" data-project-view="tasks">

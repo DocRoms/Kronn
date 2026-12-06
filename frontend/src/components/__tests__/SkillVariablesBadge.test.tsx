@@ -14,9 +14,12 @@ vi.mock('../../lib/I18nContext', () => ({
 import { SkillVariablesBadge } from '../SkillVariablesBadge';
 import { isVariabilizedSkill } from '../../lib/automationSkills';
 import { SkillCard } from '../SkillSheet';
-import { ProjectSkills } from '../ProjectSkills';
+import { ContextPicker } from '../ContextPicker';
 
-vi.mock('../../lib/api', () => ({ projects: { setDefaultSkills: vi.fn() } }));
+vi.mock('../../lib/api', () => ({
+  skills: { list: vi.fn().mockResolvedValue([]) },
+  projects: { usedSkills: vi.fn().mockResolvedValue([]) },
+}));
 
 const skill = (over: Partial<Skill> = {}): Skill => ({
   id: 'review', name: 'Review', description: 'Checks pull requests', icon: '🔍', category: 'Domain',
@@ -40,20 +43,19 @@ describe('SkillVariablesBadge', () => {
     expect(badge).toHaveAttribute('title', 'skills.variabilizedHint:$ticket $from-lang');
   });
 
-  it('is rendered in the skill lists', () => {
+  it('is rendered in the skill lists', async () => {
     const variabilized = skill({ arguments: ['ticket'] });
     render(<SkillCard skill={variabilized} pinned={false} onTogglePinned={() => {}} projectCount={0} onOpen={() => {}} />);
     expect(screen.getByTestId('skill-variables-badge')).toBeInTheDocument();
     cleanup();
+    // KT-1924 — the one picker of every surface.
     render(
-      <ProjectSkills
-        projectId="p"
-        currentSkillIds={[]}
-        allSkills={[variabilized, skill({ id: 'plain', name: 'Plain' })]}
-        onUpdate={() => {}}
+      <ContextPicker
+        t={(key: string) => key}
+        skills={{ catalog: [variabilized, skill({ id: 'plain', name: 'Plain' })], selectedIds: [], onChange: () => {} }}
       />,
     );
-    expect(screen.getAllByTestId('skill-variables-badge')).toHaveLength(1);
+    expect(await screen.findAllByTestId('skill-variables-badge')).toHaveLength(1);
   });
 
   it('has its label and hover in every locale', () => {

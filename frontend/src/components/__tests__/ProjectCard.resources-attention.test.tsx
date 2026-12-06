@@ -78,6 +78,28 @@ describe('ProjectCard — AI & automation tab', () => {
 
     const tab = screen.getByRole('button', { name: /projects\.master\.tab\.resources/ });
     await waitFor(() => expect(within(tab).getByText('2')).toHaveClass('project-detail-tab-count'));
+    // The badge counts what « Dans le dépôt » holds: the tab lands there.
+    expect(screen.getByRole('tab', { name: 'projects.instructions.inRepository' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('project-instructions')).toBeNull();
+  });
+
+  it('opens on the instructions that apply when nothing needs handling, read-only, with « Gérer » to the management place (KT-1924)', async () => {
+    const onNavigate = vi.fn();
+    repositoryResources.mockResolvedValue(listing({ resources: [] }));
+    renderCard(onNavigate);
+
+    const applying = await screen.findByRole('tab', { name: 'projects.instructions.applying' });
+    await waitFor(() => expect(repositoryResources).toHaveBeenCalled());
+    expect(applying).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('project-instructions')).toBeInTheDocument();
+    const manage = screen.getByTestId('project-instructions-manage');
+    expect(manage.getAttribute('href')).toMatch(/^\/workflows\/skills\?project=/);
+    fireEvent.click(manage);
+    expect(onNavigate).toHaveBeenCalledWith(expect.stringMatching(/^instructions:/));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'projects.instructions.inRepository' }));
+    expect(screen.queryByTestId('project-instructions')).toBeNull();
+    expect(await screen.findByRole('tab', { name: /tab\.automation/ })).toBeInTheDocument();
   });
 
   it('shows no count when nothing needs a decision', async () => {
@@ -102,6 +124,9 @@ describe('ProjectCard — AI & automation tab', () => {
     }));
     renderCard(onNavigate);
 
+    // KT-1924 — something needs handling in the repository: the tab opens on it.
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'projects.instructions.inRepository' }))
+      .toHaveAttribute('aria-selected', 'true'));
     // "To handle" is per sub-tab: the automation lives under its own tab.
     fireEvent.click(await screen.findByRole('tab', { name: /tab\.automation/ }));
     const toHandle = within(await screen.findByTestId('repository-attention'));

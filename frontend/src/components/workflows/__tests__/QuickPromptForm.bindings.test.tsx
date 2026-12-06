@@ -137,7 +137,7 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
     expect(screen.queryByTestId('qp-bindings')).toBeNull();
   });
 
-  it('renders the bindings block with one toggle per non-empty catalog', () => {
+  it('renders the bindings block with the shared picker, one section per non-empty catalog (KT-1924)', () => {
     wrap(
       <QuickPromptForm
         projects={[]}
@@ -149,12 +149,13 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
       />
     );
     expect(screen.getByTestId('qp-bindings')).toBeInTheDocument();
-    expect(screen.getByTestId('qp-bindings-skills-toggle')).toBeInTheDocument();
-    expect(screen.getByTestId('qp-bindings-profiles-toggle')).toBeInTheDocument();
-    expect(screen.getByTestId('qp-bindings-directives-toggle')).toBeInTheDocument();
+    const picker = screen.getByTestId('qp-bindings-picker');
+    expect(picker.querySelector('[data-section="skills"]')).not.toBeNull();
+    expect(picker.querySelector('[data-section="profiles"]')).not.toBeNull();
+    expect(picker.querySelector('[data-section="directives"]')).not.toBeNull();
   });
 
-  it('opens one section at a time (accordion)', () => {
+  it('one search filters every kind at once', () => {
     wrap(
       <QuickPromptForm
         projects={[]}
@@ -165,12 +166,11 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
         onCancel={() => {}}
       />
     );
-    fireEvent.click(screen.getByTestId('qp-bindings-skills-toggle'));
-    expect(screen.getByTestId('qp-bindings-skills-chips')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('qp-bindings-profiles-toggle'));
-    // Switching sections closes the previous one.
-    expect(screen.queryByTestId('qp-bindings-skills-chips')).toBeNull();
-    expect(screen.getByTestId('qp-bindings-profiles-chips')).toBeInTheDocument();
+    const picker = screen.getByTestId('qp-bindings-picker');
+    fireEvent.change(picker.querySelector('input[type="search"]')!, { target: { value: 'brief' } });
+    expect(picker.querySelector('[data-section="skills"]')).toBeNull();
+    expect(picker.querySelector('[data-section="profiles"]')).toBeNull();
+    expect(screen.getByRole('button', { name: /concise/i })).toBeInTheDocument();
   });
 
   it('forwards the picked skill / profile / directive ids on save', async () => {
@@ -192,13 +192,10 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
     const promptArea = screen.getByPlaceholderText(/Analysez le ticket|Analyse the ticket|Analiza el ticket/i);
     fireEvent.change(promptArea, { target: { value: 'Hello {{name}}' } });
 
-    // Open each section and pick the first chip.
-    fireEvent.click(screen.getByTestId('qp-bindings-skills-toggle'));
+    // Pick one of each kind in the shared picker.
     fireEvent.click(screen.getByRole('button', { name: /Security/i }));
-    fireEvent.click(screen.getByTestId('qp-bindings-profiles-toggle'));
     fireEvent.click(screen.getByRole('button', { name: /Codeur|coder/i }));
-    fireEvent.click(screen.getByTestId('qp-bindings-directives-toggle'));
-    fireEvent.click(screen.getByRole('button', { name: /concise/i }));
+    fireEvent.click(screen.getByRole('button', { name: /concise/i, pressed: false }));
 
     // Save.
     fireEvent.click(screen.getByRole('button', { name: /qp.save|Save|Enregistrer|Guardar/i }));
@@ -230,13 +227,13 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
         onCancel={() => {}}
       />
     );
-    // Counts on the closed toggle reflect prefilled bindings.
-    const skillsToggle = screen.getByTestId('qp-bindings-skills-toggle');
-    const profilesToggle = screen.getByTestId('qp-bindings-profiles-toggle');
-    const directivesToggle = screen.getByTestId('qp-bindings-directives-toggle');
-    expect(skillsToggle.textContent).toMatch(/1/);
-    expect(profilesToggle.textContent).toMatch(/1/);
-    expect(directivesToggle.textContent).toMatch(/1/);
+    // The prefilled bindings read as picked chips, and the block counts them.
+    const picked = screen.getByTestId('qp-bindings-picker').querySelector('[data-section="picked"]') as HTMLElement;
+    expect(picked.querySelectorAll('button')).toHaveLength(3);
+    expect(picked).toHaveTextContent('Security');
+    expect(picked).toHaveTextContent('Codeur');
+    expect(picked).toHaveTextContent('concise');
+    expect(screen.getByTestId('qp-bindings').textContent).toMatch(/3/);
   });
 });
 

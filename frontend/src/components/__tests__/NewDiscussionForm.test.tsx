@@ -1485,7 +1485,8 @@ describe('NewDiscussionForm — skill picker', () => {
       if (!toggle) throw new Error('advanced toggle not rendered yet');
       return toggle;
     }));
-    fireEvent.click(screen.getByText('skills.selectSkills'));
+    // KT-1924 — the shared picker opens with the panel, every kind in one place.
+    expect(screen.getByTestId('context-picker')).toBeInTheDocument();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   };
 
@@ -1493,11 +1494,11 @@ describe('NewDiscussionForm — skill picker', () => {
     fireEvent.focus(screen.getByRole('combobox', { name: 'disc.project' }));
     fireEvent.click(screen.getByRole('option', { name }));
   };
-  const usedSection = () => document.querySelector('[data-section="used"]');
+  const usedSection = () => document.querySelector('[data-section="skills"]');
 
   it('shows the catalog by category before a project is chosen, then the project\'s skills first', async () => {
     await openSkillPicker();
-    expect(usedSection()).toBeNull();
+    expect(screen.queryByText('disc.skillsUsedByProject')).toBeNull();
     expect([...document.querySelectorAll('.skill-picker-group')].map(group => group.getAttribute('data-category')))
       .toEqual(['Language', 'Domain']);
 

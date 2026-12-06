@@ -121,6 +121,18 @@ describe('useKronnNavigate', () => {
     expect(router.state.location.state).toEqual({ preset: { presetId: 'ticket-to-pr', projectId: 'proj-1' } });
   });
 
+  it('opens « Consignes des agents » on a tab, filtered on a project when asked (KT-1924)', async () => {
+    const router = mount(['/projects']);
+
+    await act(async () => latest().toInstructions());
+    expect(router.state.location.pathname).toBe('/workflows/skills');
+    expect(router.state.location.search).toBe('');
+
+    await act(async () => latest().toInstructions('profiles', 'proj-1'));
+    expect(router.state.location.pathname).toBe('/workflows/profiles');
+    expect(router.state.location.search).toBe('?project=proj-1');
+  });
+
   it('opens the Discussions page as it was left, with or without an intent', async () => {
     const router = mount(['/projects']);
 

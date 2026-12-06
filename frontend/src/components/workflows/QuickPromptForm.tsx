@@ -19,10 +19,8 @@ import type {
   ModelTier,
   ModelTiersConfig,
 } from '../../types/generated';
-import { Plus, Save, X, Check, Zap, UserCircle, FileText, ChevronRight } from 'lucide-react';
-import { SkillVariablesBadge } from '../SkillVariablesBadge';
-import SkillVersionPins from '../SkillVersionPins';
-import { skillBaseId } from '../../lib/automationSkills';
+import { Plus, Save, X } from 'lucide-react';
+import { ContextPicker } from '../ContextPicker';
 
 /** Extract {{variable}} names from a template string (includes {{var}} and {{#var}}) */
 function extractVars(template: string): string[] {
@@ -84,7 +82,6 @@ export function QuickPromptForm({
   const [profileIds, setProfileIds] = useState<string[]>(editPrompt?.profile_ids ?? []);
   const [directiveIds, setDirectiveIds] = useState<string[]>(editPrompt?.directive_ids ?? []);
   // Accordion: only one section open at a time, none by default.
-  const [expandedBinding, setExpandedBinding] = useState<'skills' | 'profiles' | 'directives' | null>(null);
   const [saving, setSaving] = useState(false);
   // Race-free guard: `disabled={saving}` is closure-stale between two
   // synchronous clicks, so a fast double-click on Save creates the
@@ -342,125 +339,30 @@ export function QuickPromptForm({
             )}
           </div>
 
-          {skills.length > 0 && (
-            <div className="disc-advanced-section">
-              <button
-                type="button"
-                className="disc-advanced-section-toggle"
-                onClick={() => setExpandedBinding(prev => prev === 'skills' ? null : 'skills')}
-                data-testid="qp-bindings-skills-toggle"
-              >
-                <ChevronRight size={9} className="disc-chevron" data-expanded={expandedBinding === 'skills'} />
-                <Zap size={10} />
-                <span>{t('skills.selectSkills')}</span>
-                {skillIds.length > 0 && <span className="disc-advanced-count">{skillIds.length}</span>}
-              </button>
-              {expandedBinding === 'skills' && (
-                <div className="disc-advanced-chips" data-testid="qp-bindings-skills-chips">
-                  {skills.map(skill => {
-                    const selected = skillIds.some(id => skillBaseId(id) === skill.id);
-                    return (
-                      <button
-                        key={skill.id}
-                        type="button"
-                        className="disc-chip"
-                        data-active={selected}
-                        data-color="accent"
-                        onClick={() => setSkillIds(prev => selected ? prev.filter(id => skillBaseId(id) !== skill.id) : [...prev, skill.id])}
-                        title={skill.description || skill.name}
-                      >
-                        {selected && <Check size={9} />} {skill.name}
-                        <SkillVariablesBadge skill={skill} />
-                      </button>
-                    );
-                  })}
-                  <SkillVersionPins ids={skillIds} catalog={skills} onChange={setSkillIds} />
-                </div>
-              )}
-            </div>
-          )}
-
-          {profiles.length > 0 && (
-            <div className="disc-advanced-section">
-              <button
-                type="button"
-                className="disc-advanced-section-toggle"
-                onClick={() => setExpandedBinding(prev => prev === 'profiles' ? null : 'profiles')}
-                data-testid="qp-bindings-profiles-toggle"
-              >
-                <ChevronRight size={9} className="disc-chevron" data-expanded={expandedBinding === 'profiles'} />
-                <UserCircle size={10} />
-                <span>{t('profiles.select')}</span>
-                {profileIds.length > 0 && <span className="disc-advanced-count">{profileIds.length}</span>}
-              </button>
-              {expandedBinding === 'profiles' && (
-                <div className="disc-advanced-chips" data-testid="qp-bindings-profiles-chips">
-                  <button
-                    type="button"
-                    className="disc-chip"
-                    data-active={profileIds.length === 0}
-                    data-color="purple"
-                    onClick={() => setProfileIds([])}
-                  >
-                    {t('profiles.none')}
-                  </button>
-                  {profiles.map(profile => {
-                    const selected = profileIds.includes(profile.id);
-                    return (
-                      <button
-                        key={profile.id}
-                        type="button"
-                        className="disc-chip"
-                        data-active={selected}
-                        data-color="purple"
-                        onClick={() => setProfileIds(prev => selected ? prev.filter(id => id !== profile.id) : [...prev, profile.id])}
-                        title={profile.role || profile.persona_name || profile.name}
-                        style={selected && profile.color ? { borderColor: profile.color, background: `${profile.color}15`, color: profile.color } : undefined}
-                      >
-                        {selected && <Check size={9} />} {profile.avatar} {profile.persona_name || profile.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {directives.length > 0 && (
-            <div className="disc-advanced-section">
-              <button
-                type="button"
-                className="disc-advanced-section-toggle"
-                onClick={() => setExpandedBinding(prev => prev === 'directives' ? null : 'directives')}
-                data-testid="qp-bindings-directives-toggle"
-              >
-                <ChevronRight size={9} className="disc-chevron" data-expanded={expandedBinding === 'directives'} />
-                <FileText size={10} />
-                <span>{t('directives.title')}</span>
-                {directiveIds.length > 0 && <span className="disc-advanced-count">{directiveIds.length}</span>}
-              </button>
-              {expandedBinding === 'directives' && (
-                <div className="disc-advanced-chips" data-testid="qp-bindings-directives-chips">
-                  {directives.map(directive => {
-                    const selected = directiveIds.includes(directive.id);
-                    return (
-                      <button
-                        key={directive.id}
-                        type="button"
-                        className="disc-chip"
-                        data-active={selected}
-                        data-color="warning"
-                        onClick={() => setDirectiveIds(prev => selected ? prev.filter(id => id !== directive.id) : [...prev, directive.id])}
-                        title={directive.description || directive.name}
-                      >
-                        {selected && <Check size={9} />} {directive.icon} {directive.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          {/* KT-1924 — the shared picker, with the version pin of a picked custom skill. */}
+          <ContextPicker
+            t={t}
+            projectId={projectId || null}
+            projects={projects}
+            chipClassName="disc-chip"
+            testId="qp-bindings-picker"
+            skills={skills.length > 0 ? {
+              catalog: skills,
+              versionPins: true,
+              selectedIds: skillIds,
+              onChange: setSkillIds,
+            } : undefined}
+            profiles={profiles.length > 0 ? {
+              catalog: profiles,
+              selectedIds: profileIds,
+              onChange: setProfileIds,
+            } : undefined}
+            directives={directives.length > 0 ? {
+              catalog: directives,
+              selectedIds: directiveIds,
+              onChange: setDirectiveIds,
+            } : undefined}
+          />
         </div>
       )}
 

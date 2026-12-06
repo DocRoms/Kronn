@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { ExternalLink, Pencil, Settings, Star } from 'lucide-react';
+import { ExternalLink, Pencil, Star } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import SkillHistoryDrawer from './SkillHistoryDrawer';
-import { newTabClickProps } from '../lib/newTabNavigation';
-import { PAGE_PATHS } from '../lib/routes';
 import { projectsUsingSkill, skillOrigin, type RepositorySkillOrigin } from '../lib/automationSkills';
 import { catalogSkillTraits } from '../lib/skillGroups';
 import type { Project, ProjectRepositoryResourceStatus, Skill } from '../types/generated';
@@ -14,6 +12,7 @@ import { SkillGroupBadges } from './SkillGroupBadges';
 import './RepositoryResourceSheets.css';
 import './SkillSheet.css';
 import { SkillVariablesBadge } from './SkillVariablesBadge';
+import { Switch } from './ui/Switch';
 
 type TextView = 'rendered' | 'source';
 
@@ -126,21 +125,45 @@ interface SheetProps extends FavoriteProps {
   security?: ReactNode;
   /** Present for a skill the user wrote; a built-in one cannot be deleted. */
   onDelete?: () => Promise<void>;
-  /** Opens the existing Settings screen. */
-  onOpenSettings?: () => void;
   /** Edits a custom skill in place. */
   onEdit?: () => void;
   onError?: (message: string) => void;
   /** Present for a skill the user wrote: its version history can restore one. */
   onRestored?: () => void;
+  /** KT-1924 — attaches the skill to a project's defaults, or detaches it.
+   *  This sheet is the only place that does. */
+  onToggleAttached?: (projectId: string, attached: boolean) => Promise<void>;
+  /** KT-1924 — the auto-activation of a skill declaring `auto_triggers`
+   *  (moved from Settings). */
+  autoActivation?: { enabled: boolean; onToggle: () => void };
 }
 
 /** The sheet of a skill, read in place: what it is, who uses it, and its
  *  SKILL.md rendered as safe Markdown (never raw HTML) or as source. There is
  *  no launch and no variable here — a skill is read, not run. */
-export function SkillSheet({ skill, projects, usedBy, repository, contentStatus, security, pinned, onTogglePinned, onDelete, onOpenSettings, onEdit, onError, onRestored }: SheetProps) {
+export function SkillSheet({ skill, projects, usedBy, repository, contentStatus, pinned, onTogglePinned, onDelete, onEdit, onError, onRestored, onToggleAttached, autoActivation, security }: SheetProps) {
   const { t } = useT();
   const [view, setView] = useState<TextView>('rendered');
+  // What was just attached or detached, until the page's project list follows.
+  const [attachedOverrides, setAttachedOverrides] = useState<Record<string, boolean>>({});
+  const [attaching, setAttaching] = useState<string | null>(null);
+  const attachedTo = (project: Project) => attachedOverrides[project.id]
+    ?? (project.default_skill_ids ?? []).includes(skill.id);
+  // A skill scoped to one project is offered there only: it attaches there only.
+  const attachable = skill.project_id ? projects.filter(project => project.id === skill.project_id) : projects;
+  const toggleAttached = async (project: Project) => {
+    if (!onToggleAttached) return;
+    const next = !attachedTo(project);
+    setAttaching(project.id);
+    try {
+      await onToggleAttached(project.id, next);
+      setAttachedOverrides(current => ({ ...current, [project.id]: next }));
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAttaching(null);
+    }
+  };
   const users = usedBy ?? projectsUsingSkill(skill.id, projects);
   const sourceUrl = skill.external && skill.source_url && /^https?:\/\//i.test(skill.source_url)
     ? skill.source_url
@@ -184,6 +207,52 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
         </div>
         {skill.description && <p className="skill-sheet-description" data-testid="skill-description">{skill.description}</p>}
 
+        {security && (
+          <section className="skill-sheet-section" data-testid="skill-security">{security}</section>
+        )}
+
+        {onToggleAttached && !repository && (
+          <section className="skill-sheet-section" data-testid="skill-scope">
+            <h3>{t('instructions.skill.scope')}</h3>
+            <p className="skill-sheet-muted">
+              {skill.project_id
+                ? t('instructions.skill.scopeProject', projects.find(project => project.id === skill.project_id)?.name ?? skill.project_id)
+                : t('instructions.skill.scopeAll')}
+            </p>
+            <p className="skill-sheet-muted">{t('skills.projectDefaultsHint')}</p>
+            {attachable.length === 0 ? (
+              <p className="skill-sheet-muted">{t('automation.skill.projectsNone')}</p>
+            ) : (
+              <ul className="instruction-project-list">
+                {attachable.map(project => (
+                  <li key={project.id}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={attachedTo(project)}
+                        disabled={attaching !== null}
+                        onChange={() => void toggleAttached(project)}
+                      />
+                      <span>{project.name}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {skill.auto_triggers && autoActivation && (
+          <section className="skill-sheet-section" data-testid="skill-auto-activation">
+            <Switch
+              label={t('instructions.skill.autoActivation')}
+              checked={autoActivation.enabled}
+              onChange={() => autoActivation.onToggle()}
+              description={t('skills.autoTriggerHint')}
+            />
+          </section>
+        )}
+
         <section className="skill-sheet-section" data-testid="skill-projects">
           <h3>{t('automation.skill.projects')}</h3>
           {users.length === 0 ? (
@@ -194,8 +263,6 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
             </ul>
           )}
         </section>
-
-        {security}
 
         <section className="skill-sheet-section" data-testid="skill-content">
           <div className="skill-sheet-section-head">
@@ -231,16 +298,6 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
             {onEdit && (
               <button type="button" className="skill-sheet-action" onClick={onEdit}>
                 <Pencil size={12} aria-hidden="true" /> {t('skills.edit')}
-              </button>
-            )}
-            {onOpenSettings && (
-              <button
-                type="button"
-                className="skill-sheet-action"
-                {...newTabClickProps(PAGE_PATHS.settings)}
-                onClick={onOpenSettings}
-              >
-                <Settings size={12} aria-hidden="true" /> {t('automation.skill.openSettings')}
               </button>
             )}
             {onDelete && (

@@ -7,8 +7,8 @@ import { ArtifactImportDialog } from '../ArtifactImportDialog';
 import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, withStepTools } from '../../lib/workflowUiUtils';
 import { DelegateSubtasksSummary } from './DelegateSubtasksSummary';
 import { useT } from '../../lib/I18nContext';
-import { offeredToProject, pickedButNotOffered, repositorySkillsOf, skillBaseId } from '../../lib/automationSkills';
-import SkillVersionPins from '../SkillVersionPins';
+import { offeredToProject, repositorySkillsOf } from '../../lib/automationSkills';
+import { ContextPicker } from '../ContextPicker';
 import { workflows as workflowsApi, projects as projectsApi, pages as pagesApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, config as configApi } from '../../lib/api';
 import { ApiCallStepCard, JsonTreeViewer, type ApiPluginOption } from './ApiCallStepCard';
 import { STARTER_TEMPLATES, cloneTemplateSteps } from '../../lib/workflow-templates/chartbeat-top5';
@@ -55,7 +55,7 @@ import { promptNeedsUnboundWorkspace } from '../../lib/ollamaHints';
 import {
   Plus, Loader2, Check, X, ChevronRight, ChevronDown, ChevronUp,
   Clock, GitBranch, Zap, HelpCircle, Settings, Shield,
-  AlertTriangle, UserCircle, FileText, Layers, Send,
+  AlertTriangle, FileText, Layers, Send,
   Info, Hand, RotateCcw, Terminal, Bot, Plug, Braces, Database, Shuffle, Play, Network, Eye, Compass, Columns3,
 } from 'lucide-react';
 import { DecideStepForm } from './DecideStepForm';
@@ -70,7 +70,6 @@ import { WorkflowProjectScopeControl } from './WorkflowProjectScopeControl';
 import { WatchTriggerEditor, TimezoneField } from './WatchTriggerEditor';
 import { watchDraftFrom, buildWatchTrigger, buildCronTrigger } from '../../lib/watchTrigger';
 import '../../pages/WorkflowsPage.css';
-import { SkillVariablesBadge } from '../SkillVariablesBadge';
 
 
 function jsonPathForSource(alias: string): string {
@@ -4466,127 +4465,34 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       <ChevronDown className="wf-agent-context-chevron" size={15} aria-hidden="true" />
                     </summary>
                     <div className="wf-agent-context-body">
-                {/* Skills selector per step */}
-                {offeredSkills.length > 0 && (
-                  <details className="wf-agent-context-group" open={(step.skill_ids?.length ?? 0) > 0 || undefined}>
-                    <summary>
-                      <span><Zap size={12} /> {t('skills.selectSkills')}</span>
-                      <span className="wf-agent-context-count">{step.skill_ids?.length ?? 0}</span>
-                      <ChevronDown size={13} aria-hidden="true" />
-                    </summary>
-                    <div className="wf-agent-context-options">
-                      {[
-                        ...offeredSkills,
-                        ...pickedButNotOffered(step.skill_ids ?? [], offeredSkills, availableSkills, usedSkills),
-                      ].map(skill => {
-                        const ids = step.skill_ids ?? [];
-                        const selected = ids.some(id => skillBaseId(id) === skill.id);
-                        const foreign = !offeredSkills.some(offered => offered.id === skill.id);
-                        return (
-                          <button
-                            key={skill.id}
-                            type="button"
-                            onClick={() => {
-                              const newIds = selected ? ids.filter(id => skillBaseId(id) !== skill.id) : [...ids, skill.id];
-                              updateStep(i, { skill_ids: newIds.length > 0 ? newIds : undefined });
-                            }}
-                            className="wf-chip wf-chip-skill"
-                            data-selected={selected}
-                            data-foreign={foreign || undefined}
-                            title={foreign ? t('skills.otherProject') : skill.name}
-                          >
-                            {selected && <Check size={8} />}
-                            {skill.name}
-                            <SkillVariablesBadge skill={skill} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <SkillVersionPins
-                      ids={step.skill_ids ?? []}
-                      catalog={availableSkills}
-                      onChange={ids => updateStep(i, { skill_ids: ids })}
-                    />
-                  </details>
-                )}
-
-                {/* Profile selector per step (single-select) */}
-                {availableProfiles.length > 0 && (
-                  <details className="wf-agent-context-group" open={(step.profile_ids?.length ?? 0) > 0 || undefined}>
-                    <summary>
-                      <span><UserCircle size={12} /> {t('profiles.select')}</span>
-                      <span className="wf-agent-context-count">{step.profile_ids?.length ?? 0}</span>
-                      <ChevronDown size={13} aria-hidden="true" />
-                    </summary>
-                    <div className="wf-agent-context-options">
-                      <button
-                        type="button"
-                        onClick={() => updateStep(i, { profile_ids: [] })}
-                        className="wf-chip wf-chip-profile-none"
-                        data-selected={!step.profile_ids?.length}
-                      >
-                        {t('profiles.none')}
-                      </button>
-                      {availableProfiles.map(profile => {
-                        const selected = step.profile_ids?.includes(profile.id) ?? false;
-                        return (
-                          <button
-                            key={profile.id}
-                            type="button"
-                            onClick={() => updateStep(i, { profile_ids: selected ? (step.profile_ids ?? []).filter(id => id !== profile.id) : [...(step.profile_ids ?? []), profile.id] })}
-                            className="wf-chip wf-chip-profile"
-                            data-selected={selected}
-                            style={selected ? {
-                              fontWeight: 600,
-                              border: `1px solid ${profile.color || 'rgba(var(--kr-purple-rgb), 0.4)'}`,
-                              background: `${profile.color}15`,
-                              color: profile.color || 'var(--kr-purple-soft)',
-                            } : undefined}
-                            title={profile.role}
-                          >
-                            {selected && <Check size={8} />}
-                            {profile.avatar} {profile.persona_name || profile.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </details>
-                )}
-
-                {/* Directive selector per step (multi-select) */}
-                {availableDirectives.length > 0 && (
-                  <details className="wf-agent-context-group" open={(step.directive_ids?.length ?? 0) > 0 || undefined}>
-                    <summary>
-                      <span><FileText size={12} /> {t('directives.title')}</span>
-                      <span className="wf-agent-context-count">{step.directive_ids?.length ?? 0}</span>
-                      <ChevronDown size={13} aria-hidden="true" />
-                    </summary>
-                    <div className="wf-agent-context-options">
-                      {availableDirectives.map(directive => {
-                        const ids = step.directive_ids ?? [];
-                        const selected = ids.includes(directive.id);
-                        return (
-                          <button
-                            key={directive.id}
-                            type="button"
-                            onClick={() => {
-                              const newIds = selected
-                                ? ids.filter(id => id !== directive.id)
-                                : [...ids, directive.id];
-                              updateStep(i, { directive_ids: newIds });
-                            }}
-                            className="wf-chip wf-chip-directive"
-                            data-selected={selected}
-                            title={directive.name}
-                          >
-                            {selected && <Check size={8} />}
-                            {directive.icon} {directive.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </details>
-                )}
+                {/* KT-1924 — the shared picker: the workflow's project filters
+                    the skills (another project's is never offered, and one
+                    already picked stays to be removed), and a picked custom
+                    skill can be pinned to a version (KT-1447). */}
+                <ContextPicker
+                  t={t}
+                  projectId={projectId || null}
+                  projects={projects}
+                  chipClassName="wf-chip"
+                  testId={`wf-step-context-picker-${i}`}
+                  skills={offeredSkills.length > 0 || (step.skill_ids?.length ?? 0) > 0 ? {
+                    catalog: availableSkills,
+                    usedSkills,
+                    versionPins: true,
+                    selectedIds: step.skill_ids ?? [],
+                    onChange: ids => updateStep(i, { skill_ids: ids.length > 0 ? ids : undefined }),
+                  } : undefined}
+                  profiles={availableProfiles.length > 0 ? {
+                    catalog: availableProfiles,
+                    selectedIds: step.profile_ids ?? [],
+                    onChange: ids => updateStep(i, { profile_ids: ids }),
+                  } : undefined}
+                  directives={availableDirectives.length > 0 ? {
+                    catalog: availableDirectives,
+                    selectedIds: step.directive_ids ?? [],
+                    onChange: ids => updateStep(i, { directive_ids: ids }),
+                  } : undefined}
+                />
                     </div>
                   </details>
                 )}

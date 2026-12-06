@@ -8,7 +8,7 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import { usePersistentSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import { useT } from '../lib/I18nContext';
 import { isWorkflowRunning } from '../lib/runFilters';
-import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections } from '../lib/api';
+import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useApi } from '../hooks/useApi';
@@ -18,7 +18,17 @@ import type {
   AgentType, AgentsConfig, ModelTier, RunStatus, StepResult, QuickPrompt, CreateQuickPromptRequest,
   QuickApi, CreateQuickApiRequest, QuickExec, CreateQuickExecRequest,
   JsonValue, Skill, CreateSkillRequest, UnsafeExecStep, WorkflowStep, PendingApprovalLine, UpdateWorkflowRequest,
+  AgentProfile, Directive, CreateProfileRequest, CreateDirectiveRequest,
 } from '../types/generated';
+import { DirectiveForm, DirectiveSheet, InstructionTabs, ProfileForm, ProfileSheet } from '../components/AgentInstructionSheets';
+import {
+  directiveOrigin,
+  instructionsProjectFromSearch,
+  isInstructionKind,
+  readInstructionFavorites,
+  writeInstructionFavorites,
+  type InstructionKind,
+} from '../lib/agentInstructions';
 import type { CitedObject, ConnectionImportNote, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
@@ -30,6 +40,7 @@ import {
   ToggleLeft, ToggleRight, Star, Trash2,
   Upload, Download, AlertTriangle, Workflow as WorkflowIcon,
   PlugZap, MessageSquareText, TerminalSquare, Sparkles, History, Copy, Circle,
+  UserCircle, FileText,
 } from 'lucide-react';
 import { WatchStatusLine } from '../components/workflows/WatchStatusLine';
 import { QuotaPauseNotice } from '../components/workflows/QuotaPauseControls';
@@ -94,8 +105,6 @@ import {
   SKILL_UPDATED_AT,
   automationSkillEntries,
   isRepositorySkillId,
-  readSkillFavorites,
-  writeSkillFavorites,
   type AutomationSkillEntry,
   type RepositorySkillOrigin,
 } from '../lib/automationSkills';
@@ -173,6 +182,8 @@ type AutomationResource = {
   quickPrompt?: QuickPrompt;
   quickExec?: QuickExec;
   skill?: Skill;
+  profile?: AgentProfile;
+  directive?: Directive;
 };
 
 const AUTOMATION_COLLAPSED_STORAGE_KEY = 'kronn:automationCollapsedSections';
@@ -196,6 +207,8 @@ const AUTOMATION_KIND_ICONS = {
   quickApis: PlugZap,
   quickExecs: TerminalSquare,
   skills: Sparkles,
+  profiles: UserCircle,
+  directives: FileText,
 } as const satisfies Record<AutomationTab, unknown>;
 
 function readCollapsedAutomationSections(): Set<string> {
@@ -314,7 +327,25 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const automationView = useCollectionView('automation', {
     sort: 'name', sorts: AUTOMATION_SORT_LABEL_KEYS.map(([value]) => value),
   });
-  const automationProjectFilter = automationView.view.filters.project ?? 'all';
+  // KT-1924 — « Gérer » on a project page arrives with `?project=<id>`: the
+  // list is filtered on it while the reader stays on « Consignes des agents »,
+  // without overwriting the saved filter of the other Automation tabs.
+  const [arrivalProjectFilter, setArrivalProjectFilter] = useState<string | null>(
+    () => instructionsProjectFromSearch(window.location.search),
+  );
+  // A new address may bring a project; leaving the instruction tabs lets it go.
+  // Adjusted while rendering, when the address or the tab changes.
+  const [arrivalSeen, setArrivalSeen] = useState({ addressToken, tab });
+  if (arrivalSeen.addressToken !== addressToken || arrivalSeen.tab !== tab) {
+    let next = arrivalProjectFilter;
+    if (arrivalSeen.addressToken !== addressToken) {
+      next = instructionsProjectFromSearch(window.location.search) ?? next;
+    }
+    if (arrivalSeen.tab !== tab && !isInstructionKind(tab)) next = null;
+    setArrivalSeen({ addressToken, tab });
+    if (next !== arrivalProjectFilter) setArrivalProjectFilter(next);
+  }
+  const automationProjectFilter = arrivalProjectFilter ?? automationView.view.filters.project ?? 'all';
   const [automationKindFilter, setAutomationKindFilter] = useState<AutomationTab | 'all'>(
     postImprovedQpId ? 'quickPrompts' : 'all',
   );
@@ -420,16 +451,27 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   // directives). Empty-array fallback keeps the form rendering during the
   // first paint before the API resolves.
   const { data: skillsCatalog, refetch: refetchSkills } = useApi(() => skillsApi.list(), []);
+  // KT-1924 — what this page just attached (default skills) or made default
+  // (profile) on a project, until the project list handed by the parent follows.
+  const [projectOverrides, setProjectOverrides] = useState<Record<string, Partial<Pick<Project, 'default_skill_ids' | 'default_profile_id'>>>>({});
+  const liveProjects = useMemo(
+    () => projects.map(project => (projectOverrides[project.id] ? { ...project, ...projectOverrides[project.id] } : project)),
+    [projectOverrides, projects],
+  );
   // KT-921 — the skills a project uses without listing them among its default
   // skills: native ones "Use in Kronn" pointed at, and the ones Kronn published.
   const { data: usedSkillList, hasLoaded: usedSkillsLoaded, error: usedSkillsError } = useApi(() => projectsApi.usedSkills(), []);
   const skillEntries = useMemo(
-    () => automationSkillEntries(skillsCatalog ?? [], projects, usedSkillList ?? []),
-    [projects, skillsCatalog, usedSkillList],
+    () => automationSkillEntries(skillsCatalog ?? [], liveProjects, usedSkillList ?? []),
+    [liveProjects, skillsCatalog, usedSkillList],
   );
   const skillEntryById = useMemo(() => new Map(skillEntries.map(entry => [entry.id, entry])), [skillEntries]);
-  const { data: profilesCatalog } = useApi(() => profilesApi.list(), []);
-  const { data: directivesCatalog } = useApi(() => directivesApi.list(), []);
+  const { data: profilesCatalog, refetch: refetchProfiles } = useApi(() => profilesApi.list(), []);
+  const { data: directivesCatalog, refetch: refetchDirectives } = useApi(() => directivesApi.list(), []);
+  // KT-1924 — the skills declaring `auto_triggers` the operator switched off
+  // (moved from Settings): toggled from the skill's sheet.
+  const { data: disabledAutoSkillList, refetch: refetchDisabledAutoSkills } = useApi(() => autoTriggersApi.listDisabled(), []);
+  const disabledAutoSkills = useMemo(() => new Set(disabledAutoSkillList ?? []), [disabledAutoSkillList]);
   const externalAgentTargets = useMemo<AgentSwitchTarget[]>(() =>
     (externalConnectionList ?? [])
       .filter(isUsableExternalConnection)
@@ -491,16 +533,40 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       ? initialAutomationNavigation.resourceId
       : null,
   );
-  const [skillFavorites, setSkillFavorites] = useState<ReadonlySet<string>>(readSkillFavorites);
-  const toggleSkillFavorite = useCallback((skillId: string) => {
-    setSkillFavorites(current => {
-      const next = new Set(current);
-      if (next.has(skillId)) next.delete(skillId);
-      else next.add(skillId);
-      return next;
+  // KT-1924 — the profile and directive tabs of « Consignes des agents ».
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(
+    initialAutomationNavigation.tab === 'profiles' ? initialAutomationNavigation.resourceId : null,
+  );
+  const [selectedDirectiveId, setSelectedDirectiveId] = useState<string | null>(
+    initialAutomationNavigation.tab === 'directives' ? initialAutomationNavigation.resourceId : null,
+  );
+  const [showCreateProfile, setShowCreateProfile] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<AgentProfile | null>(null);
+  const [showCreateDirective, setShowCreateDirective] = useState(false);
+  const [editingDirective, setEditingDirective] = useState<Directive | null>(null);
+  // Pins work for the three kinds; the backend keeps none for them.
+  const [instructionFavorites, setInstructionFavorites] = useState<Record<InstructionKind, ReadonlySet<string>>>(() => ({
+    skills: readInstructionFavorites('skills'),
+    profiles: readInstructionFavorites('profiles'),
+    directives: readInstructionFavorites('directives'),
+  }));
+  const toggleInstructionFavorite = useCallback((kind: InstructionKind, id: string) => {
+    setInstructionFavorites(current => {
+      const next = new Set(current[kind]);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeInstructionFavorites(kind, next);
+      return { ...current, [kind]: next };
     });
   }, []);
-  useEffect(() => { writeSkillFavorites(skillFavorites); }, [skillFavorites]);
+  const skillFavorites = instructionFavorites.skills;
+  const toggleSkillFavorite = useCallback((skillId: string) => toggleInstructionFavorite('skills', skillId), [toggleInstructionFavorite]);
+  const invalidProfileSelection = Boolean(
+    profilesCatalog && selectedProfileId && !profilesCatalog.some(item => item.id === selectedProfileId),
+  );
+  const invalidDirectiveSelection = Boolean(
+    directivesCatalog && selectedDirectiveId && !directivesCatalog.some(item => item.id === selectedDirectiveId),
+  );
   const invalidWorkflowSelection = Boolean(
     workflowList && selectedId && !workflowList.some(item => item.id === selectedId),
   );
@@ -547,7 +613,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           ? (invalidQuickApiSelection ? null : selectedQuickApiId)
           : tab === 'skills'
             ? (invalidSkillSelection ? null : selectedSkillId)
-            : (invalidQuickExecSelection ? null : selectedQuickExecId);
+            : tab === 'profiles'
+              ? (invalidProfileSelection ? null : selectedProfileId)
+              : tab === 'directives'
+                ? (invalidDirectiveSelection ? null : selectedDirectiveId)
+                : (invalidQuickExecSelection ? null : selectedQuickExecId);
     writeAutomationLastVisit({ tab, resourceId });
     const editingId = tab === 'workflows' ? editingWorkflow?.id ?? pendingEditId : null;
     const editor = tab !== 'workflows' ? null : showCreate ? 'create' : editingId ? 'edit' : null;
@@ -570,7 +640,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           ? invalidQuickApiSelection
           : tab === 'skills'
             ? invalidSkillSelection
-            : invalidQuickExecSelection;
+            : tab === 'profiles'
+              ? invalidProfileSelection
+              : tab === 'directives'
+                ? invalidDirectiveSelection
+                : invalidQuickExecSelection;
     const letGo = previous !== null && previous.tab === tab && previous.resourceId !== null && resourceId === null
       && !editor && unknownToItsList;
     const reason: SelectionReason = previous === null || letGo ? 'restore' : 'change';
@@ -583,6 +657,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     invalidQuickExecSelection,
     invalidQuickPromptSelection,
     invalidSkillSelection,
+    invalidProfileSelection,
+    invalidDirectiveSelection,
     invalidWorkflowSelection,
     onSelectionChange,
     selectedId,
@@ -590,6 +666,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     selectedQuickExecId,
     selectedQuickPromptId,
     selectedSkillId,
+    selectedProfileId,
+    selectedDirectiveId,
     pendingEditId,
     showCreate,
     tab,
@@ -1020,6 +1098,26 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           : `${t(`skills.${skill.category.toLowerCase()}`)} · ${t(skill.is_builtin ? 'skills.builtin' : 'skills.custom')}`,
         icon: skill.icon || '✨', updatedAt: SKILL_UPDATED_AT, skill,
       })),
+      // KT-1924 — profiles and directives have no project scope: a profile is
+      // listed under the projects it is the default of.
+      ...(profilesCatalog ?? []).map(profile => ({
+        id: `profiles:${profile.id}`, resourceId: profile.id, kind: 'profiles' as const,
+        name: profile.persona_name ? `${profile.persona_name} · ${profile.name}` : profile.name,
+        projectId: null,
+        projectIds: liveProjects.filter(project => project.default_profile_id === profile.id).map(project => project.id),
+        pinned: instructionFavorites.profiles.has(profile.id),
+        searchText: `${profile.name} ${profile.persona_name} ${profile.role}`,
+        meta: `${t(`profiles.${profile.category.toLowerCase()}`)} · ${t(profile.is_builtin ? 'profiles.builtin' : 'profiles.custom')}`,
+        icon: profile.avatar || '👤', updatedAt: SKILL_UPDATED_AT, profile,
+      })),
+      ...(directivesCatalog ?? []).map(directive => ({
+        id: `directives:${directive.id}`, resourceId: directive.id, kind: 'directives' as const, name: directive.name,
+        projectId: null,
+        pinned: instructionFavorites.directives.has(directive.id),
+        searchText: `${directive.name} ${directive.description}`,
+        meta: `${t(`directives.${directive.category.toLowerCase()}`)} · ${t(directiveOrigin(directive) === 'personal' ? 'directives.custom' : 'directives.builtin')}`,
+        icon: directive.icon || '📋', updatedAt: SKILL_UPDATED_AT, directive,
+      })),
     ].map(resource => ({ ...resource, lastOpenedAt: automationLastOpened[resource.id] ?? null }));
     // The Recent chip is a history: newest opening first, favorites not pulled up.
     return sortAutomationResources(
@@ -1028,7 +1126,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       automationSortReversed,
       { pinnedFirst: !automationRecentFilter },
     );
-  }, [automationLastOpened, automationRecentFilter, automationSort, automationSortReversed, quickApiList, quickExecList, quickPromptList, skillEntries, skillFavorites, t, workflows]);
+  }, [automationLastOpened, automationRecentFilter, automationSort, automationSortReversed, directivesCatalog, instructionFavorites, liveProjects, profilesCatalog, quickApiList, quickExecList, quickPromptList, skillEntries, skillFavorites, t, workflows]);
+  const selectedProfile = selectedProfileId ? profilesCatalog?.find(item => item.id === selectedProfileId) ?? null : null;
+  const selectedDirective = selectedDirectiveId ? directivesCatalog?.find(item => item.id === selectedDirectiveId) ?? null : null;
   const selectedQuickPrompt = selectedQuickPromptId
     ? quickPromptList?.find(item => item.id === selectedQuickPromptId) ?? null
     : null;
@@ -1070,7 +1170,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   );
   useEffect(() => {
     if (!invalidWorkflowSelection && !invalidQuickPromptSelection
-      && !invalidQuickApiSelection && !invalidQuickExecSelection && !invalidSkillSelection) return;
+      && !invalidQuickApiSelection && !invalidQuickExecSelection && !invalidSkillSelection
+      && !invalidProfileSelection && !invalidDirectiveSelection) return;
     const timeoutId = window.setTimeout(() => {
       if (invalidWorkflowSelection) {
         setSelectedId(null);
@@ -1080,9 +1181,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       if (invalidQuickApiSelection) setSelectedQuickApiId(null);
       if (invalidQuickExecSelection) setSelectedQuickExecId(null);
       if (invalidSkillSelection) setSelectedSkillId(null);
+      if (invalidProfileSelection) setSelectedProfileId(null);
+      if (invalidDirectiveSelection) setSelectedDirectiveId(null);
     }, 0);
     return () => window.clearTimeout(timeoutId);
   }, [
+    invalidProfileSelection,
+    invalidDirectiveSelection,
     invalidQuickApiSelection,
     invalidQuickExecSelection,
     invalidQuickPromptSelection,
@@ -1408,6 +1513,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       } else if (target.tab === 'quickPrompts') setSelectedQuickPromptId(target.resourceId);
       else if (target.tab === 'quickApis') setSelectedQuickApiId(target.resourceId);
       else if (target.tab === 'quickExecs') setSelectedQuickExecId(target.resourceId);
+      else if (target.tab === 'profiles') setSelectedProfileId(target.resourceId);
+      else if (target.tab === 'directives') setSelectedDirectiveId(target.resourceId);
       else setSelectedSkillId(target.resourceId);
     }, 0);
     return () => {
@@ -1770,12 +1877,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       case 'quickExecs': await quickExecsApi.delete(resource.resourceId); break;
       // Only a skill the user wrote is offered for deletion (see `deletable`).
       case 'skills': await skillsApi.delete(resource.resourceId); break;
+      case 'profiles': await profilesApi.delete(resource.resourceId); break;
+      case 'directives': await directivesApi.delete(resource.resourceId); break;
     }
   }, []);
-  /** A built-in skill cannot be deleted, and neither can one that lives in a
-   *  repository (nothing of it is in Kronn to delete): it gets no delete entry
-   *  and no selection box, so a bulk delete never picks it up. */
-  const deletable = (resource: AutomationResource) => !resource.skill?.is_builtin && !resource.repository;
+  /** A built-in skill, profile or directive cannot be deleted, and neither can
+   *  a skill that lives in a repository (nothing of it is in Kronn to delete):
+   *  it gets no delete entry and no selection box, so a bulk delete never picks
+   *  it up. */
+  const deletable = (resource: AutomationResource) => !resource.skill?.is_builtin && !resource.repository
+    && !resource.profile?.is_builtin && !resource.directive?.is_builtin;
 
   const handleDelete = async (id: string) => {
     // The red trash button once fired straight away — one mis-click destroyed
@@ -1854,6 +1965,66 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setEditingSkill(null);
     if (saved?.id) setSelectedSkillId(saved.id);
     refetchSkills();
+  };
+
+  // KT-1924 — profiles and directives: one form for create and edit.
+  const handleSaveProfile = async (request: CreateProfileRequest) => {
+    let saved = editingProfile
+      ? await profilesApi.update(editingProfile.id, request)
+      : await profilesApi.create(request);
+    // The backend lays its first-name overrides over every profile, custom ones
+    // included, and `update` leaves them: a custom profile renamed through the
+    // former Settings editor would keep its old first name. A changed first name
+    // is written to the override too (an empty one removes it).
+    const personaName = request.persona_name ?? '';
+    if (editingProfile && personaName !== editingProfile.persona_name) {
+      saved = await profilesApi.updatePersonaName(editingProfile.id, personaName) ?? saved;
+    }
+    setShowCreateProfile(false);
+    setEditingProfile(null);
+    if (saved?.id) setSelectedProfileId(saved.id);
+    refetchProfiles();
+    // Every surface listing profiles reads them again (NewDiscussionForm, …).
+    window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
+  };
+  const handleSaveProfilePersonaName = async (personaName: string) => {
+    if (!editingProfile) return;
+    await profilesApi.updatePersonaName(editingProfile.id, personaName);
+    setEditingProfile(null);
+    refetchProfiles();
+    window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
+  };
+  const handleSaveDirective = async (request: CreateDirectiveRequest) => {
+    const saved = editingDirective
+      ? await directivesApi.update(editingDirective.id, request)
+      : await directivesApi.create(request);
+    setShowCreateDirective(false);
+    setEditingDirective(null);
+    if (saved?.id) setSelectedDirectiveId(saved.id);
+    refetchDirectives();
+  };
+  const toggleAutoActivation = async (skillId: string) => {
+    try {
+      await autoTriggersApi.toggle(skillId);
+      // The composer reads the same list: it follows without a reload.
+      window.dispatchEvent(new CustomEvent('kronn:auto-trigger-changed'));
+    } catch (e) {
+      toastProp?.(t('skills.autoToggleFailed'), 'error');
+      console.warn('toggle auto-trigger failed:', e);
+    }
+    refetchDisabledAutoSkills();
+  };
+  const toggleSkillAttached = async (projectId: string, skillId: string, attached: boolean) => {
+    const project = liveProjects.find(candidate => candidate.id === projectId);
+    const current = project?.default_skill_ids ?? [];
+    const next = attached ? [...new Set([...current, skillId])] : current.filter(id => id !== skillId);
+    await projectsApi.setDefaultSkills(projectId, next);
+    setProjectOverrides(overrides => ({ ...overrides, [projectId]: { ...overrides[projectId], default_skill_ids: next } }));
+    toastProp?.(t(attached ? 'instructions.skill.attached' : 'instructions.skill.detached', project?.name ?? projectId), 'success');
+  };
+  const setProjectDefaultProfile = async (projectId: string, profileId: string | null) => {
+    await projectsApi.setDefaultProfile(projectId, profileId);
+    setProjectOverrides(overrides => ({ ...overrides, [projectId]: { ...overrides[projectId], default_profile_id: profileId } }));
   };
 
   const handleSaveQE = async (request: CreateQuickExecRequest) => {
@@ -2411,6 +2582,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setEditingQE(null);
     setShowCreateSkill(false);
     setEditingSkill(null);
+    setShowCreateProfile(false);
+    setEditingProfile(null);
+    setShowCreateDirective(false);
+    setEditingDirective(null);
   };
 
   const openAutomationCreation = (kind: AutomationTab) => {
@@ -2422,11 +2597,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setSelectedQuickApiId(null);
     setSelectedQuickExecId(null);
     setSelectedSkillId(null);
+    setSelectedProfileId(null);
+    setSelectedDirectiveId(null);
     setTab(kind);
     if (kind === 'workflows') setShowCreate(true);
     else if (kind === 'quickPrompts') setShowCreateQP(true);
     else if (kind === 'quickApis') setShowCreateQA(true);
     else if (kind === 'quickExecs') setShowCreateQE(true);
+    else if (kind === 'profiles') setShowCreateProfile(true);
+    else if (kind === 'directives') setShowCreateDirective(true);
     else setShowCreateSkill(true);
   };
 
@@ -2444,6 +2623,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       setSelectedQuickPromptId(null);
     } else if (kind === 'skills') {
       setSelectedSkillId(null);
+    } else if (kind === 'profiles') {
+      setSelectedProfileId(null);
+    } else if (kind === 'directives') {
+      setSelectedDirectiveId(null);
     } else {
       setSelectedQuickExecId(null);
     }
@@ -2506,6 +2689,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       openQuickExec(resource.quickExec);
     } else if (resource.skill) {
       openSkill(resource.skill);
+    } else if (resource.profile) {
+      clearAutomationEditors();
+      setTab('profiles');
+      setSelectedProfileId(resource.profile.id);
+    } else if (resource.directive) {
+      clearAutomationEditors();
+      setTab('directives');
+      setSelectedDirectiveId(resource.directive.id);
     }
   };
 
@@ -2518,9 +2709,19 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const totalAutomationResources = listedAutomationResources.length;
   const automationHasSelection = Boolean(
     selectedId || selectedQuickApiId || selectedQuickPromptId || selectedQuickExecId || selectedSkillId
+      || selectedProfileId || selectedDirectiveId
       || showCreate || editingWorkflow || showCreateQA || editingQA
-      || showCreateQP || editingQP || showCreateQE || editingQE,
+      || showCreateQP || editingQP || showCreateQE || editingQE
+      || showCreateProfile || editingProfile || showCreateDirective || editingDirective,
   );
+  // KT-1924 — the three tabs of « Consignes des agents » head the viewer on any of them.
+  const instructionKind: InstructionKind | null = isInstructionKind(tab) ? tab : null;
+  const instructionCounts = {
+    // Every skill, the ones no project uses included: what the tab manages.
+    skills: skillEntries.length,
+    profiles: (profilesCatalog ?? []).length,
+    directives: (directivesCatalog ?? []).length,
+  };
   const automationFilters: AutomationFilters = {
     kind: automationKindFilter,
     pinned: automationPinnedFilter,
@@ -2558,8 +2759,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   ];
   const automationFilterValues: Record<string, string> = { ...automationView.view.filters };
   if (automationKindFilter !== 'all') automationFilterValues.kind = automationKindFilter;
+  if (arrivalProjectFilter === 'all') delete automationFilterValues.project;
+  else if (arrivalProjectFilter) automationFilterValues.project = arrivalProjectFilter;
   const setAutomationFilterValue = (id: string, value: string) => {
     if (id === 'kind') selectAutomationKindFilter((value || 'all') as AutomationKindFilter);
+    // While an arrival's project holds, a new project choice stays with it:
+    // the saved filter of the other tabs is left as it was.
+    else if (id === 'project' && arrivalProjectFilter) setArrivalProjectFilter(value || 'all');
     else automationView.setFilter(id, value);
   };
   // Project groups are listed by name; the resources are already sorted.
@@ -2570,7 +2776,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     : tab === 'quickApis' && selectedQuickApiId ? `quickApis:${selectedQuickApiId}`
       : tab === 'quickPrompts' && selectedQuickPromptId ? `quickPrompts:${selectedQuickPromptId}`
         : tab === 'quickExecs' && selectedQuickExecId ? `quickExecs:${selectedQuickExecId}`
-          : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}` : null;
+          : tab === 'skills' && selectedSkillId ? `skills:${selectedSkillId}`
+            : tab === 'profiles' && selectedProfileId ? `profiles:${selectedProfileId}`
+              : tab === 'directives' && selectedDirectiveId ? `directives:${selectedDirectiveId}` : null;
   const kindName = (kind: AutomationTab) => t(AUTOMATION_KIND_LABEL_KEYS[kind]);
   const refetchAutomations = () => {
     refetch();
@@ -2578,6 +2786,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     refetchQA();
     refetchQE();
     refetchSkills();
+    refetchProfiles();
+    refetchDirectives();
   };
   // KT-1895 — a delete asks first, from the selection bar or a row's menu.
   const automationDeleteConfirm = (items: AutomationResource[]) => ({
@@ -2605,6 +2815,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     else if (resource.quickPrompt) void toggleQuickFavorite('quickPrompts', resource.quickPrompt.id, resource.quickPrompt.pinned, quickPromptsApi.setPinned, refetchQP);
     else if (resource.quickExec) void toggleQuickFavorite('quickExecs', resource.quickExec.id, resource.quickExec.pinned, quickExecsApi.setPinned, refetchQE);
     else if (resource.skill) toggleSkillFavorite(resource.skill.id);
+    else if (resource.profile) toggleInstructionFavorite('profiles', resource.profile.id);
+    else if (resource.directive) toggleInstructionFavorite('directives', resource.directive.id);
   };
   const copyAutomationId = (id: string) => {
     void Promise.resolve()
@@ -2804,6 +3016,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       />
 
       <section className="automation-viewer">
+      {instructionKind && (
+        <InstructionTabs active={instructionKind} counts={instructionCounts} onSelect={selectAutomationKind} />
+      )}
       {/* KT-1897 — with nothing open, creating is the viewer's one primary; the gallery of the kind stays under it. */}
       {!automationHasSelection && !showCreateSkill && !editingSkill && <EmptyState
         kind="nothingSelected"
@@ -2904,6 +3119,24 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               >
                 <Sparkles size={18} />
                 <span><strong>{t('skills.new')}</strong><small>{t('skills.newHint')}</small></span>
+              </button>
+              <button
+                type="button"
+                className="automation-action-option"
+                aria-label={t('instructions.profile.newTitle')}
+                onClick={() => openAutomationCreation('profiles')}
+              >
+                <UserCircle size={18} />
+                <span><strong>{t('instructions.profile.newTitle')}</strong><small>{t('instructions.profile.formHint')}</small></span>
+              </button>
+              <button
+                type="button"
+                className="automation-action-option"
+                aria-label={t('instructions.directive.newTitle')}
+                onClick={() => openAutomationCreation('directives')}
+              >
+                <FileText size={18} />
+                <span><strong>{t('instructions.directive.newTitle')}</strong><small>{t('instructions.directive.formHint')}</small></span>
               </button>
               <button
                 type="button"
@@ -4628,12 +4861,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               <SkillSheet
                 key={selectedSkill.id}
                 skill={selectedSkill}
-                projects={projects}
-                usedBy={projects.filter(project => selectedSkillEntry.projectIds.includes(project.id))}
+                projects={liveProjects}
+                usedBy={liveProjects.filter(project => selectedSkillEntry.projectIds.includes(project.id))}
                 pinned={skillFavorites.has(selectedSkill.id)}
                 onTogglePinned={() => toggleSkillFavorite(selectedSkill.id)}
                 security={<SkillSecuritySection skillId={selectedSkill.id} refreshKey={selectedSkill.content} />}
-                onOpenSettings={onNavigateSettings}
+                onToggleAttached={(projectId, attached) => toggleSkillAttached(projectId, selectedSkill.id, attached)}
+                autoActivation={{
+                  enabled: !disabledAutoSkills.has(selectedSkill.id),
+                  onToggle: () => { void toggleAutoActivation(selectedSkill.id); },
+                }}
                 onEdit={selectedSkill.is_builtin ? undefined : () => setEditingSkill(selectedSkill)}
                 onError={message => toastProp?.(message, 'error')}
                 onRestored={() => { refetchSkills(); }}
@@ -4670,6 +4907,66 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ═══ PROFILES TAB (KT-1924) ═══ one detail, one form for create and edit. */}
+      {tab === 'profiles' && (
+        <div>
+          {showCreateProfile || editingProfile ? (
+            <ProfileForm
+              key={editingProfile?.id ?? 'new'}
+              editProfile={editingProfile ?? undefined}
+              onSave={handleSaveProfile}
+              onSavePersonaName={handleSaveProfilePersonaName}
+              onCancel={() => { setShowCreateProfile(false); setEditingProfile(null); }}
+            />
+          ) : selectedProfile ? (
+            <ProfileSheet
+              key={selectedProfile.id}
+              profile={selectedProfile}
+              projects={liveProjects}
+              pinned={instructionFavorites.profiles.has(selectedProfile.id)}
+              onTogglePinned={() => toggleInstructionFavorite('profiles', selectedProfile.id)}
+              onEdit={() => setEditingProfile(selectedProfile)}
+              onSetDefault={setProjectDefaultProfile}
+              onError={message => toastProp?.(message, 'error')}
+              onDelete={selectedProfile.is_builtin ? undefined : async () => {
+                await profilesApi.delete(selectedProfile.id);
+                setSelectedProfileId(null);
+                refetchProfiles();
+                window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
+              }}
+            />
+          ) : null}
+        </div>
+      )}
+
+      {/* ═══ DIRECTIVES TAB (KT-1924) ═══ */}
+      {tab === 'directives' && (
+        <div>
+          {showCreateDirective || editingDirective ? (
+            <DirectiveForm
+              key={editingDirective?.id ?? 'new'}
+              editDirective={editingDirective ?? undefined}
+              onSave={handleSaveDirective}
+              onCancel={() => { setShowCreateDirective(false); setEditingDirective(null); }}
+            />
+          ) : selectedDirective ? (
+            <DirectiveSheet
+              key={selectedDirective.id}
+              directive={selectedDirective}
+              pinned={instructionFavorites.directives.has(selectedDirective.id)}
+              onTogglePinned={() => toggleInstructionFavorite('directives', selectedDirective.id)}
+              onEdit={selectedDirective.is_builtin ? undefined : () => setEditingDirective(selectedDirective)}
+              onError={message => toastProp?.(message, 'error')}
+              onDelete={selectedDirective.is_builtin ? undefined : async () => {
+                await directivesApi.delete(selectedDirective.id);
+                setSelectedDirectiveId(null);
+                refetchDirectives();
+              }}
+            />
+          ) : null}
         </div>
       )}
 

@@ -14,6 +14,7 @@ import { useLocationIntent } from './useLocationIntent';
 
 type AutomationParams = {
   workflowId?: string; runId?: string; qpId?: string; qaId?: string; qeId?: string; skillId?: string;
+  profileId?: string; directiveId?: string;
 };
 
 export function WorkflowsRoute() {
@@ -25,7 +26,8 @@ export function WorkflowsRoute() {
   const { pathname } = location;
   const params = useParams<AutomationParams>();
   const tab = automationTabFromPath(pathname);
-  const resourceId = params.workflowId ?? params.qpId ?? params.qaId ?? params.qeId ?? params.skillId ?? null;
+  const resourceId = params.workflowId ?? params.qpId ?? params.qaId ?? params.qeId ?? params.skillId
+    ?? params.profileId ?? params.directiveId ?? null;
   const runId = params.runId ?? null;
   // `/workflows/new` and `/workflows/<id>/edit`: the workflow wizard has the pane.
   const editor = automationEditorFromPath(pathname);

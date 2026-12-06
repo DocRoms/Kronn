@@ -16,19 +16,19 @@ import { prefersReducedMotion } from '../components/settings/useSubPageBand';
 import { useKonamiCode } from '../hooks/useKonamiCode';
 import { version as appVersion } from '../../package.json';
 import { ApiCallLogsPage } from './ApiCallLogsPage';
-import { config as configApi, skills as skillsApi, directives as directivesApi, autoTriggersApi, health as healthApi } from '../lib/api';
+import { config as configApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, health as healthApi } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { useT } from '../lib/I18nContext';
 import { UI_LOCALES } from '../lib/i18n';
-import type { AgentDetection, AgentsConfig, Project, Skill, Directive } from '../types/generated';
+import type { AgentDetection, AgentsConfig, Project } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import {
   MessageSquare, Cpu, Zap, AlertTriangle, Save,
-  HardDrive, Plus, Trash2, Pencil, Download, Upload, Check,
+  HardDrive, Plus, Trash2, Download, Upload, Check,
   RefreshCw, X, Eye, EyeOff,
-  Layers, FolderSearch, Filter, FileText,
+  Layers, FolderSearch, Filter, ArrowRight,
   Shield, Globe, Copy, Server, Mic, Volume2, HelpCircle, ChevronRight,
-  Sun, Moon, Monitor, Terminal, Heart, Key, ExternalLink, Gamepad2,
+  Sun, Moon, Monitor, Terminal, Heart, Key, Gamepad2,
   Minimize2, Maximize2, Maximize, Settings2, Palette,
 } from 'lucide-react';
 import { userError } from '../lib/userError';
@@ -48,41 +48,9 @@ import { useTheme, type ThemeMode } from '../lib/ThemeContext';
 import { useLayoutDensity } from '../lib/layoutDensity';
 import { AgentsSection } from '../components/settings/AgentsSection';
 import { DefaultDocsDirSetting } from '../components/DefaultDocsDirSetting';
-import { CapabilityOriginBadge, type CapabilityOrigin } from '../components/settings/CapabilityOriginBadge';
 import { HostDiscoverySection } from '../components/settings/HostDiscoverySection';
 import { TourProgressCta } from '../components/tour/TourProgressCta';
 import { clearTourProgress } from '../components/tour/tourProgress';
-
-/** 0.7+ — Render a description paragraph and visually separate the optional
- *  attribution suffix ("Adapted from <url> (<license>).") so the user sees
- *  upstream attribution without having to read the description carefully.
- *  Used for skill cards AND directive cards (Caveman + vendored skills).
- *  No-op when the description doesn't end with the Adapted-from pattern.
- */
-const ATTRIBUTION_RE = /\s*Adapted from [^\s]+ \([^)]+\)\.\s*$/;
-function AttributedDescription({ text, className }: { text: string; className?: string }) {
-  const match = text.match(ATTRIBUTION_RE);
-  if (!match) {
-    return <div className={className}>{text}</div>;
-  }
-  const main = text.replace(ATTRIBUTION_RE, '').trim();
-  const attribution = match[0].trim();
-  return (
-    <div className={className}>
-      {main && <div>{main}</div>}
-      <div
-        style={{
-          fontStyle: 'italic',
-          opacity: 0.7,
-          fontSize: '0.92em',
-          marginTop: main ? 8 : 0,
-        }}
-      >
-        {attribution}
-      </div>
-    </div>
-  );
-}
 
 import { IdentitySection } from '../components/settings/IdentitySection';
 import { RecoverySection } from '../components/settings/RecoverySection';
@@ -92,7 +60,6 @@ import { AntiHallucSection } from '../components/settings/AntiHallucSection';
 import { TimezoneSetting } from '../components/settings/TimezoneSetting';
 import { PublicationCredentialsSection } from '../components/settings/PublicationCredentialsSection';
 import { ContinualLearningSection } from '../components/settings/ContinualLearningSection';
-import { ProfilesSection } from '../components/settings/ProfilesSection';
 import { UsageSection } from '../components/settings/UsageSection';
 import { DbUsageChart } from '../components/settings/DbUsageChart';
 import { DiskSection } from '../components/settings/DiskSection';
@@ -111,7 +78,7 @@ import { MatrixText } from '../components/MatrixText';
 import { KronnMark } from '../components/KronnMark';
 import './SettingsPage.css';
 import { safeGetItem } from '../lib/safeStorage';
-import { SkillVariablesBadge } from '../components/SkillVariablesBadge';
+import { INSTRUCTION_KINDS, instructionsPath, type InstructionKind } from '../lib/agentInstructions';
 
 const KRONN_REPOSITORY_URL = 'https://github.com/DocRoms/Kronn';
 const KRONN_RELEASES_URL = `${KRONN_REPOSITORY_URL}/releases`;
@@ -216,6 +183,8 @@ interface SettingsPageProps {
   onAnchorFollowed?: (anchorId: string) => void;
   /** A plain click on the Design system link: its sub-page, in this tab. */
   onOpenDesignSystem?: () => void;
+  /** KT-1924 — a plain click on a link to Automation › « Consignes des agents ». */
+  onOpenInstructions?: (kind: InstructionKind) => void;
   /** The anchor an arrival on `/config/<sub-page>#<anchor>` brings into view
    *  (the route scrolls to it), renewed by `arrivalToken` on every arrival:
    *  its fold opens and its heading takes the focus. */
@@ -230,6 +199,8 @@ interface SettingsPageProps {
    *  address, as an arrival. Without it the page switches by itself. */
   onOpenAnchor?: (anchor: string) => void;
 }
+
+const INSTRUCTION_TAB_LABELS = { skills: 'wf.tabSkills', profiles: 'wf.tabProfiles', directives: 'wf.tabDirectives' } as const;
 
 export function SettingsPage({
   agents,
@@ -248,6 +219,7 @@ export function SettingsPage({
   modelTierTarget = null,
   onAnchorFollowed,
   onOpenDesignSystem,
+  onOpenInstructions,
   arrivalAnchor = null,
   arrivalToken,
   onModelTierTargetConsumed,
@@ -275,11 +247,6 @@ export function SettingsPage({
   const [secretCode, setSecretCode] = useState('');
   const [secretSubmitting, setSecretSubmitting] = useState(false);
 
-  // 0.7+ — "See more" toggle for skill / directive content (mirror of the
-  // Profile persona_prompt expand pattern). One id at a time, otherwise
-  // the page becomes a scroll wall of full markdown bodies.
-  const [expandedSkillId, setExpandedSkillId] = useState<string | null>(null);
-  const [expandedDirectiveId, setExpandedDirectiveId] = useState<string | null>(null);
 
   // The Secret Code row is hidden by default — it reveals itself when
   // the user enters the Konami code (↑↑↓↓←→←→BA) anywhere on the page.
@@ -318,7 +285,7 @@ export function SettingsPage({
 
       // Tell every consumer of the profile list to refetch — Batman is
       // now visible via GET /api/profiles. NewDiscussionForm, ChatHeader,
-      // WorkflowWizard, and ProfilesSection all listen to this event.
+      // WorkflowWizard, and Automation › « Consignes des agents » all listen to this event.
       const profileUnlocks = unlocks.filter(u => u.kind === 'profile');
       if (profileUnlocks.length > 0) {
         window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
@@ -433,54 +400,14 @@ export function SettingsPage({
     onAnchorFollowed?.(RETENTION_FOCUS_TARGET);
   }, [onAnchorFollowed]);
   const [configAccordion, setConfigAccordion] = useState<Set<string>>(() => new Set());
-  const [capabilityOriginFilter, setCapabilityOriginFilter] = useState<CapabilityOrigin | 'all'>('all');
-  const [capabilityTypeFilter, setCapabilityTypeFilter] = useState<'all' | 'skill' | 'profile' | 'directive'>('all');
   const toggleAccordion = (id: string) => setConfigAccordion(prev => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
-  // Operator opt-out list for skill auto-activation. Populated at mount
-  // and kept in sync after each toggle — ChatInput listens to the same
-  // window event so it picks up the change without a page reload.
-  const [disabledAutoSkills, setDisabledAutoSkills] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    autoTriggersApi.listDisabled()
-      .then(ids => setDisabledAutoSkills(new Set(ids)))
-      .catch(e => console.warn('load disabled auto-skills:', e));
-  }, []);
-  const toggleAutoTrigger = async (skillId: string) => {
-    try {
-      const nowDisabled = await autoTriggersApi.toggle(skillId);
-      setDisabledAutoSkills(prev => {
-        const next = new Set(prev);
-        if (nowDisabled) next.add(skillId); else next.delete(skillId);
-        return next;
-      });
-      window.dispatchEvent(new CustomEvent('kronn:auto-trigger-changed'));
-    } catch (e) {
-      console.warn('toggle auto-trigger failed:', e);
-      toast(t('skills.autoToggleFailed'), 'error');
-    }
-  };
-  const [showCreateSkill, setShowCreateSkill] = useState(false);
-  // Non-null when editing an existing custom skill — same form, different submit
-  // target. Cleared when the form closes.
-  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
-  const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillDesc, setNewSkillDesc] = useState('');
-  const [newSkillIcon, setNewSkillIcon] = useState('Star');
-  const [newSkillCategory, setNewSkillCategory] = useState<'Language' | 'Domain' | 'Business'>('Language');
-  const [newSkillContent, setNewSkillContent] = useState('');
-  const [availableDirectives, setAvailableDirectives] = useState<Directive[]>([]);
-  const [showCreateDirective, setShowCreateDirective] = useState(false);
-  const [newDirectiveName, setNewDirectiveName] = useState('');
-  const [newDirectiveDesc, setNewDirectiveDesc] = useState('');
-  const [newDirectiveIcon, setNewDirectiveIcon] = useState('📋');
-  const [newDirectiveCategory, setNewDirectiveCategory] = useState<'Output' | 'Language'>('Output');
-  const [newDirectiveContent, setNewDirectiveContent] = useState('');
-  const [newDirectiveConflicts, setNewDirectiveConflicts] = useState('');
+  // KT-1924 — how many skills, profiles and directives there are, for the
+  // pointer to the one place they are managed in (absent while unread).
+  const [instructionCounts, setInstructionCounts] = useState<Partial<Record<InstructionKind, number>>>({});
 
   const [serverDomain, setServerDomain] = useState('');
   const [serverMaxAgents, setServerMaxAgents] = useState(5);
@@ -556,18 +483,17 @@ export function SettingsPage({
   useApi(() => configApi.getScanIgnore().then(p => { if (p) setScanIgnore(p); return p; }), []);
 
   useEffect(() => {
-    skillsApi.list().then(setAvailableSkills).catch(() => {});
-    directivesApi.list().then(setAvailableDirectives).catch(() => {});
+    let live = true;
+    const count = (kind: InstructionKind, read: () => Promise<readonly unknown[]>) => {
+      Promise.resolve().then(read)
+        .then(list => { if (live) setInstructionCounts(current => ({ ...current, [kind]: list.length })); })
+        .catch(() => {});
+    };
+    count('skills', () => skillsApi.list());
+    count('profiles', () => profilesApi.list());
+    count('directives', () => directivesApi.list());
+    return () => { live = false; };
   }, []);
-
-  const filteredSkills = availableSkills.filter(skill => {
-    const origin: CapabilityOrigin = skill.external ? 'external' : skill.is_builtin ? 'kronn' : 'personal';
-    return capabilityOriginFilter === 'all' || capabilityOriginFilter === origin;
-  });
-  const filteredDirectives = availableDirectives.filter(directive => {
-    const origin: CapabilityOrigin = directive.source_url ? 'external' : directive.is_builtin ? 'kronn' : 'personal';
-    return capabilityOriginFilter === 'all' || capabilityOriginFilter === origin;
-  });
 
   // KT-1923 — each section of Settings by its anchor; the sub-pages place
   // them in the order of `SETTINGS_SECTIONS`. The parts of the agents section
@@ -776,544 +702,33 @@ export function SettingsPage({
           <p className="set-hint">{t('config.capabilitiesHint')}</p>
         </div>
 
-        <div className="set-capabilities-group" data-kind="agent">
+        {/* KT-1924 — skills, profiles and directives are created and edited
+            in one place, Automation › « Consignes des agents »: here, how
+            many there are and the way there. */}
+        <div className="set-capabilities-group" data-kind="agent" data-testid="settings-instructions-pointer">
           <div className="set-capabilities-group-head">
             <div className="set-capabilities-group-icon"><Layers size={15} /></div>
             <div>
-              <div className="set-capabilities-group-title">{t('config.agentSkillsGroup')}</div>
-              <p className="set-capabilities-group-hint">{t('config.agentSkillsGroupHint')}</p>
+              <div className="set-capabilities-group-title">{t('instructions.title')}</div>
+              <p className="set-capabilities-group-hint">{t('instructions.settingsHint')}</p>
             </div>
           </div>
-
-          <div className="set-capability-filters">
-            <div className="set-capability-filter-group" role="group" aria-label={t('config.capabilityOriginFilter')}>
-              <span className="set-capability-filter-label">{t('config.capabilityOriginFilter')}</span>
-              {(['all', 'kronn', 'personal', 'external'] as const).map(origin => (
-                <button
-                  key={origin}
-                  type="button"
-                  className="set-capability-filter-btn"
-                  data-active={capabilityOriginFilter === origin}
-                  onClick={() => setCapabilityOriginFilter(origin)}
+          <ul className="set-instruction-links">
+            {INSTRUCTION_KINDS.map(kind => (
+              <li key={kind}>
+                <AppLink
+                  to={instructionsPath(kind)}
+                  onNavigate={onOpenInstructions ? () => onOpenInstructions(kind) : undefined}
+                  className="set-instruction-link"
+                  data-kind={kind}
                 >
-                  {t(`config.capabilityOrigin.${origin}`)}
-                </button>
-              ))}
-            </div>
-            <div className="set-capability-filter-group" role="group" aria-label={t('config.capabilityTypeFilter')}>
-              <span className="set-capability-filter-label">{t('config.capabilityTypeFilter')}</span>
-              {(['all', 'skill', 'profile', 'directive'] as const).map(type => (
-                <button
-                  key={type}
-                  type="button"
-                  className="set-capability-filter-btn"
-                  data-active={capabilityTypeFilter === type}
-                  onClick={() => setCapabilityTypeFilter(type)}
-                >
-                  {t(`config.capabilityType.${type}`)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-        {/* Skills accordion */}
-        {(capabilityTypeFilter === 'all' || capabilityTypeFilter === 'skill') && (
-        <div className="set-accordion-section" id="settings-skills">
-          <button className="set-accordion-header" onClick={() => toggleAccordion('skills')} aria-expanded={configAccordion.has('skills')}>
-            <ChevronRight size={12} className="set-accordion-chevron" data-expanded={configAccordion.has('skills')} />
-            <Zap size={14} className="text-accent" />
-            <span className="font-semibold text-base">{t('skills.title')}</span>
-            <span className="set-accordion-count">{filteredSkills.length}</span>
-          </button>
-          {configAccordion.has('skills') && (
-          <div className="set-accordion-body">
-          <div className="set-section">
-
-          <div className="flex-wrap mb-8" style={{ gap: 10 }}>
-            {filteredSkills.length === 0 && (
-              <div className="set-capability-empty">{t('config.capabilityFilterEmpty')}</div>
-            )}
-            {filteredSkills.map(skill => (
-              <div
-                key={skill.id}
-                className="set-item-card"
-                data-origin={skill.external ? 'external' : skill.is_builtin ? 'kronn' : 'personal'}
-              >
-                <div className="set-capability-card-head">
-                  <div className="set-capability-card-title">
-                    <span className="set-capability-card-symbol"><Zap size={13} /></span>
-                    <span>{skill.name}</span>
-                  </div>
-                  <CapabilityOriginBadge
-                    origin={skill.external ? 'external' : skill.is_builtin ? 'kronn' : 'personal'}
-                    t={t}
-                  />
-                </div>
-                <div className="set-capability-card-meta">
-                  <span className="set-cat-badge" data-cat={skill.category}>
-                    {t(`skills.${skill.category.toLowerCase()}`)}
-                  </span>
-                  <SkillVariablesBadge skill={skill} />
-                  {skill.token_estimate > 0 && (
-                    <span className="set-token-cost-badge" title={t('config.tokenCostHint')}>
-                      ~{skill.token_estimate} tok
-                    </span>
-                  )}
-                </div>
-                {skill.description && (
-                  <AttributedDescription
-                    text={skill.description}
-                    className="text-sm text-muted mb-3"
-                  />
-                )}
-                {/* 0.7+ — "See more" expands the full SKILL.md body (the
-                    procedures + rituals the agent actually loads). Mirror
-                    of the Profile persona_prompt see-more so the user can
-                    audit what each skill ships, including vendored ones. */}
-                {skill.content && skill.content.trim().length > 100 && (
-                  <div className="mb-3">
-                    <div
-                      className="text-xs text-muted"
-                      style={{
-                        lineHeight: 1.45,
-                        whiteSpace: 'pre-wrap',
-                        ...(expandedSkillId !== skill.id ? {
-                          overflow: 'hidden',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2 as const,
-                          WebkitBoxOrient: 'vertical' as const,
-                        } : {
-                          maxHeight: 360,
-                          overflowY: 'auto' as const,
-                          padding: '8px 10px',
-                          background: 'var(--kr-bg-subtle)',
-                          borderRadius: 6,
-                          border: '1px solid var(--kr-border-faint)',
-                          fontFamily: 'var(--kr-font-mono)',
-                          fontSize: 11,
-                        }),
-                      }}
-                    >
-                      {skill.content}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setExpandedSkillId(expandedSkillId === skill.id ? null : skill.id)}
-                    >
-                      {expandedSkillId === skill.id ? t('common.seeLess') : t('common.seeMore')}
-                    </Button>
-                  </div>
-                )}
-                {/* 0.7+ — External skill attribution (vendored from third-party).
-                    Mirror of the Caveman directive's "Source" link in the
-                    directives section: makes the upstream project visible
-                    even when the user doesn't read the description suffix. */}
-                {skill.external && skill.source_url && (
-                  <a
-                    href={skill.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs"
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4,
-                      color: 'var(--kr-accent)', textDecoration: 'none',
-                      marginBottom: 12,
-                    }}
-                  >
-                    <ExternalLink size={10} /> {t('skills.source')}
-                  </a>
-                )}
-                {/* Auto-activation toggle — only relevant when the skill
-                    declares `auto_triggers` in its YAML frontmatter.
-                    Displayed as a compact switch-row so it doesn't
-                    crowd the card. */}
-                {skill.auto_triggers && (
-                  <div className="flex-row gap-2 mb-3" style={{ alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="set-choice-btn"
-                      style={{ padding: '2px 8px', fontSize: 'var(--kr-fs-xs)' }}
-                      data-active={!disabledAutoSkills.has(skill.id)}
-                      onClick={() => toggleAutoTrigger(skill.id)}
-                      title={t('skills.autoTriggerHint')}
-                    >
-                      <Zap size={9} />
-                      {disabledAutoSkills.has(skill.id)
-                        ? t('skills.autoTriggerOff')
-                        : t('skills.autoTriggerOn')}
-                    </button>
-                  </div>
-                )}
-                {!skill.is_builtin && (
-                  <div className="flex-row gap-2">
-                    <IconButton
-                      size="sm"
-                      variant="neutral"
-                      label={t('skills.editCustom')}
-                      icon={<Pencil size={10} />}
-                      onClick={() => {
-                        // Strip the frontmatter before populating the textarea —
-                        // the backend re-generates it from the form fields on save.
-                        // Without stripping, each edit round would nest a new
-                        // frontmatter block inside the content body.
-                        const body = skill.content.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, '');
-                        setEditingSkillId(skill.id);
-                        setNewSkillName(skill.name);
-                        setNewSkillDesc(skill.description);
-                        setNewSkillIcon(skill.icon);
-                        setNewSkillCategory(skill.category);
-                        setNewSkillContent(body);
-                        setShowCreateSkill(true);
-                      }}
-                    />
-                    <IconButton
-                      size="sm"
-                      variant="danger"
-                      label={t('common.delete')}
-                      icon={<Trash2 size={10} />}
-                      onClick={async () => {
-                        if (!(await confirmAction({ title: t('skills.deleteConfirm'), confirmLabel: t('common.delete') }))) return;
-                        try {
-                          await skillsApi.delete(skill.id);
-                          setAvailableSkills(prev => prev.filter(s => s.id !== skill.id));
-                          toast(t('skills.remove'), 'success');
-                        } catch (err) { toastActionFailed(err); }
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
+                  <span className="set-instruction-link-label">{t(INSTRUCTION_TAB_LABELS[kind])}</span>
+                  <span className="set-accordion-count">{instructionCounts[kind] ?? '…'}</span>
+                  <span className="set-instruction-link-action">{t('instructions.manage')} <ArrowRight size={12} aria-hidden="true" /></span>
+                </AppLink>
+              </li>
             ))}
-          </div>
-
-          {!showCreateSkill ? (
-            <Button icon={<Plus size={12} />} onClick={() => setShowCreateSkill(true)}>
-              {t('skills.createCustom')}
-            </Button>
-          ) : (
-            <div className="set-create-form">
-              <div className="set-grid-2">
-                <div>
-                  <label className="set-form-label">{t('skills.name')}</label>
-                  <input className="set-input" value={newSkillName} onChange={e => setNewSkillName(e.target.value)} placeholder="My Skill" aria-label={t('skills.name')} />
-                </div>
-                <div>
-                  <label className="set-form-label">{t('skills.category')}</label>
-                  <select
-                    className="set-input cursor-pointer"
-                    value={newSkillCategory}
-                    aria-label={t('skills.category')}
-                    onChange={e => setNewSkillCategory(e.target.value as 'Language' | 'Domain' | 'Business')}
-                  >
-                    <option value="Language">{t('skills.language')}</option>
-                    <option value="Business">{t('skills.business')}</option>
-                    <option value="Domain">{t('skills.domain')}</option>
-                  </select>
-                </div>
-              </div>
-              <div className="mb-5">
-                <label className="set-form-label">{t('skills.description')}</label>
-                <input className="set-input" value={newSkillDesc} onChange={e => setNewSkillDesc(e.target.value)} placeholder={t('skills.descriptionPlaceholder')} aria-label={t('skills.description')} />
-              </div>
-              <div className="mb-5">
-                <label className="set-form-label">{t('skills.icon')}</label>
-                <input className="set-input" value={newSkillIcon} onChange={e => setNewSkillIcon(e.target.value)} placeholder="Star, Code, Shield..." aria-label={t('skills.icon')} />
-              </div>
-              <div className="mb-5">
-                <label className="set-form-label">{t('skills.content')}</label>
-                <textarea
-                  className="set-textarea"
-                  value={newSkillContent}
-                  onChange={e => setNewSkillContent(e.target.value)}
-                  placeholder="System prompt instructions for this skill..."
-                  aria-label={t('skills.content')}
-                />
-              </div>
-              <div className="flex-row gap-4">
-                <Button
-                  icon={<Check size={12} />}
-                  disabled={!newSkillName || !newSkillContent}
-                  onClick={async () => {
-                    try {
-                      const payload = {
-                        name: newSkillName,
-                        description: newSkillDesc,
-                        icon: newSkillIcon,
-                        category: newSkillCategory,
-                        content: newSkillContent,
-                      };
-                      if (editingSkillId) {
-                        // Backend update = delete + recreate. ID may shift if
-                        // name slug changed — replace in-place by filtering
-                        // out the old ID before appending the new record.
-                        const updated = await skillsApi.update(editingSkillId, payload);
-                        setAvailableSkills(prev => [
-                          ...prev.filter(s => s.id !== editingSkillId),
-                          updated,
-                        ]);
-                        toast(t('skills.saveChanges'), 'success');
-                      } else {
-                        const created = await skillsApi.create(payload);
-                        setAvailableSkills(prev => [...prev, created]);
-                        toast(t('skills.add'), 'success');
-                      }
-                      setShowCreateSkill(false);
-                      setEditingSkillId(null);
-                      setNewSkillName(''); setNewSkillDesc(''); setNewSkillIcon('Star'); setNewSkillContent('');
-                    } catch (err) { toastActionFailed(err); }
-                  }}
-                >
-                  {editingSkillId ? t('skills.saveChanges') : t('skills.add')}
-                </Button>
-                <IconButton
-                  variant="neutral"
-                  label={t('common.cancel')}
-                  icon={<X size={12} />}
-                  onClick={() => {
-                    setShowCreateSkill(false);
-                    setEditingSkillId(null);
-                    setNewSkillName(''); setNewSkillDesc(''); setNewSkillIcon('Star'); setNewSkillContent('');
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          </div>
-          </div>
-          )}
-        </div>
-        )}
-
-        {/* Profiles accordion */}
-        {(capabilityTypeFilter === 'all' || capabilityTypeFilter === 'profile') && (
-        <div className="set-accordion-section" id="settings-profiles">
-          <button className="set-accordion-header" onClick={() => toggleAccordion('profiles')} aria-expanded={configAccordion.has('profiles')}>
-            <ChevronRight size={12} className="set-accordion-chevron" data-expanded={configAccordion.has('profiles')} />
-            <Layers size={14} style={{ color: 'var(--kr-purple)' }} />
-            <span className="font-semibold text-base">{t('profiles.title')}</span>
-          </button>
-          {configAccordion.has('profiles') && (
-            <div className="set-accordion-body">
-              <ProfilesSection originFilter={capabilityOriginFilter} toast={toast} t={t} />
-            </div>
-          )}
-        </div>
-        )}
-
-        {/* Directives accordion */}
-        {(capabilityTypeFilter === 'all' || capabilityTypeFilter === 'directive') && (
-        <div className="set-accordion-section" id="settings-directives">
-          <button className="set-accordion-header" onClick={() => toggleAccordion('directives')} aria-expanded={configAccordion.has('directives')}>
-            <ChevronRight size={12} className="set-accordion-chevron" data-expanded={configAccordion.has('directives')} />
-            <FileText size={14} style={{ color: 'var(--kr-warning-amber)' }} />
-            <span className="font-semibold text-base">{t('directives.title')}</span>
-            <span className="set-accordion-count">{filteredDirectives.length}</span>
-          </button>
-          {configAccordion.has('directives') && (
-          <div className="set-accordion-body">
-          <div className="set-section">
-          <div className="flex-wrap mb-8" style={{ gap: 10 }}>
-            {filteredDirectives.length === 0 && (
-              <div className="set-capability-empty">{t('config.capabilityFilterEmpty')}</div>
-            )}
-            {filteredDirectives.map(directive => (
-              <div
-                key={directive.id}
-                className="set-item-card"
-                data-origin={directive.source_url ? 'external' : directive.is_builtin ? 'kronn' : 'personal'}
-              >
-                <div className="set-capability-card-head">
-                  <div className="set-capability-card-title">
-                    <span className="set-capability-card-symbol">{directive.icon}</span>
-                    <span>{directive.name}</span>
-                  </div>
-                  <CapabilityOriginBadge
-                    origin={directive.source_url ? 'external' : directive.is_builtin ? 'kronn' : 'personal'}
-                    t={t}
-                  />
-                </div>
-                <div className="set-capability-card-meta">
-                  <span className="set-cat-badge" data-cat={directive.category}>
-                    {t(`directives.${directive.category.toLowerCase()}`)}
-                  </span>
-                  {directive.token_estimate > 0 && (
-                    <span className="set-token-cost-badge" title={t('config.tokenCostHint')}>
-                      ~{directive.token_estimate} tok
-                    </span>
-                  )}
-                </div>
-                {directive.description && (
-                  <AttributedDescription
-                    text={directive.description}
-                    className="text-sm text-muted mb-2"
-                  />
-                )}
-                {/* See-more for the directive body (the actual prompt content). */}
-                {directive.content && directive.content.trim().length > 100 && (
-                  <div className="mb-2">
-                    <div
-                      className="text-xs text-muted"
-                      style={{
-                        lineHeight: 1.45,
-                        whiteSpace: 'pre-wrap',
-                        ...(expandedDirectiveId !== directive.id ? {
-                          overflow: 'hidden',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2 as const,
-                          WebkitBoxOrient: 'vertical' as const,
-                        } : {
-                          maxHeight: 360,
-                          overflowY: 'auto' as const,
-                          padding: '8px 10px',
-                          background: 'var(--kr-bg-subtle)',
-                          borderRadius: 6,
-                          border: '1px solid var(--kr-border-faint)',
-                          fontFamily: 'var(--kr-font-mono)',
-                          fontSize: 11,
-                        }),
-                      }}
-                    >
-                      {directive.content}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setExpandedDirectiveId(expandedDirectiveId === directive.id ? null : directive.id)}
-                    >
-                      {expandedDirectiveId === directive.id ? t('common.seeLess') : t('common.seeMore')}
-                    </Button>
-                  </div>
-                )}
-                {directive.source_url && (
-                  <a
-                    href={directive.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs"
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4,
-                      color: 'var(--kr-accent)', textDecoration: 'none',
-                      marginBottom: 8,
-                    }}
-                  >
-                    <ExternalLink size={10} /> {t('directives.source')}
-                  </a>
-                )}
-                {(directive.conflicts ?? []).length > 0 && (
-                  <div className="text-2xs mb-2" style={{ color: 'var(--kr-error)' }}>
-                    ⚠ {t('directives.conflicts')}: {(directive.conflicts ?? []).join(', ')}
-                  </div>
-                )}
-                {!directive.is_builtin && (
-                  <IconButton
-                    size="sm"
-                    variant="danger"
-                    label={t('common.delete')}
-                    icon={<Trash2 size={10} />}
-                    onClick={async () => {
-                      if (!(await confirmAction({ title: t('directives.deleteConfirm'), confirmLabel: t('common.delete') }))) return;
-                      try {
-                        await directivesApi.delete(directive.id);
-                        setAvailableDirectives(prev => prev.filter(d => d.id !== directive.id));
-                        toast(t('directives.remove'), 'success');
-                      } catch (err) { toastActionFailed(err); }
-                    }}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* Create custom directive form */}
-          {!showCreateDirective ? (
-            <Button icon={<Plus size={12} />} onClick={() => setShowCreateDirective(true)}>
-              {t('directives.createCustom')}
-            </Button>
-          ) : (
-            <div className="set-create-form">
-              <div className="set-grid-2">
-                <div>
-                  <label className="set-form-label">{t('directives.name')}</label>
-                  <input className="set-input" value={newDirectiveName} onChange={e => setNewDirectiveName(e.target.value)} placeholder="My Directive" aria-label={t('directives.name')} />
-                </div>
-                <div>
-                  <label className="set-form-label">{t('directives.category')}</label>
-                  <select
-                    className="set-input cursor-pointer"
-                    value={newDirectiveCategory}
-                    aria-label={t('directives.category')}
-                    onChange={e => setNewDirectiveCategory(e.target.value as 'Output' | 'Language')}
-                  >
-                    <option value="Output">{t('directives.output')}</option>
-                    <option value="Language">{t('directives.language')}</option>
-                  </select>
-                </div>
-              </div>
-              <div className="mb-5">
-                <label className="set-form-label">{t('directives.description')}</label>
-                <input className="set-input" value={newDirectiveDesc} onChange={e => setNewDirectiveDesc(e.target.value)} placeholder={t('directives.descriptionPlaceholder')} aria-label={t('directives.description')} />
-              </div>
-              <div className="set-grid-2">
-                <div>
-                  <label className="set-form-label">{t('directives.icon')}</label>
-                  <input className="set-input" value={newDirectiveIcon} onChange={e => setNewDirectiveIcon(e.target.value)} placeholder="📋, 🔇, 📊..." aria-label={t('directives.icon')} />
-                </div>
-                <div>
-                  <label className="set-form-label">{t('directives.conflicts')}</label>
-                  <input className="set-input" value={newDirectiveConflicts} onChange={e => setNewDirectiveConflicts(e.target.value)} placeholder="token-saver, verbose..." aria-label={t('directives.conflicts')} />
-                </div>
-              </div>
-              <div className="mb-5">
-                <label className="set-form-label">{t('directives.content')}</label>
-                <textarea
-                  className="set-textarea"
-                  value={newDirectiveContent}
-                  onChange={e => setNewDirectiveContent(e.target.value)}
-                  placeholder="Instructions for agent output behavior..."
-                  aria-label={t('directives.content')}
-                />
-              </div>
-              <div className="flex-row gap-4">
-                <Button
-                  icon={<Check size={12} />}
-                  disabled={!newDirectiveName || !newDirectiveContent}
-                  onClick={async () => {
-                    try {
-                      const conflicts = newDirectiveConflicts.split(',').map(s => s.trim()).filter(Boolean);
-                      const created = await directivesApi.create({
-                        name: newDirectiveName,
-                        description: newDirectiveDesc,
-                        icon: newDirectiveIcon,
-                        category: newDirectiveCategory,
-                        content: newDirectiveContent,
-                        conflicts: conflicts.length > 0 ? conflicts : undefined,
-                      });
-                      setAvailableDirectives(prev => [...prev, created]);
-                      setShowCreateDirective(false);
-                      setNewDirectiveName(''); setNewDirectiveIcon('📋'); setNewDirectiveContent(''); setNewDirectiveConflicts('');
-                      toast(t('directives.add'), 'success');
-                    } catch (err) { toastActionFailed(err); }
-                  }}
-                >
-                  {t('directives.createCustom')}
-                </Button>
-                <IconButton
-                  variant="neutral"
-                  label={t('common.cancel')}
-                  icon={<X size={12} />}
-                  onClick={() => { setShowCreateDirective(false); setNewDirectiveName(''); setNewDirectiveIcon('📋'); setNewDirectiveContent(''); setNewDirectiveConflicts(''); }}
-                />
-              </div>
-            </div>
-          )}
-          </div>
-          </div>
-          )}
-        </div>
-        )}
-
+          </ul>
         </div>
 
         <div className="set-capabilities-group" data-kind="mcp">

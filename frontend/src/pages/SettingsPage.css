@@ -570,69 +570,52 @@
   line-height: 1.5;
 }
 
-.set-capability-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-4) var(--kr-sp-8);
-  padding: var(--kr-sp-4) var(--kr-sp-6);
-  border-bottom: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-base);
+/* KT-1924 — skills, profiles and directives are managed in Automation ›
+   « Consignes des agents »: one link per kind, with its count. */
+.set-instruction-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--kr-sp-3);
+  margin: 0;
+  padding: var(--kr-sp-4) var(--kr-sp-6) var(--kr-sp-6);
+  list-style: none;
 }
 
-.set-capability-filter-group {
+.set-instruction-link {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--kr-sp-2);
-}
-
-.set-capability-filter-label {
-  margin-right: var(--kr-sp-1);
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-2xs);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.045em;
-}
-
-.set-capability-filter-btn {
-  padding: 3px var(--kr-sp-3);
-  border: 1px solid transparent;
-  border-radius: var(--kr-r-pill);
-  background: transparent;
-  color: var(--kr-text-muted);
-  font: inherit;
-  font-size: var(--kr-fs-xs);
-  cursor: pointer;
-  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
-}
-
-.set-capability-filter-btn:hover {
-  border-color: var(--kr-border-light);
-  background: var(--kr-bg-hover);
+  gap: var(--kr-sp-3);
+  min-height: 44px;
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-md);
+  background: var(--kr-bg-base);
   color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+  text-decoration: none;
 }
 
-.set-capability-filter-btn[data-active="true"] {
+.set-instruction-link:hover {
   border-color: var(--kr-accent-border);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-text);
-  font-weight: 700;
+  background: var(--kr-bg-hover);
 }
 
-.set-capability-filter-btn:focus-visible {
+.set-instruction-link:focus-visible {
   outline: 2px solid var(--kr-accent);
   outline-offset: 2px;
 }
 
-.set-capability-empty {
-  width: 100%;
-  padding: var(--kr-sp-6);
-  border: 1px dashed var(--kr-border-light);
-  border-radius: var(--kr-r-md);
-  color: var(--kr-text-muted);
-  font-size: var(--kr-fs-sm);
-  text-align: center;
+.set-instruction-link-label {
+  font-weight: 600;
+}
+
+.set-instruction-link-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  margin-left: auto;
+  color: var(--kr-accent-text);
+  font-size: var(--kr-fs-xs);
 }
 
 .set-capabilities-group .set-accordion-header {
@@ -885,7 +868,6 @@
   border: 1px solid var(--kr-border);
   border-radius: var(--kr-r-sm);
 }
-
 
 .set-ollama-context-alert {
   display: flex;
@@ -1274,17 +1256,6 @@
   background: var(--kr-bg-hover-strong);
   padding: 2px var(--kr-sp-3);
   border-radius: var(--kr-r-sm);
-}
-
-/* ── Origin badge (npm, etc.) ──────────────────────────── */
-.set-capability-origin-badge {
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  padding: 1px var(--kr-sp-3);
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-info-rgb), 0.1);
-  color: rgba(var(--kr-info-rgb), 0.7);
-  border: 1px solid rgba(var(--kr-info-rgb), 0.15);
 }
 
 /* RTK section freshness pill — same shape as the agent update CTA,
@@ -3106,7 +3077,6 @@
   overflow: visible;
 }
 
-
 .set-agent-row:hover {
   border-color: color-mix(in srgb, var(--agent-color) 28%, var(--kr-border-soft));
   box-shadow: var(--kr-shadow-md);
@@ -3817,45 +3787,6 @@
   text-decoration: none;
 }
 
-/* ── Category badge (skills, profiles, directives) ─────── */
-.set-cat-badge {
-  font-size: var(--kr-fs-2xs);
-  padding: 1px var(--kr-sp-3);
-  border-radius: var(--kr-r-md);
-  font-weight: 600;
-}
-
-.set-cat-badge[data-cat="Language"],
-.set-cat-badge[data-cat="Technical"] {
-  background: rgba(var(--kr-info-rgb), 0.15);
-  color: var(--kr-info);
-  border: 1px solid rgba(var(--kr-info-rgb), 0.3);
-}
-
-.set-cat-badge[data-cat="Business"] {
-  background: rgba(var(--kr-success-rgb), 0.15);
-  color: var(--kr-success);
-  border: 1px solid rgba(var(--kr-success-rgb), 0.3);
-}
-
-.set-cat-badge[data-cat="Domain"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
-  border: 1px solid var(--kr-accent-border);
-}
-
-.set-cat-badge[data-cat="Meta"] {
-  background: rgba(var(--kr-purple-rgb), 0.1);
-  color: var(--kr-purple-soft);
-  border: 1px solid rgba(var(--kr-purple-rgb), 0.2);
-}
-
-.set-cat-badge[data-cat="Output"] {
-  background: rgba(var(--kr-warning-amber-rgb), 0.15);
-  color: var(--kr-warning-soft);
-  border: 1px solid rgba(var(--kr-warning-amber-rgb), 0.3);
-}
-
 /* ── Capability provenance ─────────────────────────────── */
 .set-origin-badge {
   display: inline-flex;
@@ -3869,188 +3800,6 @@
   font-weight: 700;
   letter-spacing: 0.015em;
   white-space: nowrap;
-}
-
-.set-capability-origin-badge[data-origin="kronn"] {
-  border-color: var(--kr-accent-border);
-  background: var(--kr-accent-bg);
-  color: var(--kr-accent-text);
-}
-
-.set-capability-origin-badge[data-origin="personal"] {
-  border-color: rgba(var(--kr-purple-rgb), 0.25);
-  background: rgba(var(--kr-purple-rgb), 0.1);
-  color: var(--kr-purple-soft);
-}
-
-.set-capability-origin-badge[data-origin="external"] {
-  border-color: rgba(var(--kr-info-rgb), 0.3);
-  background: rgba(var(--kr-info-rgb), 0.1);
-  color: var(--kr-info);
-}
-
-/* Legacy badges remain used for secondary metadata such as profile engines. */
-.set-builtin-badge {
-  font-size: var(--kr-fs-2xs);
-  padding: 1px var(--kr-sp-3);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-dim);
-  border: 1px solid var(--kr-border-light);
-}
-
-.set-custom-badge {
-  font-size: var(--kr-fs-2xs);
-  padding: 1px var(--kr-sp-3);
-  border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-purple-rgb), 0.1);
-  color: rgba(var(--kr-purple-rgb), 0.7);
-  border: 1px solid rgba(var(--kr-purple-rgb), 0.2);
-}
-
-.set-custom-badge[data-variant="directive"] {
-  background: rgba(var(--kr-warning-amber-rgb), 0.1);
-  color: rgba(var(--kr-warning-amber-rgb), 0.7);
-  border-color: rgba(var(--kr-warning-amber-rgb), 0.2);
-}
-
-/* ── Token cost badge ──────────────────────────────────── */
-.set-token-cost-badge {
-  font-size: var(--kr-fs-2xs);
-  padding: 1px 5px;
-  border-radius: var(--kr-r-md);
-  background: rgba(var(--kr-warning-amber-rgb), 0.1);
-  color: rgba(var(--kr-warning-amber-rgb), 0.7);
-  border: 1px solid rgba(var(--kr-warning-amber-rgb), 0.2);
-}
-
-/* ── Skill / directive card ────────────────────────────── */
-.set-item-card {
-  position: relative;
-  display: flex;
-  flex: 1 1 270px;
-  flex-direction: column;
-  width: min(100%, 340px);
-  max-width: 380px;
-  min-height: 170px;
-  overflow: hidden;
-  padding: var(--kr-sp-6);
-  border-radius: var(--kr-r-lg);
-  border: 1px solid var(--kr-border-light);
-  background: var(--kr-bg-surface);
-  box-shadow: var(--kr-shadow-sm);
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
-}
-
-.set-item-card::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--kr-accent);
-  content: "";
-}
-
-.set-item-card[data-origin="personal"]::before {
-  background: var(--kr-purple-soft);
-}
-
-.set-item-card[data-origin="external"]::before {
-  background: var(--kr-info);
-}
-
-.set-item-card:hover,
-.set-profile-card:hover {
-  border-color: var(--kr-border-strong);
-  box-shadow: var(--kr-shadow-md);
-  transform: translateY(-1px);
-}
-
-.set-capability-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--kr-sp-4);
-  margin-bottom: var(--kr-sp-4);
-}
-
-.set-capability-card-title {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  min-width: 0;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-md);
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.set-capability-card-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-hover);
-  color: var(--kr-accent);
-}
-
-.set-capability-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--kr-sp-2);
-  margin-bottom: var(--kr-sp-4);
-}
-
-/* ── Profile card ──────────────────────────────────────── */
-.set-profile-card {
-  flex: 1 1 310px;
-  width: min(100%, 360px);
-  max-width: 400px;
-  padding: var(--kr-sp-7);
-  border-radius: var(--kr-r-xl);
-  border: 1px solid var(--kr-border-light);
-  border-left: 3px solid var(--profile-color, var(--kr-accent));
-  background: var(--kr-bg-surface);
-  box-shadow: var(--kr-shadow-sm);
-  position: relative;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
-}
-
-/* ── Profile avatar container ──────────────────────────── */
-.set-profile-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--kr-r-xl);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  flex-shrink: 0;
-}
-
-/* ── Create form panel ─────────────────────────────────── */
-.set-create-form {
-  padding: var(--kr-sp-8);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-hover);
-  border: 1px solid var(--kr-border-medium);
-}
-
-/* ── Grid layouts for forms ────────────────────────────── */
-.set-grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--kr-sp-5);
-  margin-bottom: var(--kr-sp-5);
-}
-
-.set-grid-avatar {
-  display: grid;
-  grid-template-columns: 60px 1fr 80px;
-  gap: var(--kr-sp-5);
-  margin-bottom: var(--kr-sp-5);
 }
 
 /* ── Scan ignore chip ──────────────────────────────────── */
@@ -5555,33 +5304,6 @@
   border: 0;
 }
 
-/* ── Profile persona see-more button ───────────────────── */
-/* ── Persona name edit input ───────────────────────────── */
-.set-persona-input {
-  background: var(--kr-bg-active);
-  border-radius: var(--kr-r-sm);
-  font-weight: 700;
-  font-size: var(--kr-fs-md);
-  font-family: inherit;
-  padding: 1px var(--kr-sp-3);
-  width: 70px;
-}
-
-/* ── Avatar input (large emoji) ────────────────────────── */
-.set-avatar-input {
-  text-align: center;
-  font-size: var(--kr-fs-2xl);
-  padding: var(--kr-sp-2);
-}
-
-/* ── Color input ───────────────────────────────────────── */
-.set-color-input {
-  width: 100%;
-  height: 34px;
-  padding: 2px;
-  cursor: pointer;
-}
-
 /* ── Spin animation (used for loader) ──────────────────── */
 @keyframes set-spin {
   from { transform: rotate(0deg); }
@@ -6125,7 +5847,7 @@
   }
 
   .set-capabilities-group-head,
-  .set-capability-filters,
+  .set-instruction-links,
   .set-capabilities-group .set-accordion-header {
     padding-right: var(--kr-sp-4);
     padding-left: var(--kr-sp-4);

@@ -38,6 +38,9 @@ export const dashboardRoutes: RouteObject[] = [
   pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/qa/:qaId?'),
   pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/qe/:qeId?'),
   pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/skills/:skillId?'),
+  // KT-1924 — the other two tabs of « Consignes des agents ».
+  pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/profiles/:profileId?'),
+  pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/directives/:directiveId?'),
   pageRoute('pages', 'Artifacts', <PagesRoute />, '/:pageId?'),
   pageRoute('mcps', 'Plugins', <PluginsRoute />, '/:configId?'),
   pageRoute('settings', 'Settings', <SettingsRoute />),

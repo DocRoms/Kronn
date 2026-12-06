@@ -10,12 +10,14 @@ import {
   anchorOfHash,
   designSystemPath,
   legacyDesignSystemLocation,
+  legacyInstructionTab,
   settingsRedirectPath,
   settingsSectionOf,
   settingsSubPageFromSegment,
   type SettingsIntent,
 } from '../lib/routes';
 import { revealWhenSettled } from '../lib/revealWhenSettled';
+import { instructionsPath } from '../lib/agentInstructions';
 import { SettingsPage } from '../pages/SettingsPage';
 import { useLocationIntent } from './useLocationIntent';
 
@@ -67,13 +69,17 @@ export function SettingsRoute() {
   // address (`#design-system`) and the anchors of its entries land there, on
   // the tab and the entry they name.
   const designSystem = legacyDesignSystemLocation(hashAnchor);
-  const redirect = designSystem || onEmbedSettings ? null : settingsRedirectPath(location.pathname, hash, settingsSubPage);
-  const arrivalAnchor = scrolledByPage || designSystem || redirect ? null : hashAnchor;
+  // KT-1924 — skills, profiles and directives are managed in Automation ›
+  // « Consignes des agents »: their old anchors land on the tab they name.
+  const instructionTab = legacyInstructionTab(hashAnchor);
+  const redirect = designSystem || instructionTab || onEmbedSettings ? null : settingsRedirectPath(location.pathname, hash, settingsSubPage);
+  const arrivalAnchor = scrolledByPage || designSystem || instructionTab || redirect ? null : hashAnchor;
   useEffect(() => {
     if (!arrivalAnchor) return undefined;
     return revealWhenSettled(arrivalAnchor);
   }, [arrivalAnchor, arrival]);
   if (designSystem) return <Navigate to={designSystemPath(designSystem)} replace />;
+  if (instructionTab) return <Navigate to={instructionsPath(instructionTab)} replace />;
   if (redirect) return <Navigate to={redirect} replace state={location.state} />;
   const subPage = onEmbedSettings
     ? settingsSectionOf(EXTERNAL_CONTENT_SECTION_ID)?.page ?? DEFAULT_SETTINGS_SUB_PAGE
@@ -102,6 +108,7 @@ export function SettingsRoute() {
         nav.toSettingsSection(anchorId, {}, { replace: true });
       }}
       onOpenDesignSystem={() => nav.toDesignSystem()}
+      onOpenInstructions={kind => nav.toInstructions(kind)}
       arrivalAnchor={arrivalAnchor}
       arrivalToken={arrival}
       toast={ctx.toast}
