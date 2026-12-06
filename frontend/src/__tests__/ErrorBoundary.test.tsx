@@ -9,6 +9,19 @@ function BrokenComponent(): never {
 }
 
 describe('ErrorBoundary', () => {
+  it('has a Chinese message too (KT-1914)', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('kronn:ui-locale', 'zh');
+    render(
+      <ErrorBoundary mode="zone">
+        <BrokenComponent />
+      </ErrorBoundary>
+    );
+    expect(screen.getByText('出错了。')).toBeDefined();
+    spy.mockRestore();
+    localStorage.removeItem('kronn:ui-locale');
+  });
+
   it('catches errors and displays the error message (default FR)', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.removeItem('kronn:ui-locale');
@@ -82,9 +95,9 @@ describe('ErrorBoundary', () => {
 
     expect(screen.getByText(/Discussions/)).toBeDefined();
     expect(screen.getByText('Test explosion')).toBeDefined();
-    expect(screen.getByText('Retry')).toBeDefined();
+    expect(screen.getByText('Réessayer')).toBeDefined();
     // Should NOT have the fullscreen Reload button
-    expect(screen.queryByText('Reload')).toBeNull();
+    expect(screen.queryByText('Recharger')).toBeNull();
 
     spy.mockRestore();
   });
@@ -100,16 +113,16 @@ describe('ErrorBoundary', () => {
     );
 
     // Should show error with Retry button
-    expect(screen.getByText('Retry')).toBeDefined();
+    expect(screen.getByText('Réessayer')).toBeDefined();
     expect(screen.getByText('Test explosion')).toBeDefined();
 
     // Click Retry — error state is cleared (component will re-throw, but
     // the boundary correctly resets its internal state)
-    fireEvent.click(screen.getByText('Retry'));
+    fireEvent.click(screen.getByText('Réessayer'));
 
     // After retry, BrokenComponent throws again so we're back in error state
     // but the important thing is the boundary didn't crash or become unresponsive
-    expect(screen.getByText('Retry')).toBeDefined();
+    expect(screen.getByText('Réessayer')).toBeDefined();
 
     spy.mockRestore();
   });
@@ -124,8 +137,8 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>
     );
 
-    expect(screen.getByText('Reload')).toBeDefined();
-    expect(screen.queryByText('Retry')).toBeNull();
+    expect(screen.getByText('Recharger')).toBeDefined();
+    expect(screen.queryByText('Réessayer')).toBeNull();
 
     spy.mockRestore();
   });

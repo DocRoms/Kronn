@@ -1252,7 +1252,7 @@ export function SettingsPage({
                     <code className="set-code flex-1 text-xs truncate">
                       {authVisible ? authToken : '••••••••••••••••••••'}
                     </code>
-                    <IconButton size="sm" label={authVisible ? 'Hide token' : 'Show token'} icon={authVisible ? <EyeOff size={11} /> : <Eye size={11} />} onClick={() => setAuthVisible(!authVisible)} />
+                    <IconButton size="sm" label={authVisible ? t('settings.auth.hideToken') : t('settings.auth.showToken')} icon={authVisible ? <EyeOff size={11} /> : <Eye size={11} />} onClick={() => setAuthVisible(!authVisible)} />
                     <IconButton size="sm" label={t('disc.copy')} icon={<Copy size={11} />} onClick={() => { navigator.clipboard.writeText(authToken); toast(t('config.authCopied'), 'success'); }} />
                     {/* Replacing the token revokes the old one: red, and confirmed. */}
                     <IconButton size="sm" variant="danger" label={t('config.regenerate')} icon={<RefreshCw size={11} />} onClick={() => void replaceToken()} data-testid="settings-auth-replace" />
@@ -1360,8 +1360,8 @@ export function SettingsPage({
             {dbInfo && (
               <span className="text-sm text-dim" style={{ marginLeft: 'auto' }}>
                 {dbInfo.size_bytes < 1024 * 1024
-                  ? `${(dbInfo.size_bytes / 1024).toFixed(1)} Ko`
-                  : `${(dbInfo.size_bytes / (1024 * 1024)).toFixed(1)} Mo`}
+                  ? `${(dbInfo.size_bytes / 1024).toFixed(1)} ${t('ui.unit.kb')}`
+                  : `${(dbInfo.size_bytes / (1024 * 1024)).toFixed(1)} ${t('ui.unit.mb')}`}
               </span>
             )}
           </div>

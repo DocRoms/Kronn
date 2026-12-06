@@ -505,7 +505,7 @@ export function DiscussionSettingsPanel({
               />
             </label>
           )}
-          {isApiOnly && <div className="disc-mcp-api-notice">⚡ Mode API — MCPs indisponibles</div>}
+          {isApiOnly && <div className="disc-mcp-api-notice">{t('disc.apiOnlyNotice')}</div>}
           <div className="disc-settings-mcp-list">
             {filteredMcps.length === 0 ? (
               <div className="disc-mcp-empty">{t('disc.noMcps')}</div>

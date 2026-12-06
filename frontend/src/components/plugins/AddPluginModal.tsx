@@ -453,7 +453,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
               autoFocus
               value={addMcpLabel}
               onChange={(e) => setAddMcpLabel(e.target.value)}
-              placeholder={selectedDef?.name ?? 'Label'}
+              placeholder={selectedDef?.name ?? t('plugins.labelPlaceholder')}
             />
           </div>
           {/* Env vars */}

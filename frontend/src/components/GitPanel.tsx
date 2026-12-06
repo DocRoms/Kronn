@@ -721,7 +721,7 @@ export function GitPanel({
               {expandToggle('git-expand-toggle', listExpandToggleRef)}
               {refreshButton}
               {onClose && (
-                <button className="disc-tool-panel-icon git-close-btn" onClick={onClose} aria-label="Close git panel"><X size={14} /></button>
+                <button className="disc-tool-panel-icon git-close-btn" onClick={onClose} aria-label={t('git.closePanel')}><X size={14} /></button>
               )}
             </div>
           </header>
@@ -829,7 +829,7 @@ export function GitPanel({
               <button className="git-action-btn" onClick={handleCreateBranch} disabled={branchLoading} aria-label={t('git.createBranch')}>
                 {branchLoading ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={12} />}
               </button>
-              <button className="git-icon-btn" onClick={() => setShowBranch(false)} aria-label="Cancel branch creation"><X size={12} /></button>
+              <button className="git-icon-btn" onClick={() => setShowBranch(false)} aria-label={t('git.cancelBranch')}><X size={12} /></button>
             </div>
           )}
 
@@ -874,7 +874,7 @@ export function GitPanel({
                       {prTemplateSource === 'project' ? t('git.prTemplateProject') : t('git.prTemplateKronn')}
                     </span>
                   )}
-                  <button className="git-icon-btn" onClick={() => setShowPrForm(false)} aria-label="Close PR form"><X size={10} /></button>
+                  <button className="git-icon-btn" onClick={() => setShowPrForm(false)} aria-label={t('git.closePrForm')}><X size={10} /></button>
                 </div>
               </div>
               <input
@@ -903,7 +903,7 @@ export function GitPanel({
               </div>
               {prPreview ? (
                 <div className="git-pr-preview">
-                  <ReactMarkdown>{prBody || '*No description*'}</ReactMarkdown>
+                  <ReactMarkdown>{prBody || t('git.noDescription')}</ReactMarkdown>
                 </div>
               ) : (
                 <textarea
@@ -990,7 +990,7 @@ export function GitPanel({
                     <button className="git-link-btn text-xs" onClick={selectAll}>
                       {selectedFiles.length === status.files.length ? t('git.deselectAll') : t('git.selectAll')}
                     </button>
-                    <button className="git-icon-btn" onClick={() => setShowCommit(false)} aria-label="Cancel commit"><X size={10} /></button>
+                    <button className="git-icon-btn" onClick={() => setShowCommit(false)} aria-label={t('git.cancelCommit')}><X size={10} /></button>
                   </div>
                   <input
                     className="git-input"

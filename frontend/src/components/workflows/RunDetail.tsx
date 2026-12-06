@@ -683,7 +683,7 @@ function ProducedBranchesPanel({
                     onClick={() => copy(`cd "${st.path}"`)}
                     title={t('wf.produced.copyCd')}
                   >
-                    <Copy size={9} /> cd
+                    <Copy size={9} /> {t('wf.produced.cdLabel')}
                   </button>
                   <code className="wf-produced-test-path" title={st.path}>{st.path}</code>
                   <button
@@ -953,13 +953,13 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       : ws_step.step_type.type === 'Gate' ? 'GATE'
                       : ws_step.step_type.type === 'Exec' ? 'EXEC'
                       : ws_step.step_type.type === 'JsonData' ? 'DATA'
-                      : ws_step.step_type.type === 'CollectApiData' ? 'COLLECT'
-                      : ws_step.step_type.type === 'TransformData' ? 'TRANSFORM'
+                      : ws_step.step_type.type === 'CollectApiData' ? t('wf.kindBadge.collect')
+                      : ws_step.step_type.type === 'TransformData' ? t('wf.kindBadge.transform')
                       : ws_step.step_type.type === 'PublishPageData' ? 'PAGE'
                       : ws_step.step_type.type === 'TaskBoard' ? 'BOARD'
                       : ws_step.step_type.type === 'Decide' ? 'DECIDE'
-                      : ws_step.step_type.type === 'SubWorkflow' ? 'SUB-WF'
-                      : ws_step.step_type.type === 'TriggerWorkflow' ? 'TRIGGER'
+                      : ws_step.step_type.type === 'SubWorkflow' ? t('wf.kindBadge.subWorkflow')
+                      : ws_step.step_type.type === 'TriggerWorkflow' ? t('wf.kindBadge.trigger')
                       : 'AGENT'}
                   </span>
                 )}
@@ -1109,7 +1109,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   )}
                   {sr.is_rollback && (
                     <span className="wf-step-kind-badge" data-kind="rollback" style={{ color: 'var(--kr-warning)', borderColor: 'rgba(var(--kr-warning-rgb), 0.4)' }}>
-                      ↩ ROLLBACK
+                      {t('wf.kindBadge.rollback')}
                     </span>
                   )}
                   {/* Snapshot of what was actually used for this step at
@@ -1150,17 +1150,17 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   )}
                   {sr.step_kind === 'CollectApiData' && (
                     <span className="wf-step-kind-badge" data-kind="data">
-                      <Database size={9} /> COLLECT
+                      <Database size={9} /> {t('wf.kindBadge.collect')}
                     </span>
                   )}
                   {sr.step_kind === 'TransformData' && (
                     <span className="wf-step-kind-badge" data-kind="data">
-                      <Shuffle size={9} /> TRANSFORM
+                      <Shuffle size={9} /> {t('wf.kindBadge.transform')}
                     </span>
                   )}
                   {sr.step_kind === 'SubWorkflow' && (
                     <span className="wf-step-kind-badge" data-kind="subworkflow">
-                      <GitBranch size={9} /> SOUS-WF
+                      <GitBranch size={9} /> {t('wf.kindBadge.subWorkflow')}
                     </span>
                   )}
                   {foreach && (
@@ -1328,9 +1328,9 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       {sr.duration_ms > 0 && <span>{t('wf.duration')}: {(sr.duration_ms / 1000).toFixed(1)}s</span>}
                       <span data-testid="wf-step-output-size">{t('wf.heavyOutput.size')}: {formatBytes(outputBytes)}</span>
                       {stepTokensUnknown(sr)
-                        ? <span>Tokens: {t('wf.stepTokensUnknown')}</span>
-                        : (sr.tokens_used ?? 0) > 0 && <span>Tokens: {sr.tokens_used}</span>}
-                      {sr.condition_result && <span>Condition: <span className="text-warning">{conditionLabel(sr.condition_result)}</span></span>}
+                        ? <span>{t('wf.run.tokensLabel')} {t('wf.stepTokensUnknown')}</span>
+                        : (sr.tokens_used ?? 0) > 0 && <span>{t('wf.run.tokensLabel')} {sr.tokens_used}</span>}
+                      {sr.condition_result && <span>{t('wf.run.conditionLabel')} <span className="text-warning">{conditionLabel(sr.condition_result)}</span></span>}
                     </div>
                   </div>
                 )}

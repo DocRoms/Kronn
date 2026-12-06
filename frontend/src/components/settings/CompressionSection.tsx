@@ -431,7 +431,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               <h3 id="rtk-update-title" className="dash-modal-title">
                 {t('config.rtk.updateModalTitle')}
               </h3>
-              <IconButton onClick={() => setShowUpdateModal(false)} label="Close" icon={<X size={16} />} />
+              <IconButton onClick={() => setShowUpdateModal(false)} label={t('common.close')} icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>
@@ -468,7 +468,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               <h3 id="rtk-install-title" className="dash-modal-title">
                 {t('config.rtk.installCta')}
               </h3>
-              <IconButton onClick={() => setShowInstallModal(false)} label="Close" icon={<X size={16} />} />
+              <IconButton onClick={() => setShowInstallModal(false)} label={t('common.close')} icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>{t('config.rtk.installHelp')}</p>

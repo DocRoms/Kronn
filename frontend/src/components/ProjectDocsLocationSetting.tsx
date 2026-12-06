@@ -73,7 +73,7 @@ export function ProjectDocsLocationSetting({ projectId, t }: Props) {
           type="text"
           className="set-input set-input-sm"
           value={draft}
-          placeholder="docs"
+          placeholder={t('projects.docsLocation.placeholder')}
           aria-label={t('projects.docsLocation.inputLabel')}
           disabled={!state || saving}
           onChange={e => setDraft(e.target.value)}

@@ -812,7 +812,7 @@ export function NewDiscussionForm({
               <span className="disc-new-subtitle">{t('disc.newSubtitle')}</span>
             </span>
           </div>
-          <button className="disc-icon-btn" onClick={handleClose} aria-label="Close"><X size={14} /></button>
+          <button className="disc-icon-btn" onClick={handleClose} aria-label={t('common.close')} data-tour-id="new-discussion-close"><X size={14} /></button>
         </div>
 
         <div className="disc-new-layout">
@@ -1486,7 +1486,7 @@ export function NewDiscussionForm({
                       className="disc-input-styled"
                       value={newDiscBaseBranch}
                       onChange={e => setNewDiscBaseBranch(e.target.value)}
-                      placeholder="main"
+                      placeholder={t('disc.baseBranchPlaceholder')}
                       aria-label={t('disc.baseBranch')}
                     />
                   </div>

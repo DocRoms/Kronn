@@ -825,7 +825,7 @@ export function Dashboard({ onReset }: DashboardProps) {
           >
             <div className="dash-modal-header">
               <h3 id="bootstrap-modal-title" className="dash-modal-title">{t('projects.bootstrap')}</h3>
-              <button onClick={() => setShowBootstrap(false)} className="dash-modal-close" aria-label="Close">
+              <button onClick={() => setShowBootstrap(false)} className="dash-modal-close" aria-label={t('common.close')}>
                 <X size={16} />
               </button>
             </div>
@@ -837,7 +837,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                 data-tour-id="tab-bootstrap"
               >
                 <Rocket size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                Bootstrap
+                {t('projects.bootstrapTab')}
               </button>
               <button
                 onClick={() => setNewProjectMode('clone')}

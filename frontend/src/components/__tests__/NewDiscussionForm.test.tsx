@@ -196,7 +196,7 @@ describe('NewDiscussionForm — creation flow layout', () => {
     expect(document.querySelector('.disc-create-btn')).toBeNull();
     expect(onCreateMediaDiscussion).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onCreateMediaDiscussion).not.toHaveBeenCalled();
   });
@@ -1798,7 +1798,7 @@ describe('NewDiscussionForm — pre-launch agent check (KT-1107)', () => {
     const { onSubmit, onClose, view } = renderTwoAgents();
     await clickCreate();
     expect(await readinessMock()).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     view.unmount();
     await resolve(ALL_READY());

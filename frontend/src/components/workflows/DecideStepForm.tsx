@@ -78,7 +78,7 @@ export function DecideStepForm({ config, defaultModel, previousSteps, onChange, 
               value={question.id}
               onChange={e => setQuestion(index, { id: e.target.value.toLowerCase() })}
               aria-label={t('wiz.decideQuestionId')}
-              placeholder="ship"
+              placeholder={t('wiz.decideQuestionIdPlaceholder')}
             />
             <select
               className="wf-select text-sm"

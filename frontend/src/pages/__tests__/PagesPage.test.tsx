@@ -1509,7 +1509,7 @@ describe('PagesPage', () => {
     expect(standaloneLink).toHaveAttribute('target', '_blank');
     expect(standaloneLink).toHaveAttribute('rel', 'noopener noreferrer');
     openHeaderDetails();
-    expect(screen.getByText('data r3 · HTML r2')).toBeInTheDocument();
+    expect(screen.getByText('pages.revisionSummary:3,2')).toBeInTheDocument();
     const refreshTrigger = screen.getByTestId('live-page-refresh-menu');
     expect(refreshTrigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('live-page-recent-refreshes')).not.toBeInTheDocument();
@@ -1531,9 +1531,9 @@ describe('PagesPage', () => {
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
     expect(pagesApi.publications).toHaveBeenCalledWith(page.id);
     expect(screen.getAllByLabelText('pages.openRefreshRun:Adobe cron')).toHaveLength(3);
-    expect(screen.getByText('data r3')).toBeInTheDocument();
-    expect(screen.getByText('data r2')).toBeInTheDocument();
-    expect(screen.getByText('data r1')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:3')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:2')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:1')).toBeInTheDocument();
     expect(screen.getAllByText('pages.refreshChanged')).toHaveLength(2);
     expect(screen.getByText('pages.refreshUnchanged')).toBeInTheDocument();
     expect(screen.getByText('pages.unchangedDataset:summary')).toBeInTheDocument();
@@ -2531,7 +2531,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(toggle).toHaveAttribute('title', 'ui.detail.detailsHide');
       expect(screen.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
-      expect(panel).toHaveTextContent('data r3 · HTML r2');
+      expect(panel).toHaveTextContent('pages.revisionSummary:3,2');
       expect(panel.querySelector('.live-page-slug-pill')).not.toBeNull();
       // The sync content is on the other tab.
       expect(screen.queryByTestId('live-page-sync-workflows')).toBeNull();

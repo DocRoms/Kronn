@@ -121,7 +121,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
             className="wf-input font-mono"
             value={command}
             onChange={event => setCommand(event.target.value.replace(/[^A-Za-z0-9._-]/g, ''))}
-            placeholder="aws"
+            placeholder={t('qe.commandPlaceholder')}
           />
         </label>
         <label className="qe-form-wide">
@@ -130,7 +130,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
             className="wf-textarea qe-args"
             value={args}
             onChange={event => setArgs(event.target.value)}
-            placeholder={'cloudwatch\nget-metric-data\n--output\njson'}
+            placeholder={t('qe.argsPlaceholder')}
           />
           <small>{t('qe.argsHint')}</small>
           <UnmodelledApproval
@@ -188,7 +188,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
               onChange={event => setVariables(current => current.map((item, itemIndex) => itemIndex === index
                 ? { ...item, name: event.target.value.replace(/[^A-Za-z0-9_.-]/g, '') }
                 : item))}
-              placeholder="region"
+              placeholder={t('qe.varNamePlaceholder')}
             />
             <input
               className="wf-input"

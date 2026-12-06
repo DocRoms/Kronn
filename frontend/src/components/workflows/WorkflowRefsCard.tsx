@@ -74,7 +74,7 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
             <input
               className="wf-input"
               value={name}
-              placeholder="board"
+              placeholder={t('wiz.refs.namePlaceholder')}
               aria-label={t('wiz.refs.name')}
               aria-invalid={Boolean(nameError)}
               onChange={e => setName(e.target.value)}

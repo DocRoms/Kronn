@@ -4,6 +4,9 @@
 .artifact-import-dialog header { justify-content: space-between; }
 .artifact-import-dialog h2 { font-size: 20px; margin: 0; }
 .artifact-import-dialog label { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+.artifact-import-file { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+.artifact-import-file-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.artifact-import-file-row small { overflow-wrap: anywhere; opacity: .75; }
 .artifact-import-dialog select, .artifact-import-dialog button { color: inherit; background: var(--kr-bg-surface); border: 1px solid var(--kr-border); border-radius: 6px; padding: 8px 12px; }
 .artifact-import-dialog button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .artifact-import-dialog button:disabled { opacity: .5; cursor: default; }

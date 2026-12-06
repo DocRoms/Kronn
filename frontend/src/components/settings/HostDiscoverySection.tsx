@@ -12,23 +12,26 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
+import { useT } from '../../lib/I18nContext';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import type { DiscoveredHostMcp, HostScope, KronnOwnership } from '../../types/generated';
 import { CheckCircle2, Cpu, Eye, RefreshCw, AlertTriangle, FileText, Plus, X } from 'lucide-react';
 import '../../pages/SettingsPage.css';
 
+type Translate = (key: string, ...args: (string | number)[]) => string;
+
 interface HostDiscoverySectionProps {
-  t: (key: string, ...args: (string | number)[]) => string;
+  t: Translate;
 }
 
 /** Display label for each scope, used as a section heading. */
-function scopeLabel(scope: HostScope): string {
+function scopeLabel(scope: HostScope, t: Translate): string {
   switch (scope.kind) {
     case 'ClaudeUser':
-      return 'Claude Code (~/.claude.json — global)';
+      return t('hostDiscovery.scope.claudeUser');
     case 'ClaudeLocal':
-      return `Claude Code (project-scoped: ${scope.value.project_path})`;
+      return t('hostDiscovery.scope.claudeLocal', scope.value.project_path);
     case 'Gemini':
       return 'Gemini CLI (~/.gemini/settings.json)';
     case 'Codex':
@@ -56,21 +59,21 @@ function scopeOrder(scope: HostScope): number {
 }
 
 /** Compact ownership badge with stable colors. */
-function OwnershipBadge({ ownership }: { ownership: KronnOwnership }) {
+function OwnershipBadge({ ownership, t }: { ownership: KronnOwnership; t: Translate }) {
   if (ownership.type === 'NotManaged') {
     return (
       <span
         className="badge"
         style={{ background: 'var(--kr-warning-bg, #f59e0b22)', color: 'var(--kr-warning, #b45309)' }}
-        title="Cette entrée n'est pas dans le registre Kronn (configurée à la main avec `claude mcp add`, etc.). Kronn ne la touche jamais."
+        title={t('hostDiscovery.externalHint')}
       >
-        Externe
+        {t('hostDiscovery.external')}
       </span>
     );
   }
   const tooltip = ownership.type === 'ManagedByMarker'
-    ? `Marqueur _kronn présent (config_id: ${ownership.config_id})`
-    : `Détecté par hash (config_id: ${ownership.config_id})`;
+    ? t('hostDiscovery.markerHint', ownership.config_id)
+    : t('hostDiscovery.hashHint', ownership.config_id);
   return (
     <span
       className="badge"
@@ -78,15 +81,15 @@ function OwnershipBadge({ ownership }: { ownership: KronnOwnership }) {
       title={tooltip}
     >
       <CheckCircle2 size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
-      Géré par Kronn
+      {t('hostDiscovery.managedByKronn')}
     </span>
   );
 }
 
 /** Transport summary — single short line. */
-function transportSummary(d: DiscoveredHostMcp): string {
+function transportSummary(d: DiscoveredHostMcp, tr: Translate): string {
   const t = d.transport;
-  if (t === 'ApiOnly') return 'API only';
+  if (t === 'ApiOnly') return tr('hostDiscovery.transport.apiOnly');
   if ('Stdio' in t) {
     const args = t.Stdio.args.length > 0 ? ` ${t.Stdio.args.slice(0, 2).join(' ')}${t.Stdio.args.length > 2 ? '…' : ''}` : '';
     return `${t.Stdio.command}${args}`;
@@ -95,7 +98,8 @@ function transportSummary(d: DiscoveredHostMcp): string {
   return `HTTP → ${t.Streamable.url}`;
 }
 
-export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
+export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
+  const { tp } = useT();
   const [entries, setEntries] = useState<DiscoveredHostMcp[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -180,16 +184,15 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
       <div className="flex-row gap-4 set-section-header-lg">
         <Cpu size={20} />
         <div>
-          <h3 style={{ margin: 0 }}>MCPs détectés en local</h3>
+          <h3 style={{ margin: 0 }}>{t('hostDiscovery.title')}</h3>
           <p className="text-muted" style={{ margin: '4px 0 0 0', fontSize: '0.85em' }}>
-            Vue lecture seule des MCPs configurés dans les fichiers home des CLIs (Claude Code, Gemini, Codex, Copilot).
-            Aucun fichier n'est modifié par cette page.
+            {t('hostDiscovery.intro')}
           </p>
         </div>
         <IconButton
           size="sm"
           variant="neutral"
-          label="Re-scanner les fichiers home"
+          label={t('hostDiscovery.rescan')}
           icon={<RefreshCw size={14} className={loading ? 'spin' : ''} />}
           onClick={refresh}
           disabled={loading}
@@ -206,16 +209,16 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
 
       {!error && loadedAt && (
         <div className="text-muted" style={{ fontSize: '0.85em', marginTop: 8 }}>
-          {totalCount} MCP{totalCount !== 1 ? 's' : ''} détecté{totalCount !== 1 ? 's' : ''}
+          {tp('hostDiscovery.count', totalCount)}
           {totalCount > 0 && (
-            <> — <strong>{managedCount}</strong> géré{managedCount !== 1 ? 's' : ''} par Kronn, <strong>{externalCount}</strong> externe{externalCount !== 1 ? 's' : ''}</>
+            <> — <strong>{managedCount}</strong> {tp('hostDiscovery.managedLabel', managedCount)}{t('hostDiscovery.breakdownSeparator')}<strong>{externalCount}</strong> {tp('hostDiscovery.externalLabel', externalCount)}</>
           )}
         </div>
       )}
 
       {!loading && entries.length === 0 && !error && (
         <div className="text-muted" style={{ marginTop: 12, padding: 12, border: '1px dashed var(--kr-border, #ccc)', borderRadius: 4 }}>
-          Aucun MCP détecté dans les 4 fichiers home scannés. Si tu as configuré un MCP via <code>claude mcp add</code> ou similaire, vérifie que la commande s'est bien exécutée.
+          {t('hostDiscovery.empty')}
         </div>
       )}
 
@@ -223,17 +226,17 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
         <div key={scopeKey(group.scope)} style={{ marginTop: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <FileText size={14} className="text-muted" />
-            <strong style={{ fontSize: '0.95em' }}>{scopeLabel(group.scope)}</strong>
+            <strong style={{ fontSize: '0.95em' }}>{scopeLabel(group.scope, t)}</strong>
             <span className="badge" style={{ marginLeft: 'auto' }}>{group.items.length}</span>
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9em' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--kr-border, #ccc)' }}>
-                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>Nom</th>
-                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>Transport</th>
-                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>Env keys</th>
-                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>Statut</th>
-                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>Action</th>
+                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.name')}</th>
+                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.transport')}</th>
+                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.envKeys')}</th>
+                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.status')}</th>
+                <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 500, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.action')}</th>
               </tr>
             </thead>
             <tbody>
@@ -241,7 +244,7 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
                 <tr key={`${scopeKey(entry.scope)}-${entry.name}-${i}`} style={{ borderBottom: '1px solid var(--kr-border-subtle, #eee)' }}>
                   <td style={{ padding: '6px 8px', fontWeight: 500 }}>{entry.name}</td>
                   <td style={{ padding: '6px 8px', fontFamily: 'var(--kr-font-mono, monospace)', fontSize: '0.85em', color: 'var(--kr-text-muted)' }}>
-                    {transportSummary(entry)}
+                    {transportSummary(entry, t)}
                   </td>
                   <td style={{ padding: '6px 8px', fontSize: '0.85em' }}>
                     {entry.env_keys.length === 0 ? (
@@ -249,12 +252,12 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
                     ) : (
                       <span title={entry.env_keys.join(', ')}>
                         <Eye size={11} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
-                        {entry.env_keys.length} clé{entry.env_keys.length !== 1 ? 's' : ''}
+                        {tp('hostDiscovery.envKeys', entry.env_keys.length)}
                       </span>
                     )}
                   </td>
                   <td style={{ padding: '6px 8px' }}>
-                    <OwnershipBadge ownership={entry.managed_by_kronn} />
+                    <OwnershipBadge ownership={entry.managed_by_kronn} t={t} />
                   </td>
                   <td style={{ padding: '6px 8px' }}>
                     {entry.managed_by_kronn.type === 'NotManaged' && (
@@ -262,9 +265,9 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
                         size="sm"
                         icon={<Plus size={11} />}
                         onClick={() => { setAdoptError(null); setAdoptTarget(entry); }}
-                        title="Importer dans Kronn (ne touche pas au fichier home — l'entrée externe reste telle quelle)"
+                        title={t('hostDiscovery.importHint')}
                       >
-                        Importer
+                        {t('hostDiscovery.import')}
                       </Button>
                     )}
                   </td>
@@ -277,6 +280,7 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
 
       {adoptTarget && (
         <AdoptModal
+          t={t}
           entry={adoptTarget}
           onConfirm={adopt}
           onCancel={() => { setAdoptTarget(null); setAdoptError(null); }}
@@ -289,6 +293,7 @@ export function HostDiscoverySection({ t: _t }: HostDiscoverySectionProps) {
 }
 
 interface AdoptModalProps {
+  t: Translate;
   entry: DiscoveredHostMcp;
   onConfirm: () => void;
   onCancel: () => void;
@@ -302,7 +307,7 @@ interface AdoptModalProps {
  * scope, and offer a fold-out "Détails techniques" for those who want
  * the raw shape.
  */
-function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalProps) {
+function AdoptModal({ t, entry, onConfirm, onCancel, loading, error }: AdoptModalProps) {
   const [showTech, setShowTech] = useState(false);
 
   return (
@@ -324,52 +329,52 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-          <h3 style={{ margin: 0 }}>Importer "{entry.name}" dans Kronn ?</h3>
-          <IconButton size="sm" label="Annuler" icon={<X size={16} />} onClick={onCancel} disabled={loading} />
+          <h3 style={{ margin: 0 }}>{t('hostDiscovery.adopt.title', entry.name)}</h3>
+          <IconButton size="sm" label={t('hostDiscovery.adopt.cancel')} icon={<X size={16} />} onClick={onCancel} disabled={loading} />
         </div>
 
         {/* Plain-language preview */}
         <div style={{ background: 'var(--kr-info-bg, rgba(96, 165, 250, 0.06))', padding: 14, borderRadius: 6, marginBottom: 16, fontSize: '0.9em', lineHeight: 1.55 }}>
-          <strong>Ce qui va se passer :</strong>
+          <strong>{t('hostDiscovery.adopt.willHappen')}</strong>
           <ul style={{ margin: '8px 0 0 20px', padding: 0 }}>
-            <li>Kronn ajoute <strong>{entry.name}</strong> à sa liste de plugins</li>
-            <li>Tu pourras l'activer sur tes projets depuis la page Plugins</li>
-            <li>Par défaut, il sera <strong>exposé en CLI local</strong> (présent dans tes ~/.claude.json, etc.) — modifiable ensuite</li>
-            <li>Le fichier source <code>{entry.source_file}</code> n'est <strong>pas modifié</strong></li>
+            <li>{t('hostDiscovery.adopt.step1', entry.name)}</li>
+            <li>{t('hostDiscovery.adopt.step2')}</li>
+            <li>{t('hostDiscovery.adopt.step3')}</li>
+            <li>{t('hostDiscovery.adopt.step4', entry.source_file)}</li>
           </ul>
         </div>
 
         {/* Visual preview of the future config */}
         <div style={{ marginBottom: 12 }}>
-          <strong style={{ fontSize: '0.9em' }}>Aperçu :</strong>
+          <strong style={{ fontSize: '0.9em' }}>{t('hostDiscovery.adopt.preview')}</strong>
           <table style={{ width: '100%', fontSize: '0.85em', marginTop: 6, borderCollapse: 'collapse' }}>
             <tbody>
               <tr>
-                <td style={{ padding: 4, color: 'var(--kr-text-muted)', width: 110 }}>Source</td>
-                <td style={{ padding: 4 }}>{scopeLabel(entry.scope)}</td>
+                <td style={{ padding: 4, color: 'var(--kr-text-muted)', width: 110 }}>{t('hostDiscovery.adopt.source')}</td>
+                <td style={{ padding: 4 }}>{scopeLabel(entry.scope, t)}</td>
               </tr>
               <tr>
-                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>Transport</td>
-                <td style={{ padding: 4, fontFamily: 'monospace', fontSize: '0.85em' }}>{transportSummary(entry)}</td>
+                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.col.transport')}</td>
+                <td style={{ padding: 4, fontFamily: 'monospace', fontSize: '0.85em' }}>{transportSummary(entry, t)}</td>
               </tr>
               {entry.env_keys.length > 0 && (
                 <tr>
-                  <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>Variables</td>
+                  <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.variables')}</td>
                   <td style={{ padding: 4 }}>
                     {entry.env_keys.join(', ')}
                     <span className="text-muted" style={{ marginLeft: 6, fontSize: '0.85em' }}>
-                      (les valeurs sont copiées depuis le fichier source)
+                      {t('hostDiscovery.adopt.valuesCopied')}
                     </span>
                   </td>
                 </tr>
               )}
               <tr>
-                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>Portée CLI</td>
-                <td style={{ padding: 4 }}>Dans Kronn + CLIs locaux</td>
+                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.cliScope')}</td>
+                <td style={{ padding: 4 }}>{t('hostDiscovery.adopt.cliScopeValue')}</td>
               </tr>
               <tr>
-                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>Projets liés</td>
-                <td style={{ padding: 4 }}><span className="text-muted">aucun (à choisir après l'import)</span></td>
+                <td style={{ padding: 4, color: 'var(--kr-text-muted)' }}>{t('hostDiscovery.adopt.linkedProjects')}</td>
+                <td style={{ padding: 4 }}><span className="text-muted">{t('hostDiscovery.adopt.noProject')}</span></td>
               </tr>
             </tbody>
           </table>
@@ -384,7 +389,7 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
             color: 'var(--kr-text-muted)', marginBottom: 12,
           }}
         >
-          {showTech ? '▾' : '▸'} Détails techniques
+          {showTech ? '▾' : '▸'} {t('hostDiscovery.adopt.technical')}
         </button>
         {showTech && (
           <pre style={{
@@ -409,9 +414,9 @@ function AdoptModal({ entry, onConfirm, onCancel, loading, error }: AdoptModalPr
         )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button onClick={onCancel} disabled={loading}>Annuler</Button>
+          <Button onClick={onCancel} disabled={loading}>{t('hostDiscovery.adopt.cancel')}</Button>
           <Button variant="primary" onClick={onConfirm} disabled={loading}>
-            {loading ? 'Import en cours…' : 'Importer'}
+            {loading ? t('hostDiscovery.adopt.importing') : t('hostDiscovery.import')}
           </Button>
         </div>
       </div>

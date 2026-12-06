@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { DiscoveredHostMcp } from '../../../types/generated';
+import { dictionaries } from '../../../lib/i18n/testing';
+import { pluralForm } from '../../../lib/i18n/plural';
 
 const { hostDiscoveryMock, adoptHostMock } = vi.hoisted(() => ({
   hostDiscoveryMock: vi.fn(),
@@ -19,7 +21,12 @@ vi.mock('../../../lib/api', () => buildApiMock({
 
 import { HostDiscoverySection } from '../HostDiscoverySection';
 
-const t = (key: string) => key;
+const t = (key: string, ...args: (string | number)[]) =>
+  args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), dictionaries.fr[key] ?? key);
+const tp = (key: string, count: number, ...args: (string | number)[]) =>
+  t(`${key}.${pluralForm('fr', count)}`, count, ...args);
+
+vi.mock('../../../lib/I18nContext', () => ({ useT: () => ({ t, tp }) }));
 
 function mkEntry(over: Partial<DiscoveredHostMcp> & { name: string; scope: DiscoveredHostMcp['scope'] }): DiscoveredHostMcp {
   return {
@@ -42,7 +49,7 @@ describe('HostDiscoverySection', () => {
     hostDiscoveryMock.mockResolvedValue([]);
     render(<HostDiscoverySection t={t} />);
     await waitFor(() => {
-      expect(screen.getByText(/Aucun MCP détecté/)).toBeInTheDocument();
+      expect(screen.getByText(/Aucun serveur MCP détecté/)).toBeInTheDocument();
     });
   });
 
@@ -62,7 +69,7 @@ describe('HostDiscoverySection', () => {
     expect(screen.getByText(/Claude Code.*global/)).toBeInTheDocument();
     expect(screen.getByText(/Codex.*config\.toml/)).toBeInTheDocument();
     // Total summary shows 3 detected
-    expect(screen.getByText(/3 MCPs détectés/)).toBeInTheDocument();
+    expect(screen.getByText(/3 serveurs MCP détectés/)).toBeInTheDocument();
   });
 
   it('shows the "managed by Kronn" badge for managed entries', async () => {
@@ -138,12 +145,10 @@ describe('HostDiscoverySection', () => {
     fireEvent.click(screen.getByText(/Importer/));
     // Modal opens with explicit warning
     await waitFor(() => {
-      expect(screen.getByText(/Importer "rogue" dans Kronn/)).toBeInTheDocument();
+      expect(screen.getByText(/Importer « rogue » dans Kronn/)).toBeInTheDocument();
     });
-    // The "n'est pas modifié" phrase is broken across <strong> tags now.
-    // Match the broader context instead — "Ce qui va se passer" + source file.
     expect(screen.getByText(/Ce qui va se passer/)).toBeInTheDocument();
-    expect(screen.getAllByText('/home/me/.claude.json').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/\/home\/me\/\.claude\.json.*pas modifié/)).toBeInTheDocument();
   });
 
   it('calls adoptHost API and refreshes on confirm', async () => {
@@ -187,7 +192,7 @@ describe('HostDiscoverySection', () => {
       expect(screen.getByText('linear-a')).toBeInTheDocument();
       expect(screen.getByText('linear-b')).toBeInTheDocument();
     });
-    expect(screen.getByText(/project-scoped: \/repo-a/)).toBeInTheDocument();
-    expect(screen.getByText(/project-scoped: \/repo-b/)).toBeInTheDocument();
+    expect(screen.getByText(/limité au projet : \/repo-a/)).toBeInTheDocument();
+    expect(screen.getByText(/limité au projet : \/repo-b/)).toBeInTheDocument();
   });
 });

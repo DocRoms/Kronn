@@ -5080,7 +5080,7 @@ export function DiscussionsPage({
                       setHasNewWhileScrolledUp(false);
                       scrollToBottomSettled();
                     }}
-                    aria-label="Jump to latest message"
+                    aria-label={t('disc.jumpToLatest')}
                   >
                     ↓ {t('disc.newContent')}
                   </button>

@@ -71,6 +71,7 @@ vi.mock('../../../lib/I18nContext', () => ({
   useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join(',')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
     locale: 'fr',
     setLocale: () => {},
   }),
@@ -432,13 +433,13 @@ describe('WorkflowWizard — full summary recap', () => {
     // Notify host parsed from the webhook URL.
     expect(screen.getByText(/hooks\.slack\.com/)).toBeInTheDocument();
     // Agent step badges: condition count, retry, timeout, delay.
-    expect(screen.getByText(/\[retry x2\]/)).toBeInTheDocument();
-    expect(screen.getByText(/timeout 120s/)).toBeInTheDocument();
-    expect(screen.getByText(/delai 5s/)).toBeInTheDocument();
+    expect(screen.getByText(/\[wiz\.summary\.retry:2\]/)).toBeInTheDocument();
+    expect(screen.getByText(/wiz\.summary\.timeout:120/)).toBeInTheDocument();
+    expect(screen.getByText(/wiz\.summary\.delay:5/)).toBeInTheDocument();
     // Safety + hooks summary rows.
     expect(screen.getByText('wiz.security')).toBeInTheDocument();
-    expect(screen.getByText('Hooks')).toBeInTheDocument();
-    expect(screen.getByText('Concurrence')).toBeInTheDocument();
+    expect(screen.getByText('wiz.summary.hooks')).toBeInTheDocument();
+    expect(screen.getByText('wiz.summary.concurrency')).toBeInTheDocument();
   });
 
   it('shows the JSON object summary on the JsonData recap', () => {
@@ -948,7 +949,7 @@ describe('WorkflowWizard — data pipeline forms', () => {
     expect(target.value).toBe('summary.requests');
     expect(source.value).toBe('$.sources.adobe.total');
     expect(screen.getByDisplayValue('sum')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('number')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('wiz.varType.number')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('{"sources":{"adobe":{"total":1240}}}'), {
       target: { value: '{"sources":{"adobe":{"total":1240}}}' },
@@ -1247,7 +1248,7 @@ describe('WorkflowWizard — advanced agent settings', () => {
     fireEvent.click(screen.getByRole('option', { name: 'high' }));
     expect(effort.value).toBe('high');
     // Max tokens.
-    const maxTokens = screen.getByPlaceholderText('ex: 16000') as HTMLInputElement;
+    const maxTokens = screen.getByPlaceholderText('wiz.maxTokensPlaceholder') as HTMLInputElement;
     fireEvent.change(maxTokens, { target: { value: '8000' } });
     expect(maxTokens.value).toBe('8000');
     // Delay-after (placeholder "0", no max attribute — distinct from the
@@ -1260,7 +1261,7 @@ describe('WorkflowWizard — advanced agent settings', () => {
     const retry = Array.from(document.querySelectorAll('input[type="number"]'))
       .find(el => el.getAttribute('max') === '10') as HTMLInputElement;
     fireEvent.change(retry, { target: { value: '3' } });
-    const backoff = screen.getByDisplayValue('exponential') as HTMLSelectElement;
+    const backoff = screen.getByDisplayValue('wiz.backoff.exponential') as HTMLSelectElement;
     fireEvent.change(backoff, { target: { value: 'fixed' } });
     expect(backoff.value).toBe('fixed');
   });

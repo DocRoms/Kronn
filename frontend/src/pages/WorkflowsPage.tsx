@@ -3406,7 +3406,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             </span>
                             {wf.last_run.tokens_used > 0 && (
                               <span className="wf-card-run-tokens">
-                                {wf.last_run.tokens_used} tokens
+                                {t('wf.tokensCount', wf.last_run.tokens_used)}
                               </span>
                             )}
                           </>
