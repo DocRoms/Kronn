@@ -24,24 +24,24 @@ pub mod agents {
     pub mod media_codec;
 }
 pub mod api {
+    pub use kronn_audit::api::ai_docs;
+    pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
     pub mod activity;
     pub mod agent_api;
     pub mod agent_jobs;
-    pub mod ai_docs;
     pub mod assistant_conversations;
-    pub mod contacts;
     pub mod delivery_publication;
     pub mod disc_git;
     pub mod disc_introspection;
     pub mod disc_invite;
     pub mod disk;
-    pub mod federation;
     pub mod live_pages;
     pub mod mcp_remote;
     pub mod media;
     pub mod media_reference_settings;
     pub mod media_request_guard;
+    pub mod ollama;
     pub mod orchestration;
     pub mod planning;
     pub mod quick_apis;
@@ -53,51 +53,45 @@ pub mod api {
     pub mod strong_confirm;
     pub mod worker_time_limit;
     pub mod workflows;
-    pub mod ws;
 }
 pub mod core {
     pub use kronn_audit::core::*; // kronn-l1's core and the audit modules
+    pub use kronn_federation::core::ws_client;
     pub use kronn_lanes::core::{
         integration_seed, task_worker_lane_warm, task_worker_seed_align, task_worker_seed_portable,
         task_worker_warm_plan,
     };
+    pub use kronn_lanes::core::{task_worker_dep_fetch, task_worker_lane_seeds};
     pub use kronn_portability::core::{binding_bundle, export_graph, export_report};
     pub mod agent_fallback;
     pub mod approved_scripts;
     pub mod argv_roles;
-    pub mod audit_validation;
     pub mod backup_files;
     pub mod briefing_docs;
     pub mod cli_access_probe;
     pub mod connection_fallback;
-    pub mod cross_audit;
-    pub mod cross_audit_decision;
     pub mod db_reclaim;
     pub mod inline_code;
     pub mod project_profile;
     pub mod repo_facts;
     pub mod run_notify;
     pub mod run_retention;
-    pub mod task_worker_dep_fetch;
-    pub mod task_worker_lane_seeds;
-    pub mod td_decisions;
-    pub mod td_review;
-    pub mod td_tasks;
     pub mod upstream_mirror;
-    pub mod ws_client;
 }
 pub mod db {
+    pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
     pub mod agent_jobs;
-    pub mod audit_cross;
-    pub mod audit_run_cost;
     pub mod cli_worker_bindings;
     pub mod compare;
     pub mod discussion_actions;
     pub mod discussion_ceiling_requests;
     pub mod discussion_scope;
     pub mod kronn_action_engine;
+    pub mod live_page_action_trusts;
+    pub mod live_page_actions;
     pub mod orchestration;
+    pub mod run_retention;
     pub mod step_shadow_merges;
     pub mod step_shadows;
     pub mod worker_offers;

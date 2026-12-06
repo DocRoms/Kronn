@@ -1,5 +1,6 @@
 //! The project audit (KT-2135): its detectors and the facts it checks, the
-//! tech-debt index, and the docs it writes with their provenance. A feature
+//! tech-debt index and its tasks, the cross-agent audit and the validation of
+//! an audit (KT-2269), and the docs it writes with their provenance. A feature
 //! crate above kronn-l1 and below kronn-l2; modules keep their
 //! `crate::<top>::<name>` paths (docs/architecture/backend-crates.md).
 // Test fixtures may start processes directly; production code cannot (clippy.toml).
@@ -18,15 +19,22 @@
 )]
 
 pub use kronn_l1::{
-    acp, agents, api, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+    acp, agents, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
+pub mod api {
+    pub use kronn_l1::api::*;
+    pub mod ai_docs;
+}
 pub mod core {
     pub use kronn_l1::core::*;
     pub mod audit_baseline;
     pub mod audit_detectors;
     pub mod audit_ecosystems;
     pub mod audit_state;
+    pub mod audit_validation;
     pub mod ci_facts;
+    pub mod cross_audit;
+    pub mod cross_audit_decision;
     pub mod doc_provenance;
     pub mod docs_folder;
     pub mod docs_merge;
@@ -34,7 +42,15 @@ pub mod core {
     pub mod project_rules;
     pub mod resolution_proof;
     pub mod secret_facts;
+    pub mod td_decisions;
     pub mod td_index;
+    pub mod td_review;
+    pub mod td_tasks;
+}
+pub mod db {
+    pub use kronn_l1::db::*;
+    pub mod audit_cross;
+    pub mod audit_run_cost;
 }
 
 pub use crate::db::Database;
