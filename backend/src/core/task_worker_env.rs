@@ -119,6 +119,9 @@ const VITEST_CONFIG_TIMEOUT: Duration = Duration::from_secs(60);
 const VITEST_CONFIG_PROBE_FILTER: &str = "kronn-lane-config-probe-no-such-test";
 /// What a failed probe's reason keeps of the command's output.
 const PROBE_DETAIL_BYTES: usize = 300;
+/// KT-2226 — how long a probe's output is waited for once the probe ended: a
+/// process it left in another session can keep the pipes open for ever.
+const PROBE_DRAIN_GRACE: Duration = Duration::from_secs(5);
 /// KT-1736 — how many error lines a failed probe keeps from the START of its
 /// output. The last [`PROBE_DETAIL_BYTES`] of a `cargo` build are its epilogue
 /// (`warning: build failed, waiting for other jobs`); the compiler's own message
@@ -1325,9 +1328,16 @@ fn run_process(
         }
         std::thread::sleep(Duration::from_millis(25));
     };
-    let collect = |handle: Option<std::thread::JoinHandle<Captured>>| {
-        handle
-            .and_then(|handle| handle.join().ok())
+    // KT-2226 — the pipes close when the last process holding them exits, and
+    // one the probe started in a session of its own outlives it: waiting for
+    // that end would hold the caller (a lane warm-up) with no process of its
+    // own left. The output is waited for a short while after the probe ended;
+    // past that the reader is left behind and the probe reports what it read
+    // until then (its exit status still decides the outcome).
+    let drained_by = Instant::now() + PROBE_DRAIN_GRACE;
+    let collect = |drain: Option<Drain>| {
+        drain
+            .map(|drain| drain.collect(drained_by))
             .unwrap_or_default()
     };
     let (stdout, stderr) = (collect(stdout), collect(stderr));
@@ -1536,50 +1546,104 @@ fn failure_detail(first_errors: &[String], tail: &str) -> String {
     )
 }
 
+/// What a pipe's reader has kept so far: the [`Captured`] output, and the line
+/// it is in the middle of (scanned for an error once it ends).
+#[derive(Default)]
+struct Draining {
+    captured: Captured,
+    pending: Vec<u8>,
+}
+
+impl Draining {
+    /// The line under way ends: keep it when it reports an error.
+    fn flush(&mut self) {
+        if self.captured.first_errors.len() < PROBE_FIRST_ERROR_LINES {
+            let text = String::from_utf8_lossy(&self.pending);
+            if is_error_line(&text) {
+                self.captured.first_errors.push(clip_error_line(&text));
+            }
+        }
+        self.pending.clear();
+    }
+}
+
+/// A pipe being read on a thread of its own. KT-2226 — the reader writes into a
+/// buffer shared with the probe, so what it read is there even when the pipe
+/// never ends (a process the probe left behind holds it open).
+struct Drain {
+    shared: std::sync::Arc<std::sync::Mutex<Draining>>,
+    reader: std::thread::JoinHandle<()>,
+    scan_errors: bool,
+}
+
+impl Drain {
+    /// The output read by `by`: all of it when the pipe ended by then, what was
+    /// read so far otherwise (the reader is left behind, its pipe still open).
+    fn collect(self, by: Instant) -> Captured {
+        while !self.reader.is_finished() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ended = self.reader.is_finished();
+        if ended {
+            let _ = self.reader.join();
+        }
+        let mut draining = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A pipe still open may be mid-line: that line is as far as it got.
+        if !ended && self.scan_errors && !draining.pending.is_empty() {
+            draining.flush();
+        }
+        std::mem::take(&mut draining.captured)
+    }
+}
+
 /// Read a pipe to its end, keeping the last [`PROBE_DETAIL_BYTES`] and, when
 /// `scan_errors`, the first [`PROBE_FIRST_ERROR_LINES`] error lines.
-fn drain_output<R: Read + Send + 'static>(
-    mut pipe: R,
-    scan_errors: bool,
-) -> std::thread::JoinHandle<Captured> {
-    std::thread::spawn(move || {
-        let mut captured = Captured::default();
-        let mut pending: Vec<u8> = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let flush = |pending: &mut Vec<u8>, captured: &mut Captured| {
-            if captured.first_errors.len() < PROBE_FIRST_ERROR_LINES {
-                let text = String::from_utf8_lossy(pending);
-                if is_error_line(&text) {
-                    captured.first_errors.push(clip_error_line(&text));
+fn drain_output<R: Read + Send + 'static>(mut pipe: R, scan_errors: bool) -> Drain {
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(Draining::default()));
+    let reader = std::thread::spawn({
+        let shared = shared.clone();
+        move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = pipe.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let mut draining = shared
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let tail = &mut draining.captured.tail;
+                tail.extend_from_slice(&chunk[..read]);
+                if tail.len() > PROBE_DETAIL_BYTES {
+                    let excess = tail.len() - PROBE_DETAIL_BYTES;
+                    tail.drain(..excess);
+                }
+                if !scan_errors {
+                    continue;
+                }
+                for &byte in &chunk[..read] {
+                    if byte == b'\n' {
+                        draining.flush();
+                    } else if draining.pending.len() < PROBE_SCANNED_LINE_BYTES {
+                        draining.pending.push(byte);
+                    }
                 }
             }
-            pending.clear();
-        };
-        while let Ok(read) = pipe.read(&mut chunk) {
-            if read == 0 {
-                break;
-            }
-            captured.tail.extend_from_slice(&chunk[..read]);
-            if captured.tail.len() > PROBE_DETAIL_BYTES {
-                let excess = captured.tail.len() - PROBE_DETAIL_BYTES;
-                captured.tail.drain(..excess);
-            }
-            if !scan_errors {
-                continue;
-            }
-            for &byte in &chunk[..read] {
-                if byte == b'\n' {
-                    flush(&mut pending, &mut captured);
-                } else if pending.len() < PROBE_SCANNED_LINE_BYTES {
-                    pending.push(byte);
-                }
+            let mut draining = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if scan_errors && !draining.pending.is_empty() {
+                draining.flush();
             }
         }
-        if scan_errors && !pending.is_empty() {
-            flush(&mut pending, &mut captured);
-        }
-        captured
-    })
+    });
+    Drain {
+        shared,
+        reader,
+        scan_errors,
+    }
 }
 
 /// Provision the lane of `work_dir` and smoke-check it. Never fails: a lane

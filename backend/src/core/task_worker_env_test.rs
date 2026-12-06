@@ -1462,6 +1462,59 @@ fn a_session_ending_runner_ends_what_the_command_left_running() {
     assert!(!survived, "the background child outlived the command");
 }
 
+/// KT-2226 — a child that made a session of its own escapes the session ending
+/// and keeps the probe's output pipes open. Waiting for their end held the lane
+/// warm-up for hours with no process of its own left: the probe returns once its
+/// own command exited, whatever still holds its pipes.
+#[cfg(unix)] // setsid and signals (libc::kill)
+#[test]
+fn a_probe_returns_although_an_escaped_child_keeps_its_pipes_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    // The escaped child keeps the inherited stdout and stderr: no redirection.
+    // The probe itself fails with an error line, which must reach its reason
+    // although its pipes never end.
+    let script = format!(
+        "python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1], \"w\").write(str(os.getpid())); time.sleep(60)' '{0}' & \
+         while [ ! -s '{0}' ]; do sleep 0.05; done; \
+         echo 'error[E0425]: cannot find value `lane` in this scope' >&2; \
+         echo 'warning: build failed, waiting for other jobs to finish' >&2; exit 3",
+        pid_file.display()
+    );
+    let started = std::time::Instant::now();
+    let outcome = SessionEndingProbeRunner.run(&ProbeCommand {
+        program: "sh".into(),
+        args: vec!["-c".into(), script],
+        cwd: dir.path().to_path_buf(),
+        env: Vec::new(),
+        timeout: Duration::from_secs(20),
+        priority: crate::core::background_priority::Priority::Normal,
+        clean_env: false,
+    });
+    let took = started.elapsed();
+    if let Some(pid) = std::fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|pid| pid.trim().parse::<libc::pid_t>().ok())
+    {
+        // SAFETY: the pid is the python this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(
+        took < PROBE_DRAIN_GRACE + Duration::from_secs(5),
+        "the probe waited {took:?} for pipes an escaped child holds"
+    );
+    assert!(!outcome.success, "{outcome:?}");
+    assert!(
+        outcome.detail.starts_with("exited with")
+            && outcome
+                .detail
+                .contains("error[E0425]: cannot find value `lane` in this scope")
+            && outcome.detail.contains("waiting for other jobs to finish"),
+        "the output read before the grace ended is kept: {}",
+        outcome.detail
+    );
+}
+
 /// KT-1727 third review — a child that moved to a process group of its own is
 /// still a member of the build's session: it is ended too.
 #[cfg(all(unix, any(target_os = "macos", target_os = "linux")))] // signals; sessions via libproc or /proc

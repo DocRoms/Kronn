@@ -1076,9 +1076,9 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1230-1253#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:18830-19019#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:20239-20281#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:20476-20518#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:19660-19849#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:21073-21115#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:21310-21352#task_worker_catalogue]
 [src: file: backend/src/api/orchestration.rs:20524-20594#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card

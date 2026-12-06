@@ -12497,7 +12497,17 @@ warming_steps: Array<TaskExecutionWarmingStep>,
  * What `warming_steps` leaves unaccounted for is `warming_total_ms` minus
  * their sum.
  */
-warming_total_ms?: number, };
+warming_total_ms?: number,
+/**
+ * KT-2226 — while the lane warms, the step the warm-up is on now (the
+ * unfinished one `warming_steps` cannot list yet). Absent once the worker is
+ * dispatched, and when this backend process runs no warm-up for it.
+ */
+warming_step?: WarmingStepKind,
+/**
+ * KT-2226 — when `warming_step` started.
+ */
+warming_step_since?: string, };
 
 export type TaskExecutionProgressPhase = "warming" | "queued" | "launching" | "upstream_wait" | "tool_activity" | "delivering" | "completed" | "failed" | "unknown";
 
@@ -13964,7 +13974,7 @@ export type WakeMode = "native_dispatch" | "external_poll";
 /**
  * A sub-step of the warming phase (KT-1637), in the order they run.
  */
-export type WarmingStepKind = "worktree_creation" | "lane_provision" | "seed_clone" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
+export type WarmingStepKind = "worktree_creation" | "dependency_fetch" | "lane_provision" | "seed_clone" | "lane_seeds" | "gate_wait" | "first_build" | "smoke_check";
 
 /**
  * How a `Watch` poll decides the source changed. Every mode sends the

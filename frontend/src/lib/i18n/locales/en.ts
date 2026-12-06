@@ -5320,6 +5320,7 @@ const en: TranslationDict = {
   'orch.exec.duration': 'Duration',
   'orch.exec.warming': 'Warm-up',
   'orch.exec.warming.worktree_creation': 'Worktree creation',
+  'orch.exec.warming.dependency_fetch': 'Dependency fetch',
   'orch.exec.warming.lane_seeds': 'Lane seeds',
   'orch.exec.warming.lane_provision': 'Lane provisioning',
   'orch.exec.warming.seed_clone': 'Seed clone',
