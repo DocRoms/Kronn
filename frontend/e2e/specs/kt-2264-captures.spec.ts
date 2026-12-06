@@ -4,10 +4,11 @@
  * and 400 px. Opt-in: it only runs when `CAPTURE_DIR` is set, so it never
  * weighs on CI.
  *
- *   CAPTURE_PHASE=after  CAPTURE_DIR=../.kt-2264-captures pnpm exec playwright test e2e/specs/kt-2264-captures.spec.ts
+ *   CAPTURE_PHASE=after  CAPTURE_DIR=../.kronn/captures/kt-2264 pnpm exec playwright test e2e/specs/kt-2264-captures.spec.ts
  *   CAPTURE_PHASE=before ...same, with the base commit's DiscussionPlanPanel.css
  *
- * Keep `CAPTURE_DIR` outside `test-results/`: Playwright empties it at start.
+ * Keep `CAPTURE_DIR` outside `test-results/` (Playwright empties it at start)
+ * and git-ignored (`.kronn/` is), so the captures never reach the branch.
  *
  * The whole API is mocked, so no backend is needed. Each capture also records
  * the widths it shows, so the overflow is measured, not only seen.
@@ -18,7 +19,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 test.skip(!process.env.CAPTURE_DIR, 'captures run on demand (set CAPTURE_DIR)');
 
 const PHASE = process.env.CAPTURE_PHASE ?? 'after';
-const OUT = process.env.CAPTURE_DIR ?? '../.kt-2264-captures';
+const OUT = process.env.CAPTURE_DIR ?? '../.kronn/captures/kt-2264';
 
 const ok = (data: unknown) => JSON.stringify({ success: true, data, error: null });
 const STAMP = '2026-12-05T10:00:00Z';
