@@ -106,7 +106,6 @@ pub mod db {
     pub mod quick_execs;
     pub mod quick_prompts;
     pub mod resource_identities;
-    pub mod run_retention;
     pub mod shared_runs;
     pub mod step_artifacts;
     pub mod task_boards;
@@ -124,9 +123,6 @@ pub mod workflows {
     pub mod api_auth_failure;
     pub mod api_call_binary;
     pub mod api_call_executor;
-    pub mod big_ticket_template;
-    pub mod gate_step;
-    pub mod json_data_step;
     pub mod refs;
     pub mod run_artifacts;
     pub mod run_scope;

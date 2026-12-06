@@ -23,6 +23,8 @@ pub use kronn_l1::{
 pub mod core {
     pub use kronn_l1::core::*;
     pub mod integration_seed;
+    pub mod task_worker_dep_fetch;
+    pub mod task_worker_lane_seeds;
     pub mod task_worker_lane_warm;
     pub mod task_worker_seed_align;
     pub mod task_worker_seed_portable;
