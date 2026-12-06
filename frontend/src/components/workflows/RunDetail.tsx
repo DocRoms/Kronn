@@ -20,6 +20,7 @@ import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
 import { CopyIdPill } from '../CopyIdPill';
 import { splitStepNotices } from '../../lib/fallbackNotice';
+import { routedOutcome, type RoutedOutcome } from '../../lib/routedStep';
 import { FallbackNoticeLine, StepFallbackHops } from '../FallbackNoticeLine';
 import { authRefusalSentence, runAuthRefusals } from '../../lib/authRefusal';
 import {
@@ -46,6 +47,8 @@ const STATUS_COLORS: Record<string, string> = {
   Interrupted: 'var(--kr-text-ghost)',
   // KT-811 — waiting for a provider quota reset: amber, never red.
   WaitingQuota: 'var(--kr-warning)',
+  // KT-2175 — an error the step's own rule routed: neutral, not a failure.
+  Routed: 'var(--kr-text-secondary)',
 };
 
 /** KT-811 — the quota wait the run is parked on: its trailing step's. */
@@ -728,6 +731,11 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
     return CONDITION_LABELS[cr] ?? cr;
   };
 
+  const routedLabel = ({ exitCode, target }: RoutedOutcome): string => {
+    if (target) return exitCode != null ? t('wf.run.routedExitGoto', exitCode, target) : t('wf.run.routedGoto', target);
+    return exitCode != null ? t('wf.run.routedExitSkip', exitCode) : t('wf.run.routedSkip');
+  };
+
   return (
     <div className="wf-run-card">
       <div className="flex-row gap-4">
@@ -1084,6 +1092,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             const outputBytes = stepOutputBytes(sr);
             const heavyOutput = isHeavyOutput(outputBytes, heavyOutputKb);
             const sourceWeights = sr.step_kind === 'CollectApiData' ? collectSourceWeights(sr.output) : [];
+            const routed = routedOutcome(sr);
             return (
               <div key={i} className="wf-step-result" data-expanded={isExpanded} data-rollback={sr.is_rollback ? 'true' : undefined}>
                 {isFirstRollback && (
@@ -1196,7 +1205,11 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                     {sr.duration_ms > 0 ? `${(sr.duration_ms / 1000).toFixed(1)}s` : ''}
                   </span>
                   {heavyOutput && <HeavyOutputBadge bytes={outputBytes} />}
-                  {sr.condition_result && (
+                  {routed ? (
+                    <span className="wf-condition-badge" data-action="routed" title={t('wf.run.routedHint')} data-testid="wf-step-routed">
+                      {routedLabel(routed)}
+                    </span>
+                  ) : sr.condition_result && (
                     <span className="wf-condition-badge" data-action={sr.condition_result === 'Stop' ? 'stop' : 'other'}>
                       {conditionLabel(sr.condition_result)}
                     </span>
@@ -1324,7 +1337,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       );
                     })()}
                     <div className="flex-row gap-6 mt-3 text-xs text-faint">
-                      <span>{t('wf.status')}: <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{sr.status}</span></span>
+                      <span>{t('wf.status')}: <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{routed ? t('run.status.routed') : sr.status}</span></span>
                       {sr.duration_ms > 0 && <span>{t('wf.duration')}: {(sr.duration_ms / 1000).toFixed(1)}s</span>}
                       <span data-testid="wf-step-output-size">{t('wf.heavyOutput.size')}: {formatBytes(outputBytes)}</span>
                       {stepTokensUnknown(sr)

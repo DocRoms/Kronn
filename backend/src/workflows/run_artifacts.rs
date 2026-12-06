@@ -280,7 +280,8 @@ pub fn keeps_directory(
         | RunStatus::Partial
         | RunStatus::Failed
         | RunStatus::Cancelled
-        | RunStatus::StoppedByGuard => false,
+        | RunStatus::StoppedByGuard
+        | RunStatus::Routed => false,
     }
 }
 

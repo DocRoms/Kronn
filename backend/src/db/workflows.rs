@@ -55,6 +55,7 @@ fn parse_run_status(s: &str) -> RunStatus {
         "StoppedByGuard" => RunStatus::StoppedByGuard,
         "Interrupted" => RunStatus::Interrupted,
         "WaitingQuota" => RunStatus::WaitingQuota,
+        "Routed" => RunStatus::Routed,
         _ => RunStatus::Pending,
     }
 }
@@ -71,6 +72,7 @@ fn run_status_str(s: &RunStatus) -> &'static str {
         RunStatus::StoppedByGuard => "StoppedByGuard",
         RunStatus::Interrupted => "Interrupted",
         RunStatus::WaitingQuota => "WaitingQuota",
+        RunStatus::Routed => "Routed",
     }
 }
 

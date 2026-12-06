@@ -14,6 +14,33 @@ use super::steps::{execute_step, resolve_step_connection, step_model_override, S
 use super::template::TemplateContext;
 use super::workspace::Workspace;
 
+/// KT-2175 — whether the routing below will honour a failed step's own rule:
+/// a Skip, or a Goto to an existing step under its `max_iterations`. A Stop,
+/// no rule, a missing target or a spent cap leave the step Failed.
+fn failure_is_routed(
+    workflow: &Workflow,
+    step_name: &str,
+    action: Option<&ConditionAction>,
+    counters: &super::guard_counters::GuardCounters,
+) -> bool {
+    match action {
+        Some(ConditionAction::Skip) => true,
+        Some(ConditionAction::Goto {
+            step_name: target,
+            max_iterations,
+        }) => {
+            let fired = counters
+                .goto_fires
+                .get(&(step_name.to_string(), target.clone()))
+                .copied()
+                .unwrap_or(0);
+            workflow.steps.iter().any(|s| s.name == *target)
+                && max_iterations.is_none_or(|cap| fired < cap)
+        }
+        Some(ConditionAction::Stop) | None => false,
+    }
+}
+
 pub fn fail_document_audit(outcome: &mut StepOutcome, reason: &str) {
     outcome.result.status = RunStatus::Failed;
     outcome.result.condition_result = None;
@@ -3685,6 +3712,18 @@ async fn execute_run_body(
             }
         }
 
+        // KT-2175 — a failure the step's own rule routes on is not a failure:
+        // stored and emitted as Routed, it then takes the ordinary routing below.
+        if outcome.result.status == RunStatus::Failed
+            && failure_is_routed(
+                workflow,
+                &step.name,
+                outcome.condition_action.as_ref(),
+                &guard_counters,
+            )
+        {
+            outcome.result.status = RunStatus::Routed;
+        }
         let step_failed = outcome.result.status == RunStatus::Failed;
         // Captured BEFORE `outcome.result` is moved into `step_results`
         // below — used by the Stop arm to give the run an honest verdict
@@ -3908,64 +3947,14 @@ async fn execute_run_body(
 
         if step_failed {
             all_success = false;
-            // 0.7.0+ — let `on_result` Goto/Skip override the short-circuit.
-            // Without this, a `cargo test` exit≠0 would always tip into the
-            // rollback chain even when the user explicitly declared a
-            // recovery rule (`contains "ERROR"` → Goto implement). Stop is
-            // the safe synonym for current behaviour, no-match keeps the
-            // legacy break + rollback path. The condition_action was already
-            // computed by the executor (Exec, ApiCall) — runner just honours
-            // it. Agent steps don't reach here because they never set Failed
-            // status when emitting a SIGNAL: Failed for them = a real crash.
-            match outcome.condition_action {
-                Some(ConditionAction::Goto {
-                    ref step_name,
-                    max_iterations,
-                }) => {
-                    if let Some(target) = workflow.steps.iter().position(|s| s.name == *step_name) {
-                        let edge = (step.name.clone(), step_name.clone());
-                        let count = guard_counters.goto_fires.entry(edge.clone()).or_insert(0);
-                        if let Some(cap) = max_iterations {
-                            if *count >= cap {
-                                tracing::info!(
-                                    "Step '{}' (Failed) Goto '{}' reached max_iterations ({}) — falling through to rollback",
-                                    step.name, step_name, cap
-                                );
-                                break;
-                            }
-                        }
-                        *count += 1;
-                        tracing::info!(
-                            "Step '{}' (Failed) honoured on_result Goto '{}' (fire #{}) — skipping rollback",
-                            step.name, step_name, *count
-                        );
-                        // Failed status stays in the StepResult (already emitted
-                        // above), but we treat it as recoverable: jump to the
-                        // target and clear the abort flag so the run keeps going.
-                        all_success = true;
-                        step_idx = target;
-                        continue;
-                    } else {
-                        tracing::warn!(
-                            "Step '{}' (Failed) Goto target '{}' not found — falling through to rollback",
-                            step.name, step_name
-                        );
-                    }
-                }
-                Some(ConditionAction::Skip) => {
-                    tracing::info!(
-                        "Step '{}' (Failed) honoured on_result Skip — skipping next step, no rollback",
-                        step.name
-                    );
-                    all_success = true;
-                    step_idx += 2;
-                    continue;
-                }
-                Some(ConditionAction::Stop) | None => {
-                    // Stop is identical to no-match here: end the linear run.
-                    // Whether on_failure rollback fires depends on `all_success`,
-                    // which stays false → rollback chain runs. Same as before.
-                }
+            // A rule that routes the failure made the step Routed above (KT-2175).
+            // What is left ends the run and runs the rollback chain: no rule, a
+            // Stop, a Goto to a missing step or past its max_iterations.
+            if let Some(ConditionAction::Goto { ref step_name, .. }) = outcome.condition_action {
+                tracing::info!(
+                    "Step '{}' (Failed) Goto '{}' not honoured (missing step or max_iterations reached) — falling through to rollback",
+                    step.name, step_name
+                );
             }
             break;
         }

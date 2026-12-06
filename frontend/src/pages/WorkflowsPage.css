@@ -919,6 +919,13 @@
   border: 1px solid rgba(var(--kr-cyan-rgb), 0.2);
 }
 
+/* KT-2175 — an error the step's own rule routed: neutral, never red. */
+.wf-condition-badge[data-action="routed"] {
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-secondary);
+  border: 1px solid var(--kr-border-soft);
+}
+
 .wf-step-output-preview {
   color: var(--kr-text-ghost);
   font-family: var(--kr-font-mono);

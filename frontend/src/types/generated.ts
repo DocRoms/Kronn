@@ -10649,7 +10649,7 @@ scheduled_days: number,
  */
 step_output_max_kib: number, };
 
-export type RunStatus = "Pending" | "Running" | "Success" | "Partial" | "Failed" | "Cancelled" | "WaitingApproval" | "StoppedByGuard" | "Interrupted" | "WaitingQuota";
+export type RunStatus = "Pending" | "Running" | "Success" | "Partial" | "Failed" | "Cancelled" | "WaitingApproval" | "StoppedByGuard" | "Interrupted" | "WaitingQuota" | "Routed";
 
 export type SafetyCheckRequest = {
 /**

@@ -7070,7 +7070,8 @@ async fn workflow_goto_path_renders_fallback_exec_markers_and_run_id() {
         .map(|result| result.step_name.as_str())
         .collect();
     assert_eq!(executed, ["sortie", "enchaine"], "porte_check is skipped");
-    assert_eq!(run.step_results[0].status, RunStatus::Failed);
+    // The exit 1 is routed by the step's own Goto rule (KT-2175).
+    assert_eq!(run.step_results[0].status, RunStatus::Routed);
     assert_eq!(
         run.step_results[1].output,
         format!(

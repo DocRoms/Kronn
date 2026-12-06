@@ -23,6 +23,7 @@ import { fullAccessRequiredText } from '../../lib/serverReason';
 import { extractLikelyOutput } from '../../lib/extractLikelyOutput';
 import { DecisionModelPicker } from '../DecisionModelPicker';
 import { decideModelChoice, type DecisionModelChoice } from '../../lib/decisionModels';
+import { isFinishedStep } from '../../lib/routedStep';
 import type { Workflow, WorkflowRun, StepResult, AgentsConfig, WorkflowStep, QuickPrompt, BatchRunSummary, AgentType, ModelTier, Project, Skill, UnsafeExecStep } from '../../types/generated';
 import {
   Trash2, Play, Loader2, Check, X, ChevronLeft, ChevronRight, ChevronDown,
@@ -1872,9 +1873,9 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       currentStep: currentStepName,
       stepIndex: completed.length,
       totalSteps: workflow.steps.length,
-      // Only count fully-finished steps (Success/Failed) into completedSteps
+      // Only count fully-finished steps (Success/Failed/Routed) into completedSteps
       // so the trailing WaitingApproval row renders as "current" not "done".
-      completedSteps: completed.filter(s => s.status === 'Success' || s.status === 'Failed'),
+      completedSteps: completed.filter(isFinishedStep),
       currentStepText: '',
       startedAt: new Date(activeRun.started_at).getTime(),
       // currentStepStartedAt: prefer the running step's authoritative
@@ -1896,7 +1897,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         // Legacy fallback: estimate from completed durations. Correct as
         // long as the runner doesn't lag between steps (it usually doesn't).
         const sumCompleted = completed
-          .filter(s => s.status === 'Success' || s.status === 'Failed')
+          .filter(isFinishedStep)
           .reduce((acc, s) => acc + (s.duration_ms || 0), 0);
         return new Date(activeRun.started_at).getTime() + sumCompleted;
       })(),
