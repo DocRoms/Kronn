@@ -458,10 +458,10 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
               )}
               {globalPosition.total > 1 && (
                 <div className="aidoc-search-nav">
-                  <button onClick={goPrev} className="aidoc-nav-btn" title="Shift+Enter">
+                  <button onClick={goPrev} className="aidoc-nav-btn" title={t('ui.key.shiftEnter')}>
                     <ChevronUp size={10} />
                   </button>
-                  <button onClick={goNext} className="aidoc-nav-btn" title="Enter">
+                  <button onClick={goNext} className="aidoc-nav-btn" title={t('ui.key.enter')}>
                     <ChevronDown size={10} />
                   </button>
                 </div>

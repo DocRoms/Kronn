@@ -26,6 +26,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
   const { t, tp } = useT();
   const [content, setContent] = useState('');
   const [filename, setFilename] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
   const [choices, setChoices] = useState<ArtifactImportChoice[]>([]);
@@ -143,9 +144,19 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
       <header><h2 id="artifact-import-title">{t('pages.import.title')}</h2>
         <button type="button" onClick={dismiss} disabled={busy} aria-label={t('common.close')}><X size={18} /></button></header>
       <p>{t('pages.import.hint')}</p>
-      <label>{t('pages.import.file')}<input type="file" accept="application/json,.json" disabled={busy}
-        onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }} /></label>
-      {filename && <small>{filename}</small>}
+      <div className="artifact-import-file">
+        <span>{t('pages.import.file')}</span>
+        {/* The native input is hidden: the browser draws its own English « Choose File / No file chosen ». */}
+        <input ref={fileInput} type="file" hidden accept="application/json,.json" disabled={busy}
+          aria-label={t('pages.import.file')}
+          onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
+        <div className="artifact-import-file-row">
+          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Upload size={14} /> {t('pages.import.chooseFile')}
+          </button>
+          <small>{filename || t('pages.import.noFile')}</small>
+        </div>
+      </div>
       <label>{t('pages.import.project')}<select value={projectId} disabled={busy} onChange={event => {
         setProjectId(event.target.value); setDirty(true);
       }}><option value="">{t('pages.import.noProject')}</option>

@@ -493,7 +493,7 @@ export function BriefingForm({
           className="briefing-card-input"
           value={docsDir}
           disabled={!docsDirLoaded}
-          placeholder="docs"
+          placeholder={t('projects.docsLocation.placeholder')}
           maxLength={255}
           onChange={e => setDocsDir(e.target.value)}
           data-testid="briefing-docs-dir-input"

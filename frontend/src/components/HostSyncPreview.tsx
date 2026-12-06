@@ -10,6 +10,10 @@
  * APP_ANDROID, why does Gemini see this MCP everywhere?" trap.
  */
 import type { Project } from '../types/generated';
+import { useT } from '../lib/I18nContext';
+
+// Product name, written the same in every locale.
+const CLAUDE_CODE_NAME = 'Claude Code';
 
 interface HostSyncPreviewProps {
   /** Kronn-side global flag — `true` means "applied to all Kronn projects". */
@@ -41,6 +45,7 @@ const TARGET_STYLE: React.CSSProperties = {
 };
 
 export function HostSyncPreview({ isGlobal, projectIds, projects }: HostSyncPreviewProps) {
+  const { t } = useT();
   // Resolve project paths in deterministic order (sorted by name).
   const linkedPaths = !isGlobal
     ? projects
@@ -51,8 +56,8 @@ export function HostSyncPreview({ isGlobal, projectIds, projects }: HostSyncPrev
 
   // Determine Claude target lines.
   const claudeLines: string[] = (() => {
-    if (isGlobal) return ['~/.claude.json (top-level, tous projets)'];
-    if (linkedPaths.length === 0) return ['~/.claude.json (top-level, aucun projet sélectionné)'];
+    if (isGlobal) return [t('hostSync.claudeGlobal')];
+    if (linkedPaths.length === 0) return [t('hostSync.claudeNoProject')];
     return linkedPaths.map(p => `~/.claude.json › projects[${p}]`);
   })();
 
@@ -60,7 +65,7 @@ export function HostSyncPreview({ isGlobal, projectIds, projects }: HostSyncPrev
   // config files). Surface this asymmetry with a hint so the user knows
   // their per-project Kronn selection doesn't transfer there.
   const otherCliHint = !isGlobal && linkedPaths.length > 0
-    ? ' (top-level — scope projet non supporté)'
+    ? t('hostSync.otherCliHint')
     : '';
 
   return (
@@ -74,11 +79,11 @@ export function HostSyncPreview({ isGlobal, projectIds, projects }: HostSyncPrev
       }}
     >
       <div style={{ fontSize: '0.78em', color: 'var(--kr-text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-        Sera écrit dans
+        {t('hostSync.writtenTo')}
       </div>
       {claudeLines.map((line, i) => (
         <div key={`claude-${i}`} style={ROW_STYLE}>
-          <span style={CLI_STYLE}>{i === 0 ? 'Claude Code' : ''}</span>
+          <span style={CLI_STYLE}>{i === 0 ? CLAUDE_CODE_NAME : ''}</span>
           <span style={TARGET_STYLE}>{line}</span>
         </div>
       ))}

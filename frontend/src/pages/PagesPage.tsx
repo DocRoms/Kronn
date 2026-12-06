@@ -1578,7 +1578,7 @@ export function PagesPage({
                         <option value="">{tp('pages.revisionHistory', revisions.length)}</option>
                         {revisions.filter(revision => revision.id !== detail.revision.id).map(revision => (
                           <option key={revision.id} value={revision.id}>
-                            r{revision.revision} · {new Date(revision.created_at).toLocaleString(locale)}
+                            {t('pages.revisionShort', revision.revision)} · {new Date(revision.created_at).toLocaleString(locale)}
                           </option>
                         ))}
                       </select>
@@ -1701,7 +1701,7 @@ export function PagesPage({
               <section className="live-pages-details-section" aria-label={t('pages.headerDetails')}>
                 <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                 <div className="live-pages-revision">
-                  <Activity size={13} /> data r{detail.data_revision} · HTML r{detail.revision.revision}
+                  <Activity size={13} /> {t('pages.revisionSummary', detail.data_revision, detail.revision.revision)}
                 </div>
                 <LivePageSlugEditor
                   key={detail.id}
@@ -1865,7 +1865,7 @@ export function PagesPage({
                               </span>
                               <span className="live-pages-refresh-event-meta">
                                 <span>{workflowName}</span>
-                                <span>data r{publication.data_revision}</span>
+                                <span>{t('pages.dataRevision', publication.data_revision)}</span>
                                 {publication.workflow_run_id && <span>{t('pages.refreshRun')}</span>}
                               </span>
                               <span className="live-pages-refresh-deltas">

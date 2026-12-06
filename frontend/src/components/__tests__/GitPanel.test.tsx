@@ -131,7 +131,7 @@ describe('GitPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('feat/new-feature')).toBeDefined();
     });
-    const closeBtn = screen.getByLabelText('Close git panel');
+    const closeBtn = screen.getByLabelText('git.closePanel');
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalled();
   });

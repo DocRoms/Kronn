@@ -277,7 +277,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
               <ul className="set-meta trust-path-list" data-testid="trust-proof-admin-commands">
                 <li>macOS : <CopyablePath value={MAC_COMMAND} testId="trust-proof-admin-command-mac" /></li>
                 <li>Linux : <CopyablePath value={LINUX_COMMAND} testId="trust-proof-admin-command-linux" /></li>
-                <li>Windows (PowerShell) : <CopyablePath value={WINDOWS_COMMAND} testId="trust-proof-admin-command-windows" /></li>
+                <li>{t('trust.proof.windowsLabel')} <CopyablePath value={WINDOWS_COMMAND} testId="trust-proof-admin-command-windows" /></li>
                 <li>{t('trust.proof.adminSecretDockerNote')}</li>
               </ul>
             )}

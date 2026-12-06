@@ -200,6 +200,13 @@ export function WorkflowQuickStartPicker({
   );
 }
 
+/** The adapters write a reason as `requires plugin: <slug>`; show it in the
+ *  UI language, and keep the raw text only for a reason this does not know. */
+function reasonLabel(reason: string, t: WorkflowQuickStartPickerProps['t']): string {
+  const plugin = /^requires plugin: (.+)$/.exec(reason);
+  return plugin ? t('wiz.quickstart.reason.requiresPlugin', plugin[1]) : reason;
+}
+
 interface QuickStartRowProps {
   entry: UnifiedQuickStart;
   onApply: (entry: UnifiedQuickStart) => void;
@@ -261,7 +268,7 @@ function QuickStartRow({ entry, onApply, t }: QuickStartRowProps) {
 
       {!entry.applicable && entry.notApplicableReason && (
         <p className="wf-quickstart-row-warning">
-          {t('wiz.quickstart.notApplicable', entry.notApplicableReason)}
+          {t('wiz.quickstart.notApplicable', reasonLabel(entry.notApplicableReason, t))}
         </p>
       )}
 

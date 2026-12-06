@@ -1028,7 +1028,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                     <div key={ci} className="flex-row gap-2" style={{ alignItems: 'center', padding: '2px 0' }}>
                       <span className="text-2xs text-ghost" style={{ minWidth: 14 }}>{ci + 1}.</span>
                       <span className="wf-step-kind-badge" data-kind={(cs.step_type?.type ?? 'Agent').toLowerCase()} style={{ fontSize: 10 }}>
-                        {cs.step_type?.type ?? 'Agent'}
+                        {cs.step_type?.type ?? t('wiz.stepTypeAgent')}
                       </span>
                       <span className="text-xs">{cs.name}</span>
                     </div>
@@ -1094,7 +1094,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                   /* Dangling reference — the target step was renamed or
                      deleted. Surface the broken edge instead of pretending
                      it's fine; user can fix in the wizard. */
-                  <span className="text-error" title={`Step '${targetName}' introuvable`}>
+                  <span className="text-error" title={t('wf.detail.stepNotFound', targetName)}>
                     ?{targetName}
                   </span>
                 )}
@@ -1225,7 +1225,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                 <span className={`wf-test-status wf-test-status-${testResult.status.toLowerCase()}`}>
                   {testResult.status}
                 </span>
-                <span className="text-xs text-muted">{testResult.tokens_used} tokens — {(testResult.duration_ms / 1000).toFixed(1)}s</span>
+                <span className="text-xs text-muted">{t('wf.detail.testTokens', testResult.tokens_used ?? 0, (testResult.duration_ms / 1000).toFixed(1))}</span>
               </div>
               <pre className="wf-test-output">{testResult.output}</pre>
             </div>
@@ -2055,13 +2055,13 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
 
       {/* Trigger info */}
       <div className="wf-info-row">
-        <span className="wf-info-label">Trigger</span>
+        <span className="wf-info-label">{t('wf.detail.trigger')}</span>
         <span>{triggerLabel}</span>
       </div>
 
       {workflow.concurrency_limit && (
         <div className="wf-info-row">
-          <span className="wf-info-label">Concurrence max</span>
+          <span className="wf-info-label">{t('wf.detail.concurrencyMax')}</span>
           <span>{workflow.concurrency_limit}</span>
         </div>
       )}
@@ -2367,7 +2367,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             </span>
             {effectiveLiveRun.totalSteps > 0 && (
               <span className="text-xs text-muted">
-                ({effectiveLiveRun.completedSteps.length}/{effectiveLiveRun.totalSteps} steps)
+                {tp('wf.detail.stepsProgress', effectiveLiveRun.totalSteps, effectiveLiveRun.completedSteps.length)}
               </span>
             )}
             {/* Total = sum of completed step durations + elapsed on the
@@ -2547,7 +2547,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       {/* Runs */}
       <div className="flex-row gap-4 mt-8">
         <h3 className="wf-section-title flex-1" style={{ margin: 0 }}>
-          Runs ({totalRuns ?? runs.length})
+          {t('wf.detail.runsTitle', totalRuns ?? runs.length)}
         </h3>
         {runs.length > 0 && (
           <button
@@ -2568,7 +2568,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
             {showNoOpRuns ? t('wf.runs.noOp.hide') : t('wf.runs.noOp.show', noOpRunsHidden)}
           </button>
         )}
-        <button className="wf-icon-btn" onClick={() => setShowRuns(!showRuns)} aria-label={showRuns ? 'Collapse runs' : 'Expand runs'}>
+        <button className="wf-icon-btn" onClick={() => setShowRuns(!showRuns)} aria-label={showRuns ? t('wf.detail.collapseRuns') : t('wf.detail.expandRuns')}>
           <ChevronRight size={12} className={showRuns ? 'wf-chevron-rotated' : 'wf-chevron'} />
         </button>
       </div>

@@ -321,7 +321,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
                     // sees their typo and corrects.
                   }
                 }}
-                placeholder='{"type": "api-key", "key": "${ENV.API_KEY}", "secret": "${ENV.API_SECRET}"}'
+                placeholder={t('plugins.custom.authJsonPlaceholder')}
               />
             </div>
             <div className="mb-3">

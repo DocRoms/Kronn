@@ -422,7 +422,7 @@ describe('AgentsSection — per-agent concurrency', () => {
 describe('AgentsSection — install action', () => {
   it('renders an Install button for a not-installed, no-runtime agent', () => {
     renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
-    expect(screen.getByText(/Installer/)).toBeTruthy();
+    expect(screen.getByText(/setup\.install/)).toBeTruthy();
     // The install_command hint is shown under the name.
     expect(screen.getByText('npm i -g some-cli')).toBeTruthy();
   });
@@ -431,7 +431,7 @@ describe('AgentsSection — install action', () => {
     const { refetchAgents } = renderSection({
       agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })],
     });
-    fireEvent.click(screen.getByText(/Installer/));
+    fireEvent.click(screen.getByText(/setup\.install/));
     await waitFor(() => expect(installMock).toHaveBeenCalledWith('ClaudeCode'));
     await waitFor(() => expect(refetchAgents).toHaveBeenCalled());
   });
@@ -441,7 +441,7 @@ describe('AgentsSection — install action', () => {
     const { toastFn } = renderSection({
       agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })],
     });
-    fireEvent.click(screen.getByText(/Installer/));
+    fireEvent.click(screen.getByText(/setup\.install/));
     await waitFor(() =>
       expect(toastFn).toHaveBeenCalledWith(
         expect.stringContaining('config.installFailed'),
@@ -454,7 +454,7 @@ describe('AgentsSection — install action', () => {
     let resolveInstall: () => void = () => {};
     installMock.mockReturnValueOnce(new Promise<void>(r => { resolveInstall = r; }));
     renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
-    const btn = screen.getByText(/Installer/).closest('button') as HTMLButtonElement;
+    const btn = screen.getByText(/setup\.install/).closest('button') as HTMLButtonElement;
     fireEvent.click(btn);
     // Synchronous double-click — the ref guard must swallow the 2nd.
     fireEvent.click(btn);
@@ -471,7 +471,7 @@ describe('AgentsSection — uninstall action', () => {
 
   it('renders enable + uninstall controls (no Install button) when installed', async () => {
     renderSection({ agents: [installed()] });
-    expect(screen.queryByText(/Installer/)).toBeNull();
+    expect(screen.queryByText(/setup\.install/)).toBeNull();
     // KT-1925 (owner) — Configure is the header's one action; the rest is in « … ».
     const header = document.querySelector('[data-agent-type="ClaudeCode"] .ui-card-header')!;
     expect(header.querySelector('[data-testid="agent-configure-ClaudeCode"]')).not.toBeNull();
@@ -931,7 +931,7 @@ describe('AgentsSection — runtime-available rendering', () => {
         installed: false, runtime_available: true, enabled: true,
       })],
     });
-    expect(screen.getByText(/Installer/)).toBeTruthy();
+    expect(screen.getByText(/setup\.install/)).toBeTruthy();
     expect(screen.getByText('config.agentRuntimeAvailable')).toBeTruthy();
     expect(screen.queryByTitle('config.toggleDisable')).toBeNull();
     expect(screen.queryByTitle('config.toggleEnable')).toBeNull();
@@ -944,7 +944,7 @@ describe('AgentsSection — runtime-available rendering', () => {
       agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: false, runtime_available: true })],
       inDocker: true,
     });
-    const installBtn = screen.getByText(/Installer/).closest('button') as HTMLButtonElement;
+    const installBtn = screen.getByText(/setup\.install/).closest('button') as HTMLButtonElement;
     expect(installBtn.disabled).toBe(true);
     expect(screen.getByText(/config\.dockerInstallNote/)).toBeTruthy();
   });
@@ -954,7 +954,7 @@ describe('AgentsSection — runtime-available rendering', () => {
       agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: false, runtime_available: true })],
       inDocker: false,
     });
-    const installBtn = screen.getByText(/Installer/).closest('button') as HTMLButtonElement;
+    const installBtn = screen.getByText(/setup\.install/).closest('button') as HTMLButtonElement;
     expect(installBtn.disabled).toBe(false);
     expect(screen.queryByText(/config\.dockerInstallNote/)).toBeNull();
   });

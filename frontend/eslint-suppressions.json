@@ -5,9 +5,6 @@
     },
     "ui-guards/no-adhoc-dialog": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
     }
   },
   "src/components/ArtifactImportDialog.tsx": {
@@ -20,11 +17,6 @@
       "count": 1
     }
   },
-  "src/components/BriefingForm.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
-    }
-  },
   "src/components/ChatHeader.tsx": {
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
@@ -32,9 +24,6 @@
   },
   "src/components/ChatInput.tsx": {
     "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     }
   },
@@ -58,11 +47,6 @@
       "count": 1
     }
   },
-  "src/components/DiscussionDetailsSection.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
-    }
-  },
   "src/components/DiscussionNotesPanel.tsx": {
     "no-restricted-globals": {
       "count": 1
@@ -73,17 +57,9 @@
       "count": 1
     }
   },
-  "src/components/DiscussionSettingsPanel.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
-    }
-  },
   "src/components/DiscussionSidebar.tsx": {
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
     }
   },
   "src/components/DocReconfirm.tsx": {
@@ -92,18 +68,12 @@
     }
   },
   "src/components/ErrorBoundary.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
-    },
     "ui-guards/no-off-scale-style": {
       "count": 8
     }
   },
   "src/components/GitPanel.tsx": {
     "ui-guards/control-has-name": {
-      "count": 5
-    },
-    "ui-guards/no-literal-ui-string": {
       "count": 5
     }
   },
@@ -113,9 +83,6 @@
     }
   },
   "src/components/HostSyncPreview.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
-    },
     "ui-guards/no-off-scale-style": {
       "count": 2
     }
@@ -149,9 +116,6 @@
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
-    "ui-guards/no-literal-ui-string": {
-      "count": 11
-    },
     "ui-guards/no-off-scale-style": {
       "count": 15
     }
@@ -165,9 +129,6 @@
     },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
     },
     "ui-guards/no-off-scale-style": {
       "count": 2
@@ -194,18 +155,10 @@
     },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 12
     }
   },
   "src/components/ProjectDockerPanel.tsx": {
     "ui-guards/no-adhoc-dialog": {
-      "count": 1
-    }
-  },
-  "src/components/ProjectDocsLocationSetting.tsx": {
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     }
   },
@@ -238,11 +191,6 @@
   "src/components/RevalidateAudit.tsx": {
     "ui-guards/no-adhoc-dialog": {
       "count": 1
-    }
-  },
-  "src/components/SourceCodeViewer.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
     }
   },
   "src/components/StrongConfirmDialog.tsx": {
@@ -300,9 +248,6 @@
     "ui-guards/no-adhoc-dialog": {
       "count": 1
     },
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
-    },
     "ui-guards/no-off-scale-style": {
       "count": 2
     }
@@ -310,9 +255,6 @@
   "src/components/plugins/CustomApiForm.tsx": {
     "ui-guards/control-has-name": {
       "count": 15
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
     },
     "ui-guards/no-off-scale-style": {
       "count": 2
@@ -350,9 +292,6 @@
     },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 12
     }
   },
   "src/components/settings/AntiHallucSection.tsx": {
@@ -365,9 +304,6 @@
   },
   "src/components/settings/CompressionSection.tsx": {
     "ui-guards/no-adhoc-dialog": {
-      "count": 2
-    },
-    "ui-guards/no-literal-ui-string": {
       "count": 2
     }
   },
@@ -398,9 +334,6 @@
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
-    "ui-guards/no-literal-ui-string": {
-      "count": 46
-    },
     "ui-guards/no-off-scale-style": {
       "count": 19
     }
@@ -410,11 +343,6 @@
       "count": 1
     },
     "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    }
-  },
-  "src/components/settings/ModelCatalogSection.tsx": {
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     }
   },
@@ -433,11 +361,6 @@
       "count": 3
     },
     "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    }
-  },
-  "src/components/settings/TrustProofSection.tsx": {
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     }
   },
@@ -474,19 +397,11 @@
   "src/components/workflows/ApiCallStepCard.tsx": {
     "ui-guards/control-has-name": {
       "count": 9
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 11
     }
   },
   "src/components/workflows/AutoDisabledReview.tsx": {
     "no-restricted-properties": {
       "count": 2
-    }
-  },
-  "src/components/workflows/DecideStepForm.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
     }
   },
   "src/components/workflows/ExecutionLimitsCard.tsx": {
@@ -502,11 +417,6 @@
       "count": 6
     },
     "ui-guards/no-off-scale-style": {
-      "count": 3
-    }
-  },
-  "src/components/workflows/QuickExecForm.tsx": {
-    "ui-guards/no-literal-ui-string": {
       "count": 3
     }
   },
@@ -527,9 +437,6 @@
     },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 11
     }
   },
   "src/components/workflows/WorkflowDetail.tsx": {
@@ -542,16 +449,8 @@
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
     },
-    "ui-guards/no-literal-ui-string": {
-      "count": 9
-    },
     "ui-guards/no-off-scale-style": {
       "count": 7
-    }
-  },
-  "src/components/workflows/WorkflowRefsCard.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
     }
   },
   "src/components/workflows/WorkflowWizard.tsx": {
@@ -563,15 +462,9 @@
     },
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 69
     }
   },
   "src/hooks/ToastItem.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
-    },
     "ui-guards/no-off-scale-style": {
       "count": 7
     }
@@ -582,9 +475,6 @@
     },
     "ui-guards/no-adhoc-dialog": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 2
     },
     "ui-guards/no-off-scale-style": {
       "count": 1
@@ -602,9 +492,6 @@
     "ui-guards/no-adhoc-dialog": {
       "count": 1
     },
-    "ui-guards/no-literal-ui-string": {
-      "count": 1
-    },
     "ui-guards/no-off-scale-style": {
       "count": 1
     }
@@ -620,9 +507,6 @@
   "src/pages/PagesPage.tsx": {
     "ui-guards/no-foreign-page-stylesheet": {
       "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
     }
   },
   "src/pages/PlanningPage.tsx": {
@@ -637,9 +521,6 @@
     }
   },
   "src/pages/SettingsPage.tsx": {
-    "ui-guards/no-literal-ui-string": {
-      "count": 4
-    },
     "ui-guards/no-off-scale-style": {
       "count": 1
     }
@@ -665,9 +546,6 @@
       "count": 1
     },
     "ui-guards/no-foreign-page-stylesheet": {
-      "count": 1
-    },
-    "ui-guards/no-literal-ui-string": {
       "count": 1
     },
     "ui-guards/no-off-scale-style": {

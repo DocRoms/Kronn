@@ -1806,7 +1806,7 @@ export function ChatInput({
                 {f.disk_path ? <Image size={10} className="text-accent" /> : <FileText size={10} />}
                 <span className="disc-context-file-name">{f.filename}</span>
                 {onDeleteContextFile && (
-                  <button className="disc-context-file-remove" onClick={() => onDeleteContextFile(f.id)} aria-label="Remove file">
+                  <button className="disc-context-file-remove" onClick={() => onDeleteContextFile(f.id)} aria-label={t('disc.contextFile.remove')}>
                     <X size={9} />
                   </button>
                 )}

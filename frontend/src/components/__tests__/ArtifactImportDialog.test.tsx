@@ -55,6 +55,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ArtifactImportDialog', () => {
+  describe('file picker (KT-1914)', () => {
+    it('shows a labelled button over a hidden input, not the browser\'s English file control', () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      const input = screen.getByLabelText('pages.import.file') as HTMLInputElement;
+      expect(input.type).toBe('file');
+      expect(input.hidden).toBe(true);
+      expect(screen.getByText('pages.import.noFile')).toBeInTheDocument();
+      const click = vi.spyOn(input, 'click');
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.chooseFile' }));
+      expect(click).toHaveBeenCalledTimes(1);
+    });
+
+    it('names the chosen file in place of the empty-state text', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await chooseFile();
+      expect(screen.getByText('team.kronn-artifact.json')).toBeInTheDocument();
+      expect(screen.queryByText('pages.import.noFile')).toBeNull();
+    });
+  });
+
   describe('external content', () => {
     const withSites: ArtifactImportPreview = {
       ...preview,

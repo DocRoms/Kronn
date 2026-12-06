@@ -761,7 +761,7 @@ describe('ApiCallStepCard', () => {
     // Query editor's value placeholder is unique; navigate to the
     // sibling key input. (Headers editor uses "application/json" as
     // its value placeholder, so the two editors no longer collide.)
-    const valueInput = screen.getByPlaceholderText('value (can use {{steps.X.data}})');
+    const valueInput = screen.getByPlaceholderText('wf.apicall.valuePlaceholder');
     const keyInput = valueInput.previousElementSibling as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'host' } });
     fireEvent.change(valueInput, { target: { value: 'news.example' } });
@@ -792,7 +792,7 @@ describe('ApiCallStepCard', () => {
         <button data-testid="outside-focus-target">outside</button>
       </div>,
     );
-    const valueInput = screen.getByPlaceholderText('value (can use {{steps.X.data}})');
+    const valueInput = screen.getByPlaceholderText('wf.apicall.valuePlaceholder');
     const keyInput = valueInput.previousElementSibling as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'host' } });
     fireEvent.change(valueInput, { target: { value: 'www.news.example' } });
@@ -817,7 +817,7 @@ describe('ApiCallStepCard', () => {
         t={t}
       />,
     );
-    const valueInput = screen.getByPlaceholderText('value (can use {{steps.X.data}})');
+    const valueInput = screen.getByPlaceholderText('wf.apicall.valuePlaceholder');
     const keyInput = valueInput.previousElementSibling as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'host' } });
     onChange.mockClear();
@@ -839,7 +839,7 @@ describe('ApiCallStepCard', () => {
         t={t}
       />,
     );
-    fireEvent.click(screen.getByLabelText('Remove host'));
+    fireEvent.click(screen.getByLabelText('wf.apicall.removeKey:host'));
     // Null (not empty map) keeps the backend deserializer's contract.
     expect(onChange).toHaveBeenCalledWith({ api_query: null });
   });
@@ -1165,7 +1165,7 @@ describe('ApiCallStepCard', () => {
     fireEvent.change(textarea, { target: { value: '{ broken json' } });
     fireEvent.blur(textarea);
     expect(onChange).not.toHaveBeenCalled();
-    expect(document.body.textContent).toMatch(/JSON invalide/);
+    expect(document.body.textContent).toMatch(/wf\.apicall\.invalidJson/);
   });
 
   it('body editor empty input clears api_body to null', () => {

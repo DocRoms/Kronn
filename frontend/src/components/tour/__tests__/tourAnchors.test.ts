@@ -107,6 +107,20 @@ describe('tour anchors exist in the app', () => {
     expect(document.querySelector('[data-tour-current-message-id="true"]')).not.toBeNull();
   });
 
+  it('closes the new-discussion form in any UI language', () => {
+    // The close button's accessible name is translated ("Fermer"): the tour
+    // clicks it through a stable anchor, which the form must keep.
+    expect(sources.some(source => source.includes('data-tour-id="new-discussion-close"'))).toBe(true);
+    document.body.innerHTML = '<div class="disc-new-card"><button data-tour-id="new-discussion-close" aria-label="Fermer"></button></div>';
+    const onClick = vi.fn();
+    document.querySelector('button')!.addEventListener('click', onClick);
+
+    TOUR_STEPS.find(step => step.id === 'disc-form')?.afterStep?.();
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    document.body.innerHTML = '';
+  });
+
   it('teaches every Automation category in the same order as the sidebar', () => {
     const automationSteps = TOUR_STEPS
       .filter(step => step.id.startsWith('automation-'))

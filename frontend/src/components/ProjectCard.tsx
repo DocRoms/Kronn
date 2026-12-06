@@ -1833,9 +1833,9 @@ export function ProjectCard({
               <div className="project-audit-details-content">
             {/* Project docs badge */}
             {proj.audit_status === 'NoTemplate' ? (
-              <span className="dash-badge-gray"><FileCode size={9} /> Project docs</span>
+              <span className="dash-badge-gray"><FileCode size={9} /> {t('projects.badge.projectDocs')}</span>
             ) : (
-              <span className="dash-badge-green"><FileCode size={9} /> Project docs</span>
+              <span className="dash-badge-green"><FileCode size={9} /> {t('projects.badge.projectDocs')}</span>
             )}
             {dockerRunning && (
               <span className="dash-badge-green" title={t('projects.master.dockerUp')}>
@@ -1850,14 +1850,14 @@ export function ProjectCard({
             {/* AI audit badge */}
             {auditActive ? (
               <span className="dash-badge-orange">
-                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> AI audit {auditStep}/{auditTotalSteps}
+                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> {t('projects.badge.aiAudit')} {auditStep}/{auditTotalSteps}
               </span>
             ) : (proj.audit_status === 'Bootstrapped' || proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? (
-              <span className="dash-badge-green"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-green"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             ) : proj.audit_status === 'TemplateInstalled' ? (
-              <span className="dash-badge-orange"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-orange"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             ) : (
-              <span className="dash-badge-gray"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-gray"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             )}
             {/* Validated badge — hidden during an active audit (#326 / F6).
                When `auditActive=true`, the previous "Validated" / TD
@@ -1866,13 +1866,13 @@ export function ProjectCard({
                "AI audit X/16" orange badge above is the only truth
                while a run is in flight. */}
             {!auditActive && proj.audit_status === 'Validated' ? (
-              <span className="dash-badge-green"><ShieldCheck size={9} /> Validated</span>
+              <span className="dash-badge-green"><ShieldCheck size={9} /> {t('projects.badge.validated')}</span>
             ) : !auditActive && validationInProgress ? (
               <button type="button" className="dash-badge-orange cursor-pointer" data-testid="project-validation-badge" {...newTabClickProps(headerTimeline?.validation ? discussionPath(headerTimeline.validation.discussion_id) : PAGE_PATHS.discussions)} onClick={(e) => { e.stopPropagation(); if (headerTimeline?.validation) onOpenDiscussion(headerTimeline.validation.discussion_id); else onNavigate('discussions'); }}>
-                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> Validation
+                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> {t('projects.badge.validation')}
               </button>
             ) : !auditActive && (proj.audit_status === 'Audited' || proj.audit_status === 'TemplateInstalled') ? (
-              <span className="dash-badge-gray"><ShieldCheck size={9} /> Validated</span>
+              <span className="dash-badge-gray"><ShieldCheck size={9} /> {t('projects.badge.validated')}</span>
             ) : null}
             {!auditActive && <SourcesBadge drift={driftStatus} />}
             <TdTasksButton project={proj} auditActive={auditActive} toast={toast} />
@@ -2629,10 +2629,10 @@ export function ProjectCard({
                     {disc.title}
                   </span>
                   <span className="dash-row-disc-meta">
-                    {unseenBasis(disc)} msg · {disc.agent}
+                    {unseenBasis(disc)} {t('projects.badge.messages')} · {disc.agent}
                   </span>
                 </div>
-                <button className="dash-icon-btn" {...newTabClickProps(discussionPath(disc.id))} onClick={() => onOpenDiscussion(disc.id)} aria-label="Open discussion">
+                <button className="dash-icon-btn" {...newTabClickProps(discussionPath(disc.id))} onClick={() => onOpenDiscussion(disc.id)} aria-label={t('projects.openDiscussion')}>
                   <ChevronRight size={12} />
                 </button>
               </div>
@@ -2781,7 +2781,7 @@ export function ProjectCard({
             {!detailMode && (
               <button className="dash-collapsible-header" onClick={() => toggleSection('aiContext')} aria-expanded={isSectionOpen('aiContext')}>
                 {isSectionOpen('aiContext') ? <ChevronDown size={12} className="flex-shrink-0" /> : <ChevronRight size={12} className="flex-shrink-0" />}
-                <FileCode size={14} /> <span className="dash-section-title">AI Context</span>
+                <FileCode size={14} /> <span className="dash-section-title">{t('projects.aiContext')}</span>
                 <span className="dash-count">
                   {proj.audit_status === 'Validated' ? t('projects.status.valid') : validationInProgress ? t('projects.status.validating') : proj.audit_status === 'Audited' ? t('projects.status.auditOk') : proj.audit_status === 'Bootstrapped' ? t('projects.status.bootstrapped') : bootstrapInProgress ? t('projects.status.bootstrapping') : proj.audit_status === 'TemplateInstalled' ? t('projects.status.template') : t('projects.status.none')}
                 </span>

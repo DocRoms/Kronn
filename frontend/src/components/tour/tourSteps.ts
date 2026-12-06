@@ -71,7 +71,8 @@ function closeNewDiscussionForm() {
   cancelDemoTyping();
   cancelDemoLauncher();
   const card = document.querySelector<HTMLElement>('.disc-new-card');
-  card?.querySelector<HTMLElement>('button[aria-label="Close"]')?.click();
+  // A stable id, not the accessible name: that one follows the UI language.
+  card?.querySelector<HTMLElement>('[data-tour-id="new-discussion-close"]')?.click();
 }
 
 /** Open the consolidated Automation creation chooser. The AI action moved

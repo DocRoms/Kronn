@@ -378,7 +378,7 @@ describe('WorkflowDetail — runs list', () => {
   it('shows the empty-runs message and no delete-all button when there are no runs', () => {
     renderDetail({ runs: [] });
     expect(screen.getByText('wf.noRuns')).toBeInTheDocument();
-    expect(screen.getByText('Runs (0)')).toBeInTheDocument();
+    expect(screen.getByText('wf.detail.runsTitle')).toBeInTheDocument();
     expect(screen.queryByText('wf.deleteAll')).toBeNull();
   });
 
@@ -388,7 +388,7 @@ describe('WorkflowDetail — runs list', () => {
       mkRun({ id: 'r2', status: 'Failed' }),
     ];
     renderDetail({ runs });
-    expect(screen.getByText('Runs (2)')).toBeInTheDocument();
+    expect(screen.getByText('wf.detail.runsTitle')).toBeInTheDocument();
     expect(screen.getByText('Success')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
@@ -400,7 +400,7 @@ describe('WorkflowDetail — runs list', () => {
     );
     renderDetail({ runs, totalRuns: 500, hasMoreRuns: true, onLoadMoreRuns });
 
-    expect(screen.getByText('Runs (500)')).toBeInTheDocument();
+    expect(screen.getByText('wf.detail.runsTitle')).toBeInTheDocument();
     const amount = screen.getByLabelText('wf.runs.loadAmountLabel');
     expect(screen.getByRole('option', { name: '10' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '50' })).toBeInTheDocument();
@@ -443,7 +443,7 @@ describe('WorkflowDetail — runs list', () => {
   it('collapses the runs list when the chevron toggle is clicked', () => {
     renderDetail({ runs: [mkRun({ id: 'r1', status: 'Success' })] });
     expect(screen.getByText('Success')).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Collapse runs'));
+    fireEvent.click(screen.getByLabelText('wf.detail.collapseRuns'));
     // Collapsed → the run card (and the empty-state) are unmounted.
     expect(screen.queryByText('Success')).toBeNull();
     expect(screen.queryByText('wf.noRuns')).toBeNull();
@@ -557,7 +557,7 @@ describe('WorkflowDetail — synthesized live run', () => {
     renderDetail({ runs: [run], liveRun: null });
     // Live block header + progress (1 of 2 steps completed).
     expect(screen.getByText('wf.running')).toBeInTheDocument();
-    expect(screen.getByText('(1/2 steps)')).toBeInTheDocument();
+    expect(screen.getByText('wf.detail.stepsProgress')).toBeInTheDocument();
   });
 
   it('synthesized live run exposes a confirm-gated cancel button hitting cancelRun', async () => {
@@ -603,7 +603,7 @@ describe('WorkflowDetail — synthesized live run', () => {
     };
     renderDetail({ liveRun, runs: [] });
     expect(screen.getByText('wf.running')).toBeInTheDocument();
-    expect(screen.getByText('(0/2 steps)')).toBeInTheDocument();
+    expect(screen.getByText('wf.detail.stepsProgress')).toBeInTheDocument();
   });
 });
 

@@ -315,7 +315,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
             </label>
             <label className="set-litellm-field">
               <span className="set-litellm-label">{t('modelCatalog.reasoningModes')}</span>
-              <input className="set-litellm-input" value={form.reasoningModes} placeholder="low, medium, high" onChange={event => setForm(current => current && ({ ...current, reasoningModes: event.target.value }))} />
+              <input className="set-litellm-input" value={form.reasoningModes} placeholder={t('modelCatalog.reasoningModesPlaceholder')} onChange={event => setForm(current => current && ({ ...current, reasoningModes: event.target.value }))} />
             </label>
             <label className="set-litellm-field">
               <span className="set-litellm-label">{t('modelCatalog.costHintField')}</span>

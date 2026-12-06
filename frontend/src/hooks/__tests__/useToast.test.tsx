@@ -206,7 +206,7 @@ describe('useToast — a persistent toast is never evicted (KT-1883)', () => {
     expect(screen.getByText('Save failed: disk full')).toBeInTheDocument();
     expect(document.querySelectorAll('.kr-toast')).toHaveLength(1);
 
-    act(() => { screen.getByRole('button', { name: 'Close' }).click(); });
+    act(() => { screen.getByRole('button', { name: 'common.close' }).click(); });
     expect(screen.queryByText('Save failed: disk full')).toBeNull();
   });
 
