@@ -384,6 +384,54 @@ describe('KT-1902 — the footer at 400 px', () => {
     expect(container.querySelector('.disc-msg-header-actions time.disc-msg-time')).not.toBeNull();
   });
 
+  it('KT-2255 — every header wraps between its pieces, never inside a word', () => {
+    const page = cssText(join(HERE, '..', '..', 'pages', 'DiscussionsPage.css'));
+    // The bubble lets a long word break anywhere, which shrank a header label
+    // to one letter: the header row cancels it and keeps break-only-if-too-long.
+    expect(page).toMatch(/\.disc-msg-bubble\s*\{[^}]*word-break:\s*break-word/);
+    expect(page).toMatch(/\.disc-msg-header-row\s*\{[^}]*flex-wrap:\s*wrap[^}]*overflow-wrap:\s*break-word[^}]*word-break:\s*normal/);
+    // The identity keeps a width before the #id and the time move to their own
+    // line, where they sit on the right and keep their labels whole.
+    expect(page).toMatch(/\.disc-msg-header-main\s*\{[^}]*flex:\s*1 1 10rem/);
+    expect(page).toMatch(/\.disc-msg-header-actions\s*\{[^}]*flex-wrap:\s*wrap[^}]*margin-left:\s*auto/);
+    expect(page).toMatch(/\.disc-msg-header-actions > \*\s*\{[^}]*white-space:\s*nowrap/);
+    // Human and orchestrator: author, kind and routing chip wrap as whole pieces.
+    expect(page).toMatch(/\.disc-msg-author\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/);
+    expect(page).toMatch(/\.disc-msg-author > \*\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%/);
+    expect(page).toMatch(/\.disc-msg-routing-receipt\s*\{[^}]*flex-wrap:\s*wrap/);
+    // Agent and system labels wrap too.
+    expect(page).toMatch(/\.disc-msg-agent-label\s*\{[^}]*flex-wrap:\s*wrap/);
+
+    const { container } = renderBubble(message({ role: 'User', agent_type: null, author_pseudo: 'Sam' }));
+    const author = container.querySelector('.disc-msg-header-row > .disc-msg-header-main > .disc-msg-author');
+    expect(author).not.toBeNull();
+    expect(author!.querySelector('.disc-msg-author-name')).toHaveTextContent('Sam');
+    expect(author!.querySelector('[data-testid="message-routing-receipt"]')).not.toBeNull();
+    expect(container.querySelector('.disc-msg-header-row > .disc-msg-header-actions .disc-message-id-pill')).not.toBeNull();
+  });
+
+  it('KT-2255 — the author kind is one small muted rule, never larger than the author name', () => {
+    const page = cssText(join(HERE, '..', '..', 'pages', 'DiscussionsPage.css'));
+    // One class rule sizes both « · humain » and « · suivi automatisé ».
+    expect(page).toMatch(/(?:^|\})\s*\.disc-msg-author-kind\s*\{[^}]*font-size:\s*var\(--kr-fs-xs\)[^}]*font-weight:\s*400[^}]*opacity:\s*0?\.55/);
+    // The orchestrator only recolours it, purple; it sets no size of its own.
+    const orchestratorKind = page.match(/\.disc-msg-bubble\[data-role="orchestrator"\] \.disc-msg-author-kind\s*\{([^}]*)\}/);
+    expect(orchestratorKind).not.toBeNull();
+    expect(orchestratorKind![1]).toMatch(/color:\s*rgb\(var\(--kr-purple-rgb\)\)/);
+    expect(orchestratorKind![1]).not.toMatch(/font-size/);
+
+    const human = renderBubble(message({ role: 'User', agent_type: null, author_pseudo: 'Sam' }));
+    const orchestrator = renderBubble(message({ id: 'o-1', role: 'User', agent_type: null, author_pseudo: 'Orchestrateur' }));
+    const kinds = [human, orchestrator].map(({ container }) => container.querySelector<HTMLElement>('.disc-msg-author .disc-msg-author-kind'));
+    expect(kinds[0]).toHaveTextContent('· humain');
+    expect(kinds[1]).toHaveTextContent('disc.orchestratorKind');
+    kinds.forEach(kind => {
+      expect(kind).not.toBeNull();
+      // No inline style competes with the class rule.
+      expect(kind!.getAttribute('style')).toBeNull();
+    });
+  });
+
   it('under the breakpoint the footer holds the facts and one « … » trigger', () => {
     const { container } = renderBubble(message(), { isLastAgent: true }, true);
     expect(container.querySelectorAll('.kr-message-actions button')).toHaveLength(1);
