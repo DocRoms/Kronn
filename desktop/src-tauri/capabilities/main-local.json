@@ -10,6 +10,7 @@
     "core:default",
     "allow-wait-for-backend",
     "allow-restart-app",
-    "allow-pick-folders"
+    "allow-pick-folders",
+    "allow-set-tray-language"
   ]
 }

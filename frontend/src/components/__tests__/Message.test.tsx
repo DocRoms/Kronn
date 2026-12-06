@@ -423,7 +423,7 @@ describe('KT-1902 — the footer at 400 px', () => {
     const human = renderBubble(message({ role: 'User', agent_type: null, author_pseudo: 'Sam' }));
     const orchestrator = renderBubble(message({ id: 'o-1', role: 'User', agent_type: null, author_pseudo: 'Orchestrateur' }));
     const kinds = [human, orchestrator].map(({ container }) => container.querySelector<HTMLElement>('.disc-msg-author .disc-msg-author-kind'));
-    expect(kinds[0]).toHaveTextContent('· humain');
+    expect(kinds[0]).toHaveTextContent('· disc.authorKindHuman');
     expect(kinds[1]).toHaveTextContent('disc.orchestratorKind');
     kinds.forEach(kind => {
       expect(kind).not.toBeNull();

@@ -28,6 +28,16 @@ export async function getDesktopBackendUrl(): Promise<string | null> {
   return invokeTauri<string>('wait_for_backend');
 }
 
+/** Tell the desktop shell the UI language so its tray menu follows it. */
+export async function syncDesktopLanguage(language: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invokeTauri('set_tray_language', { language });
+  } catch (error) {
+    console.warn('Failed to sync the tray language:', error);
+  }
+}
+
 /** A page reload cannot restart the embedded Rust service. */
 export async function retryDesktopStartup(): Promise<void> {
   if (isTauriRuntime()) {

@@ -2317,6 +2317,11 @@ button.disc-contact-open {
   font-size: var(--kr-fs-2xs);
 }
 
+.disc-msg-session-tokens {
+  color: var(--kr-text-ghost);
+  font-size: var(--kr-fs-2xs);
+}
+
 .disc-msg-auth-mode[data-mode="override"] {
   color: rgba(var(--kr-accent-rgb), 0.3);
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, useT } from '../I18nContext';
@@ -103,5 +103,21 @@ describe('I18nContext', () => {
       restore();
       await Promise.all([loadLocale('fr'), loadLocale('en'), loadLocale('es'), loadLocale('zh')]);
     }
+  });
+});
+
+describe('I18nContext — desktop tray language (KT-2241)', () => {
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { delete window.__TAURI__; });
+
+  it('tells the Tauri side the language at start-up and on every change', async () => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    window.__TAURI__ = { core: { invoke } };
+    const user = userEvent.setup();
+    render(<I18nProvider><TestConsumer /></I18nProvider>);
+
+    expect(invoke).toHaveBeenCalledWith('set_tray_language', { language: 'fr' });
+    await user.click(screen.getByTestId('switch-en'));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('set_tray_language', { language: 'en' }));
   });
 });
