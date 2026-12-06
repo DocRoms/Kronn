@@ -12,6 +12,7 @@ import type { DiscussionNote } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import { IconButton } from './ui/IconButton';
+import { useT } from '../lib/I18nContext';
 import './DiscussionNotesPanel.css';
 
 // KT-1900 — an unsent note outlives its panel (Escape, the cross, another
@@ -37,6 +38,7 @@ export function DiscussionNotesPanel({
   toast,
   t,
 }: DiscussionNotesPanelProps) {
+  const { locale } = useT();
   const [loaded, setLoaded] = useState<{
     discussionId: string; notes: DiscussionNote[]; nextCursor: number | null; total: number;
   } | null>(null);
@@ -268,14 +270,14 @@ export function DiscussionNotesPanel({
                   <p className="disc-notes-item-content">{note.message.content}</p>
                   <div className="disc-notes-item-meta">
                     <time dateTime={note.message.timestamp}>
-                      {new Date(note.message.timestamp).toLocaleString()}
+                      {new Date(note.message.timestamp).toLocaleString(locale)}
                     </time>
                     {/* KT-580 — a corrected note says so. Silently replacing
                         what someone wrote for themselves is the one thing an
                         editable note must not do. */}
                     {note.revised_at && (
                       <span className="disc-notes-item-revised" data-testid={`disc-note-revised-${note.message.id}`}>
-                        {t('disc.note.revisedAt', new Date(note.revised_at).toLocaleString())}
+                        {t('disc.note.revisedAt', new Date(note.revised_at).toLocaleString(locale))}
                       </span>
                     )}
                     {author && !mine && (

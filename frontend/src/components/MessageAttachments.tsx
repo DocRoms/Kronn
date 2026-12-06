@@ -17,6 +17,7 @@ import { extractLastFrame, LastFrameError, lastFrameFilename } from '../lib/last
 import { MediaPlayer } from './MediaPlayer';
 import { TextAttachmentPreview } from './TextAttachmentPreview';
 import { CopyAssetButton } from './CopyAssetButton';
+import { useT } from '../lib/I18nContext';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 const EMPTY_GENERATION_CONNECTIONS: ExternalApiConnectionView[] = [];
@@ -123,6 +124,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
   /** The address of a message of this discussion (a new tab on a modified click). */
   messagePath?: (messageId: string) => string;
 }) {
+  const { locale } = useT();
   const isImage = isImageFile(file);
   const isVideo = isVideoFile(file);
   const meta = `${file.filename} (${formatKb(file.original_size)})`;
@@ -259,7 +261,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
       <div className="disc-asset-card-body">
         <span className="disc-asset-card-name" title={file.filename}>{file.filename}</span>
         <span className="disc-asset-card-meta">
-          {formatKb(file.original_size)} · {new Date(file.created_at).toLocaleDateString()}
+          {formatKb(file.original_size)} · {new Date(file.created_at).toLocaleDateString(locale)}
         </span>
       </div>
       <div className="disc-asset-card-actions">

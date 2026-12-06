@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useT } from '../../lib/I18nContext';
 import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Save, X } from 'lucide-react';
 import { comfyui, type ComfyUiPullProgress } from '../../lib/api';
 import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyUiSuggestion, MediaModality } from '../../types/generated';
@@ -80,12 +81,13 @@ function announceChange() {
   window.dispatchEvent(new Event('kronn:comfyui-changed'));
 }
 
-function formatGigabytes(bytes: number): string {
-  return `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+function formatGigabytes(bytes: number, locale: string): string {
+  return `${(bytes / 1_000_000_000).toLocaleString(locale, { maximumFractionDigits: 1 })} GB`;
 }
 
 /** KT-1381 — ComfyUI as a local media source, laid out like the Ollama card. */
 export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
+  const { locale } = useT();
   const [status, setStatus] = useState<ComfyUiStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -376,7 +378,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
                       <div className="set-ollama-suggestion-head">
                         <span aria-hidden="true">{suggestion.modality === 'image' ? '🖼' : '🎬'}</span>
                         <code className="set-ollama-cmd">{t(`comfyui.suggestion.${suggestion.id}`)}</code>
-                        <span className="set-ollama-suggestion-desc">{formatGigabytes(suggestion.bytes)}</span>
+                        <span className="set-ollama-suggestion-desc">{formatGigabytes(suggestion.bytes, locale)}</span>
                         {suggestion.installed ? (
                           <span className="set-ollama-fresh">{t('comfyui.installed')}</span>
                         ) : running ? (
@@ -402,7 +404,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
                         <div role="status">
                           <progress value={pull.progress.completed} max={pull.progress.total} />
                           <span className="set-ollama-suggestion-desc">
-                            {formatGigabytes(pull.progress.completed)} / {formatGigabytes(pull.progress.total)}
+                            {formatGigabytes(pull.progress.completed, locale)} / {formatGigabytes(pull.progress.total, locale)}
                           </span>
                         </div>
                       )}

@@ -42,7 +42,7 @@ export function TaskExecutionCard({
   onApprove,
   onRequestChanges,
 }: Props) {
-  const { t } = useT();
+  const { t, locale } = useT();
   if (!detail) return null;
 
   const { lineage, target_branch, definition_of_done, attempts, validation_runs, usage, recovery } = detail;
@@ -101,7 +101,7 @@ export function TaskExecutionCard({
 
         <dt>{t('orch.exec.tokens')}</dt>
         <dd data-testid="orch-exec-tokens">
-          {cli.value === null ? '—' : cli.value.toLocaleString()}
+          {cli.value === null ? '—' : cli.value.toLocaleString(locale)}
           {!cli.complete && (
             // Say it rather than average it away: a total drawn from sessions
             // that never reported is not the cost, it is a lower bound.
@@ -118,11 +118,11 @@ export function TaskExecutionCard({
               {split && splitCoversAll
                 ? t(
                     'orch.exec.inAppSplit',
-                    split.input_tokens.toLocaleString(),
-                    split.cache_read_tokens.toLocaleString(),
-                    split.output_tokens.toLocaleString(),
+                    split.input_tokens.toLocaleString(locale),
+                    split.cache_read_tokens.toLocaleString(locale),
+                    split.output_tokens.toLocaleString(locale),
                   )
-                : usage.in_app_tokens.toLocaleString()}
+                : usage.in_app_tokens.toLocaleString(locale)}
               {split && !splitCoversAll && (
                 <span className="orch-exec-partial" data-testid="orch-exec-in-app-split-partial">
                   {t('orch.exec.inAppSplitPartial', split.messages, usage.in_app_messages)}

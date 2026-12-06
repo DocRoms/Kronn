@@ -91,8 +91,8 @@ export function splitOutageDuration(ms: number): { unit: 'sec' | 'min' | 'hour';
 }
 
 /** `14:02`: a moment of today in the reader's own format. */
-export function formatTimeOfDay(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export function formatTimeOfDay(ms: number, locale: string): string {
+  return new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 }
 
 /** Every row of a list in reading order: the compartments in order, then each as

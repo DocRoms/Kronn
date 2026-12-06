@@ -20,7 +20,7 @@ export function ProvidedVariablesPreview({
   onValueChange,
   disabled = false,
 }: Props) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [previewRunId, setPreviewRunId] = useState<string | null>(null);
   const [resolvedAt, setResolvedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -156,7 +156,7 @@ export function ProvidedVariablesPreview({
             )}
             <p className="text-2xs text-ghost">
               {variable.source_ref} · {resolvedAt
-                ? t('wf.launchResolvedPreview', new Date(resolvedAt).toLocaleTimeString())
+                ? t('wf.launchResolvedPreview', new Date(resolvedAt).toLocaleTimeString(locale))
                 : t('wf.launchResolvedAtDispatch')}
             </p>
             {variable.allow_manual_override && (

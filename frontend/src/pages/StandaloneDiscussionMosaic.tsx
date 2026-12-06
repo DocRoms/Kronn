@@ -14,20 +14,20 @@ import type { DiscussionMonitorItem, DiscussionMonitorMessage } from '../types/g
 import './StandaloneLivePageMosaic.css';
 import './StandaloneDiscussionMosaic.css';
 
-function timeLabel(value: string | number): string {
+function timeLabel(value: string | number, locale: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 const MessagePreview = memo(function MessagePreview(message: DiscussionMonitorMessage & { partial?: boolean }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const author = message.author_pseudo || (message.agent_type ? AGENT_LABELS[message.agent_type] : '') || message.role;
   return <section className="discussion-mosaic-message" data-role={message.role} data-partial={message.partial || undefined}>
     <div className="discussion-mosaic-message-meta">
       <strong>{author}{message.author_cli_ordinal != null && ` · CLI ${message.author_cli_ordinal}`}</strong>
       {message.model && <span>{message.model}</span>}
       {message.channel === 'note' && <span>{t('disc.mosaic.note')}</span>}
-      <time dateTime={message.timestamp}>{timeLabel(message.timestamp)}</time>
+      <time dateTime={message.timestamp}>{timeLabel(message.timestamp, locale)}</time>
     </div>
     {message.partial && <small>{t('disc.mosaic.checkpoint')}</small>}
     {message.partial && message.truncated && <small>{t('disc.mosaic.tail')}</small>}
@@ -109,7 +109,7 @@ export function StandaloneDiscussionMosaic({ discussionIds, layout, onLayoutChan
   /** The layout is part of the address: the route owns it and writes it back. */
   onLayoutChange: (layout: DiscussionMosaicLayout) => void;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const layoutId = useId();
   const { items, error, updatedAt, connectionState, refresh } = useDiscussionMonitor(discussionIds);
   const { toast, ToastContainer } = useToast();
@@ -131,7 +131,7 @@ export function StandaloneDiscussionMosaic({ discussionIds, layout, onLayoutChan
       <select id={layoutId} value={layout} onChange={event => onLayoutChange(event.target.value as DiscussionMosaicLayout)}>{livePageMosaicLayouts(discussionIds.length).map(option => <option key={option} value={option}>{t(layoutKeys[option])}</option>)}</select>
       <span className="discussion-mosaic-sync" role={error ? 'alert' : 'status'}>
         {error ? t('disc.mosaic.refreshError') : t(connectionState === 'connected' ? 'disc.mosaic.live' : 'disc.mosaic.reconnecting')}
-        {updatedAt && <time>{timeLabel(updatedAt)}</time>}
+        {updatedAt && <time>{timeLabel(updatedAt, locale)}</time>}
       </span>
       <button type="button" onClick={refresh} aria-label={t('disc.mosaic.refresh')} title={t('disc.mosaic.refresh')}><RefreshCw size={16} /></button>
     </header>

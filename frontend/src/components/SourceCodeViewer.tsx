@@ -78,7 +78,7 @@ interface SearchResult {
 const EMPTY_SEARCH_RESULTS = new Map<string, number>();
 const HTML_FILE_PATH = /\.html?$/i;
 function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCommit, onPathChange }: SourceCodeViewerProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [tree, setTree] = useState<SourceFileNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [contentResult, setContentResult] = useState<ContentResult | null>(null);
@@ -702,7 +702,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
             <pre className="source-code">
               {content.split('\n').map((line, index) => {
                 const blame = blameByLine.get(index + 1);
-                const blameLabel = blame ? formatBlame(blame) : blameLoading ? '…' : '—';
+                const blameLabel = blame ? formatBlame(blame, locale) : blameLoading ? '…' : '—';
                 const isTarget = targetLine === index + 1;
                 return (
                   <span
@@ -774,7 +774,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
                     <dt>{t('projects.source.commitAuthor')}</dt>
                     <dd>{commitDetail.author_name} &lt;{commitDetail.author_email}&gt;</dd>
                     <dt>{t('projects.source.commitDate')}</dt>
-                    <dd>{formatCommitTime(commitDetail.author_time)}</dd>
+                    <dd>{formatCommitTime(commitDetail.author_time, locale)}</dd>
                     <dt>{t('projects.source.commitFiles')}</dt>
                     <dd>{commitDetail.files_changed}</dd>
                     {commitDetail.branches.length > 0 && (
@@ -1022,17 +1022,17 @@ function flattenSourcePaths(nodes: SourceFileNode[], paths: string[]) {
 
 /** Full date+time for a commit detail — the gutter shows a short date, but
  *  "which commit exactly" often hinges on the hour. */
-function formatCommitTime(epochSeconds: number): string {
+function formatCommitTime(epochSeconds: number, locale: string): string {
   if (epochSeconds <= 0) return '—';
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(epochSeconds * 1000));
 }
 
-function formatBlame(line: GitBlameLine): string {
+function formatBlame(line: GitBlameLine, locale: string): string {
   const date = line.author_time > 0
-    ? new Intl.DateTimeFormat(undefined, { day: '2-digit', month: 'short', year: '2-digit' })
+    ? new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short', year: '2-digit' })
       .format(new Date(line.author_time * 1000))
     : '—';
   return `${line.author} · ${date}`;

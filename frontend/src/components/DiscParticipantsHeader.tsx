@@ -222,7 +222,7 @@ function ParticipantDetailsLayer({ anchorRef, onClose, children, ...props }: {
 
 export function DiscParticipantsHeader({ discId, t, refreshKey = 0 }: DiscParticipantsHeaderProps) {
   // AgentIdentity's own words (roles, unknown models) come from the locale.
-  const { t: tUi, tp } = useT();
+  const { t: tUi, tp, locale } = useT();
   const [participants, setParticipants] = useState<ParticipantRow[]>([]);
   const [awayAfterMs, setAwayAfterMs] = useState(DEFAULT_AWAY_AFTER_MS);
   const [selectedParticipantId, setSelectedParticipantId] = useState<number | null>(null);
@@ -327,7 +327,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0 }: DiscPartic
       )
     : null;
   const mainLabel = mainRun && mainPresence ? presenceLabel(mainRun, mainPresence, t) : null;
-  const mainSince = mainRun?.resume_since ? new Date(mainRun.resume_since).toLocaleString() : null;
+  const mainSince = mainRun?.resume_since ? new Date(mainRun.resume_since).toLocaleString(locale) : null;
 
   // KT-2026 — the main run's state is the strip's first entry: the strip counts
   // it in « +N » and lists it there with its details, at any width. Outside the
@@ -558,7 +558,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0 }: DiscPartic
               {selectedParticipant.resume_since && (
                 <div>
                   <dt>{t('disc.resumeSince')}</dt>
-                  <dd>{new Date(selectedParticipant.resume_since).toLocaleString()}</dd>
+                  <dd>{new Date(selectedParticipant.resume_since).toLocaleString(locale)}</dd>
                 </div>
               )}
             </dl>

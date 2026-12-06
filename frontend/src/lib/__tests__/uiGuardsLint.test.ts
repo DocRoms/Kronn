@@ -304,3 +304,34 @@ describe('components/ui accepts no warning (KT-1887)', () => {
     expect(warnings).toEqual([]);
   }, 120_000);
 });
+
+describe('ui-guards/no-implicit-locale (KT-2248)', () => {
+  const rule = 'ui-guards/no-implicit-locale';
+  const body = (expr: string) => `export const out = ${expr};\n`;
+
+  it.each([
+    ['toLocaleString()', body('new Date().toLocaleString()')],
+    ['toLocaleDateString(undefined, …)', body("new Date().toLocaleDateString(undefined, { dateStyle: 'short' })")],
+    ['toLocaleTimeString([], …)', body("new Date().toLocaleTimeString([], { hour: '2-digit' })")],
+    ['a number toLocaleString()', body('(12345).toLocaleString()')],
+    ['Intl.DateTimeFormat()', body('new Intl.DateTimeFormat().format(new Date())')],
+    ['Intl.NumberFormat(undefined)', body('new Intl.NumberFormat(undefined).format(1)')],
+  ])('fails on %s', async (_name, code) => {
+    expect(await guard(rule, code)).toEqual([2]);
+  });
+
+  it.each([
+    ['a locale variable', body('new Date().toLocaleString(locale)')],
+    ['a literal locale', body("new Date().toLocaleDateString('fr', { day: '2-digit' })")],
+    ['a number with a locale', body('(12345).toLocaleString(locale, { maximumFractionDigits: 1 })')],
+    ['Intl.DateTimeFormat(locale)', body('new Intl.DateTimeFormat(locale, {}).format(new Date())')],
+    ['localeCompare', body('"a".localeCompare("b")')],
+  ])('leaves %s alone', async (_name, code) => {
+    expect(await guard(rule, code, 'src/components/Example.ts')).toEqual([]);
+  });
+
+  it('keeps a test file out of the guard', async () => {
+    const messages = await lint(body('new Date().toLocaleString()'), 'src/components/__tests__/Example.test.tsx');
+    expect(messages.filter(m => m.ruleId === rule)).toEqual([]);
+  });
+});

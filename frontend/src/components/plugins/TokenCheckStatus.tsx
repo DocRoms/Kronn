@@ -3,6 +3,7 @@ import type { McpConfigDisplay } from '../../types/generated';
 import type { PluginHealthTranslate } from './pluginHealth';
 import { tokenCheckSummary } from './tokenCheckSummary';
 import { Button } from '../ui/Button';
+import { useT } from '../../lib/I18nContext';
 
 /** The connection card's token line and its "Check" action (only for a
  *  connection that has a probe). */
@@ -17,7 +18,8 @@ export function TokenCheckStatus({
   checking: boolean;
   onCheck: () => void;
 }) {
-  const summary = tokenCheckSummary(cfg, t);
+  const { locale } = useT();
+  const summary = tokenCheckSummary(cfg, t, locale);
   return (
     <section className="mcp-detail-section mcp-token-check" data-testid="mcp-token-check" data-detail-tab="status" data-state={summary.state}>
       <h3 className="mcp-detail-section-title"><KeyRound size={12} /> {t('mcp.tokenCheck.title')}</h3>

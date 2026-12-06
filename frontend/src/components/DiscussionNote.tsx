@@ -3,6 +3,7 @@ import { Check, StickyNote } from 'lucide-react';
 import type { DiscussionMessage } from '../types/generated';
 import { MarkdownContent } from './MessageBubble';
 import { Message } from './Message';
+import { useT } from '../lib/I18nContext';
 
 interface DiscussionNoteProps {
   message: DiscussionMessage;
@@ -19,6 +20,7 @@ export const DiscussionNote = memo(function DiscussionNote({
   discussionId,
   t,
 }: DiscussionNoteProps) {
+  const { locale } = useT();
   const [copied, setCopied] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const author = message.author_pseudo || (
@@ -55,7 +57,7 @@ export const DiscussionNote = memo(function DiscussionNote({
             {message.content.replace(/\s+/g, ' ').trim()}
           </span>
           <span className="disc-note-time">
-            {new Date(message.timestamp).toLocaleString()}
+            {new Date(message.timestamp).toLocaleString(locale)}
           </span>
         </summary>
         <div className="disc-note-body">

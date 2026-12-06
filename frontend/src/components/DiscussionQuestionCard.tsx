@@ -482,7 +482,7 @@ function questionSummary(
  *  ended step's message, the earlier answers waited for it and were passed on
  *  then (KT-1401): the card says so instead of claiming nothing was sent. */
 function CancelledSummary({ question }: { question: DiscussionQuestion }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const parked = question.resume !== null || question.task_ref !== null || isElevationCard(question);
   const relayed = question.cancellation?.relayed_answers === true;
   return (
@@ -495,7 +495,7 @@ function CancelledSummary({ question }: { question: DiscussionQuestion }) {
           {t(
             'disc.question.declinedBy',
             question.cancellation.author_pseudo,
-            new Date(question.cancellation.cancelled_at).toLocaleString(),
+            new Date(question.cancellation.cancelled_at).toLocaleString(locale),
           )}
         </p>
       )}
@@ -520,7 +520,7 @@ function AnsweredSummary({
   answer: DiscussionQuestionAnswer;
   declined: boolean;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const chosen = question.options.filter(option => answer.selected_option_ids.includes(option.id));
   const itemChoices = (answer.item_answers ?? []).flatMap(itemAnswer => {
     const item = (question.items ?? []).find(candidate => candidate.id === itemAnswer.item_id);
@@ -549,7 +549,7 @@ function AnsweredSummary({
         {t(
           declined ? 'disc.question.declinedBy' : 'disc.question.answeredBy',
           answer.author_pseudo,
-          new Date(answer.answered_at).toLocaleString(),
+          new Date(answer.answered_at).toLocaleString(locale),
         )}
       </p>
     </div>

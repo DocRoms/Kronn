@@ -34,7 +34,7 @@ function perRow(bytes: number, rows: number): string | null {
 }
 
 export function DbUsageChart() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [usage, setUsage] = useState<DbUsage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +135,7 @@ export function DbUsageChart() {
                 {((slice.bytes / chartedBytes) * 100).toFixed(1)} %
               </td>
               <td className="text-sm text-muted set-db-usage-num">
-                {t('config.dbUsage.rows', slice.rows.toLocaleString())}
+                {t('config.dbUsage.rows', slice.rows.toLocaleString(locale))}
               </td>
               <td className="text-sm text-dim set-db-usage-num">
                 {perRow(slice.bytes, slice.rows) ?? '—'}

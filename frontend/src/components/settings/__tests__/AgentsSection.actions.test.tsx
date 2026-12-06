@@ -335,7 +335,7 @@ describe('AgentsSection — provider quota re-arm', () => {
     const resetAt = '2026-09-27T14:20:00Z';
     quotaStatesMock.mockResolvedValue([{ provider: 'Codex', blocked: true, reset_at: resetAt }]);
     renderSection({ agents: [blockedCodex()] });
-    const expectedTime = new Date(resetAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const expectedTime = new Date(resetAt).toLocaleTimeString('fr', { hour: '2-digit', minute: '2-digit' });
     const announced = await screen.findByTestId('agent-quota-reset-Codex');
     expect(announced.textContent).toBe(`config.quotaRearmableAt:${expectedTime}`);
     expect(screen.getByRole('button', { name: 'config.quotaRearm' })).toBeTruthy();

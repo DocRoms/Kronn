@@ -410,7 +410,7 @@ describe('WorkflowsPage', () => {
 
     // The workflow card: paused, not running, with the wake time.
     const notice = await screen.findByTestId('quota-pause-notice');
-    expect(notice).toHaveTextContent(`En pause — quota du fournisseur, reprise automatique à ${new Date(wake).toLocaleString()}`);
+    expect(notice).toHaveTextContent(`En pause — quota du fournisseur, reprise automatique à ${new Date(wake).toLocaleString('fr')}`);
     const card = notice.closest('.wf-card') as HTMLElement;
     expect(card).toHaveAttribute('data-running', 'false');
     expect(card.querySelector('.wf-run-status-chip')).toHaveTextContent('En pause — quota');

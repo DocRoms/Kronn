@@ -57,8 +57,8 @@ function pendingQuotaWait(run: WorkflowRun): QuotaWait | null {
 
 /** Why the run waits, and until when or what a human must do. */
 export function QuotaWaitNotice({ wait }: { wait: QuotaWait }) {
-  const { t } = useT();
-  const at = (iso: string) => new Date(iso).toLocaleString();
+  const { t, locale } = useT();
+  const at = (iso: string) => new Date(iso).toLocaleString(locale);
   // KT-1657 — always labelled paused; the parked reason says what a human must do.
   let detail: string | null = null;
   if (!wait.wake_at) {
@@ -72,7 +72,7 @@ export function QuotaWaitNotice({ wait }: { wait: QuotaWait }) {
   return (
     <div className="wf-quota-notice" data-testid="wf-quota-notice" data-parked={wait.wake_at ? undefined : 'true'}>
       <Clock size={12} aria-hidden />
-      <span data-testid="wf-quota-paused-label">{quotaPauseLabel(t, wait)}</span>
+      <span data-testid="wf-quota-paused-label">{quotaPauseLabel(t, wait, locale)}</span>
       {detail && <span>{detail}</span>}
       {wait.reset_at && (
         <span className="wf-quota-notice-reset">{t('wf.quota.reset', at(wait.reset_at))}</span>
@@ -708,7 +708,7 @@ function ProducedBranchesPanel({
 }
 
 export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const heavyOutputKb = useHeavyOutputThreshold();
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const statusTimeline = runStatusTimeline(run);
@@ -752,8 +752,8 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           <RunStatusTrail run={run} timeline={statusTimeline} />
         )}
         <span className="text-xs text-muted flex-1">
-          {new Date(run.started_at).toLocaleString()}
-          {run.finished_at && ` \u2014 ${new Date(run.finished_at).toLocaleString()}`}
+          {new Date(run.started_at).toLocaleString(locale)}
+          {run.finished_at && ` \u2014 ${new Date(run.finished_at).toLocaleString(locale)}`}
           {run.status === 'WaitingApproval' && (
             <>
               {' \u2014 '}
@@ -780,7 +780,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             <span className="wf-run-provenance-name">{run.parent_workflow_name}</span>
             {run.parent_run_started_at && (
               <span className="wf-run-provenance-date">
-                {' \u00b7 '}{new Date(run.parent_run_started_at).toLocaleString()}
+                {' \u00b7 '}{new Date(run.parent_run_started_at).toLocaleString(locale)}
               </span>
             )}
           </button>
@@ -795,11 +795,11 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           <span
             className="text-xs text-muted"
             title={spend.shadowTokens > 0
-              ? `${t('wf.tokensTotalHint')} ${t('wf.tokensTotalShadows', run.tokens_used.toLocaleString(), spend.shadowTokens.toLocaleString())}`
+              ? `${t('wf.tokensTotalHint')} ${t('wf.tokensTotalShadows', run.tokens_used.toLocaleString(locale), spend.shadowTokens.toLocaleString(locale))}`
               : t('wf.tokensTotalHint')}
             data-testid="wf-run-total"
           >
-            {spend.tokens.toLocaleString()} {t('wf.tokensTotal')}
+            {spend.tokens.toLocaleString(locale)} {t('wf.tokensTotal')}
             {spend.cost != null && (
               <span title={spend.partial ? t('wf.costTotalPartialHint') : undefined}>
                 {' \u00b7 '}{spend.partial ? '\u2265 ' : ''}{formatCost(spend.cost)}
@@ -1268,7 +1268,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                                   before the engine surfaced them, and on
                                   engine-applied items (no child run) → em dash */}
                               <td className="text-ghost" style={{ textAlign: 'right', fontFamily: 'var(--kr-font-mono)' }}>
-                                {it.tokens != null ? it.tokens.toLocaleString() : '—'}
+                                {it.tokens != null ? it.tokens.toLocaleString(locale) : '—'}
                               </td>
                               <td className="text-ghost" style={{ textAlign: 'right', fontFamily: 'var(--kr-font-mono)' }}>
                                 {it.duration_ms != null ? `${(it.duration_ms / 1000).toFixed(1)}s` : '—'}
