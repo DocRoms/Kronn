@@ -272,6 +272,8 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
         }
         let mut keys = BTreeSet::new();
         for point in &dataset.points {
+            // Each point is one write, held to the limit an appended point meets.
+            crate::db::live_pages::ensure_dataset_write_fits(&dataset.name, &point.payload)?;
             if let Some(key) = &point.dedupe_key {
                 if !keys.insert(key) {
                     bail!("Duplicate dataset point key");
@@ -2001,6 +2003,41 @@ mod tests {
                 html.len()
             );
         }
+    }
+
+    #[test]
+    fn an_imported_point_over_the_dataset_write_limit_is_refused() {
+        let point = |size: usize| ArtifactBundlePoint {
+            observed_at: chrono::Utc::now(),
+            payload: serde_json::json!({ "b": "A".repeat(size) }),
+            dedupe_key: None,
+        };
+        let page = |points| ArtifactBundlePage {
+            id: "page-1".into(),
+            title: "Series".into(),
+            slug: "series".into(),
+            html: "<h1>Series</h1>".into(),
+            created_by_agent: None,
+            datasets: vec![ArtifactBundleDataset {
+                name: "series".into(),
+                kind: LivePageDatasetKind::TimeSeries,
+                has_current: false,
+                current: serde_json::Value::Null,
+                schema: None,
+                max_points: 10,
+                max_age_days: None,
+                updated_at: chrono::Utc::now(),
+                points,
+            }],
+            embed_origins: Vec::new(),
+        };
+        let limit = crate::db::live_pages::DEFAULT_MAX_DATASET_WRITE_BYTES;
+        assert!(validate_page(&page(vec![point(16)])).is_ok());
+        let error = validate_page(&page(vec![point(16), point(limit + 1)]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Dataset 'series'"), "{error}");
+        assert!(error.contains("limit"), "{error}");
     }
 
     #[test]
