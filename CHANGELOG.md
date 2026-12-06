@@ -278,6 +278,11 @@ Release notes for 0.9.3 and earlier are available in the
   with a growing delay (15 s up to 2 min, 10 tries), the discussion says so
   once, then the turn ends with the reason. A retry no longer rewrites the
   agents' MCP config files when nothing in them changed (KT-2261).
+- Task workers: a backend restart resumes a worker whose earlier end without a
+  delivery was already resumed, like any other worker. The restart read that
+  used decision again and sent the worker to a human (`await_human`,
+  `worker_failed_without_delivery`), which only a reassignment could undo; a
+  decision still waiting keeps the worker parked as before (KT-2276).
 - Discussions: a question waiting for your answer is drawn in the attention
   colour (the card, the pinned banner and the list's decision badge), no longer
   in red. Red stays for failures: a refused question fence is the one red card

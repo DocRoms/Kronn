@@ -38,7 +38,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   the worker, and escalates (`Escalated`, principal solicited) when the budget
   is spent. `[src: file: backend/src/models/orchestration.rs:2124-2130#ReviewVerdict]`
   `[src: file: backend/src/models/orchestration.rs:2168-2191#ReviewDecisionV1]`
-  `[src: file: backend/src/api/orchestration.rs:11929-11936#decide_review]`
+  `[src: file: backend/src/api/orchestration.rs:11932-11939#decide_review]`
   `[src: file: backend/src/db/orchestration.rs:5214-5223#ReviewCheckpoint]`
   `[src: file: backend/src/db/orchestration.rs:5253-5265#ReviewCheckpointOutcome]`
 - **Reassignment** is its own operation (`reassign_execution`), and a human
@@ -80,7 +80,7 @@ branch. Checked against the code:
   that discussion.
   `[src: file: backend/src/api/orchestration.rs:20158-20171#principal_is_authorized]`
   `[src: file: backend/src/api/orchestration.rs:20302-20344#room_agent_is_authorized]`
-  `[src: file: backend/src/api/orchestration.rs:10692-10699#deliver_worker_manifest]`
+  `[src: file: backend/src/api/orchestration.rs:10695-10702#deliver_worker_manifest]`
   `[src: file: backend/src/db/orchestration.rs:5166-5173#EscalationDelivery]`
 - A workflow run works in its own worktree on branch
   `kronn/<workflow>/<run8>`. `[src: file: backend/src/workflows/workspace.rs:1266-1269#build_branch_name]`

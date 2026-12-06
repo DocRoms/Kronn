@@ -612,7 +612,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:22786-22791#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:22789-22794#extend_execution_review_rounds]`
 
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
@@ -620,7 +620,7 @@ by Kronn at integration, and the worker commits and delivers in the same turn
 without ever waiting on a background command (its shell tool cuts a command at
 600 s, and a worker that hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
-`[src: file: backend/src/api/orchestration.rs:13655#can_run_shell]`
+`[src: file: backend/src/api/orchestration.rs:13658#can_run_shell]`
 
 `task_exec_status` returns `next_action.tool = task_exec_resume` for an
 integration hold (an Applying-origin checkpoint, a pending integration recovery
@@ -872,7 +872,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:10285-10656#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:10433-10437#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:23010-23011#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:23013-23014#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6482-6528#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -890,7 +890,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:23010-23011#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:23013-23014#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6470-6495#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
