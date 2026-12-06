@@ -811,18 +811,6 @@
   justify-content: center;
 }
 
-.planning-archive {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px;
-  border: 0;
-  background: transparent;
-  color: var(--kr-text-muted);
-  cursor: pointer;
-}
-
 @keyframes planning-panel-enter {
   from { transform: translateX(24px); opacity: 0.7; }
   to { transform: translateX(0); opacity: 1; }

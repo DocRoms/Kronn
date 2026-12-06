@@ -492,7 +492,9 @@ pub fn close_inactive(
         ) {
             continue;
         }
-        let archive = matches!(status, PlanningTaskStatus::Idea | PlanningTaskStatus::Todo);
+        // KT-2243 — an executing task is never archived: work on it has started.
+        let archive = matches!(status, PlanningTaskStatus::Idea | PlanningTaskStatus::Todo)
+            && crate::db::planning::live_execution_of_task(conn, &task_id)?.is_none();
         let note = format!(
             "Kronn: the tech-debt sheet `{td_id}` {}{}",
             reason.phrase(),

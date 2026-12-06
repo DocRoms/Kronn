@@ -3,6 +3,7 @@ import { discussionPath, planningTaskPath } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import {
   Archive,
+  ArchiveRestore,
   Bot,
   Check,
   ChevronRight,
@@ -32,6 +33,7 @@ import { DetailHeader, type DetailHeaderDetails } from '../components/ui/DetailH
 import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
 import { Button } from '../components/ui/Button';
+import { Dialog } from '../components/ui/Dialog';
 import { Menu } from '../components/ui/Menu';
 import { TaskLaunchDialog } from '../components/TaskLaunchDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -436,9 +438,16 @@ function PlanningPageView({
     confirmLabel: tp('planning.bulk.archiveAction', selected.length),
   });
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
+  // KT-2243 — a task that runs is never archived: the dialog says why instead.
+  const [unarchivable, setUnarchivable] = useState<PlanningTaskSummary | null>(null);
   const archiveOneTask = async (task: PlanningTaskSummary) => {
+    if (runningExecution(task)) {
+      setUnarchivable(task);
+      return;
+    }
     const request = archiveConfirm([task]);
-    if (!await askConfirm({ ...request, message: t('collection.confirm.itemName', task.title), tone: 'primary' })) return;
+    const message = `${t('collection.confirm.itemName', task.title)} ${t('planning.archiveConfirm.message')}`;
+    if (!await askConfirm({ ...request, message, tone: 'primary' })) return;
     await archiveSelectedTasks([task]);
   };
   const archiveRef = useRef(archiveOneTask);
@@ -626,7 +635,7 @@ function PlanningPageView({
               return (
                 <aside className="planning-detail" aria-label={t('planning.taskActions')}>
                   {/* KT-1898 — the shared detail header; no cross: Escape leaves the task.
-                      A task has no delete in the API yet, so it has no « … » menu. */}
+                      KT-2243 — its « … » menu ends with Archive: a task is never deleted. */}
                   {detail && (
                     <TaskDetailHeader
                       task={detail}
@@ -638,6 +647,7 @@ function PlanningPageView({
                       onClose={() => setSelectedId(null)}
                       onStep={patch => void saveDetail(detail.id, patch)}
                       onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
+                      onArchive={() => { void archiveRef.current(detail).catch(() => {}); }}
                     />
                   )}
                   {detail && sidePanel.active && (
@@ -756,6 +766,18 @@ function PlanningPageView({
         />
       </div>
       {confirmDialog}
+      {unarchivable && (
+        <Dialog
+          open
+          role="alertdialog"
+          size="sm"
+          layer="nested"
+          title={t('planning.archiveBlocked.title', unarchivable.reference)}
+          description={t('planning.archiveBlocked.message')}
+          onClose={() => setUnarchivable(null)}
+          footer={<Button variant="neutral" onClick={() => setUnarchivable(null)}>{t('common.close')}</Button>}
+        />
+      )}
       {createModalOpen && (
         <div
           className="planning-create-modal-backdrop"
@@ -886,8 +908,33 @@ const TASK_STATUS_STEP: Record<PlanningTaskStatus, TaskStatusStep> = {
   // Same patch as the form's "all blockers are complete" hint.
   blocked: { label: 'planning.unblock', icon: <LockOpen />, patch: { status: 'todo', blocked_reason: null }, primary: false },
   done: REOPEN,
+  // Replaced by `restoreStep`, which knows the status the task left.
   archived: REOPEN,
 };
+
+const TASK_STATUSES: readonly PlanningTaskStatus[] = ['idea', 'todo', 'in_progress', 'blocked', 'done', 'archived'];
+
+/** KT-2243 — the status an archived task had: the backend records it on the
+ *  event that archived it. Todo when that is unknown (an older archive). */
+function statusBeforeArchive(task: PlanningTaskDetail): PlanningTaskStatus {
+  // Events come newest first.
+  const archiving = task.events.find(event => event.action === 'updated'
+    && typeof event.changes === 'object' && event.changes !== null && !Array.isArray(event.changes)
+    && event.changes.status === 'archived');
+  const changes = archiving?.changes as { previous_status?: unknown } | undefined;
+  const previous = TASK_STATUSES.find(status => status === changes?.previous_status);
+  return previous && previous !== 'archived' ? previous : 'todo';
+}
+
+/** « Restore »: back to the status the task had before it was archived. */
+function restoreStep(task: PlanningTaskDetail): TaskStatusStep {
+  return { label: 'planning.action.restore', icon: <ArchiveRestore />, patch: { status: statusBeforeArchive(task) }, primary: false };
+}
+
+/** KT-2243 — the execution a task runs, from the worker the plan shows on it. */
+function runningExecution(task: PlanningTaskSummary) {
+  return task.assignees.find(assignee => assignee.source === 'execution');
+}
 
 interface TaskDetailHeaderProps {
   task: PlanningTaskDetail;
@@ -899,17 +946,19 @@ interface TaskDetailHeaderProps {
   onClose: () => void;
   onStep: (patch: TaskPatch) => void;
   onHandToAgent: (discussionId: string) => void;
+  /** Asks, then archives: the « … » menu's last item (KT-2243). */
+  onArchive: () => void;
   details?: DetailHeaderDetails;
 }
 
 /** KT-1901 — the task's header: its status step, and "Hand to an agent"
  *  through a linked discussion, the only place a task runs from. */
 function TaskDetailHeader({
-  task, discussions, busy, launching, linkControlId, onClose, onStep, onHandToAgent, details,
+  task, discussions, busy, launching, linkControlId, onClose, onStep, onHandToAgent, onArchive, details,
 }: TaskDetailHeaderProps) {
   const { t } = useT();
   const reasonId = useId();
-  const step = TASK_STATUS_STEP[task.status];
+  const step = task.status === 'archived' ? restoreStep(task) : TASK_STATUS_STEP[task.status];
   const stepButton = (
     <Button variant={step.primary ? 'primary' : 'neutral'} icon={step.icon} disabled={busy} onClick={() => onStep(step.patch)}>
       {t(step.label)}
@@ -969,6 +1018,12 @@ function TaskDetailHeader({
       primaryAction={step.primary ? stepButton : undefined}
       secondaryActions={[step.primary ? undefined : stepButton, hand]}
       details={details}
+      // An archived task is restored by its status step: nothing left to archive.
+      menu={task.status === 'archived' ? undefined : {
+        items: [],
+        destructiveItem: { id: 'archive', label: t('planning.archive'), icon: <Archive size={14} />, onSelect: onArchive },
+        triggerTestId: 'planning-detail-menu-btn',
+      }}
       onClose={onClose}
     />
   );
@@ -1396,13 +1451,7 @@ function PlanningDetailForm({
       >
         {t('common.save')}
       </Button>
-      <button
-        type="button"
-        className="planning-archive"
-        onClick={() => void onSave({ status: 'archived' })}
-      >
-        <Archive size={13} /> {t('planning.archive')}
-      </button>
+      {/* KT-2243 — archiving lives in the header's « … » menu, behind its confirmation. */}
     </div>
   );
 }

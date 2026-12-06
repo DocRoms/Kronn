@@ -440,6 +440,35 @@ fn compact_update_changes(request: &UpdatePlanningTaskRequest) -> Result<serde_j
     Ok(serde_json::Value::Object(changes))
 }
 
+/// KT-2243 — the task's latest execution that is not terminal, as
+/// `(execution id, status)`: a task that runs is never archived from under it.
+pub fn live_execution_of_task(
+    conn: &Connection,
+    task_id: &str,
+) -> Result<Option<(String, String)>> {
+    // The terminal set comes from `is_terminal`, so a new status cannot drift
+    // from it; an unknown status counts as live and keeps the task.
+    let mut statement = conn.prepare(
+        "SELECT id, status FROM task_executions
+          WHERE task_id = ?1
+          ORDER BY created_at DESC, id DESC",
+    )?;
+    let rows = statement.query_map([task_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, status) = row?;
+        let live = !matches!(
+            crate::models::TaskExecutionStatus::from_str(&status),
+            Ok(parsed) if parsed.is_terminal()
+        );
+        if live {
+            return Ok(Some((id, status)));
+        }
+    }
+    Ok(None)
+}
+
 fn rebalance_priority_band(
     conn: &Connection,
     priority: PlanningTaskPriority,
@@ -2009,6 +2038,21 @@ pub fn update_task(
 
     let transaction = NestableTx::begin(conn)?;
     let existing = get_task(&transaction, task_id)?.context("Planning task not found")?;
+    let archives = request.status == Some(PlanningTaskStatus::Archived)
+        && existing.summary.status != PlanningTaskStatus::Archived;
+    if archives {
+        // KT-2243 — read in the transaction that writes the status: an
+        // executing task never has its status set from under its worker.
+        if let Some((execution_id, execution_status)) =
+            live_execution_of_task(&transaction, task_id)?
+        {
+            bail!(
+                "{} cannot be archived while its execution {execution_id} is running \
+                 ({execution_status}): cancel the execution or let it finish first",
+                existing.summary.reference
+            );
+        }
+    }
     let mut kept_board_tags = Vec::new();
     if let Some(tags) = tags.as_mut() {
         // A closed task is no board's card any more.
@@ -2096,6 +2140,10 @@ pub fn update_task(
         rebalance_priority_band(&transaction, priority, task_id)?;
     }
     let mut changes = compact_update_changes(request)?;
+    if archives {
+        // KT-2243 — what « Restore » brings the task back to.
+        changes["previous_status"] = serde_json::to_value(existing.summary.status)?;
+    }
     if let Some(tags) = tags.as_ref().filter(|_| !kept_board_tags.is_empty()) {
         // The tags written, the board tags kept included (KT-2210).
         changes["tags"] = serde_json::to_value(tags)?;
@@ -3521,6 +3569,10 @@ fn load_grouped_by_task<'a>(
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "planning_assignees_tests.rs"]
 mod assignees_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "planning_archive_tests.rs"]
+mod archive_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
