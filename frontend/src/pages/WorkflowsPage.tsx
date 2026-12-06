@@ -48,6 +48,7 @@ import { QuickExecForm } from '../components/workflows/QuickExecForm';
 import { SkillForm } from '../components/workflows/SkillForm';
 import { SkillCard, SkillSheet } from '../components/SkillSheet';
 import { RepositorySkillSheet } from '../components/RepositorySkillSheet';
+import { SkillSecuritySection } from '../components/security/SkillSecuritySection';
 import { ProvidedVariablesPreview } from '../components/workflows/ProvidedVariablesPreview';
 import { PromptVariableInput } from '../components/workflows/PromptVariableInput';
 import { promptVariableEffectiveValue } from '../lib/promptVariableControl';
@@ -4631,6 +4632,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 usedBy={projects.filter(project => selectedSkillEntry.projectIds.includes(project.id))}
                 pinned={skillFavorites.has(selectedSkill.id)}
                 onTogglePinned={() => toggleSkillFavorite(selectedSkill.id)}
+                security={<SkillSecuritySection skillId={selectedSkill.id} refreshKey={selectedSkill.content} />}
                 onOpenSettings={onNavigateSettings}
                 onEdit={selectedSkill.is_builtin ? undefined : () => setEditingSkill(selectedSkill)}
                 onError={message => toastProp?.(message, 'error')}

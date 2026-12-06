@@ -1960,6 +1960,7 @@ dependencies = [
  "kronn-l2",
  "kronn-lanes",
  "kronn-portability",
+ "libc",
  "regex-lite",
  "reqwest",
  "rusqlite",

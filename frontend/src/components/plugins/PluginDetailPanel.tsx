@@ -21,6 +21,7 @@ import { accessHealth, diagnosticLabel } from './pluginHealth';
 import { PluginHealthBadge } from './PluginHealthBadge';
 import { TokenRefusedNotice } from './TokenRefusedNotice';
 import { TokenCheckStatus } from './TokenCheckStatus';
+import { ScanUnavailablePanel, SecurityScanPanel } from '../security/SecurityScanPanel';
 import type { McpPageState } from './useMcpPageState';
 
 /**
@@ -33,7 +34,7 @@ import type { McpPageState } from './useMcpPageState';
 export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state: McpPageState }) {
   const {
     t, projects, mcpOverview, mcpRegistry,
-    probeByConfig, probingConfigId, handleProbeConfig,
+    probeByConfig, probingConfigId, handleProbeConfig, securityByConfig,
     probeTestedAtByConfig, driftBySlug,
     checkingTokenId, handleCheckToken,
     handleSetPreferredInterface,
@@ -74,6 +75,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
   };
   const serverIncomp = mcpOverview.incompatibilities.filter(i => i.server_id === cfg.server_id);
   const probeResult = probeByConfig[cfg.id];
+  const security = securityByConfig[cfg.id];
   const isProbing = probingConfigId === cfg.id;
   // KT-828 — both computed once server-side (`registry::
   // available_plugin_interfaces` / the `preferred_interface` clamp).
@@ -336,6 +338,12 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             <div><strong>{t('mcp.drift.short')}</strong><p>{t(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`)}</p></div>
           </div>)}
         </section>
+        {/* An API-only plugin launches nothing and lists no tools: nothing to scan. */}
+        {cfgServer?.transport !== 'ApiOnly' && <div data-detail-tab="status" data-testid="mcp-security-scan">
+          {security
+            ? <SecurityScanPanel report={security.report} tools={security.tools} scope={t('scan.scope.mcp')} />
+            : <ScanUnavailablePanel />}
+        </div>}
         <section className="mcp-detail-section mcp-probe-section" data-testid="mcp-plugin-probe" data-detail-tab="status">
           <div className="mcp-probe-heading">
             <div>

@@ -1,0 +1,168 @@
+/* KT-2257 — the read-only security scan of an MCP connection or a skill.
+   No green anywhere: "no signal found" is neutral, never a success. */
+
+.scan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  min-width: 0;
+  padding: var(--kr-space-4);
+  color: var(--kr-text-secondary);
+  background: var(--kr-bg-card-subtle);
+  border: 1px solid var(--kr-border-subtle);
+  border-radius: var(--kr-radius-md);
+}
+
+.scan-panel[data-state="flagged"] { border-color: rgba(var(--kr-warning-rgb), 0.35); }
+.scan-panel[data-state="blocked"] { border-color: rgba(var(--kr-danger-rgb), 0.45); }
+
+.scan-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.scan-panel-head h3 {
+  margin: 0;
+  margin-right: auto;
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+}
+
+.scan-panel .ui-status-badge { white-space: normal; }
+
+.scan-muted {
+  margin: 0;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.scan-muted code,
+.scan-rule-id {
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+}
+
+.scan-findings,
+.scan-incomplete ul,
+.scan-drift-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scan-incomplete li {
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* Untrusted text: a direction control inside cannot reorder what surrounds it. */
+.scan-incomplete li,
+.scan-location,
+.scan-payload,
+.scan-drift-group code {
+  unicode-bidi: isolate;
+}
+
+.scan-location {
+  font-family: var(--kr-font-mono);
+  color: var(--kr-text-secondary);
+}
+
+.scan-finding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  min-width: 0;
+  padding: var(--kr-space-3);
+  background: var(--kr-bg-raised);
+  border: 1px solid var(--kr-border-subtle);
+  border-left: 3px solid var(--kr-warning);
+  border-radius: var(--kr-radius-sm);
+}
+
+.scan-finding[data-severity="blocked"] { border-left-color: var(--kr-danger); }
+
+.scan-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.scan-finding-head strong {
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+}
+
+.scan-finding-where {
+  margin: 0;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.scan-finding-label {
+  display: block;
+  font-size: var(--kr-fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--kr-text-faint);
+}
+
+.scan-payload {
+  margin: 0;
+  padding: var(--kr-space-2);
+  max-height: 180px;
+  overflow: auto;
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-code-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Not --kr-bg-code: light themes keep it dark, under dark text. */
+  background: var(--kr-code-surface);
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-radius-sm);
+}
+
+.scan-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+}
+
+.scan-drift {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-3);
+  background: rgba(var(--kr-warning-rgb), 0.08);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+  border-radius: var(--kr-radius-sm);
+}
+
+.scan-drift strong {
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+}
+
+.scan-drift-group li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  min-width: 0;
+}
+
+.scan-drift-group code {
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-primary);
+  overflow-wrap: anywhere;
+}

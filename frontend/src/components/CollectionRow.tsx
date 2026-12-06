@@ -28,7 +28,7 @@ export interface CollectionRowBadge {
   text: string;
   /** Accessible name and tooltip. */
   label: string;
-  tone?: 'accent' | 'warning';
+  tone?: 'accent' | 'warning' | 'danger' | 'neutral';
   testId?: string;
 }
 

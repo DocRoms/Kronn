@@ -3373,6 +3373,15 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/skills/{id}",
             put(api::skills::update).delete(api::skills::delete),
         )
+        // KT-2257 — the L0 security status of skills, read-only.
+        .route(
+            "/api/skills/security",
+            get(api::security_scan::skills_security),
+        )
+        .route(
+            "/api/skills/{id}/security",
+            get(api::security_scan::skill_security),
+        )
         .route("/api/skills/{id}/guide", get(api::skills::guide))
         .route("/api/skills/{id}/history", get(api::skills::history))
         .route(

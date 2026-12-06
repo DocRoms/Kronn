@@ -1942,25 +1942,35 @@ impl ToolExecutor for KronnToolExecutor {
         }
         match call.name.as_str() {
             "mcp_list" => {
-                let Json(res) = crate::api::mcps::overview(State(self.state.clone()), None).await;
-                match (res.success, res.data) {
-                    (true, Some(d)) => match serde_json::to_value(d) {
-                        Ok(v) => {
-                            let project_id = self.effective_project_id().await;
-                            ok(call, compact_plugin_list(&v, project_id.as_deref()))
-                        }
-                        Err(e) => fail(call, format!("could not serialise result: {e}")),
-                    },
-                    _ => fail(call, res.error.unwrap_or_else(|| "call failed".into())),
+                // Computed within the caller's project, so that no security
+                // finding names another project's server, and without payloads.
+                let project_id = self.effective_project_id().await;
+                let overview =
+                    crate::api::mcps::overview_for(
+                        &self.state,
+                        Some(project_id.clone()),
+                        crate::api::mcps::ScanReader::Agent,
+                    )
+                        .await;
+                match overview.map(serde_json::to_value) {
+                    Ok(Ok(v)) => ok(call, compact_plugin_list(&v, project_id.as_deref())),
+                    Ok(Err(e)) => fail(call, format!("could not serialise result: {e}")),
+                    Err(e) => fail(call, format!("DB error: {e}")),
                 }
             }
             "api_endpoints" => {
                 let Some(slug) = call.arguments["api_plugin_slug"].as_str() else {
                     return fail(call, "missing required field `api_plugin_slug`");
                 };
-                let Json(res) = crate::api::mcps::overview(State(self.state.clone()), None).await;
-                match (res.success, res.data) {
-                    (true, Some(d)) => {
+                // The lists only: this call never shows the security scan.
+                let lists = crate::api::mcps::overview_for(
+                    &self.state,
+                    None,
+                    crate::api::mcps::ScanReader::Nobody,
+                )
+                .await;
+                match lists {
+                    Ok(d) => {
                         let project_id = self.effective_project_id().await;
                         match serde_json::to_value(d).ok().and_then(|v| {
                             let listed = compact_plugin_list(&v, project_id.as_deref());
@@ -1977,7 +1987,7 @@ impl ToolExecutor for KronnToolExecutor {
                             ),
                         }
                     }
-                    _ => fail(call, res.error.unwrap_or_else(|| "call failed".into())),
+                    Err(e) => fail(call, e.to_string()),
                 }
             }
             "qa_list" => {
@@ -4232,10 +4242,11 @@ impl KronnToolExecutor {
     /// The config id Kronn would use for a plugin slug. `None` when the plugin
     /// has no configuration, which is a real answer, not an error to hide.
     async fn resolve_config_id(&self, slug: &str) -> Option<String> {
-        use axum::extract::State;
-        use axum::Json;
-        let Json(res) = crate::api::mcps::overview(State(self.state.clone()), None).await;
-        let v = serde_json::to_value(res.data?).ok()?;
+        let lists =
+            crate::api::mcps::overview_for(&self.state, None, crate::api::mcps::ScanReader::Nobody)
+                .await
+                .ok()?;
+        let v = serde_json::to_value(lists).ok()?;
         let project_id = self.effective_project_id().await;
         v["configs"]
             .as_array()?
@@ -4245,9 +4256,11 @@ impl KronnToolExecutor {
     }
 
     async fn config_id_in_scope(&self, slug: &str, config_id: &str) -> bool {
-        use axum::extract::State;
-        let axum::Json(res) = crate::api::mcps::overview(State(self.state.clone()), None).await;
-        let Some(v) = res.data.and_then(|data| serde_json::to_value(data).ok()) else {
+        let lists =
+            crate::api::mcps::overview_for(&self.state, None, crate::api::mcps::ScanReader::Nobody)
+                .await
+                .ok();
+        let Some(v) = lists.and_then(|data| serde_json::to_value(data).ok()) else {
             return false;
         };
         let project_id = self.effective_project_id().await;
@@ -4533,8 +4546,28 @@ fn compact_plugin_list(overview: &Value, project_id: Option<&str>) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    // KT-2257: the L0 scan of each MCP connection in scope, as the Plugins
+    // page shows it. A state is never "safe"; `no_signal` is not a guarantee.
+    let in_scope = |config_id: &Value| {
+        configs.is_some_and(|configs| {
+            configs
+                .iter()
+                .any(|c| c["id"] == *config_id && config_is_in_scope(c, project_id))
+        })
+    };
+    let security: Vec<Value> = overview["security"]
+        .as_array()
+        .map(|statuses| {
+            statuses
+                .iter()
+                .filter(|status| in_scope(&status["config_id"]))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     json!({
         "plugins": plugins,
+        "security": security,
         "next": "call api_endpoints with a slug to see its paths, then api_call with BOTH \
                  the slug and its api_config_id",
     })
@@ -4649,7 +4682,7 @@ const ROOM_SCOPE_NOT_HERE: &str = "room_scope is for a room's own agent. A workf
 pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials, never runs its workflows, and never reaches a workflow step or a worker posting in the room. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room without a project writes general resources only once a human granted it « General · write ». Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
 
 /// Version reading, shared word for word with the bridge's manuals (KT-1341).
-pub const SKILL_GET_MANUAL: &str = "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. skill_get({skill_id: `custom-x@N`}) returns version N whole. Builtin skills have no versions. `custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. A project's skill and its versions are read only where that project is in reach. Restoring a version is a human action, in the skill's version history. Pinning and shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
+pub const SKILL_GET_MANUAL: &str = "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. skill_get({skill_id: `custom-x@N`}) returns version N whole. Builtin skills have no versions. `security` is the deterministic scan of what was returned: `report.state` is blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no state means safe), `report.findings` give the rule, the place and the depth, never the decoded content (`payload_withheld`: a person reads it on the skill page), and `hash` identifies the version scanned. `custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. A project's skill and its versions are read only where that project is in reach. Restoring a version is a human action, in the skill's version history. Pinning and shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
 
 /// Skill writes, shared word for word with the bridge's manuals.
 pub const SKILL_CREATE_MANUAL: &str = "skill_create({name, description, icon, category, content}) saves a custom skill as version 1 and returns it with its id, custom-<slug>. category is Language, Domain or Business; content is the markdown body agents load. It lands in this room's or workflow's project: project_id may name that project only, and a room without a project creates a global skill only once a human granted it « General · write ». allowed_tools pre-approve agent tools, so only a human sets them: a skill an agent creates has none. Bind it in skill_ids as custom-<slug> (follows every edit) or custom-<slug>@1 (frozen).";

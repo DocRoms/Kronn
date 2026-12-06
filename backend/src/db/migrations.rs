@@ -1166,6 +1166,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "315_collection_favorites_pinned",
         include_str!("sql/315_collection_favorites_pinned.sql"),
     ),
+    (
+        "316_mcp_tools_pins",
+        include_str!("sql/316_mcp_tools_pins.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

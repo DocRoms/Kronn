@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520"
+     role="img" aria-labelledby="scan-title scan-desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <!-- The deterministic scan of MCP servers and skills (KT-2257). A diagram, not a capture of the app.
+       Own dark backdrop, so it reads the same on a light or a dark GitHub theme. -->
+  <title id="scan-title">Security status of MCP servers and skills: what is scanned, by which rules, and the four states</title>
+  <desc id="scan-desc">
+    On the left, what Kronn reads: the launch command, arguments and environment of an MCP server, the tools/list answer it pins by hash when it checks the connection, and each version of a skill with the files of its folder. In the middle, fixed rules with no model and no network call: invisible Unicode, HTML comments, base64 decoded layer by layer within limits, risky launch settings, credential paths and external addresses, tool names shadowing another server. On the right, the four states: critical signal found, signals found, no signal found which is not a guarantee, and not scanned completely. There is no safe state. Below, one finding as the app shows it: the rule, where it is, and the decoded content as plain text. A tool list that differs from its pin marks the server as changed, with the tools added, removed or reworded.
+  </desc>
+
+  <rect x="0" y="0" width="1200" height="520" fill="#0d1117"/>
+
+  <style>
+    .title  { font-size: 22px; font-weight: 700; fill: #f9fafb; }
+    .label  { font-size: 15px; font-weight: 700; fill: #f9fafb; }
+    .small  { font-size: 12px; fill: #d1d5db; }
+    .tiny   { font-size: 11px; fill: #9ca3af; font-style: italic; }
+    .kind   { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; fill: #9ca3af; }
+    .mono   { font-size: 12px; fill: #e5e7eb; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .box    { fill: #161b22; stroke: #30363d; stroke-width: 1.5; }
+    .arrow  { stroke: #8b949e; stroke-width: 1.5; fill: none; }
+  </style>
+
+  <defs>
+    <marker id="scan-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+
+  <text x="40" y="44" class="title">Security status of MCP servers and skills</text>
+  <text x="40" y="66" class="tiny">Content written by someone else, read in full by an agent. Kronn scans it and shows what it found. It blocks nothing yet.</text>
+
+  <!-- What is scanned -->
+  <text x="40" y="104" class="kind">WHAT IS SCANNED</text>
+  <rect x="40" y="114" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="138" class="label">MCP launch settings</text>
+  <text x="56" y="160" class="small">command, arguments, environment</text>
+  <rect x="40" y="186" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="210" class="label">tools/list answer, pinned by hash</text>
+  <text x="56" y="232" class="small">names, descriptions, schemas, on each check</text>
+  <rect x="40" y="258" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="282" class="label">Each version of a skill</text>
+  <text x="56" y="304" class="small">SKILL.md and, in a repository, its whole folder</text>
+
+  <path d="M370,217 L430,217" class="arrow" marker-end="url(#scan-head)"/>
+
+  <!-- Rules -->
+  <text x="440" y="104" class="kind">FIXED RULES · NO MODEL · NO NETWORK CALL</text>
+  <rect x="440" y="114" width="330" height="206" rx="8" class="box"/>
+  <text x="456" y="140" class="small">• invisible Unicode: tags, direction overrides, zero-width</text>
+  <text x="456" y="164" class="small">• HTML comments that vanish once rendered</text>
+  <text x="456" y="188" class="small">• base64, decoded layer by layer within fixed limits</text>
+  <text x="456" y="212" class="small">• @latest, download piped into a shell, secret in clear</text>
+  <text x="456" y="236" class="small">• credential paths, external addresses, shipped scripts</text>
+  <text x="456" y="260" class="small">• a tool name that shadows another server's tool</text>
+  <text x="456" y="284" class="small">• a tool list that differs from its pin</text>
+  <text x="456" y="306" class="tiny">Too large or unreadable: said so, never passed off as clean.</text>
+
+  <path d="M770,217 L830,217" class="arrow" marker-end="url(#scan-head)"/>
+
+  <!-- States -->
+  <text x="840" y="104" class="kind">THE FOUR STATES · NONE SAYS "SAFE"</text>
+  <rect x="840" y="114" width="320" height="44" rx="8" fill="#2a1215" stroke="#f85149" stroke-width="1.5"/>
+  <circle cx="862" cy="136" r="5" fill="#f85149"/>
+  <text x="878" y="141" class="label">Critical signal found</text>
+  <rect x="840" y="168" width="320" height="44" rx="8" fill="#2b2111" stroke="#d29922" stroke-width="1.5"/>
+  <circle cx="862" cy="190" r="5" fill="#d29922"/>
+  <text x="878" y="195" class="label">Signals found</text>
+  <rect x="840" y="222" width="320" height="44" rx="8" class="box"/>
+  <circle cx="862" cy="244" r="5" fill="#8b949e"/>
+  <text x="878" y="249" class="label">No signal found — not a guarantee</text>
+  <rect x="840" y="276" width="320" height="44" rx="8" class="box" stroke-dasharray="5 4"/>
+  <circle cx="862" cy="298" r="5" fill="none" stroke="#8b949e" stroke-width="1.5"/>
+  <text x="878" y="303" class="label">Not scanned completely</text>
+
+  <!-- One finding, as shown -->
+  <text x="40" y="358" class="kind">ONE FINDING, AS THE APP SHOWS IT</text>
+  <rect x="40" y="368" width="730" height="122" rx="8" class="box"/>
+  <rect x="40" y="368" width="4" height="122" fill="#f85149"/>
+  <text x="60" y="394" class="label">Invisible tag characters</text>
+  <text x="252" y="394" class="mono" fill="#9ca3af">unicode.tag_chars</text>
+  <text x="60" y="416" class="small">In tool "search_notes" › description, at byte 58</text>
+  <rect x="60" y="428" width="690" height="48" rx="6" fill="#0d1117" stroke="#30363d"/>
+  <text x="72" y="448" class="mono">Searches the team notes.\u{E0049}\u{E0047}\u{E004E}\u{E004F}\u{E0052}\u{E0045}…</text>
+  <text x="72" y="466" class="tiny">shown as plain text, never rendered</text>
+
+  <text x="840" y="358" class="kind">A TOOL LIST THAT CHANGED</text>
+  <rect x="840" y="368" width="320" height="122" rx="8" fill="#2b2111" stroke="#d29922" stroke-width="1.5"/>
+  <text x="856" y="394" class="label">Changed since it was pinned</text>
+  <text x="856" y="418" class="small">+ added: export_notes</text>
+  <text x="856" y="440" class="small">~ reworded: search_notes (before / now)</text>
+  <text x="856" y="462" class="small">~ parameters: list_notes</text>
+  <text x="856" y="480" class="tiny">how a "rug pull" shows up</text>
+</svg>

@@ -30,7 +30,7 @@ const config = (id: string, label: string): McpConfigDisplay => ({
 const overview: McpOverview = {
   servers: [{ id: 'github', name: 'GitHub', description: 'GitHub server', transport: { Stdio: { command: 'npx', args: [] } }, source: 'Registry' }],
   configs: [config('c1', 'GitHub Main'), config('c2', 'GitHub Docs')],
-  customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+  customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
 };
 
 async function renderDashboard(initialPath: string) {

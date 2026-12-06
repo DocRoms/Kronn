@@ -775,6 +775,13 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         Read,
         &[("id", Kind::Skill)],
     ),
+    // KT-2257: the scan of a skill reads like the skill.
+    r(
+        "GET",
+        "/api/skills/{id}/security",
+        Read,
+        &[("id", Kind::Skill)],
+    ),
     // Each save is a new version and a pinned step keeps its own, so a skill
     // is written like a Quick Prompt; deleting (and restoring, unlisted) stays human.
     r("POST", "/api/skills", Write, &[]),
@@ -839,6 +846,7 @@ const UNBOUND_ROUTES: &[&str] = &[
     "/api/skills/{id}/guide",
     "/api/skills/{id}/history",
     "/api/skills/{id}/versions/{version}",
+    "/api/skills/{id}/security",
     "/api/profiles",
     "/api/directives",
 ];

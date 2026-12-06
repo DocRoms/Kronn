@@ -163,6 +163,18 @@ Docker sur macOS ne peut ni lancer tes agents hôtes ni lire le Trousseau : sur 
 - **Durcissement.** Garde-fous SSRF sur les plugins API (RFC 1918, IPv6 ULA, détection du DNS rebinding). Les steps `Exec` passent par une allowlist, sans `sh -c`, avec des argv littéraux uniquement. Auth et TLS : [docs/operations/auth-and-tls.md](docs/operations/auth-and-tls.md).
 - **Bus factor.** Un seul mainteneur principal aujourd'hui, AGPL-3.0, toute la doc de conception et de contribution sous [docs/](docs/AGENTS.md). Les forks sont bienvenus ; on peut remplacer n'importe quel backend d'agent sans toucher au moteur.
 
+### État de sécurité des serveurs MCP et des skills
+
+Un serveur MCP ou un skill, c'est du texte et des réglages de démarrage écrits par quelqu'un d'autre, et un agent lit tout. Kronn analyse ce contenu avec des règles fixes (pas de modèle, aucun appel réseau) et montre ce qu'il a trouvé à côté de chaque plugin et de chaque skill.
+
+<p align="center"><img src="docs/screenshots/security-scan.fr.svg" alt="Ce que Kronn analyse (réglages de démarrage MCP, réponse tools/list épinglée par empreinte, chaque version d'un skill), les règles fixes qu'il applique sans modèle ni appel réseau, et les quatre états : signal critique trouvé, signaux trouvés, aucun signal trouvé, ce qui n'est pas une garantie, pas analysé en entier. En dessous, un signal avec sa règle, son emplacement et le contenu décodé, et une liste d'outils qui a changé depuis son épinglage" /></p>
+
+- **Ce qui est analysé.** Pour un serveur MCP : la commande de démarrage, ses arguments et son environnement (un paquet en `@latest`, un téléchargement envoyé dans un shell, un secret écrit en clair, une variable qui change ce qui s'exécute) et la réponse `tools/list` que Kronn lit quand il vérifie la connexion (noms, descriptions, schémas). Pour un skill : chaque version de son `SKILL.md`, et pour un skill porté par un dépôt tous les fichiers de son dossier (scripts, liens qui sortent du dossier, chemins d'identifiants, adresses externes). Partout : l'Unicode invisible (caractères d'étiquette, forçages du sens du texte, largeur nulle), les commentaires HTML qui disparaissent au rendu, et les contenus en base64, décodés couche par couche dans des limites fixes. Vous voyez ce qu'ils contiennent ; les agents reçoivent l'alerte sans ce contenu, pour que l'analyse n'écrive jamais en clair une consigne cachée au modèle qu'elle protège.
+- **Listes d'outils épinglées.** La première réponse `tools/list` d'une connexion est hachée et épinglée. Une réponse ultérieure différente marque le serveur comme modifié et montre quels outils ont été ajoutés, retirés, reformulés ou dotés d'un autre schéma, et ce premier changement reste affiché même si le serveur revient en arrière : un serveur qui change après son adoption, c'est le principe du « rug pull ».
+- **Les quatre états.** *Signal critique trouvé* (caractères d'étiquette ou forçages du sens : rien de légitime n'en a besoin), *Signaux trouvés* (à lire et à juger), *Aucun signal trouvé — pas une garantie*, et *Pas analysé en entier* (trop gros, illisible, ou liste d'outils jamais lue).
+- **Pourquoi il n'y a pas de badge « sûr ».** Des règles fixes ne reconnaissent que ce pour quoi elles ont été écrites. Une instruction rédigée en mots simples et visibles les traverse. Un badge vert en dirait plus que ce que l'analyse sait ; le meilleur état dit donc exactement ce qui s'est passé : aucun signal n'a été trouvé.
+- **Lecture seule pour l'instant.** L'analyse informe ; elle ne bloque rien dans cette version. Détails et limites : [analyse des MCP et des skills](docs/architecture/mcp-skill-security-scan.md).
+
 ---
 
 ## Concepts

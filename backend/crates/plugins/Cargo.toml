@@ -27,6 +27,7 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
 inventory = { workspace = true }
+libc = { workspace = true }
 regex-lite = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }

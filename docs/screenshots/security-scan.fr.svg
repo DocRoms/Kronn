@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520"
+     role="img" aria-labelledby="scan-title scan-desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <!-- The deterministic scan of MCP servers and skills (KT-2257). Un schéma, pas une capture de l'application.
+       Own dark backdrop, so it reads the same on a light or a dark GitHub theme. -->
+  <title id="scan-title">État de sécurité des serveurs MCP et des skills : ce qui est analysé, par quelles règles, et les quatre états</title>
+  <desc id="scan-desc">
+    À gauche, ce que Kronn lit : la commande de démarrage, les arguments et l'environnement d'un serveur MCP, la réponse tools/list qu'il épingle par empreinte quand il vérifie la connexion, et chaque version d'un skill avec les fichiers de son dossier. Au milieu, des règles fixes, sans modèle ni appel réseau : Unicode invisible, commentaires HTML, base64 décodé couche par couche dans des limites, réglages de démarrage risqués, chemins d'identifiants et adresses externes, noms d'outils qui masquent ceux d'un autre serveur. À droite, les quatre états : signal critique trouvé, signaux trouvés, aucun signal trouvé, ce qui n'est pas une garantie, et pas analysé en entier. Aucun état ne dit « sûr ». En dessous, un signal tel que l'application le montre : la règle, son emplacement et le contenu décodé en texte brut. Une liste d'outils qui diffère de son épinglage marque le serveur comme modifié, avec les outils ajoutés, retirés ou reformulés.
+  </desc>
+
+  <rect x="0" y="0" width="1200" height="520" fill="#0d1117"/>
+
+  <style>
+    .title  { font-size: 22px; font-weight: 700; fill: #f9fafb; }
+    .label  { font-size: 15px; font-weight: 700; fill: #f9fafb; }
+    .small  { font-size: 12px; fill: #d1d5db; }
+    .tiny   { font-size: 11px; fill: #9ca3af; font-style: italic; }
+    .kind   { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; fill: #9ca3af; }
+    .mono   { font-size: 12px; fill: #e5e7eb; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .box    { fill: #161b22; stroke: #30363d; stroke-width: 1.5; }
+    .arrow  { stroke: #8b949e; stroke-width: 1.5; fill: none; }
+  </style>
+
+  <defs>
+    <marker id="scan-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+
+  <text x="40" y="44" class="title">État de sécurité des serveurs MCP et des skills</text>
+  <text x="40" y="66" class="tiny">Du contenu écrit par quelqu'un d'autre, lu en entier par un agent. Kronn l'analyse et montre ce qu'il a trouvé. Il ne bloque rien pour l'instant.</text>
+
+  <!-- What is scanned -->
+  <text x="40" y="104" class="kind">CE QUI EST ANALYSÉ</text>
+  <rect x="40" y="114" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="138" class="label">Réglages de démarrage MCP</text>
+  <text x="56" y="160" class="small">commande, arguments, environnement</text>
+  <rect x="40" y="186" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="210" class="label">Réponse tools/list, épinglée</text>
+  <text x="56" y="232" class="small">noms, descriptions, schémas, à chaque vérification</text>
+  <rect x="40" y="258" width="330" height="62" rx="8" class="box"/>
+  <text x="56" y="282" class="label">Chaque version d'un skill</text>
+  <text x="56" y="304" class="small">SKILL.md et, dans un dépôt, tout son dossier</text>
+
+  <path d="M370,217 L430,217" class="arrow" marker-end="url(#scan-head)"/>
+
+  <!-- Rules -->
+  <text x="440" y="104" class="kind">RÈGLES FIXES · PAS DE MODÈLE · AUCUN APPEL RÉSEAU</text>
+  <rect x="440" y="114" width="330" height="206" rx="8" class="box"/>
+  <text x="456" y="140" class="small">• Unicode invisible : étiquettes, sens forcé, largeur nulle</text>
+  <text x="456" y="164" class="small">• commentaires HTML qui disparaissent au rendu</text>
+  <text x="456" y="188" class="small">• base64, décodé couche par couche, limites fixes</text>
+  <text x="456" y="212" class="small">• @latest, téléchargement vers un shell, secret en clair</text>
+  <text x="456" y="236" class="small">• chemins d'identifiants, adresses externes, scripts</text>
+  <text x="456" y="260" class="small">• un nom d'outil qui masque celui d'un autre serveur</text>
+  <text x="456" y="284" class="small">• une liste d'outils qui diffère de son épinglage</text>
+  <text x="456" y="306" class="tiny">Trop gros ou illisible : c'est dit, jamais présenté comme propre.</text>
+
+  <path d="M770,217 L830,217" class="arrow" marker-end="url(#scan-head)"/>
+
+  <!-- States -->
+  <text x="840" y="104" class="kind">LES QUATRE ÉTATS · AUCUN NE DIT « SÛR »</text>
+  <rect x="840" y="114" width="320" height="44" rx="8" fill="#2a1215" stroke="#f85149" stroke-width="1.5"/>
+  <circle cx="862" cy="136" r="5" fill="#f85149"/>
+  <text x="878" y="141" class="label">Signal critique trouvé</text>
+  <rect x="840" y="168" width="320" height="44" rx="8" fill="#2b2111" stroke="#d29922" stroke-width="1.5"/>
+  <circle cx="862" cy="190" r="5" fill="#d29922"/>
+  <text x="878" y="195" class="label">Signaux trouvés</text>
+  <rect x="840" y="222" width="320" height="44" rx="8" class="box"/>
+  <circle cx="862" cy="244" r="5" fill="#8b949e"/>
+  <text x="878" y="249" class="label">Aucun signal trouvé — pas une garantie</text>
+  <rect x="840" y="276" width="320" height="44" rx="8" class="box" stroke-dasharray="5 4"/>
+  <circle cx="862" cy="298" r="5" fill="none" stroke="#8b949e" stroke-width="1.5"/>
+  <text x="878" y="303" class="label">Pas analysé en entier</text>
+
+  <!-- One finding, as shown -->
+  <text x="40" y="358" class="kind">UN SIGNAL, TEL QUE L'APPLICATION LE MONTRE</text>
+  <rect x="40" y="368" width="730" height="122" rx="8" class="box"/>
+  <rect x="40" y="368" width="4" height="122" fill="#f85149"/>
+  <text x="60" y="394" class="label">Caractères d'étiquette invisibles</text>
+  <text x="330" y="394" class="mono" fill="#9ca3af">unicode.tag_chars</text>
+  <text x="60" y="416" class="small">Dans tool "search_notes" › description, à l'octet 58</text>
+  <rect x="60" y="428" width="690" height="48" rx="6" fill="#0d1117" stroke="#30363d"/>
+  <text x="72" y="448" class="mono">Searches the team notes.\u{E0049}\u{E0047}\u{E004E}\u{E004F}\u{E0052}\u{E0045}…</text>
+  <text x="72" y="466" class="tiny">montré en texte brut, jamais rendu</text>
+
+  <text x="840" y="358" class="kind">UNE LISTE D'OUTILS QUI A CHANGÉ</text>
+  <rect x="840" y="368" width="320" height="122" rx="8" fill="#2b2111" stroke="#d29922" stroke-width="1.5"/>
+  <text x="856" y="394" class="label">Modifiée depuis son épinglage</text>
+  <text x="856" y="418" class="small">+ ajouté : export_notes</text>
+  <text x="856" y="440" class="small">~ reformulé : search_notes (avant / maintenant)</text>
+  <text x="856" y="462" class="small">~ paramètres : list_notes</text>
+  <text x="856" y="480" class="tiny">c'est ainsi qu'un « rug pull » se voit</text>
+</svg>

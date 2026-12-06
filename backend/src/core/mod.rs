@@ -80,6 +80,7 @@ pub mod host_mcp_discovery;
 pub mod keystore;
 pub mod keyvault;
 pub mod kronn_state;
+pub mod l0_scan;
 pub mod lane_git;
 pub mod launch_context;
 pub mod linked_repo_docs;

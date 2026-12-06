@@ -2,6 +2,7 @@ import { useApi } from '../hooks/useApi';
 import { projects as projectsApi } from '../lib/api';
 import type { RepositorySkillOrigin } from '../lib/automationSkills';
 import type { Project, Skill } from '../types/generated';
+import { SkillSecuritySection } from './security/SkillSecuritySection';
 import { SkillSheet, type SkillContentStatus } from './SkillSheet';
 
 interface Props {
@@ -31,6 +32,7 @@ export function RepositorySkillSheet({ skill, repository, usedBy, pinned, onTogg
       usedBy={usedBy}
       repository={repository}
       contentStatus={contentStatus}
+      security={<SkillSecuritySection skillId={skill.id} repository={repository} />}
       pinned={pinned}
       onTogglePinned={onTogglePinned}
     />

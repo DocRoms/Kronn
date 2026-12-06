@@ -130,7 +130,7 @@ export function Dashboard({ onReset }: DashboardProps) {
   const { data: projectList, initialLoading: projectsLoading, hasLoaded: projectsLoaded, error: projectsError, refetch } = useApi(() => projectsApi.list(), []);
 
   const { data: registry } = useApi(() => mcpsApi.registry(), []);
-  const { data: mcpOverviewData, refetch: refetchMcps } = useApi(() => mcpsApi.overview(), []);
+  const { data: mcpOverviewData, error: mcpOverviewError, refetch: refetchMcps } = useApi(() => mcpsApi.overview(), []);
   const { data: agentList, refetch: refetchAgents } = useApi(() => agentsApi.detect(), []);
   const { data: discussionList, hasLoaded: discussionsLoaded, error: discussionsError, refetch: refetchDiscussions } = useApi(() => discussionsApi.list(), []);
   const { data: configLanguage, refetch: refetchLanguage } = useApi(() => configApi.getLanguage(), []);
@@ -326,7 +326,15 @@ export function Dashboard({ onReset }: DashboardProps) {
   const { driftByProject, refetchDrift: handleRefetchDrift } = useProjectDrift(page === 'projects', projects);
 
   const mcpRegistry = registry ?? [];
-  const mcpOverview = mcpOverviewData ?? { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [] };
+  // KT-2257 — a failed refetch keeps the list, never a scan that may no longer hold: each plugin reads
+  // "unavailable" until a fetch succeeds, also while a retry is in flight (its error reads null again).
+  const [failedOverview, setFailedOverview] = useState<typeof mcpOverviewData>(null);
+  if (mcpOverviewError && mcpOverviewData && failedOverview !== mcpOverviewData) setFailedOverview(mcpOverviewData);
+  const scanStale = failedOverview !== null && failedOverview === mcpOverviewData;
+  const mcpOverview = useMemo(() => {
+    const kept = mcpOverviewData ?? { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
+    return scanStale ? { ...kept, security: [] } : kept;
+  }, [scanStale, mcpOverviewData]);
   const agents = agentList ?? [];
   const allDiscussions = useMemo(() => discussionList ?? [], [discussionList]);
   const allSkills = skillList ?? [];

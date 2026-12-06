@@ -31,7 +31,13 @@ impl KronnToolExecutor {
     pub(super) async fn execute_version_tool(&self, call: &ToolCall) -> ToolOutcome {
         let project_id = self.effective_project_id().await;
         match call.name.as_str() {
-            "skill_get" => skill_get(call, project_id.as_deref()),
+            "skill_get" => {
+                // Reading and scanning a skill folder is blocking work: off the async workers.
+                let owned = call.clone();
+                tokio::task::spawn_blocking(move || skill_get(&owned, project_id.as_deref()))
+                    .await
+                    .unwrap_or_else(|_| fail(call, "the skill scan did not finish"))
+            }
             "qp_get" => self.qp_get(call, project_id.as_deref()).await,
             _ => fail(call, "Unknown version tool"),
         }
@@ -185,11 +191,26 @@ fn skill_get(call: &ToolCall, project_id: Option<&str>) -> ToolOutcome {
     };
     if let Some(index) = pinned {
         return match crate::core::skill_versions::version(base, index) {
-            Ok(version) => ok(call, json!(version)),
+            Ok(version) => {
+                let mut body = json!(version);
+                match crate::api::security_scan::skill_status(base, Some(index)) {
+                    Ok(mut status) => {
+                        crate::api::security_scan::withhold_payloads(&mut status.report);
+                        body["security"] = json!(status)
+                    }
+                    Err(error) => body["security_unavailable"] = json!(error),
+                }
+                ok(call, body)
+            }
             Err(error) => fail(call, error),
         };
     }
     let mut body = json!(skill);
+    // KT-2257: the L0 scan of what this call returns, never a "safe" verdict.
+    // Findings without payloads: the scan never decodes hidden content for the agent.
+    let mut status = crate::api::security_scan::catalog_skill_status(&skill);
+    crate::api::security_scan::withhold_payloads(&mut status.report);
+    body["security"] = json!(status);
     if !skill.is_builtin {
         match crate::core::skill_versions::history(base) {
             Ok(versions) => {

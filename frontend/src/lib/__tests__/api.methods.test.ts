@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   config, projects, mcps, discussions, workflows, quickPrompts, quickApis,
   profiles, stats, apiCallLogs, userContext, setApiBase, setAuthToken, health,
-  ollama,
+  ollama, skills,
 } from '../api';
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -562,6 +562,12 @@ describe('api small namespaces (rest)', () => {
     expect(url).toMatch(/source=workflow/);
     expect(url).toMatch(/limit=50/);
     expect(url).not.toMatch(/plugin_slug/);
+  });
+  it('skills.security keeps version 0 in the query', async () => {
+    await exec(skills.security('a b', 0), 'GET', '/skills/a%20b/security?version=0');
+  });
+  it('skills.security without a version reads the current one', async () => {
+    await exec(skills.security('a b'), 'GET', '/skills/a%20b/security');
   });
   it('apiCallLogs.get', async () => { await exec(apiCallLogs.get('log-1'), 'GET', '/api-call-logs/log-1'); });
   it('apiCallLogs.purge', async () => {

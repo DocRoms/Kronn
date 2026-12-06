@@ -7,7 +7,7 @@ import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
 import { userError } from '../../lib/userError';
 import type { SelectionReason } from '../../lib/routes';
-import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, McpProbeResponse, McpRescanReport, HostSyncMode, PluginInterface, PluginKind, Project } from '../../types/generated';
+import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, McpProbeResponse, McpSecurityStatus, McpRescanReport, HostSyncMode, PluginInterface, PluginKind, Project } from '../../types/generated';
 import { compactPluginCredentials } from '../../lib/pluginCredentials';
 import { hasAgentScope, slugify } from './mcpPageHelpers';
 import { configHealth, isAvailableLocally, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
@@ -491,6 +491,10 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   // ── Computed ──
 
   const { servers, configs } = mcpOverview;
+  // KT-2257 — the L0 scan of each connection, as the overview reported it.
+  const securityByConfig: Record<string, McpSecurityStatus | undefined> = Object.fromEntries(
+    (mcpOverview.security ?? []).map(status => [status.config_id, status]),
+  );
   const totalConfigs = configs.length;
   const globalConfigs = configs.filter(c => c.is_global);
   const isBuiltinConfig = (config: McpConfigDisplay) => (
@@ -592,7 +596,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     handleTestProject, handlePreviewRescan, handleApplyRescan,
     portabilityMode, setPortabilityMode,
 
-    driftBySlug, probeByConfig, probeTestedAtByConfig, probingConfigId, handleProbeConfig, handleSetPreferredInterface,
+    driftBySlug, securityByConfig, probeByConfig, probeTestedAtByConfig, probingConfigId, handleProbeConfig, handleSetPreferredInterface,
     checkingTokenId, checkingAllTokens, handleCheckToken, handleCheckAllTokens,
 
     handleDeleteMcpConfig, handleDeleteSelectedMcpConfigs,
