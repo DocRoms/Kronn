@@ -32,6 +32,11 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [trust levels](architecture/trust-levels.md),
   [agent vault protection](architecture/agent-vault-protection.md) and
   [strong confirmation routes](architecture/strong-confirmation-routes.md).
+- MCP servers and skills are scanned by fixed rules (hidden Unicode, HTML
+  comments, encoded payloads, risky launch settings, tool shadowing), the
+  `tools/list` answer is pinned by hash, and each plugin and skill shows what
+  was found. No state says "safe", and nothing is blocked yet. See
+  [MCP and skill scan](architecture/mcp-skill-security-scan.md).
 - A provider quota no longer costs work: the work waits, then returns to its
   original provider, with no silent fallback. See
   [provider quota rearm](operations/provider-quota-rearm.md).

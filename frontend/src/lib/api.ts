@@ -169,6 +169,7 @@ import type {
   BundleResponse,
   AgentUsageSummary,
   Skill,
+  SkillSecurityStatus,
   SkillVersion,
   CreateSkillRequest,
   AgentProfile,
@@ -3556,6 +3557,11 @@ export const skills = {
   history: (id: string) => api<SkillVersion[]>('GET', `/skills/${id}/history`),
   restoreVersion: (id: string, versionIndex: number) =>
     api<SkillVersion>('POST', `/skills/${id}/versions/${versionIndex}/restore`, {}),
+  /** KT-2257 — the L0 scan of one catalog skill, or of one of its versions. */
+  security: (id: string, version?: number) =>
+    api<SkillSecurityStatus>('GET', `/skills/${encodeURIComponent(id)}/security${version !== undefined ? `?version=${version}` : ''}`),
+  /** The scan of every skill, repository-held ones included. */
+  securityAll: () => api<SkillSecurityStatus[]>('GET', '/skills/security'),
 };
 
 // ─── Profiles ────────────────────────────────────────────────────────────────

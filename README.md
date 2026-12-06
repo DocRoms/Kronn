@@ -163,6 +163,18 @@ Docker on macOS cannot run your host agents or read the Keychain, so on a Mac us
 - **Hardening.** SSRF guards on API plugins (RFC 1918, IPv6 ULA, DNS-rebind detection). `Exec` steps are allowlist-gated, with no `sh -c` and literal argv only. Auth and TLS: [docs/operations/auth-and-tls.md](docs/operations/auth-and-tls.md).
 - **Bus factor.** One core maintainer today, AGPL-3.0, all design and contribution docs under [docs/](docs/AGENTS.md). Forks are welcome; any agent backend can be replaced without touching the engine.
 
+### Security status of MCP servers and skills
+
+An MCP server or a skill is text and launch settings written by someone else, and an agent reads all of it. Kronn scans that content with fixed rules (no model, no network call) and shows what it found next to each plugin and each skill.
+
+<p align="center"><img src="docs/screenshots/security-scan.svg" alt="What Kronn scans (MCP launch settings, the tools/list answer pinned by hash, each version of a skill), the fixed rules it applies with no model and no network call, and the four states: critical signal found, signals found, no signal found which is not a guarantee, not scanned completely. Below, one finding with its rule, its place and the decoded content, and a tool list that changed since it was pinned" /></p>
+
+- **What is scanned.** For an MCP server: the launch command, its arguments and environment (a package on `@latest`, a download piped into a shell, a secret written in clear, a variable that changes what runs) and the `tools/list` answer Kronn reads when it checks the connection (names, descriptions, schemas). For a skill: each version of its `SKILL.md`, and for a skill held by a repository every file of its folder (scripts, links leaving the folder, credential paths, external addresses). Everywhere: invisible Unicode (tag characters, direction overrides, zero-width), HTML comments that disappear once rendered, and base64 payloads, decoded layer by layer within fixed limits. You see what they decode to; agents get the finding without it, so the scan never spells a hidden instruction out for the model it protects.
+- **Pinned tool lists.** The first `tools/list` answer of a connection is hashed and pinned. A later answer that differs marks the server as changed and shows which tools were added, removed, reworded or given another schema, and that first change stays shown even if the server goes back: a server that changes after you adopted it is how a "rug pull" works.
+- **The four states.** *Critical signal found* (tag characters or direction overrides: nothing legitimate needs them), *Signals found* (to read and judge), *No signal found — not a guarantee*, and *Not scanned completely* (too large, unreadable, or the tool list was never read).
+- **Why there is no "safe" badge.** Fixed rules only recognise what they were written for. An instruction written in plain, visible words passes them. A green badge would say more than the scan knows, so the best state says exactly what happened: no signal was found.
+- **Read-only for now.** The scan informs; it blocks nothing in this version. Details and limits: [MCP and skill scan](docs/architecture/mcp-skill-security-scan.md).
+
 ---
 
 ## Concepts

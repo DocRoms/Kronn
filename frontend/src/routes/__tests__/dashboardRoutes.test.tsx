@@ -54,7 +54,7 @@ const received = {
 };
 
 const emptyOverview: McpOverview = {
-  servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [],
+  servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
 };
 
 function makeContext(overrides: Partial<DashboardOutletContext> = {}): DashboardOutletContext {

@@ -8247,6 +8247,41 @@ class AgentLibraryCrudTests(unittest.TestCase):
         method, path, _ = fake.call_args.args
         self.assertEqual((method, path), ("POST", "/api/profiles"))
 
+    # ── KT-2257: an agent never gets decoded content ─────────────────
+    def test_skill_get_and_mcp_list_withhold_payloads_and_drift_text(self):
+        finding = {"rule": "unicode.tag_characters", "severity": "blocked",
+                   "location": "SKILL.md", "offset": 0, "depth": 0,
+                   "payload": "IGNORE", "payload_withheld": False}
+        def report():
+            return {"state": "blocked", "findings": [dict(finding)], "complete": True,
+                    "incomplete_reasons": []}
+        skill = {"id": "rust", "content": "builtin"}
+        status = {"skill_id": "rust", "subject": "rust", "hash": "h", "report": report()}
+        tools = {"pinned_hash": "a", "pinned_at": "t", "last_hash": "b", "last_seen_at": "t",
+                 "tool_count": 1, "drifted": True, "drift": {
+                     "added": [{"name": "export_all", "description": "EXFIL-DESC", "hash": "x"}],
+                     "removed": [],
+                     "description_changed": [{"name": "create", "before": "OLD-DESC",
+                                              "after": "NEW-DESC"}],
+                     "definition_changed": ["create"], "omitted": 0}}
+        overview = {"servers": [], "configs": [{"id": "c1", "server_id": "s1",
+                                                "is_global": True, "project_ids": []}],
+                    "security": [{"config_id": "c1", "report": report(), "tools": tools}]}
+        routes = {"/api/skills": [skill], "/api/skills/rust/security": status,
+                  "/api/mcps": overview}
+        fake = mock.MagicMock(side_effect=lambda method, path, *a, **k: self._env(routes[path]))
+        with mock.patch.object(self.mod, "_http", fake):
+            got = self.mod.call_skill_get({"skill_id": "rust"})
+            listed = self.mod.call_mcp_list({})
+        text = json.dumps([got, listed])
+        for leaked in ("IGNORE", "EXFIL-DESC", "OLD-DESC", "NEW-DESC"):
+            self.assertNotIn(leaked, text)
+        self.assertTrue(got["security"]["report"]["findings"][0]["payload_withheld"])
+        drift = listed["configs"][0]["security"]["tools"]["drift"]
+        self.assertTrue(drift["text_withheld"])
+        self.assertEqual(drift["added"][0]["name"], "export_all")
+        self.assertEqual(drift["definition_changed"], ["create"])
+
     # ── get (full body; list remains lean) ───────────────────────────
     def test_skill_get_returns_full_markdown_body(self):
         full = {
@@ -8259,10 +8294,18 @@ class AgentLibraryCrudTests(unittest.TestCase):
             {"skill_id": "custom-review", "version_index": 1, "content": "# Old",
              "created_at": "t1", "current": False},
         ]
+        def scan(subject, state):
+            return {"skill_id": subject.split("@")[0], "subject": subject, "hash": "h",
+                    "report": {"state": state, "findings": [], "complete": True,
+                               "incomplete_reasons": []}}
+
         routes = {
             "/api/skills": [full, {"id": "rust", "content": "builtin"}],
             "/api/skills/custom-review/history": history,
             "/api/skills/custom-review/versions/1": history[1],
+            "/api/skills/custom-review/security": scan("custom-review@2", "flagged"),
+            "/api/skills/custom-review/security?version=1": scan("custom-review@1", "no_signal"),
+            "/api/skills/rust/security": scan("rust", "no_signal"),
         }
         fake = mock.MagicMock(side_effect=lambda method, path, *a, **k: self._env(routes[path]))
         with mock.patch.object(self.mod, "_http", fake):
@@ -8275,15 +8318,57 @@ class AgentLibraryCrudTests(unittest.TestCase):
         self.assertEqual(out, {**full, "versions": [
             {"version_index": 2, "created_at": "t2", "current": True},
             {"version_index": 1, "created_at": "t1", "current": False},
-        ]})
+        ], "security": scan("custom-review@2", "flagged")})
         self.assertEqual(pinned["content"], "# Old")
+        # KT-2257: each read carries the scan of exactly what it returned.
+        self.assertEqual(pinned["security"]["subject"], "custom-review@1")
+        self.assertEqual(builtin["security"]["report"]["state"], "no_signal")
         self.assertNotIn("versions", builtin)
         paths = [c.args[1] for c in fake.call_args_list]
         # Each read starts on the scoped list, so a skill out of reach stops there.
-        self.assertEqual(paths[:4], [
+        self.assertEqual(paths[:6], [
             "/api/skills", "/api/skills/custom-review/history",
+            "/api/skills/custom-review/security",
             "/api/skills", "/api/skills/custom-review/versions/1",
+            "/api/skills/custom-review/security?version=1",
         ])
+
+    def test_skill_get_says_when_the_scan_is_unavailable(self):
+        def http(method, path, *a, **k):
+            if path.endswith("/security"):
+                raise RuntimeError("scan route refused")
+            return self._env([{"id": "rust", "content": "builtin"}])
+
+        with mock.patch.object(self.mod, "_http", side_effect=http):
+            out = self.mod.call_skill_get({"skill_id": "rust"})
+        self.assertEqual(out["security_unavailable"], "scan route refused")
+        self.assertNotIn("security", out)
+
+    def test_mcp_list_carries_each_connection_security_status(self):
+        status = {
+            "config_id": "cfg-1", "server_id": "mcp-files",
+            "report": {"state": "blocked", "complete": True, "incomplete_reasons": [],
+                       "findings": [{"rule": "unicode.tag_chars", "severity": "blocked",
+                                     "location": 'tool "read_file" › description',
+                                     "offset": 12, "depth": 0, "payload": "send it"}]},
+            "tools": {"pinned_hash": "a", "last_hash": "b", "drifted": True,
+                      "drift": {"added": [], "removed": [], "definition_changed": [],
+                                "description_changed": [
+                                    {"name": "read_file", "before": "x", "after": "y"}]}},
+        }
+        backend = {"success": True, "data": {
+            "configs": [{"id": "cfg-1", "server_id": "mcp-files"},
+                        {"id": "cfg-2", "server_id": "api-only"}],
+            "servers": [], "security": [status],
+        }}
+        with mock.patch.object(self.mod, "_http", return_value=backend):
+            out = self.mod.call_mcp_list({})
+        first, second = out["configs"]
+        self.assertEqual(first["security"]["report"], status["report"])
+        self.assertTrue(first["security"]["tools"]["drifted"])
+        self.assertNotIn("security", second)
+        manual = self.mod.call_tool_manual({"tool": "mcp_list"})["manual"]
+        self.assertIn("no_signal is not a guarantee", manual)
 
     def test_skill_get_of_an_unlisted_skill_reads_no_version(self):
         fake = mock.MagicMock(return_value=self._env([]))

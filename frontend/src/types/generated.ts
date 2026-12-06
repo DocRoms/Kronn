@@ -7024,7 +7024,12 @@ incomplete_configs: Array<McpIncompleteConfig>,
 /**
  * Plugins under an agent access policy (KT-1026).
  */
-access_policies: Array<ApiAccessPolicyEntry>, };
+access_policies: Array<ApiAccessPolicyEntry>,
+/**
+ * KT-2257 — the L0 security status of each MCP connection: its launch
+ * configuration and the `tools/list` answer Kronn pinned. Read-only.
+ */
+security: Array<McpSecurityStatus>, };
 
 export type McpProbeCheck = { id: string, label: string, ok: boolean,
 /**
@@ -7082,6 +7087,16 @@ projects_affected: number,
  * so this count cannot be established without side effects.
  */
 projects_rewritten?: number, overview: McpOverview, };
+
+/**
+ * The security status of one MCP connection: its launch configuration and,
+ * once Kronn connected to it, its `tools/list` answer.
+ */
+export type McpSecurityStatus = { config_id: string, server_id: string,
+/**
+ * Launch configuration and tools together: the worst of both.
+ */
+report: ScanReport, tools?: ToolsPin, };
 
 /**
  * An MCP server type (e.g. "GitHub", "Atlassian", "Context7").
@@ -8283,6 +8298,20 @@ line: string,
  * Hash of workflow, step, phase and line: what was shown is what is approved.
  */
 approval_hash: string, };
+
+/**
+ * One tool as it was hashed: enough to show a diff of names and descriptions.
+ */
+export type PinnedTool = { name: string, description: string,
+/**
+ * Hex sha256 of the tool's whole canonical JSON (schema included).
+ */
+hash: string,
+/**
+ * Hex sha256 of the canonical JSON without the description, so that a
+ * schema change is seen even when the description changed too.
+ */
+definition_hash: string, };
 
 /**
  * A template doc still holding raw `{{PLACEHOLDERS}}`, with the Full-chain
@@ -10667,6 +10696,48 @@ default_docs_dir?: string,
  */
 hidden_repos: Array<string>, };
 
+/**
+ * One signal. `payload` is what the hidden or encoded content decodes to,
+ * with every invisible code point written as `\u{…}`: plain text, to be
+ * displayed escaped and never rendered as markup.
+ */
+export type ScanFinding = {
+/**
+ * Stable rule id, e.g. `unicode.tag_chars`.
+ */
+rule: string, severity: ScanSeverity,
+/**
+ * Where: `SKILL.md`, `args[2]`, `tool "x" › description`…
+ */
+location: string,
+/**
+ * Byte offset in the located text, or in the decoded layer when `depth > 0`.
+ */
+offset: number,
+/**
+ * 0 = the text itself; N = inside N layers of decoded base64.
+ */
+depth: number, payload: string,
+/**
+ * Set where the reader is an agent: the payload is left out, so the scan
+ * never decodes hidden content for the model it is meant to protect.
+ */
+payload_withheld: boolean, };
+
+export type ScanReport = { state: ScanState, findings: Array<ScanFinding>,
+/**
+ * False when part of the input was not scanned; `incomplete_reasons` says why.
+ */
+complete: boolean, incomplete_reasons: Array<string>, };
+
+export type ScanSeverity = "flagged" | "blocked";
+
+/**
+ * The state of one scanned subject. `NoSignal` is not a guarantee, and
+ * `Unscanned` covers both "never scanned" and "not scanned completely".
+ */
+export type ScanState = "blocked" | "flagged" | "no_signal" | "unscanned";
+
 export type ScheduleAgentWakeRequest = { delay_seconds: number, reason: string, dedupe_key: string, task_execution_id?: string | null, };
 
 /**
@@ -11710,6 +11781,24 @@ paths: Array<string>,
  * there.
  */
 at_target: boolean, };
+
+/**
+ * The security status of one skill version.
+ */
+export type SkillSecurityStatus = { skill_id: string,
+/**
+ * What was hashed: `custom-x@N` for a versioned custom skill, else the id.
+ */
+subject: string,
+/**
+ * Hex sha256 of what was scanned: the skill file, and for a repository
+ * skill every file of its folder.
+ */
+hash: string, report: ScanReport,
+/**
+ * Set for a skill a repository holds: the project and its `SKILL.md`.
+ */
+project_id?: string, relative_path?: string, };
 
 /**
  * Kronn's description of one skill argument. Stored as JSON under the flat
@@ -13054,6 +13143,40 @@ anthropic?: string | null, openai?: string | null, google?: string | null,
  * All API keys (new multi-key system)
  */
 keys: Array<ApiKey>, disabled_overrides: Array<string>, };
+
+export type ToolDescriptionChange = { name: string, before: string, after: string, };
+
+/**
+ * What changed between the pinned `tools/list` answer and a later one.
+ */
+export type ToolsDrift = { added: Array<PinnedTool>, removed: Array<PinnedTool>, description_changed: Array<ToolDescriptionChange>,
+/**
+ * Same name, another schema or annotation (whether or not the
+ * description changed too).
+ */
+definition_changed: Array<string>,
+/**
+ * Entries left out of the lists above once they reached their cap.
+ */
+omitted: number,
+/**
+ * The descriptions were left out: an agent gets the tool names only.
+ */
+text_withheld: boolean, };
+
+/**
+ * The pinned `tools/list` answer of one MCP connection and what the latest
+ * connection answered.
+ */
+export type ToolsPin = {
+/**
+ * Hex sha256 of the first canonical answer.
+ */
+pinned_hash: string, pinned_at: string, last_hash: string, last_seen_at: string, tool_count: number,
+/**
+ * True from the first answer that differed from the pin.
+ */
+drifted: boolean, drifted_at?: string, drift?: ToolsDrift, };
 
 export type TourDemoDiscussionResponse = { discussion_id: string, created: boolean,
 /**

@@ -19,6 +19,7 @@ pub mod execution_variable_snapshots;
 pub mod external_api_connections;
 pub mod github_connections;
 pub mod legacy_shadow;
+pub mod mcp_tools_pins;
 pub mod mcps;
 pub mod media_jobs;
 pub mod message_usage;

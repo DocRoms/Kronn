@@ -16,6 +16,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use super::security_scan::ToolsListing;
 use crate::core::{cli_access_probe, mcp_scanner, registry};
 use crate::db;
 use crate::models::*;
@@ -49,11 +50,44 @@ pub async fn list_registry(
 pub async fn overview(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
 ) -> Json<ApiResponse<McpOverview>> {
+    let bound: Option<Option<String>> = bridge.as_ref().map(|caller| caller.0.project.clone());
+    // A host-launched CLI has no bridge token but carries the marker: it is still an agent.
+    let reader = if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        ScanReader::Agent
+    } else {
+        ScanReader::Person
+    };
+    match overview_for(&state, bound, reader).await {
+        Ok(data) => Json(ApiResponse::ok(data)),
+        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+    }
+}
+
+/// The overview as one caller may read it. `bound` is the project an agent
+/// is held to (`Some(None)`: no project); `for_agent` leaves the decoded
+/// payloads out of the security findings.
+/// Who reads the overview's security statuses, if anyone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScanReader {
+    Person,
+    /// Findings without payloads, drift with tool names only.
+    Agent,
+    /// The caller needs the lists only: no decrypting, no scan.
+    Nobody,
+}
+
+pub async fn overview_for(
+    state: &AppState,
+    bound: Option<Option<String>>,
+    reader: ScanReader,
+) -> anyhow::Result<McpOverview> {
     let secret = state.config.read().await.encryption_secret.clone();
-    match state
+    let scope = bound.clone();
+    let (mut data, servers, in_reach, stored) = state
         .db
-        .with_conn(move |conn| {
+        .with_read_conn(move |conn| {
             let servers = db::mcps::list_servers(conn)?;
             let configs = db::mcps::list_configs_display(conn, secret.as_deref())?;
             let projects = db::projects::list_projects(conn)?;
@@ -74,25 +108,52 @@ pub async fn overview(
             };
 
             let access_policies = db::api_access_policies::list(conn)?;
-            Ok(McpOverview {
-                servers,
+            // A bound caller's statuses are computed over the configs it may
+            // use only, so that no finding names a server of another project.
+            let in_reach: Vec<McpConfig> = raw_configs
+                .into_iter()
+                .filter(|config| match &scope {
+                    None => true,
+                    Some(_) if config.is_global => true,
+                    Some(Some(project)) => config.project_ids.iter().any(|id| id == project),
+                    Some(None) => config.include_general,
+                })
+                .collect();
+            let stored = db::mcp_tools_pins::list(conn)?;
+            let overview = McpOverview {
+                servers: servers.clone(),
                 configs,
                 customized_contexts,
                 incompatibilities,
                 incomplete_configs,
                 access_policies,
-            })
+                security: Vec::new(),
+            };
+            Ok((overview, servers, in_reach, stored))
         })
-        .await
-    {
-        Ok(mut data) => {
-            if let Some(caller) = bridge {
-                scope_overview(&mut data, caller.0.project.as_deref());
-            }
-            Json(ApiResponse::ok(data))
+        .await?;
+    if reader == ScanReader::Nobody {
+        if let Some(project) = bound {
+            scope_overview(&mut data, project.as_deref());
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        return Ok(data);
     }
+    let secret = state.config.read().await.encryption_secret.clone();
+    // Decrypting and scanning launch settings is slow: never under a connection.
+    let mut security = tokio::task::spawn_blocking(move || {
+        super::security_scan::statuses_from(&stored, &servers, &in_reach, secret.as_deref())
+    })
+    .await?;
+    if reader == ScanReader::Agent {
+        for status in &mut security {
+            super::security_scan::withhold_for_agent(status);
+        }
+    }
+    data.security = security;
+    if let Some(project) = bound {
+        scope_overview(&mut data, project.as_deref());
+    }
+    Ok(data)
 }
 
 /// `PUT /api/mcps/servers/{server_id}/access-policy` — set or remove a
@@ -184,6 +245,9 @@ fn scope_overview(overview: &mut McpOverview, bound: Option<&str>) {
     overview
         .incomplete_configs
         .retain(|incomplete| configs.contains(&incomplete.config_id));
+    overview
+        .security
+        .retain(|status| configs.contains(&status.config_id));
 }
 
 /// GET /api/mcps/project-environment-names/{project_id}
@@ -318,15 +382,19 @@ async fn probe_plugin(
         );
     }
     if !matches!(server.transport, McpTransport::ApiOnly) {
-        checks.push(
-            probe_mcp(
-                server,
-                config,
-                env,
-                preference == PluginInterface::Mcp || only_interface,
-            )
-            .await,
-        );
+        let (check, listing) = probe_mcp(
+            server,
+            config,
+            env,
+            preference == PluginInterface::Mcp || only_interface,
+        )
+        .await;
+        checks.push(check);
+        // KT-2257: every connection that got through the handshake has its
+        // tools/list answer hashed, scanned and compared with the pinned one.
+        if let Some(listing) = listing {
+            super::security_scan::record_listing(state, &config.id, listing).await;
+        }
     }
     if available.contains(&PluginInterface::Cli) {
         // CLI-wrapper authentication remains a runtime prerequisite when its
@@ -520,25 +588,32 @@ async fn probe_mcp(
     config: &McpConfig,
     env: &std::collections::HashMap<String, String>,
     required: bool,
-) -> McpProbeCheck {
-    let result = match &server.transport {
+) -> (McpProbeCheck, Option<ToolsListing>) {
+    let (result, listing) = match &server.transport {
         McpTransport::Stdio { command, args } => {
             let effective_args = config.args_override.as_ref().unwrap_or(args);
-            probe_mcp_stdio(command, effective_args, env).await
+            probe_mcp_stdio_listing(command, effective_args, env, Duration::from_secs(15)).await
         }
-        McpTransport::Sse { url } => probe_mcp_sse(url).await,
+        McpTransport::Sse { url } => {
+            let result = probe_mcp_sse(url).await;
+            let listing = result.is_ok().then(|| {
+                ToolsListing::failed("Kronn does not read the tools of an SSE server yet")
+            });
+            (result, listing)
+        }
         McpTransport::Streamable { url } => probe_mcp_streamable(url).await,
         McpTransport::ApiOnly => {
-            return failed_probe(
+            let check = failed_probe(
                 "mcp",
                 "MCP handshake",
                 required,
                 ProbeDiagnosticCode::Other,
                 "This plugin has no MCP transport",
-            )
+            );
+            return (check, None);
         }
     };
-    match result {
+    let check = match result {
         Ok(()) => passed_probe(
             "mcp",
             "MCP handshake",
@@ -549,7 +624,8 @@ async fn probe_mcp(
             let code = classify_probe_failure(&detail);
             failed_probe("mcp", "MCP handshake", required, code, &detail)
         }
-    }
+    };
+    (check, listing)
 }
 
 async fn probe_cli(server: &McpServer, roots: &[PathBuf], required: bool) -> McpProbeCheck {
@@ -650,24 +726,57 @@ pub async fn probe_mcp_stdio_with_timeout(
     env: &std::collections::HashMap<String, String>,
     deadline: Duration,
 ) -> Result<(), String> {
-    let operation = async {
-        let mut process = mcp_probe_command(command, args, env);
-        process
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        let mut child = process
-            .spawn()
-            .map_err(|_| format!("`{command}` is unavailable"))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "MCP process did not expose stdin".to_string())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "MCP process did not expose stdout".to_string())?;
+    probe_mcp_stdio_listing(command, args, env, deadline)
+        .await
+        .0
+}
+
+/// The stdio handshake, then, on the same connection, the server's
+/// `tools/list` answer (KT-2257). The handshake result does not depend on
+/// the listing: a server that never lists its tools still passed.
+pub async fn probe_mcp_stdio_listing(
+    command: &str,
+    args: &[String],
+    env: &std::collections::HashMap<String, String>,
+    deadline: Duration,
+) -> (Result<(), String>, Option<ToolsListing>) {
+    let mut process = mcp_probe_command(command, args, env);
+    process
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let Ok(mut child) = process.spawn() else {
+        return (Err(format!("`{command}` is unavailable")), None);
+    };
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill().await;
+        return (Err("MCP process did not expose its pipes".into()), None);
+    };
+    let mut stdout = BufReader::new(stdout);
+    let handshake = timeout(deadline, mcp_stdio_initialize(&mut stdin, &mut stdout))
+        .await
+        .unwrap_or_else(|_| Err("MCP initialize handshake timed out".to_string()));
+    let listing = match handshake {
+        Ok(()) => Some(
+            super::security_scan::list_tools_stdio(
+                &mut stdin,
+                &mut stdout,
+                super::security_scan::TOOLS_LIST_DEADLINE.min(deadline),
+            )
+            .await,
+        ),
+        Err(_) => None,
+    };
+    let _ = child.kill().await;
+    (handshake, listing)
+}
+
+async fn mcp_stdio_initialize(
+    stdin: &mut tokio::process::ChildStdin,
+    stdout: &mut BufReader<tokio::process::ChildStdout>,
+) -> Result<(), String> {
+    {
         let request = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -690,7 +799,7 @@ pub async fn probe_mcp_stdio_with_timeout(
             .await
             .map_err(|_| "Could not flush the MCP initialize request".to_string())?;
 
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = stdout.lines();
         for _ in 0..64 {
             let Some(line) = lines
                 .next_line()
@@ -706,20 +815,14 @@ pub async fn probe_mcp_stdio_with_timeout(
                 continue;
             }
             let accepted = message.get("result").is_some() && message.get("error").is_none();
-            let _ = child.kill().await;
             return if accepted {
                 Ok(())
             } else {
                 Err("MCP server rejected the initialize handshake".into())
             };
         }
-        let _ = child.kill().await;
         Err("MCP server closed without an initialize response".into())
-    };
-
-    timeout(deadline, operation)
-        .await
-        .map_err(|_| "MCP initialize handshake timed out".to_string())?
+    }
 }
 
 /// The configured MCP URL may be a local server on purpose, so any address is
@@ -778,8 +881,34 @@ async fn probe_mcp_sse_with(
     Ok(())
 }
 
-async fn probe_mcp_streamable(url: &str) -> Result<(), String> {
-    let (client, url) = mcp_probe_client(url, crate::core::safe_http::SafeHttpPolicy::Configured)?;
+async fn probe_mcp_streamable(url: &str) -> (Result<(), String>, Option<ToolsListing>) {
+    probe_mcp_streamable_with(url, crate::core::safe_http::SafeHttpPolicy::Configured).await
+}
+
+/// The streamable handshake, then the server's `tools/list` answer in the
+/// session the handshake opened (KT-2257).
+async fn probe_mcp_streamable_with(
+    url: &str,
+    policy: crate::core::safe_http::SafeHttpPolicy,
+) -> (Result<(), String>, Option<ToolsListing>) {
+    let (client, url) = match mcp_probe_client(url, policy) {
+        Ok(client) => client,
+        Err(error) => return (Err(error), None),
+    };
+    let session = match mcp_streamable_initialize(&client, url.clone()).await {
+        Ok(session) => session,
+        Err(error) => return (Err(error), None),
+    };
+    let listing =
+        super::security_scan::list_tools_streamable(&client, &url, session.as_deref()).await;
+    (Ok(()), Some(listing))
+}
+
+/// Returns the session id the server opened, when it opened one.
+async fn mcp_streamable_initialize(
+    client: &crate::core::safe_http::SafeClient,
+    url: reqwest::Url,
+) -> Result<Option<String>, String> {
     let response = client
         .post(url)
         .header("accept", "application/json, text/event-stream")
@@ -805,7 +934,12 @@ async fn probe_mcp_streamable(url: &str) -> Result<(), String> {
             response.status().as_u16()
         ));
     }
-    Ok(())
+    Ok(response
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.len() <= 512)
+        .map(str::to_string))
 }
 
 /// POST /api/mcps/configs — create a new MCP config
@@ -1899,7 +2033,10 @@ pub async fn reveal_secrets(
 pub async fn refresh(
     State(state): State<AppState>,
     Query(query): Query<RescanQuery>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
 ) -> Json<ApiResponse<McpRescanReport>> {
+    let for_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
@@ -1909,6 +2046,7 @@ pub async fn refresh(
 
     let reg = registry::builtin_registry();
     let dry_run = query.dry_run;
+    let scan_secret = secret.clone();
 
     let result = state
         .db
@@ -2129,6 +2267,8 @@ pub async fn refresh(
                 mcp_scanner::find_incomplete_configs(&raw_configs, &server_map, &secret);
 
             let access_policies = db::api_access_policies::list(&tx)?;
+            // The scan itself runs once the transaction is closed (below).
+            let stored_tools = db::mcp_tools_pins::list(&tx)?;
             let overview = McpOverview {
                 servers,
                 configs,
@@ -2136,6 +2276,7 @@ pub async fn refresh(
                 incompatibilities,
                 incomplete_configs,
                 access_policies,
+                security: Vec::new(),
             };
 
             if dry_run {
@@ -2146,22 +2287,49 @@ pub async fn refresh(
                 tx.commit()?;
             }
 
-            Ok(McpRescanReport {
-                dry_run,
-                configs_created,
-                configs_merged,
-                configs_deleted,
-                projects_affected: projects_affected.len(),
-                projects_rewritten,
-                overview,
-            })
+            Ok((
+                McpRescanReport {
+                    dry_run,
+                    configs_created,
+                    configs_merged,
+                    configs_deleted,
+                    projects_affected: projects_affected.len(),
+                    projects_rewritten,
+                    overview,
+                },
+                stored_tools,
+                raw_configs,
+            ))
         })
         .await;
 
-    match result {
-        Ok(data) => Json(ApiResponse::ok(data)),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+    let (mut data, stored_tools, raw_configs) = match result {
+        Ok(parts) => parts,
+        Err(e) => return Json(ApiResponse::err(format!("{}", e))),
+    };
+    // Decrypting and scanning launch settings is slow: never under the write connection.
+    let servers = data.overview.servers.clone();
+    match tokio::task::spawn_blocking(move || {
+        super::security_scan::statuses_from(
+            &stored_tools,
+            &servers,
+            &raw_configs,
+            Some(&scan_secret),
+        )
+    })
+    .await
+    {
+        Ok(mut security) => {
+            if for_agent {
+                for status in &mut security {
+                    super::security_scan::withhold_for_agent(status);
+                }
+            }
+            data.overview.security = security
+        }
+        Err(_) => return Json(ApiResponse::err("the security scan did not finish")),
     }
+    Json(ApiResponse::ok(data))
 }
 
 /// KT-829 — bounded concurrency for `POST /api/mcps/test-all`. Each probe
@@ -3685,6 +3853,7 @@ mod tests {
             .expect("SSE negotiation");
         probe_mcp_streamable(&format!("{}/mcp", server.uri()))
             .await
+            .0
             .expect("Streamable HTTP initialize");
     }
 
@@ -3699,6 +3868,7 @@ mod tests {
             .await;
         let error = probe_mcp_streamable(&server.uri())
             .await
+            .0
             .expect_err("401 must fail readiness");
         assert!(error.contains("HTTP 401"));
     }

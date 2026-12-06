@@ -8197,6 +8197,32 @@ def _apply_access_policy(server_out, policy):
     server_out["strict"] = "only the listed endpoints can be called"
 
 
+def _withhold_scan(status):
+    """KT-2257 — second layer: an agent never gets a decoded payload or the
+    drifted descriptions, even from a Kronn that still sent them."""
+    if not isinstance(status, dict):
+        return status
+    report = status.get("report")
+    if isinstance(report, dict):
+        for finding in report.get("findings") or []:
+            if isinstance(finding, dict):
+                finding["payload"] = ""
+                finding["payload_withheld"] = True
+    tools = status.get("tools")
+    drift = tools.get("drift") if isinstance(tools, dict) else None
+    if isinstance(drift, dict):
+        for key in ("added", "removed"):
+            for tool in drift.get(key) or []:
+                if isinstance(tool, dict):
+                    tool["description"] = ""
+        for change in drift.get("description_changed") or []:
+            if isinstance(change, dict):
+                change["before"] = ""
+                change["after"] = ""
+        drift["text_withheld"] = True
+    return status
+
+
 def call_mcp_list(_args):
     # 0.8.5 — wired MCP configs (the API plugin slug + config id the
     # workflow ApiCall steps need). Drops env values (secrets) and
@@ -8204,6 +8230,16 @@ def call_mcp_list(_args):
     # ApiCall step (slug + config_id + project scoping).
     data = _unwrap(_http("GET", "/api/mcps")) or {}
     captured_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    # KT-2257 — the L0 scan of each MCP connection (launch configuration and
+    # pinned tools/list), as the Plugins page shows it. Never a "safe" verdict.
+    security = {
+        s.get("config_id"): {
+            "report": s.get("report"),
+            "tools": s.get("tools"),
+        }
+        for s in (_withhold_scan(raw) for raw in data.get("security") or [])
+        if isinstance(s, dict)
+    }
     out_configs = []
     for c in data.get("configs") or []:
         out_configs.append({
@@ -8218,6 +8254,8 @@ def call_mcp_list(_args):
             "env_keys": c.get("env_keys") or [],
             "secrets_broken": bool(c.get("secrets_broken", False)),
         })
+        if c.get("id") in security:
+            out_configs[-1]["security"] = security[c.get("id")]
     # Server registry (which slugs are KNOWN and have an api_spec) —
     # lets the agent answer "what API plugins are available to wire?".
     # 0.8.6 — enriched payload: includes `description`, `docs_url`, and
@@ -9680,15 +9718,25 @@ def call_skill_get(args):
         )
     skill = _lib_get("skill", {"skill_id": base})
     segment = urllib.parse.quote(base, safe="")
+    # KT-2257 — the L0 scan of what this call returns: a state (never "safe"),
+    # its findings and the hash of the file.
+    def scanned(body):
+        query = f"?version={int(index)}" if pinned else ""
+        try:
+            status = _unwrap(_http("GET", f"/api/skills/{segment}/security{query}"))
+        except RuntimeError as e:
+            return {**body, "security_unavailable": str(e)}
+        return {**body, "security": _withhold_scan(status)}
+
     if pinned:
-        return _unwrap(_http("GET", f"/api/skills/{segment}/versions/{int(index)}"))
+        return scanned(_unwrap(_http("GET", f"/api/skills/{segment}/versions/{int(index)}")))
     if not base.startswith("custom-"):
-        return skill
+        return scanned(skill)
     try:
         versions = _unwrap(_http("GET", f"/api/skills/{segment}/history"))
     except RuntimeError as e:
-        return {**skill, "versions_unavailable": str(e)}
-    return {**skill, "versions": _versions_meta(versions)}
+        return scanned({**skill, "versions_unavailable": str(e)})
+    return scanned({**skill, "versions": _versions_meta(versions)})
 
 
 def call_skill_update(args):
@@ -10576,7 +10624,14 @@ TOOL_MANUALS = {
         "identifiers where `auth_managed:false`. Authentication keys remain server-side; "
         "never reference or request their values. Read `hint` before acting: it states "
         "whether ApiCall is ready, documentation must be fetched, or user configuration "
-        "is still required."
+        "is still required.\n\n"
+        "An MCP connection's `security` is its deterministic scan: `report.state` is "
+        "blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no "
+        "state means safe), `report.findings` give the rule, the place and the depth, "
+        "never the decoded content (`payload_withheld`: a person reads it on the Plugins "
+        "page), and `tools` is the pinned tools/list answer, with `drifted` and the "
+        "names of the tools that changed when a later answer differed (their "
+        "descriptions stay on the Plugins page: `text_withheld`)."
     ),
     "page_create": (
         "Before composing, read `authoring_doctrine` (in `workflow_step_schema`, the same text "
@@ -10673,6 +10728,7 @@ TOOL_MANUALS = {
         "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. "
         "skill_get({skill_id: `custom-x@N`}) returns version N whole. "
         "Builtin skills have no versions. "
+        "`security` is the deterministic scan of what was returned: `report.state` is blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no state means safe), `report.findings` give the rule, the place and the depth, never the decoded content (`payload_withheld`: a person reads it on the skill page), and `hash` identifies the version scanned. "
         "`custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. "
         "A project's skill and its versions are read only where that project is in reach. "
         "Restoring a version is a human action, in the skill's version history. "

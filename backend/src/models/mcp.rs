@@ -976,6 +976,10 @@ pub struct McpOverview {
     /// Plugins under an agent access policy (KT-1026).
     #[serde(default)]
     pub access_policies: Vec<ApiAccessPolicyEntry>,
+    /// KT-2257 — the L0 security status of each MCP connection: its launch
+    /// configuration and the `tools/list` answer Kronn pinned. Read-only.
+    #[serde(default)]
+    pub security: Vec<super::McpSecurityStatus>,
 }
 
 /// A known incompatibility between an MCP server and a specific agent.

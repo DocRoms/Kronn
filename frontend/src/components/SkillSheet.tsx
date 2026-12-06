@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ExternalLink, Pencil, Settings, Star } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import SkillHistoryDrawer from './SkillHistoryDrawer';
@@ -122,6 +122,8 @@ interface SheetProps extends FavoriteProps {
   repository?: Pick<RepositorySkillOrigin, 'root'>;
   /** Set while the SKILL.md is being read from the repository, or when it cannot be. */
   contentStatus?: SkillContentStatus;
+  /** KT-2257 — the read-only security scan of this skill, shown above its text. */
+  security?: ReactNode;
   /** Present for a skill the user wrote; a built-in one cannot be deleted. */
   onDelete?: () => Promise<void>;
   /** Opens the existing Settings screen. */
@@ -136,7 +138,7 @@ interface SheetProps extends FavoriteProps {
 /** The sheet of a skill, read in place: what it is, who uses it, and its
  *  SKILL.md rendered as safe Markdown (never raw HTML) or as source. There is
  *  no launch and no variable here — a skill is read, not run. */
-export function SkillSheet({ skill, projects, usedBy, repository, contentStatus, pinned, onTogglePinned, onDelete, onOpenSettings, onEdit, onError, onRestored }: SheetProps) {
+export function SkillSheet({ skill, projects, usedBy, repository, contentStatus, security, pinned, onTogglePinned, onDelete, onOpenSettings, onEdit, onError, onRestored }: SheetProps) {
   const { t } = useT();
   const [view, setView] = useState<TextView>('rendered');
   const users = usedBy ?? projectsUsingSkill(skill.id, projects);
@@ -192,6 +194,8 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
             </ul>
           )}
         </section>
+
+        {security}
 
         <section className="skill-sheet-section" data-testid="skill-content">
           <div className="skill-sheet-section-head">

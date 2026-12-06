@@ -27,7 +27,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     mcpSearch, setMcpSearch, selectedConfigId, setSelectedConfigId,
     selectedConfigIds, setSelectedConfigIds, handleDeleteSelectedMcpConfigs,
     sidebarOpen, setSidebarOpen,
-    isBuiltinConfig, driftBySlug, healthFor,
+    isBuiltinConfig, driftBySlug, securityByConfig, healthFor,
     collapsedMcpGroups, setCollapsedMcpGroups,
     showBuiltinFallback,
     pluginView, projects,
@@ -52,6 +52,13 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       if (config.secrets_broken) badges.push({ id: 'secrets', tone: 'warning', text: t('mcp.secretsBrokenShort'), label: t('mcp.secretsBroken') });
       if (config.auth_failure) badges.push({ id: 'token', tone: 'warning', text: t('mcp.authFailure.short'), label: t(`mcp.authFailure.title.${config.auth_failure.kind}`), testId: `mcp-token-refused-badge-${config.id}` });
       if (config.registry_drift) badges.push({ id: 'registry', tone: 'warning', text: t(config.registry_drift.orphaned ? 'mcp.registryOrphanShort' : 'mcp.registryDriftShort'), label: t('mcp.registryDrift') });
+      // KT-2257 — what was found, or what could not be scanned, is a badge; "no signal" stays in
+      // the detail. The tools drift is its own badge, whatever the report says.
+      const security = securityByConfig[config.id];
+      const report = security?.report;
+      if (report?.state === 'blocked' || report?.state === 'flagged') badges.push({ id: 'scan', tone: report.state === 'blocked' ? 'danger' : 'warning', text: t(`scan.short.${report.state}`), label: t(`scan.state.${report.state}`), testId: `mcp-scan-badge-${config.id}` });
+      else if (report?.state === 'unscanned' && report.incomplete_reasons.length > 0) badges.push({ id: 'scan', tone: 'neutral', text: t('scan.short.incomplete'), label: t('scan.state.unscanned'), testId: `mcp-scan-badge-${config.id}` });
+      if (security?.tools?.drifted) badges.push({ id: 'tools-drift', tone: 'warning', text: t('scan.tools.driftedShort'), label: t('scan.tools.driftedLabel'), testId: `mcp-tools-drift-badge-${config.id}` });
       const drift = driftBySlug[config.server_id]?.[0];
       if (drift) badges.push({
         id: 'endpoint', tone: 'warning', text: t('mcp.drift.short'), testId: `mcp-endpoint-drift-${config.server_id}`,

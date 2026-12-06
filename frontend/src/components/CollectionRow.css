@@ -125,6 +125,17 @@
   color: var(--kr-on-warning);
 }
 
+.collection-row-badge[data-tone="danger"] {
+  background: var(--kr-danger);
+  color: var(--kr-on-error);
+}
+
+.collection-row-badge[data-tone="neutral"] {
+  background: var(--kr-bg-raised);
+  color: var(--kr-text-primary);
+  box-shadow: inset 0 0 0 1px var(--kr-border-subtle);
+}
+
 /* One inline line, not a flex one: a flex line clips its text without the ellipsis. */
 .collection-row-meta {
   display: block;

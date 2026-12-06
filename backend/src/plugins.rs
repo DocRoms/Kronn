@@ -24,6 +24,7 @@ pub mod api {
     pub use kronn_l2::api::*;
     pub mod mcps;
     pub mod plugin_portability;
+    pub mod security_scan;
 }
 pub mod core {
     pub use kronn_l2::core::*;
