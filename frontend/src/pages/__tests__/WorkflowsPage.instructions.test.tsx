@@ -16,7 +16,9 @@ const mockDirectivesApi = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), up
 const mockProjectsApi = vi.hoisted(() => ({
   usedSkills: vi.fn(), usedSkillFile: vi.fn(), setDefaultSkills: vi.fn(), setDefaultProfile: vi.fn(),
 }));
-const mockSkillsApi = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() }));
+const mockSkillsApi = vi.hoisted(() => ({
+  list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), security: vi.fn(), securityAll: vi.fn(),
+}));
 
 vi.mock('../../hooks/useWebSocket', () => ({
   useWebSocket: () => ({ connected: false, connectionState: 'connecting' }),
@@ -77,6 +79,8 @@ beforeEach(() => {
   mockProjectsApi.usedSkills.mockResolvedValue([]);
   mockProfilesApi.list.mockResolvedValue(PROFILES);
   mockDirectivesApi.list.mockResolvedValue(DIRECTIVES);
+  mockSkillsApi.securityAll.mockResolvedValue([]);
+  mockSkillsApi.security.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -228,5 +232,28 @@ describe('Automation › « Consignes des agents » (KT-1924)', () => {
     fireEvent.click(remove);
     await act(async () => { fireEvent.click(screen.getByTestId('profile-delete-custom-kai')); });
     await waitFor(() => expect(mockProfilesApi.delete).toHaveBeenCalledWith('custom-kai'));
+  });
+});
+
+// KT-2268 — the skill sheet of « Consignes des agents » shows the KT-2257 scan
+// in its security slot, with KT-2257's states and words (never « safe »).
+describe('Automation › Consignes des agents › skill scan (KT-2268)', () => {
+  it('shows the skill\'s scan state on its sheet', async () => {
+    mockSkillsApi.security.mockResolvedValue({
+      skill_id: 'review', subject: 'review', hash: 'abc123', report: { state: 'flagged', findings: [], complete: true, incomplete_reasons: [] },
+    });
+    await wrap(page({ selection: selection('skills', 'review') }));
+    const slot = await screen.findByTestId('skill-security');
+    await waitFor(() => expect(within(slot).getByTestId('scan-state')).toHaveTextContent('Signaux trouvés'));
+    expect(mockSkillsApi.security).toHaveBeenCalledWith('review');
+  });
+
+  it('says « no signal » as no guarantee, never as safe', async () => {
+    mockSkillsApi.security.mockResolvedValue({
+      skill_id: 'review', subject: 'review', hash: 'abc123', report: { state: 'no_signal', findings: [], complete: true, incomplete_reasons: [] },
+    });
+    await wrap(page({ selection: selection('skills', 'review') }));
+    const slot = await screen.findByTestId('skill-security');
+    await waitFor(() => expect(within(slot).getByTestId('scan-state')).toHaveTextContent('Aucun signal trouvé — pas une garantie'));
   });
 });

@@ -14,6 +14,8 @@ import type { AgentProfile, Directive, Project, ProjectUsedSkill, Skill } from '
 import { ProfileTooltip } from './ProfileTooltip';
 import SkillVersionPins from './SkillVersionPins';
 import { SkillVariablesBadge } from './SkillVariablesBadge';
+import { useSkillScanStates } from '../hooks/useSkillScanStates';
+import { SkillScanMark } from './security/SkillScanMark';
 import './ContextPicker.css';
 
 export type ContextKind = 'skills' | 'profiles' | 'directives';
@@ -90,6 +92,8 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
   const latest = useRef(0);
   const wantsSkills = Boolean(skills);
   const providedUsed = skills?.usedSkills;
+  // KT-2268 — without a surface's own securityOf, the chips show the scan state.
+  const scanStates = useSkillScanStates(wantsSkills && !skills?.securityOf);
 
   // Read when it opens, and when the project changes: a skill just attached,
   // published or used elsewhere is here the next time (KT-923).
@@ -203,7 +207,9 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
   const skillChip = (entry: AutomationSkillEntry) => {
     const active = tickedSkills.has(entry.id);
     const origin = entry.repository ? t('automation.skill.originRepository', entry.repository.root) : null;
-    const security = skills?.securityOf?.(entry.skill);
+    const security = skills?.securityOf
+      ? skills.securityOf(entry.skill)
+      : <SkillScanMark state={scanStates.get(entry.skill.id)} />;
     return (
       <button
         key={entry.id}

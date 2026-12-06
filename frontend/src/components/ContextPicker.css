@@ -129,3 +129,14 @@
   color: var(--kr-text-tertiary);
   font-size: var(--kr-fs-xs);
 }
+
+/* KT-2268 — a skill chip's scan state: red for a critical signal, amber for
+   signals, muted for a partial scan. Nothing is drawn for « no signal ». */
+.skill-scan-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  color: var(--kr-status-neutral);
+}
+.skill-scan-mark[data-state="blocked"] { color: var(--kr-status-danger); }
+.skill-scan-mark[data-state="flagged"] { color: var(--kr-status-warning); }
