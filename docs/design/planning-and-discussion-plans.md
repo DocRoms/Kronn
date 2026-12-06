@@ -115,9 +115,9 @@ The selected view is saved per discussion in session storage. A small spinner
 on in-progress rows reflects Planning status only, not a worker heartbeat; it
 stops animating when reduced motion is requested. Background plan refreshes
 update membership and indicators without resetting the selected view.
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:873-903#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:246-255#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:413-446#filteredAllRelations]`
-`[src: file: frontend/src/lib/orch-panel-state.ts:47-69#readPlanOrchestrationState]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:135-140#writePlanOrchestrationState]`
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:561-565#renderProgress]` `[src: file: frontend/src/components/DiscussionPlanPanel.css:161-178#plan-task-progress]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:169-180#applyPlan]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:907-937#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:246-255#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:443-476#filteredAllRelations]`
+`[src: file: frontend/src/lib/orch-panel-state.ts:47-69#readPlanOrchestrationState]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:140-145#writePlanOrchestrationState]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:593-597#renderProgress]` `[src: file: frontend/src/components/DiscussionPlanPanel.css:161-178#plan-task-progress]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:169-180#applyPlan]`
 
 Agents may instead emit structured proposals that the UI renders as existing
 action-like cards. Initial actions are:
@@ -210,8 +210,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2227-2434#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2468-2508#task_create]` `[src: file: backend/src/api/agent_tools.rs:4195-4202#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:5208-5235#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2227-2434#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2468-2508#task_create]` `[src: file: backend/src/api/agent_tools.rs:4207-4214#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:5241-5268#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-287#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish

@@ -22,7 +22,7 @@ the recommended form; it never receives or displays their values.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
 [src: file: backend/src/api/quick_prompts.rs:1067-1079#declarations_with_template_environment_variables]
-[src: file: backend/src/api/mcps.rs:189-210#project_environment_names]
+[src: file: backend/src/api/mcps.rs:253-274#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:162-166#insertEnvironmentVariable]
 
 ## Launch contract
@@ -85,7 +85,7 @@ durable discussion/run and project scope. Reveals are audited without storing
 the returned value.
 
 [src: file: backend/src/db/execution_variable_snapshots.rs:151-222#insert_execution_context_message] [src: file: backend/src/db/execution_variable_snapshots.rs:33-41#has_live_owner]
-[src: file: frontend/src/components/MessageBubble.tsx:646-678#revealExecutionVariable]
+[src: file: frontend/src/components/MessageBubble.tsx:653-685#revealExecutionVariable]
 
 ## Retention
 

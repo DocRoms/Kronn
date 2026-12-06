@@ -9,8 +9,8 @@ activity panel. Tour anchors stay on the navigation tabs. The bell sets
 `aria-controls` only while its panel exists. See
 [ui-structure.md](../architecture/ui-structure.md) § Attention center for what the
 panel lists.
-[src: file: frontend/src/pages/Dashboard.tsx:717-731#data-tour-id]
-[src: file: frontend/src/pages/Dashboard.tsx:792#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:724-738#data-tour-id]
+[src: file: frontend/src/pages/Dashboard.tsx:800#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:154#aria-controls]
 
 ## One side panel, not a popover (KT-2247)
