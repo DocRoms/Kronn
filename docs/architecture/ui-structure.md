@@ -138,7 +138,7 @@ entry is an arrival like any other.
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:37-52#addressed]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:98#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:193-197#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2224-2233#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2225-2234#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it
   in a new tab on Ctrl/Cmd/Shift-click or a middle click, and in this tab on a
   plain click. The dashboard tabs, the run-card links and an Artifact's
@@ -334,18 +334,18 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1979#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1982#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:3726-3727#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4238-4239#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4671-4672#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4235-4236#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4660-4661#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
 inside the sidebar list, and the detail slot shows its own loader, so
 asynchronous fleet loading cannot shift the page structure.
-`[src: file: frontend/src/components/ProjectList.tsx:464#loadState]`
+`[src: file: frontend/src/components/ProjectList.tsx:462#loadState]`
 `[src: file: frontend/src/components/CollectionShell.tsx:770-771#loadState]`
-`[src: file: frontend/src/components/ProjectList.tsx:498-503#project-detail-loading]`
+`[src: file: frontend/src/components/ProjectList.tsx:496-501#project-detail-loading]`
 `[src: file: frontend/src/routes/ProjectsRoute.tsx:37#projectsLoading]`
 
 **Task orchestration (0.11.0):** an actionable task in a discussion plan exposes

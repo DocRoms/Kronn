@@ -12,7 +12,7 @@ snapshot request succeeded. Clearing an override is an explicit action; its
 placeholder and card preview show the catalogue's tier assignment when known.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:953-978#renderSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:955-980#renderSelect]
 
 The settings endpoint replaces the whole model-tier document. Before a save,
 the editor rereads it and merges only the selected agent/tier, guarded against
@@ -37,8 +37,8 @@ Its three tier controls remain visible offline or without installed models.
 Unknown configured IDs and unavailable rows stay visible and disabled; failed
 or pending snapshot reads and offline health never turn cached data into live
 discovery. Reloading that snapshot or typing a query does not probe Ollama.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:469-471#savedTarget]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:248-298#pickTierModel]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:473-475#savedTarget]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:250-300#pickTierModel]
 
 Tier writes reread the complete settings document, merge only the selected
 field, reject synchronous re-entry and replace the displayed value only after
@@ -49,11 +49,11 @@ and resets also use a synchronous guard, including their follow-up inventory
 read; the manual refresh cannot race those writes. Automatic labels no longer
 promise an embedded default model: the known configured/catalogue fallback ID
 is appended separately.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:186-214#refresh]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:248-271#pickTierModel]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:273-329#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:716-717#tiersLoadError]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:494-498#configuredDefault]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:188-216#refresh]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:250-273#pickTierModel]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:275-331#saveContextOverride]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:722-723#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:496-500#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.test.tsx:269-288#serializes]
@@ -161,8 +161,8 @@ an empty result is explicit, and the popup's height is bounded by the viewport.
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:1307-1332#navigateChoices]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:611-620#place]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:606-611#restoreFocusRef]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1482-1489#setQuery]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1485-1504#createPortal]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1484-1491#setQuery]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1487-1506#createPortal]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.catalog.test.tsx:167-204#reports]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.catalog.test.tsx:228-255#closes]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.accessibility.test.tsx:95-131#repositions]
@@ -184,7 +184,7 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:12-49#resolveCatalogTier]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:124#lastChecked]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:125#lastChecked]
 [src: file: frontend/src/components/ChatInput.tsx:550#useModelCatalogSnapshot]
 [src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:208#useModelCatalogSnapshot]
@@ -256,7 +256,7 @@ Unavailable known entries remain disabled. Clearing an override is explicit
 and leaves tier resolution to the caller/backend.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:309-315#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4555-4570#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4562-4577#ModelCatalogPicker]
 
 Reasoning choices come from the effective model's `reasoning_modes`, not a
 fixed low/medium/high list. An existing value absent from that list is retained
@@ -287,7 +287,7 @@ clears it for a connectionless agent. A change between two connections of the
 same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-410#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-417#renderAgentTierPicker]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1407-1439#changeStepAgent]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1914-1945#changeQuickPromptAgent]
 
@@ -309,9 +309,9 @@ agent or tier change clears the old model and reasoning override while retaining
 configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-410#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5052-5055#updateRb]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:381-385#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-417#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5059-5062#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-392#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
 Five picker controls failed against the previous compensation form; the

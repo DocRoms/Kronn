@@ -46,7 +46,7 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:260#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:262#modelsUnlocked]
    [src: file: frontend/src/components/settings/ExternalApiSection.tsx:691-697#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
@@ -58,7 +58,7 @@ blank editable field, while saving without replacement preserves the current
 credential. [src: file: backend/src/api/external_api_connections.rs:1866-1872#reveal_credential]
 [src: file: backend/src/api/external_api_connections.rs:1820-1823#set_credential]
 [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1117-1128#has_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:340-354#SecretField]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:342-356#SecretField]
 
 ## LiteLLM proxy
 
@@ -324,4 +324,4 @@ those tokens ahead of the call.
   [src: file: backend/src/api/media.rs:452-481#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.
-  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:690-696#changeConnection]
+  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:693-699#changeConnection]

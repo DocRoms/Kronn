@@ -21,7 +21,7 @@ and checks new labels against them. Pairs with
   `[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
 - **Plural:** `pluralForm()` in `frontend/src/lib/i18n/plural.ts`, read
   through `tPlural()` or `tp()` from `useT()`.
-  `[src: file: frontend/src/lib/i18n/plural.ts:23#pluralForm]`
+  `[src: file: frontend/src/lib/i18n/plural.ts:26#pluralForm]`
   `[src: file: frontend/src/lib/i18n.ts:112#tPlural]`
 
 ## Owner decisions
