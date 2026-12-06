@@ -14,9 +14,6 @@ const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const REFRESH_BUDGET: Duration = Duration::from_secs(8);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-/// Upgrade remains an explicit user action; discovery never invokes it.
-pub const RTK_UPDATE_CMD: &str =
-    "curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/main/install.sh | sh";
 
 #[derive(Clone, Debug, Default)]
 pub struct ReleaseStatus {

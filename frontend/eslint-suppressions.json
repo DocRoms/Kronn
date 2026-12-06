@@ -304,7 +304,7 @@
   },
   "src/components/settings/CompressionSection.tsx": {
     "ui-guards/no-adhoc-dialog": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/settings/ContinualLearningSection.tsx": {

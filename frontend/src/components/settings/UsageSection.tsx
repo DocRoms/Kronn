@@ -9,13 +9,14 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { BarChart3, ExternalLink, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
-import { usage as usageApi } from '../../lib/api';
+import { rtk as rtkApi, usage as usageApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
-import type { UsageReport } from '../../types/generated';
+import type { CliReleaseInfo, UsageReport } from '../../types/generated';
 import { ContextHelp } from '../ContextHelp';
 import { TelemetryCoveragePanel } from '../TelemetryCoveragePanel';
 import { IconButton } from '../ui/IconButton';
 import { formatPeriod, rowsPerPage } from './usageFormat';
+import { UpdateCommandModal, UpdatePill, type UpdateRelease } from './UpdateCommand';
 import {
   ALL_USAGE_FILTER,
   CCUSAGE_GITHUB_URL,
@@ -98,6 +99,29 @@ export function UsageSection(_props: UsageSectionProps) {
   const [page, setPage] = useState(0);
   const [agentFilter, setAgentFilter] = useState(ALL_USAGE_FILTER);
   const [modelFilter, setModelFilter] = useState(ALL_USAGE_FILTER);
+  // KT-1956 — ccusage's own version and update live in its card.
+  const [ccusage, setCcusage] = useState<CliReleaseInfo | null>(null);
+  const [showUpdate, setShowUpdate] = useState(false);
+
+  const loadCcusageRelease = useCallback(() => {
+    let active = true;
+    rtkApi.version()
+      .then(info => { if (active) setCcusage(info.ccusage); })
+      .catch(() => { /* the release line stays hidden */ });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => loadCcusageRelease(), [loadCcusageRelease]);
+
+  const ccusageRelease: UpdateRelease | null = ccusage?.update_available && ccusage.installed
+    ? {
+        tool: 'ccusage',
+        installed: ccusage.installed,
+        latest: ccusage.latest,
+        checkError: ccusage.check_error,
+        command: ccusage.update_command,
+      }
+    : null;
 
   const refresh = useCallback(async (p: Period) => {
     setLoading(true);
@@ -143,6 +167,7 @@ export function UsageSection(_props: UsageSectionProps) {
 
   return (
     // KT-1923 — the anchor `settings-usage` is the listed section around it.
+    <>
     <div className="set-card set-compression set-compression-state-ok" data-testid="usage-section">
       {/* ── Head : icon + title + period toggle (always visible) ── */}
       <div className="set-compression-head">
@@ -152,6 +177,9 @@ export function UsageSection(_props: UsageSectionProps) {
         <div className="flex-1">
           <div className="flex-row gap-2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="font-semibold text-base">{t('usage.title')}</span>
+            {ccusageRelease && (
+              <UpdatePill release={ccusageRelease} onOpen={() => setShowUpdate(true)} testId="ccusage-update-pill" />
+            )}
             <ContextHelp title={t('usage.infoTitle')} align="end">
               <p>{t('usage.infoLocal')}</p>
               <p>{t('usage.infoScope')}</p>
@@ -182,7 +210,7 @@ export function UsageSection(_props: UsageSectionProps) {
               <IconButton
                 size="sm"
                 variant="neutral"
-                onClick={() => refresh(period)}
+                onClick={() => { void refresh(period); loadCcusageRelease(); }}
                 disabled={loading}
                 label={t('usage.refresh')}
                 icon={<RefreshCw size={11} className={loading ? 'set-spin' : ''} />}
@@ -191,6 +219,12 @@ export function UsageSection(_props: UsageSectionProps) {
             </div>
           </div>
           <p className="set-compression-explainer">{t('usage.intro')}</p>
+          {ccusage && (
+            <div className="set-compression-explainer" data-testid="ccusage-release">
+              <span>{t('config.ccusageVersion', ccusage.installed ?? t('config.versionUnknown'), ccusage.latest ?? t('config.versionUnknown'))}</span>
+              {ccusage.check_error && <p role="status">{t('config.releaseCheckFailed', ccusage.check_error)}</p>}
+            </div>
+          )}
           {report && report.rows.length > 0 && (
             <div className="set-usage-filters" aria-label={t('usage.filters')}>
               <label className="set-usage-filter">
@@ -485,5 +519,9 @@ export function UsageSection(_props: UsageSectionProps) {
 
       <TelemetryCoveragePanel />
     </div>
+    {showUpdate && ccusageRelease && (
+      <UpdateCommandModal release={ccusageRelease} onClose={() => setShowUpdate(false)} />
+    )}
+    </>
   );
 }

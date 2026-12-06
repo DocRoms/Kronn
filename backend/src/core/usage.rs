@@ -397,7 +397,7 @@ fn package_runner_cache_roots(home: Option<&Path>) -> Vec<PathBuf> {
     roots
 }
 
-fn resolve_ccusage_program() -> Result<PathBuf, String> {
+pub fn resolve_ccusage_program() -> Result<PathBuf, String> {
     if let Some(explicit) = crate::core::child_env::var_os("KRONN_CCUSAGE_BIN")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

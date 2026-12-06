@@ -122,6 +122,7 @@ pub mod timezone;
 pub mod totp;
 pub mod trust_proof;
 pub mod ui_captures;
+pub mod update_commands;
 pub mod uplink;
 pub mod user_context;
 pub mod version_sources;

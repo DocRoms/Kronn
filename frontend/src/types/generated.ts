@@ -2667,7 +2667,12 @@ kind: string, name: string, provider: string,
  */
 verified: boolean, };
 
-export type CliReleaseInfo = { installed: string | null, latest: string | null, checked_at: string | null, check_error: string | null, update_available: boolean, };
+export type CliReleaseInfo = { installed: string | null, latest: string | null, checked_at: string | null, check_error: string | null, update_available: boolean,
+/**
+ * The upgrade for the install that resolves, `None` when Kronn cannot
+ * tell how ccusage was installed (KT-1956).
+ */
+update_command: string | null, };
 
 /**
  * One vendor's counters for one CLI session. A `None` counter is a counter the
@@ -10556,10 +10561,10 @@ latest_known: string | null, checked_at: string | null, check_error: string | nu
  */
 update_available: boolean,
 /**
- * Copy-pasteable upgrade command (idempotent — RTK install.sh
- * upgrades in place).
+ * The upgrade for the install that resolves, `None` for an install RTK
+ * documents no upgrade for (a cargo build, KT-1956).
  */
-update_command: string,
+update_command: string | null,
 /**
  * ccusage is invoked by Kronn's usage and RTK economics integrations.
  * Its installed and available versions remain distinct from RTK's.

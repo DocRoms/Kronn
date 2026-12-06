@@ -71,7 +71,7 @@ describe('CompressionSection', () => {
       update_command: 'curl -fsSL https://example.com/install.sh | sh',
       ccusage: {
         installed: '20.1.0', latest: '20.1.0', checked_at: '2026-09-14T10:00:00Z',
-        check_error: null, update_available: false,
+        check_error: null, update_available: false, update_command: null,
       },
     });
   });
@@ -245,40 +245,30 @@ describe('CompressionSection', () => {
     });
   });
 
-  it('separates ccusage installed and available versions, including an unknown available version', async () => {
-    versionMock.mockResolvedValue({
-      available: true, installed: '0.37.2', latest_known: '0.37.2', checked_at: null,
-      check_error: null, update_available: false, update_command: 'install',
-      ccusage: {
-        installed: '20.1.0', latest: null, checked_at: '2026-09-14T10:00:00Z',
-        check_error: 'Official source timed out.', update_available: false,
-      },
-    });
-    render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode' })]} t={t} />);
-    await waitFor(() => {
-      expect(screen.getByText('config.ccusageVersion:20.1.0,config.versionUnknown')).toBeInTheDocument();
-    });
-  });
-
-  it('shows ccUsage versions even when RTK is not installed', async () => {
+  it('leaves ccusage out of the RTK block, whose card carries it (KT-1956)', async () => {
     render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode', rtk_available: false })]} t={t} />);
-    expect(await screen.findByText('config.ccusageVersion:20.1.0,20.1.0')).toBeInTheDocument();
+    expect(await screen.findByText('config.rtkVersion:0.37.2,0.37.2')).toBeInTheDocument();
+    expect(screen.queryByText(/ccusage/)).not.toBeInTheDocument();
     expect(savingsMock).not.toHaveBeenCalled();
   });
 
-  it('keeps cached versions visible with explicit source errors and attempt dates', async () => {
+  it('says a stale latest version is unconfirmed when the release check failed (KT-1956)', async () => {
     versionMock.mockResolvedValue({
       available: true, installed: '0.37.2', latest_known: '0.37.3',
-      checked_at: '2026-09-14T10:00:00Z', check_error: 'Official source returned HTTP 429.',
-      update_available: true, update_command: 'install',
-      ccusage: { installed: '20.1.0', latest: '20.1.2', checked_at: '2026-09-14T10:00:00Z',
-        check_error: 'Official source timed out.', update_available: true },
+      checked_at: '2026-09-14T10:00:00Z', check_error: 'Official source returned HTTP 403 Forbidden.',
+      update_available: true, update_command: 'brew upgrade rtk',
+      ccusage: { installed: '20.1.0', latest: '20.1.2', checked_at: null, check_error: null, update_available: true, update_command: null },
     });
     render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode' })]} t={t} />);
-    expect(await screen.findByText('config.ccusageVersion:20.1.0,20.1.2')).toBeInTheDocument();
-    expect(screen.getByText('config.releaseCheckFailed:Official source timed out.')).toBeInTheDocument();
-    expect(screen.getByText('config.releaseCheckFailed:Official source returned HTTP 429.')).toBeInTheDocument();
-    expect(screen.getAllByText('config.releaseCheckedAt:2026-09-14T10:00:00Z')).toHaveLength(2);
+    expect(await screen.findByText('config.releaseCheckFailed:Official source returned HTTP 403 Forbidden.')).toBeInTheDocument();
+    expect(screen.getByText('config.releaseCheckedAt:2026-09-14T10:00:00Z')).toBeInTheDocument();
+    const pill = screen.getByTestId('rtk-update-pill');
+    expect(pill).toHaveAttribute('data-unconfirmed', 'true');
+    expect(pill).toHaveTextContent('config.update.pillUnconfirmed');
+    fireEvent.click(pill);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('config.update.unconfirmed');
+    expect(dialog).toHaveTextContent('brew upgrade rtk');
   });
 
   it('deduplicates synchronous rechecks and preserves the snapshot after a failed request', async () => {
@@ -286,12 +276,12 @@ describe('CompressionSection', () => {
     versionCheckMock.mockReturnValue(new Promise((_, reject) => { rejectCheck = reject; }));
     const toast = vi.fn();
     render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode' })]} toast={toast} t={t} />);
-    await screen.findByText('config.ccusageVersion:20.1.0,20.1.0');
+    await screen.findByText('config.rtkVersion:0.37.2,0.37.2');
     const button = screen.getByRole('button', { name: 'config.recheckVersions' });
     act(() => { fireEvent.click(button); fireEvent.click(button); });
     expect(versionCheckMock).toHaveBeenCalledTimes(1);
     await act(async () => { rejectCheck(new Error('request unavailable')); });
-    expect(screen.getByText('config.ccusageVersion:20.1.0,20.1.0')).toBeInTheDocument();
+    expect(screen.getByText('config.rtkVersion:0.37.2,0.37.2')).toBeInTheDocument();
     expect(toast).toHaveBeenCalledWith('config.releaseCheckRequestFailed', 'error');
     expect(button).not.toBeDisabled();
     versionCheckMock.mockResolvedValue([]);
@@ -318,14 +308,26 @@ describe('CompressionSection', () => {
         t={t}
       />,
     );
-    await waitFor(() => {
-      // i18n key with {0}=latest interpolated by our test `t`.
-      expect(screen.getByText(/config\.rtk\.updateAvailable:0\.37\.2/)).toBeInTheDocument();
-    });
+    const pill = await screen.findByTestId('rtk-update-pill');
+    expect(pill).toHaveTextContent('config.update.pill');
+    expect(pill).not.toHaveAttribute('data-unconfirmed');
     // Clicking the pill opens the update modal carrying the command.
-    fireEvent.click(screen.getByText(/config\.rtk\.updateAvailable:0\.37\.2/));
-    expect(screen.getByText('config.rtk.updateModalTitle')).toBeInTheDocument();
+    fireEvent.click(pill);
+    expect(screen.getByText('config.update.modalTitle')).toBeInTheDocument();
     expect(screen.getByText(/curl -fsSL/)).toBeInTheDocument();
+    expect(screen.queryByText('config.update.unconfirmed')).not.toBeInTheDocument();
+  });
+
+  it('gives no command for an install RTK documents no upgrade for (KT-1956)', async () => {
+    versionMock.mockResolvedValue({
+      available: true, installed: '0.30.0', latest_known: '0.37.2', checked_at: null, check_error: null,
+      update_available: true, update_command: null,
+      ccusage: { installed: null, latest: null, checked_at: null, check_error: null, update_available: false, update_command: null },
+    });
+    render(<CompressionSection agents={[mkAgent({ agent_type: 'ClaudeCode', rtk_hook_configured: true })]} t={t} />);
+    fireEvent.click(await screen.findByTestId('rtk-update-pill'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('config.update.noCommand');
+    expect(screen.getByRole('dialog').querySelector('pre')).toBeNull();
   });
 
   it('hides the freshness pill when versions match', async () => {
@@ -341,7 +343,7 @@ describe('CompressionSection', () => {
     );
     // Give the version fetch a tick to settle, then assert no pill.
     await waitFor(() => expect(savingsMock).toHaveBeenCalled());
-    expect(screen.queryByText(/config\.rtk\.updateAvailable:/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rtk-update-pill')).not.toBeInTheDocument();
   });
 
   it('hides the savings line when RTK is unavailable', () => {
