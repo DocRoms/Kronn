@@ -17,7 +17,7 @@ interface Props {
 }
 
 export default function QPHistoryDrawer({ qpId, qpName, refreshTrigger }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [open, setOpen] = useState(false);
   // The count on the button: every QP has at least v1, so the button always shows.
   const [versionCount, setVersionCount] = useState<number | null>(null);
@@ -43,7 +43,7 @@ export default function QPHistoryDrawer({ qpId, qpName, refreshTrigger }: Props)
         onClick={() => setOpen(true)}
         title={t('qp.history.openTitle', qpName)}
       >
-        {t('qp.history.openLabel', versionCount ?? '…')}
+        {versionCount == null ? '…' : tp('qp.history.openLabel', versionCount)}
       </Button>
       <Drawer
         open={open}

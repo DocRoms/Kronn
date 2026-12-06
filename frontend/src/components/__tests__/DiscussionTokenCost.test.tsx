@@ -13,7 +13,7 @@ vi.mock('../../lib/api', () => ({
   telemetry: { discussionCost: vi.fn() },
 }));
 
-const t = (key: string, ...args: string[]) =>
+const t = (key: string, ...args: (string | number)[]) =>
   args.length ? `${key}(${args.join(',')})` : key;
 
 function cost(overrides: Partial<Cost> = {}): Cost {
@@ -93,7 +93,7 @@ describe('DiscussionTokenCost', () => {
     mockCost(cost({ cli_sessions: 3, cli_sessions_measured: 1, cli_sessions_unmeasured: 2 }));
     render(<DiscussionTokenCost discussionId="d" t={t} />);
     const badge = await screen.findByTestId('disc-token-cost');
-    expect(badge.textContent).toContain('disc.tokenCostPartial(1,3)');
+    expect(badge.textContent).toContain('disc.tokenCostPartial.other(3,1)');
   });
 
   it('omits the coverage note when every session is measured', async () => {
@@ -188,7 +188,7 @@ describe('DiscussionTokenCost', () => {
     expect(badge.textContent).toContain('12k');
     expect(screen.queryByTestId('disc-token-cost-split')).toBeNull();
     expect(screen.getByTestId('disc-token-cost-split-partial').textContent).toContain(
-      'disc.tokenCostInAppSplitPartial(1,4)',
+      'disc.tokenCostInAppSplitPartial.other(4,1)',
     );
   });
 

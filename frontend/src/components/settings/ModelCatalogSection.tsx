@@ -58,7 +58,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
   onCatalogChanged?: () => void;
   sharedCatalog?: ReturnType<typeof useModelCatalogSnapshot>;
 } = {}) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const localCatalog = useModelCatalogSnapshot(!sharedCatalog);
   const catalog = sharedCatalog ?? localCatalog;
@@ -315,7 +315,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
             </label>
             <label className="set-litellm-field">
               <span className="set-litellm-label">{t('modelCatalog.reasoningModes')}</span>
-              <input className="set-litellm-input" value={form.reasoningModes} placeholder="low, medium, high" onChange={event => setForm(current => current && ({ ...current, reasoningModes: event.target.value }))} />
+              <input className="set-litellm-input" value={form.reasoningModes} placeholder={t('modelCatalog.reasoningModesPlaceholder')} onChange={event => setForm(current => current && ({ ...current, reasoningModes: event.target.value }))} />
             </label>
             <label className="set-litellm-field">
               <span className="set-litellm-label">{t('modelCatalog.costHintField')}</span>
@@ -511,8 +511,8 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
         {models.length > 0 && (
         <p className="set-hint">
           {visibleRows.length === models.length
-            ? t('modelCatalog.count', models.length)
-            : t('modelCatalog.shown', visibleRows.length, models.length)}
+            ? tp('modelCatalog.count', models.length)
+            : tp('modelCatalog.shown', models.length, visibleRows.length)}
         </p>
         )}
       </div>

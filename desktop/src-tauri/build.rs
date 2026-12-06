@@ -4,6 +4,7 @@ fn main() {
             "wait_for_backend",
             "restart_app",
             "pick_folders",
+            "set_tray_language",
         ]),
     ))
     .expect("failed to build Tauri command permissions");

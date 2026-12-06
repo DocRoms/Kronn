@@ -41,7 +41,7 @@ function eligibleRank(state: LivePageActionTrustState): number {
  * reader lets one action run on a click without its card, or withdraws that.
  */
 export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedActionsProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(readExpanded);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -135,13 +135,13 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
   };
 
   const counts = eligible.length === 0
-    ? [t('pages.trust.summaryNone', ineligible)]
+    ? [tp('pages.trust.summaryNone', ineligible)]
     : [
       t('pages.trust.summaryPending', pending),
-      t('pages.trust.summaryApproved', approved),
-      ...(ineligible > 0 ? [t('pages.trust.summaryIneligible', ineligible)] : []),
+      tp('pages.trust.summaryApproved', approved),
+      ...(ineligible > 0 ? [tp('pages.trust.summaryIneligible', ineligible)] : []),
     ];
-  if (withdrawn > 0) counts.push(t('pages.trust.summaryWithdrawn', withdrawn));
+  if (withdrawn > 0) counts.push(tp('pages.trust.summaryWithdrawn', withdrawn));
 
   return (
     <section

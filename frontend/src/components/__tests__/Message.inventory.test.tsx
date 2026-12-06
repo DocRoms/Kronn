@@ -112,7 +112,7 @@ describe('KT-1902 inventory — user message', () => {
       { isLastUser: true },
     );
     expect(within(bubble).getByText('Alex')).toBeInTheDocument();
-    expect(within(bubble).getByText('· humain')).toBeInTheDocument();
+    expect(within(bubble).getByText('· disc.authorKindHuman')).toBeInTheDocument();
     expect(within(bubble).getByTestId('message-routing-receipt')).toBeInTheDocument();
     expect(within(bubble).getByRole('button', { name: /disc\.idPillTooltip/ })).toBeInTheDocument();
     expect(bubble.querySelector('.disc-msg-time')).not.toBeNull();
@@ -169,7 +169,7 @@ describe('KT-1902 inventory — agent message', () => {
     expect(bubble.querySelector('.disc-model-tier-badge')).toHaveTextContent('disc.tier.reasoning');
     expect(bubble.querySelector('.disc-full-access-badge')).toHaveTextContent('trust.level.full');
     expect(bubble.querySelector('.disc-msg-token-count')).toHaveTextContent('tok');
-    expect(bubble.querySelector('.disc-msg-auth-mode')).toHaveTextContent('API key');
+    expect(bubble.querySelector('.disc-msg-auth-mode')).toHaveTextContent('disc.authApiKey');
     expect(bubble.querySelector('.disc-msg-duration')).toHaveTextContent('1m');
     expect(bubble.querySelector('.disc-msg-time')).not.toBeNull();
     fireEvent.click(within(bubble).getByRole('button', { name: 'disc.reply' }));

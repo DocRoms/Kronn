@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { Toast } from './toastTypes';
+import { useT } from '../lib/I18nContext';
 
 export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
+  const { t } = useT();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -57,8 +59,8 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
           <button
             type="button"
             onClick={handleCopy}
-            aria-label="Copy"
-            title="Copy"
+            aria-label={t('common.copy')}
+            title={t('common.copy')}
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               padding: 4, background: 'rgba(255,255,255,0.15)', border: 'none',
@@ -81,8 +83,8 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
           <button
             type="button"
             onClick={onDismiss}
-            aria-label="Close"
-            title="Close"
+            aria-label={t('common.close')}
+            title={t('common.close')}
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               padding: 4, background: 'transparent', border: 'none', color: 'inherit',

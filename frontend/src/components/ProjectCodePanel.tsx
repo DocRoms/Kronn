@@ -24,7 +24,7 @@ interface SelectedDiff {
 }
 
 export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathChange }: ProjectCodePanelProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [mode, setMode] = useState<'source' | 'diff' | 'commit'>('source');
   // KT-75 — ONE temporary commit tab, deliberately: opening another commit
   // replaces it. A stack of eight hashes is navigation debt, not a feature.
@@ -218,7 +218,7 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
             <span>{commitPatch?.subject ?? commitSha}</span>
             {commitPatch && (
               <small>
-                {t('projects.code.commitFiles', commitPatch.files_changed)}
+                {tp('projects.code.commitFiles', commitPatch.files_changed)}
                 {commitPatch.is_root && ` · ${t('projects.code.commitRoot')}`}
                 {commitPatch.truncated && ` · ${t('projects.code.commitTruncated')}`}
               </small>

@@ -23,6 +23,7 @@ function ruleLabel(t: Translate, rule: string): string {
 }
 
 function Finding({ finding, t }: { finding: ScanFinding; t: Translate }) {
+  const { tp } = useT();
   return (
     <li className="scan-finding" data-severity={finding.severity} data-testid="scan-finding">
       <div className="scan-finding-head">
@@ -34,7 +35,7 @@ function Finding({ finding, t }: { finding: ScanFinding; t: Translate }) {
         {/* Attacker text stays out of the translation template: a literal `{1}` would be filled. */}
         {t('scan.finding.in')} <code className="scan-location" data-testid="scan-location">{escapeInvisible(finding.location)}</code>
         {' · '}{t('scan.finding.offset', finding.offset)}
-        {finding.depth > 0 && <> · {t('scan.finding.depth', finding.depth)}</>}
+        {finding.depth > 0 && <> · {tp('scan.finding.depth', finding.depth)}</>}
       </p>
       {finding.payload && (
         <>
@@ -65,11 +66,12 @@ function ToolList({ title, tools }: { title: string; tools: readonly PinnedTool[
 }
 
 function ToolsPinView({ tools, t }: { tools: ToolsPin; t: Translate }) {
+  const { tp } = useT();
   const drift = tools.drift;
   return (
     <div className="scan-tools" data-drifted={tools.drifted} data-testid="scan-tools">
       <p className="scan-muted">
-        {t('scan.tools.pinned', tools.tool_count, tools.pinned_at.slice(0, 10), tools.pinned_hash.slice(0, 12))}
+        {tp('scan.tools.pinned', tools.tool_count, tools.pinned_at.slice(0, 10), tools.pinned_hash.slice(0, 12))}
       </p>
       {tools.drifted && (
         <div className="scan-drift" role="status" data-testid="scan-drift">
@@ -104,7 +106,7 @@ function ToolsPinView({ tools, t }: { tools: ToolsPin; t: Translate }) {
                 </div>
               )}
               {drift.omitted > 0 && (
-                <p className="scan-muted" data-testid="scan-drift-omitted">{t('scan.tools.omitted', drift.omitted)}</p>
+                <p className="scan-muted" data-testid="scan-drift-omitted">{tp('scan.tools.omitted', drift.omitted)}</p>
               )}
             </>
           )}

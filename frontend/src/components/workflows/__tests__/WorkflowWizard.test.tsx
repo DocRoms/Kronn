@@ -56,9 +56,10 @@ vi.mock('../../../lib/api', () => buildApiMock({
 
 // Key-passthrough i18n so assertions are locale-stable.
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join(',')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
     locale: 'fr',
     setLocale: () => {},
   }),
@@ -141,7 +142,7 @@ it('imports the first Artifact from the publisher step and preserves its writes'
   fireEvent.click(await screen.findByRole('button', { name: 'pages.import.confirm' }));
   await waitFor(() => expect(screen.getByLabelText('wiz.publishPagePicker')).toHaveValue(imported.id));
   expect(screen.getByLabelText('value_from')).toHaveValue('trigger');
-  expect(screen.getByLabelText('dataset')).toHaveValue('summary');
+  expect(screen.getByLabelText('wiz.pageWrite.dataset')).toHaveValue('summary');
   expect(pagesApi.importArtifact).toHaveBeenCalledWith(expect.objectContaining({ project_id: 'proj-1', preview_digest: 'review' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
@@ -409,14 +410,14 @@ describe('WorkflowWizard — trigger step (advanced)', () => {
   it('selecting the Tracker trigger reveals owner/repo/labels inputs', () => {
     toTriggerStep();
     fireEvent.click(screen.getByText('wiz.triggerTracker'));
-    const owner = screen.getByPlaceholderText('owner') as HTMLInputElement;
-    const repo = screen.getByPlaceholderText('repo') as HTMLInputElement;
+    const owner = screen.getByPlaceholderText('wiz.trackerOwnerPlaceholder') as HTMLInputElement;
+    const repo = screen.getByPlaceholderText('wiz.trackerRepoPlaceholder') as HTMLInputElement;
     fireEvent.change(owner, { target: { value: 'octo' } });
     fireEvent.change(repo, { target: { value: 'demo' } });
     expect(owner.value).toBe('octo');
     expect(repo.value).toBe('demo');
     // Labels input present (comma-separated).
-    expect(screen.getByPlaceholderText('bug-5xx, auto-fix')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('wiz.trackerLabelsPlaceholder')).toBeInTheDocument();
   });
 });
 
@@ -1154,7 +1155,7 @@ describe('WorkflowWizard — step-type swaps', () => {
     chooseStepType('wiz.stepTypeNotify');
     expect(screen.getByText('wiz.notifyTitle')).toBeInTheDocument();
     expect(screen.getByText(/wiz\.notifyUrl/)).toBeInTheDocument();
-    const url = screen.getByPlaceholderText(/hooks\.slack\.com/) as HTMLInputElement;
+    const url = screen.getByPlaceholderText('wiz.notifyUrlPlaceholder') as HTMLInputElement;
     fireEvent.change(url, { target: { value: 'https://hooks.example.com/x' } });
     expect(url.value).toBe('https://hooks.example.com/x');
     const method = screen.getByDisplayValue('POST') as HTMLSelectElement;
@@ -1332,20 +1333,20 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     toSteps();
     fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
     expect(screen.getByText('wiz.conditions')).toBeInTheDocument();
-    // No condition yet → "Condition custom" adds one.
-    fireEvent.click(screen.getAllByText('Condition custom')[0]);
+    // No condition yet → "Custom condition" adds one.
+    fireEvent.click(screen.getAllByText('wiz.conditionCustom')[0]);
     const contains = screen.getByPlaceholderText('wiz.ifContainsPlaceholder') as HTMLInputElement;
     fireEvent.change(contains, { target: { value: 'DONE' } });
     expect(contains.value).toBe('DONE');
     // Remove it again.
-    fireEvent.click(screen.getAllByLabelText('Remove condition')[0]);
+    fireEvent.click(screen.getAllByLabelText('wiz.removeCondition')[0]);
     expect(screen.queryByPlaceholderText('wiz.ifContainsPlaceholder')).not.toBeInTheDocument();
   });
 
   it('switching a condition action to Goto reveals the target-step picker', () => {
     toSteps();
     fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
-    fireEvent.click(screen.getAllByText('Condition custom')[0]);
+    fireEvent.click(screen.getAllByText('wiz.conditionCustom')[0]);
     // The action <select> defaults to "Stop"; switch to "Goto".
     const actionSelect = screen.getByDisplayValue('wiz.condActionStop') as HTMLSelectElement;
     fireEvent.change(actionSelect, { target: { value: 'Goto' } });
@@ -1452,7 +1453,7 @@ describe('WorkflowWizard — config tab + cron', () => {
     // The concurrency input is the number input with max=20 (maxFiles /
     // maxLines share the "illimite" placeholder but have no max).
     const concurrency = Array.from(
-      document.querySelectorAll('input[placeholder="illimite"]'),
+      document.querySelectorAll('input[placeholder="wiz.concurrencyPlaceholder"]'),
     ).find(el => el.getAttribute('max') === '20') as HTMLInputElement;
     fireEvent.change(concurrency, { target: { value: '3' } });
     expect(concurrency.value).toBe('3');
@@ -1518,7 +1519,7 @@ describe('WorkflowWizard — summary', () => {
     fireEvent.click(screen.getByText('wiz.next')); // → Summary
     expect(screen.getByText('SummaryWF')).toBeInTheDocument();
     // Step count row renders "1".
-    expect(screen.getByText('Steps')).toBeInTheDocument();
+    expect(screen.getByText('wiz.summary.steps')).toBeInTheDocument();
   });
 });
 

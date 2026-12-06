@@ -10,7 +10,7 @@ import { expectFocusKeptIn } from '../../test/dialogFocus';
 
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length ? `${key} ${args.map(String).join(' ')}` : key,
   }),
@@ -173,7 +173,7 @@ describe('RevalidateAudit', () => {
     const todo = within(sections[1]).getByTestId('revalidate-human-todo');
     expect(todo).toHaveTextContent('audit.revalidate.humanTodo owner-notes');
     expect(todo).toHaveTextContent('src/old.rs:3');
-    expect(panel).toHaveTextContent('audit.revalidate.summary 2 1 1 1');
+    expect(panel).toHaveTextContent('audit.revalidate.summary audit.revalidate.summary.n0 2 audit.revalidate.summary.n1 1 audit.revalidate.summary.n2 1 audit.revalidate.summary.n3 1');
     expect(projectsApi.revalidateAuditStream).not.toHaveBeenCalled();
     expect(within(panel).getByTestId('revalidate-launch')).toBeEnabled();
   });
@@ -535,7 +535,7 @@ describe('RevalidateAudit', () => {
     const panel = await openPanel();
 
     const counts = await within(panel).findByTestId('revalidate-relevance-counts');
-    expect(counts).toHaveTextContent('audit.revalidate.relevance 3 5 1 1 1 2');
+    expect(counts).toHaveTextContent('audit.revalidate.relevance 3 audit.revalidate.relevance.n1 5 audit.revalidate.relevance.n2 1 audit.revalidate.relevance.n3 1 audit.revalidate.relevance.n4 1 audit.revalidate.relevance.n5 2');
     const section = within(panel).getByTestId('revalidate-relevance-section');
     expect(section).toHaveAttribute('data-verdict', 'no_longer_relevant');
     expect(section).toHaveTextContent('Engine');

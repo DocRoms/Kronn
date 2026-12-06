@@ -7,8 +7,10 @@ import { AddPluginModal } from '../components/plugins/AddPluginModal';
 import { PluginCollectionView } from '../components/plugins/PluginCollectionView';
 import { useMcpPageState, type McpPageProps } from '../components/plugins/useMcpPageState';
 import './McpPage.css';
+import { useT } from '../lib/I18nContext';
 
 export function McpPage(props: McpPageProps) {
+  const { tp } = useT();
   const state = useMcpPageState(props);
   const {
     t, toast, ToastContainer,
@@ -42,7 +44,7 @@ export function McpPage(props: McpPageProps) {
       {(mcpOverview.incomplete_configs ?? []).length > 0 && (
         <div className="mcp-warning-banner" data-testid="mcp-incomplete-banner">
           <div className="mcp-warning-banner-title">
-            ⚠ {t('mcp.incomplete.title', (mcpOverview.incomplete_configs ?? []).length)}
+            ⚠ {tp('mcp.incomplete.title', (mcpOverview.incomplete_configs ?? []).length)}
           </div>
           <p className="mcp-warning-banner-hint">{t('mcp.incomplete.hint')}</p>
           <ul className="mcp-warning-banner-list">

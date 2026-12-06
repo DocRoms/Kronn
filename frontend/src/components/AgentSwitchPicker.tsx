@@ -13,6 +13,7 @@ import { useModelCatalogSnapshot } from '../hooks/useModelCatalogSnapshot';
 import { entryReasonText, serverReasonText } from '../lib/serverReason';
 import { isFreeModel } from '../lib/freeModel';
 import { useT } from '../lib/I18nContext';
+import { pluralForm } from '../lib/i18n/plural';
 import {
   readAgentPickerRecents, recordAgentPickerRecent, recentKey, type AgentPickerRecent,
 } from '../lib/agentPickerRecents';
@@ -799,8 +800,9 @@ function AgentModelList({
 }: AgentModelListProps) {
   const id = useId();
   // A translator without plural forms (a page's own) still names the count.
+  const { locale } = useT();
   const tp: TranslatePlural = givenPlural
-    ?? ((key, count, ...args) => t(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args));
+    ?? ((key, count, ...args) => t(`${key}.${pluralForm(locale, count)}`, count, ...args));
   // Folded for every agent; unfolding one leaves the others folded.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const resultsRef = useRef<HTMLSpanElement>(null);
@@ -1113,7 +1115,7 @@ function AgentModelList({
           );
         })}
         {rest > 0 && (
-          <span className="kr-agent-switch-more" data-count={rest}>{t('agentPicker.moreModels', rest)}</span>
+          <span className="kr-agent-switch-more" data-count={rest}>{tp('agentPicker.moreModels', rest)}</span>
         )}
       </span>
     );

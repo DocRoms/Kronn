@@ -87,7 +87,7 @@ export function DiscussionDetailsSection({
           {isolatedBranch && (
             <span className="disc-worktree-badge" data-locked={!!discussion.workspace_path}>
               <GitBranch size={8} /> {discussion.worktree_branch}
-              <span className="opacity-50 text-2xs">{discussion.workspace_path ? 'worktree' : t('disc.worktreeUnlocked')}</span>
+              <span className="opacity-50 text-2xs">{discussion.workspace_path ? t('disc.worktreeLabel') : t('disc.worktreeUnlocked')}</span>
               <button
                 className="disc-worktree-lock-btn"
                 title={discussion.workspace_path ? t('disc.worktreeUnlock') : t('disc.worktreeLock')}

@@ -153,7 +153,7 @@ export function ImportantMessagesBar({
   messageRevision,
   onNavigate,
 }: ImportantMessagesBarProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { items, totalAll, loaded } = useImportantMessages(discussionId);
   const [selections, setSelections] = useState<Record<string, {
     category: ImportantCategory | '';
@@ -220,7 +220,7 @@ export function ImportantMessagesBar({
         disabled={visible.length === 0}
         aria-label={t('disc.important.goToCurrent')}
       >
-        {t('disc.important.count', String(totalAll))}
+        {tp('disc.important.count', totalAll)}
       </button>
 
       <label>

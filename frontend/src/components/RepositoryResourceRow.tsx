@@ -47,7 +47,7 @@ function CopyPathButton({ path }: { path: string }) {
 /** A discreet count of the resources this one is linked to, either way; it
  *  warns when a reference leads to nothing the project holds. */
 function LinkedBadge({ row }: { row: ResourceRow }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const count = linkedCount(row);
   if (count === 0) return null;
   const missing = row.uses.some(link => link.missing);
@@ -57,9 +57,7 @@ function LinkedBadge({ row }: { row: ResourceRow }) {
       data-missing={missing || undefined}
       title={t('projects.repositoryResources.links.summary', row.uses.length, row.usedBy.length)}
     >
-      {count === 1
-        ? t('projects.repositoryResources.links.count.one')
-        : t('projects.repositoryResources.links.count.other', count)}
+      {tp('projects.repositoryResources.links.count', count)}
       {missing && <AlertTriangle size={11} aria-label={t('projects.repositoryResources.links.missing')} />}
     </span>
   );

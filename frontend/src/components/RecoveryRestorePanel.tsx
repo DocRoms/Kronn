@@ -9,6 +9,7 @@ import { config as configApi } from '../lib/api';
 import type { ToastFn } from '../hooks/useToast';
 import { KeyRound } from 'lucide-react';
 import { Button } from './ui/Button';
+import { usePlural } from './settings/usePlural';
 
 interface RecoveryRestorePanelProps {
   toast: ToastFn;
@@ -25,6 +26,7 @@ interface RecoveryRestorePanelProps {
 }
 
 export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', initiallyOpen = false, lockedFileRows = 0 }: RecoveryRestorePanelProps) {
+  const tp = usePlural(t);
   const [open, setOpen] = useState(initiallyOpen);
   // Restoring another key on a running instance would split the data between
   // two keys; there the imported secrets are re-encrypted under the live key.
@@ -52,9 +54,9 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
       if (reencrypt) {
         const res = await configApi.reencryptImported(passphrase, code.trim() || undefined);
         // Rows put back from locked-secrets files count too.
-        toast(t('mcp.recovery.reencrypted', res.rewritten + (res.restored_from_files ?? 0)), 'success');
+        toast(tp('mcp.recovery.reencrypted', res.rewritten + (res.restored_from_files ?? 0)), 'success');
         const waiting = lockedFileRows - (res.restored_from_files ?? 0);
-        if (lockedFileRows > 0 && waiting > 0) toast(t('mcp.recovery.stillWaiting', waiting), 'error');
+        if (lockedFileRows > 0 && waiting > 0) toast(tp('mcp.recovery.stillWaiting', waiting), 'error');
       } else {
         await configApi.restoreRecovery(passphrase, code.trim() || undefined);
         toast(t('mcp.recovery.restored'), 'success');
@@ -90,7 +92,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
       <p className="mcp-warning-banner-hint">{t(reencrypt ? 'mcp.recovery.reencryptHint' : 'mcp.recovery.restoreHint')}</p>
       {reencrypt && lockedFileRows > 0 && (
         <p className="mcp-warning-banner-hint" data-testid="recovery-locked-files-hint">
-          {t('mcp.recovery.lockedFilesHint', lockedFileRows)}
+          {tp('mcp.recovery.lockedFilesHint', lockedFileRows)}
         </p>
       )}
       <input

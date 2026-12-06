@@ -20,6 +20,7 @@ use kronn::{
 // This ensures the desktop app works regardless of install location.
 use include_dir::{include_dir, Dir};
 mod port;
+mod tray_labels;
 static FRONTEND_DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../frontend/dist");
 const BACKEND_STARTUP_ATTEMPTS: usize = 600;
 const BACKEND_STARTUP_POLL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -987,6 +988,32 @@ async fn wait_for_backend(info: tauri::State<'_, BackendInfo>) -> Result<String,
     Err(message)
 }
 
+/// Rebuild the tray menu in the app language the frontend reports (at start-up
+/// and on every language change); the menu is otherwise built once at launch.
+#[tauri::command]
+fn set_tray_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
+    let menu = build_tray_menu(&app, &language).map_err(|e| e.to_string())?;
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn build_tray_menu<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    language: &str,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder};
+    let labels = tray_labels::labels_for(language);
+    let open_item = MenuItemBuilder::with_id("open", labels.open).build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", labels.quit).build(app)?;
+    MenuBuilder::new(app)
+        .item(&open_item)
+        .separator()
+        .item(&quit_item)
+        .build()
+}
+
 /// Relaunch the desktop app — used by the "Allow connections from other
 /// devices" toggle, whose host change only takes effect on a re-bind.
 #[tauri::command]
@@ -1178,6 +1205,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             wait_for_backend,
             restart_app,
+            set_tray_language,
             pick_folders
         ])
         .setup(move |app| {
@@ -1270,16 +1298,9 @@ fn main() {
             // navigates to the verified same-origin loopback service.
 
             // ── System tray menu ──
-            use tauri::menu::{MenuBuilder, MenuItemBuilder};
             use tauri::tray::TrayIconEvent;
 
-            let open_item = MenuItemBuilder::with_id("open", "Ouvrir Kronn").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quitter").build(app)?;
-            let tray_menu = MenuBuilder::new(app)
-                .item(&open_item)
-                .separator()
-                .item(&quit_item)
-                .build()?;
+            let tray_menu = build_tray_menu(app.handle(), &tray_labels::system_language())?;
 
             if let Some(tray) = app.tray_by_id("main") {
                 tray.set_menu(Some(tray_menu))?;

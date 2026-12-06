@@ -80,7 +80,7 @@ describe('i18n', () => {
     });
 
     it('interpolates numeric arguments', () => {
-      expect(t('en', 'debate.launch', 3)).toBe('Launch debate (3 agents)');
+      expect(t('en', 'laneWarm.timeoutInvalid', 1, 60)).toBe('Between 1 and 60 minutes.');
     });
   });
 

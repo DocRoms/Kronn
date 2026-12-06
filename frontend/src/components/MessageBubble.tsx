@@ -19,6 +19,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import { useTheme } from '../lib/ThemeContext';
 import { useT } from '../lib/I18nContext';
+import { usePlural } from './settings/usePlural';
 import { useLocalIdentity } from '../lib/localIdentity';
 import { MatrixText } from './MatrixText';
 import { DocPreview } from './DocPreview';
@@ -229,7 +230,7 @@ function messageShortLabel(id: string): string {
 // Mirrors `<details>` semantics with kronn-styled controls. Hidden
 // by default; opens on click. Pre-renders the seed inside a `<pre>`
 // with whitespace-preserved formatting so JSON stays readable.
-const KronnSeedToggle = memo(({ seed }: { seed: string }) => {
+const KronnSeedToggle = memo(({ seed, t }: { seed: string; t: (key: string) => string }) => {
   const [open, setOpen] = useState(false);
   return (
     <div className="kronn-seed-toggle" data-testid="kronn-seed-toggle" style={{ marginTop: 8, fontSize: 12, color: 'var(--kr-text-dim)' }}>
@@ -240,7 +241,7 @@ const KronnSeedToggle = memo(({ seed }: { seed: string }) => {
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
       >
-        {open ? '▾' : '▸'} Contexte technique envoyé à l'agent
+        {open ? '▾' : '▸'} {t('disc.seed.toggle')}
       </button>
       {open && (
         <pre
@@ -364,6 +365,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     defaultTargets = [],
     onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, projectId, quotaResumed = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], t } = props;
   const { locale } = useT();
+  const tp = usePlural(t);
   const [fileOpenRequest, setFileOpenRequest] = useState<{ assetId: string; nonce: number } | null>(null);
   const fileLinkContext = useMemo<MessageFileLinkContextValue>(() => ({
     attachments: discussionMedia ?? attachments,
@@ -739,19 +741,19 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   <img src={gravatarUrl(msg.author_avatar_email, 20)} alt="" className="disc-msg-author-avatar" />
                 ) : (
                   <span className="disc-msg-author-initials">
-                    {(msg.author_pseudo || 'anonyme').slice(0, 2).toUpperCase()}
+                    {(msg.author_pseudo || t('disc.authorAnonymous')).slice(0, 2).toUpperCase()}
                   </span>
                 )}
                 <span className="disc-msg-author-name">
-                  {isOrchestrator ? t('disc.orchestrator') : msg.author_pseudo || 'anonyme'}
+                  {isOrchestrator ? t('disc.orchestrator') : msg.author_pseudo || t('disc.authorAnonymous')}
                 </span>
                 {isOrchestrator ? (
                   <span className="disc-msg-author-kind" title={t('disc.orchestratorKind')}>
                     · {t('disc.orchestratorKind')}
                   </span>
                 ) : (
-                  <span className="disc-msg-author-kind" title="Message humain — saisi dans Kronn">
-                    · humain
+                  <span className="disc-msg-author-kind" title={t('disc.authorKindHumanTitle')}>
+                    · {t('disc.authorKindHuman')}
                   </span>
                 )}
                 {/* A message naming nobody still goes somewhere, and the header
@@ -876,7 +878,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <span
                       className="disc-msg-agent-cli"
                       style={{ opacity: 0.75, fontWeight: 600 }}
-                      title={`Session ${agentTrigger}-cli${msg.author_cli_ordinal > 1 ? `-${msg.author_cli_ordinal}` : ''}`}
+                      title={t('disc.cliSessionTitle', agentTrigger, msg.author_cli_ordinal > 1 ? `-${msg.author_cli_ordinal}` : '')}
                     >
                       {' '}· CLI{msg.author_cli_ordinal > 1 ? ` ${msg.author_cli_ordinal}` : ''}
                     </span>
@@ -897,7 +899,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <span
                       className="disc-msg-agent-peer"
                       style={{ opacity: 0.6, fontWeight: 400 }}
-                      title={`Réponse fédérée du pair ${msg.author_pseudo}`}
+                      title={t('disc.federatedReplyTitle', msg.author_pseudo)}
                     >
                       · {msg.author_pseudo}
                     </span>
@@ -957,7 +959,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                       : <Info size={10} aria-hidden="true" />}
                 {' '}
                 {executionContext
-                  ? 'Execution context'
+                  ? t('disc.executionContextLabel')
                   : activationCard
                   ? t('qeActivation.header')
                   : isKronnPlanning
@@ -1238,7 +1240,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                       onOpenSettingsSection={openSettingsSection}
                     />
                   )}
-                {seed && <KronnSeedToggle seed={seed} />}
+                {seed && <KronnSeedToggle seed={seed} t={t} />}
               </>
             );
           })()
@@ -1409,16 +1411,12 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               && msg.session_tokens_at_message > 0 && (
               <span
                 className="disc-msg-session-tokens"
-                title={
-                  'Total de la session CLI à ce message, pas le coût de ce '
-                  + 'message : entre deux messages la CLI a aussi lu des '
-                  + 'fichiers et lancé des tests. Croissant par construction.'
-                }
+                title={t('disc.sessionTotalTitle')}
               >
-                session&nbsp;: {msg.session_tokens_at_message.toLocaleString(locale)} tok
+                {t('disc.sessionTotal', msg.session_tokens_at_message.toLocaleString(locale))}
               </span>
             )}
-            {msg.auth_mode && <span className="disc-msg-auth-mode" data-mode={msg.auth_mode === 'override' ? 'override' : 'local'}>{msg.auth_mode === 'override' ? 'API key' : 'auth locale'}</span>}
+            {msg.auth_mode && <span className="disc-msg-auth-mode" data-mode={msg.auth_mode === 'override' ? 'override' : 'local'}>{msg.auth_mode === 'override' ? t('disc.authApiKey') : t('disc.authLocal')}</span>}
             {durationLabel && <span className="disc-msg-duration"><Clock size={8} /> {durationLabel}</span>}
             {msg.role === 'Agent' && lintSeverity && lint && (
               <button
@@ -1437,16 +1435,16 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   ? <Check size={8} />
                   : lintSeverity === 'lane' ? <GitBranch size={8} /> : <AlertTriangle size={8} />}{' '}
                 {lintSeverity === 'fabricated'
-                  ? <>{lint.fabricated_count} {t('disc.lintFabricated')}</>
+                  ? <>{tp('disc.lintFabricated', lint.fabricated_count)}</>
                   : lintSeverity === 'unsourced'
-                    ? <>{lint.unsourced_count} {t('disc.lintUnsourced')}</>
+                    ? <>{tp('disc.lintUnsourced', lint.unsourced_count)}</>
                     : lintSeverity === 'unverified'
-                      ? <>{unverifiedCount} {t('disc.lintUnverified')}</>
+                      ? <>{tp('disc.lintUnverified', unverifiedCount)}</>
                       : lintSeverity === 'unchecked'
-                        ? <>{unverifiableCount} {t('disc.lintUnverifiable')}</>
+                        ? <>{tp('disc.lintUnverifiable', unverifiableCount)}</>
                         : lintSeverity === 'lane'
                           ? <>{laneCount} {t('disc.lintLane')}</>
-                          : <>{verifiedCount} {t('disc.lintVerified')}</>}
+                          : <>{tp('disc.lintVerified', verifiedCount)}</>}
               </button>
             )}
             {/* When the headline pill is a WARNING but the reply also has
@@ -1464,7 +1462,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 title={t('disc.lintPillHintVerified')}
                 data-testid="lint-pill-verified"
               >
-                <Check size={8} /> {verifiedCount} {t('disc.lintVerified')}
+                <Check size={8} /> {tp('disc.lintVerified', verifiedCount)}
               </button>
             )}
             {msg.role === 'Agent' && lint && lintSeverity && lintSeverity !== 'lane' && laneCount > 0 && (
@@ -2330,7 +2328,7 @@ export const MarkdownContent = memo(({
  *  Collapsed by default so the agent's instructions stay the visible signal;
  *  click to expand the (markdown-rendered) payload. */
 const InjectedContextCard = memo(({ title, body, discussionId }: { title: string; body: string; discussionId?: string }) => {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [open, setOpen] = useState(false);
   const lineCount = useMemo(() => body.trim().split('\n').length, [body]);
   return (
@@ -2340,7 +2338,7 @@ const InjectedContextCard = memo(({ title, body, discussionId }: { title: string
       icon={<ClipboardList />}
       title={title ? `${t('disc.injectedContext')} · ${title}` : t('disc.injectedContext')}
       foldable
-      summary={t('disc.injectedContextLines', lineCount)}
+      summary={tp('disc.injectedContextLines', lineCount)}
       expanded={open}
       onExpandedChange={setOpen}
     >

@@ -67,6 +67,7 @@ function lineRange(row: Correspondence): string {
 }
 
 function CorrespondenceTable({ plan }: { plan: TemplateMergeView }) {
+  const { tp } = useT();
   const { t, action } = useLabels();
   const counts = countByAction(plan);
   return (
@@ -80,7 +81,7 @@ function CorrespondenceTable({ plan }: { plan: TemplateMergeView }) {
       </div>
       {counts.unmapped > 0 && (
         <p className="tm-unmapped-note" data-testid="template-merge-unmapped-note">
-          <AlertTriangle size={12} /> {t('templateMerge.unmappedNote', counts.unmapped)}
+          <AlertTriangle size={12} /> {tp('templateMerge.unmappedNote', counts.unmapped)}
         </p>
       )}
       <div className="tm-table-wrap">
@@ -121,13 +122,14 @@ function CorrespondenceTable({ plan }: { plan: TemplateMergeView }) {
 }
 
 function UntrackedWarning({ paths, onRecheck }: { paths: string[]; onRecheck: () => void }) {
+  const { tp } = useT();
   const { t } = useLabels();
   if (paths.length === 0) return null;
   return (
     <div className="tm-warning" role="alert" data-testid="template-merge-untracked">
       <AlertTriangle size={14} className="tm-warning-icon" />
       <div>
-        <strong>{t('templateMerge.untracked.title', paths.length)}</strong>
+        <strong>{tp('templateMerge.untracked.title', paths.length)}</strong>
         <p>{t('templateMerge.untracked.desc')}</p>
         <ul className="tm-path-list">
           {paths.map(p => <li key={p}><code>{p}</code></li>)}
@@ -142,7 +144,7 @@ function UntrackedWarning({ paths, onRecheck }: { paths: string[]; onRecheck: ()
 
 /** What the plan itself warns about, e.g. local docs a remote base cannot contain. */
 function PlanWarnings({ warnings }: { warnings: TemplateMergeWarning[] }) {
-  const { t } = useT();
+  const { tp } = useT();
   if (warnings.length === 0) return null;
   return (
     <div className="tm-warning" role="alert" data-testid="template-merge-warnings">
@@ -150,9 +152,9 @@ function PlanWarnings({ warnings }: { warnings: TemplateMergeWarning[] }) {
       <div>
         {warnings.map(w => {
           const listed = w.more > 0
-            ? `${w.paths.join(', ')} ${t('templateMerge.warning.more', w.more)}`
+            ? `${w.paths.join(', ')} ${tp('templateMerge.warning.more', w.more)}`
             : w.paths.join(', ');
-          return <p key={w.code}>{t(`templateMerge.warning.${w.code}`, w.paths.length + w.more, listed)}</p>;
+          return <p key={w.code}>{tp(`templateMerge.warning.${w.code}`, w.paths.length + w.more, listed)}</p>;
         })}
       </div>
     </div>
@@ -189,6 +191,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
   onResume: () => void;
   onDiscard: () => void;
 }) {
+  const { tp } = useT();
   const { t } = useLabels();
   const status = templateMergeStatus(merge);
   if (status === 'none') return null;
@@ -198,7 +201,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
       <div className="tm-state" data-status={status} role="status" data-testid="template-merge-to-integrate">
         <CheckCircle2 size={14} className="tm-state-icon" />
         <div>
-          <strong>{t('templateMerge.integrate.title', ahead)}</strong>
+          <strong>{tp('templateMerge.integrate.title', ahead)}</strong>
           <p>{t('templateMerge.integrate.desc', merge.branch, merge.checkout_branch ?? t('templateMerge.integrate.currentBranch'))}</p>
           <div className="tm-actions">
             <button type="button" className="tm-btn" onClick={onResume} data-testid="template-merge-state-resume">
@@ -214,7 +217,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
       <GitMerge size={14} className="tm-state-icon" />
       <div>
         <strong>{t('templateMerge.progress.title')}</strong>
-        <p>{t('templateMerge.progress.desc', merge.pending_files, ahead)}</p>
+        <p>{t('templateMerge.progress.desc', tp('templateMerge.progress.desc.n0', merge.pending_files), tp('templateMerge.progress.desc.n1', ahead))}</p>
         {merge.worktree_path && (
           <p className="tm-dim tm-small">{t('templateMerge.result.worktree')} <code>{merge.worktree_path}</code></p>
         )}
@@ -224,7 +227,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
           </button>
           <DiscardControl
             onDiscard={onDiscard}
-            warning={ahead > 0 ? t('templateMerge.progress.discardLosesCommits', ahead) : undefined}
+            warning={ahead > 0 ? tp('templateMerge.progress.discardLosesCommits', ahead) : undefined}
           />
         </div>
       </div>
@@ -233,6 +236,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
 }
 
 export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnyway, onClose }: TemplateMergePanelProps) {
+  const { tp } = useT();
   const { t, fix, loading } = useLabels();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', op: 'plan' });
   const [base, setBase] = useState<MergeBase>('local');
@@ -342,7 +346,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
           <MergeStateBox merge={phase.plan.merge} onResume={() => start(base)} onDiscard={discard} />
           <UntrackedWarning paths={phase.plan.untracked_in_checkout} onRecheck={loadPlan} />
           <details className="tm-details">
-            <summary>{t('templateMerge.result.table', phase.plan.correspondence.length)}</summary>
+            <summary>{tp('templateMerge.result.table', phase.plan.correspondence.length)}</summary>
             <CorrespondenceTable plan={phase.plan} />
           </details>
         </>
@@ -352,7 +356,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
         <>
           <UntrackedWarning paths={phase.plan.untracked_in_checkout} onRecheck={loadPlan} />
           <p className="tm-summary">
-            {t('templateMerge.plan.summary', phase.plan.docs_dir, phase.plan.files.length, phase.plan.existing_targets.length)}
+            {t('templateMerge.plan.summary', phase.plan.docs_dir, tp('templateMerge.plan.summary.n1', phase.plan.files.length), tp('templateMerge.plan.summary.n2', phase.plan.existing_targets.length))}
           </p>
           <CorrespondenceTable plan={phase.plan} />
           {phase.plan.files.length > 0 && (
@@ -362,7 +366,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
                 {phase.plan.files.map(f => (
                   <li key={f.path}>
                     <code>{f.path}</code>
-                    {f.imported_sections > 0 && <span className="tm-dim"> · {t('templateMerge.importedSections', f.imported_sections)}</span>}
+                    {f.imported_sections > 0 && <span className="tm-dim"> · {tp('templateMerge.importedSections', f.imported_sections)}</span>}
                   </li>
                 ))}
               </ul>
@@ -407,7 +411,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
             <div className="tm-success" role="status" data-testid="template-merge-accepted">
               <CheckCircle2 size={14} />
               <span>
-                {t('templateMerge.accepted', phase.accepted.committed.length, phase.accepted.branch, phase.accepted.commit.slice(0, 8))}
+                {tp('templateMerge.accepted', phase.accepted.committed.length, phase.accepted.branch, phase.accepted.commit.slice(0, 8))}
                 {' '}{t('templateMerge.acceptedNext')}
               </span>
             </div>
@@ -415,7 +419,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
           <UntrackedWarning paths={phase.view.untracked_in_checkout} onRecheck={() => start(base)} />
           <PlanWarnings warnings={phase.view.warnings} />
           <details className="tm-details">
-            <summary>{t('templateMerge.result.table', phase.view.correspondence.length)}</summary>
+            <summary>{tp('templateMerge.result.table', phase.view.correspondence.length)}</summary>
             <CorrespondenceTable plan={phase.view} />
           </details>
           {phase.view.files.length === 0 ? (
@@ -436,7 +440,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
                       <span className="tm-badge" data-action="target_exists">{t('templateMerge.outcome.alreadyPresent')}</span>
                     )}
                     {file.imported_sections > 0 && (
-                      <span className="tm-dim">{t('templateMerge.importedSections', file.imported_sections)}</span>
+                      <span className="tm-dim">{tp('templateMerge.importedSections', file.imported_sections)}</span>
                     )}
                   </label>
                   <GitDiffViewer path={file.path} content={file.diff} loading={false} t={t} />
@@ -486,7 +490,7 @@ export function TemplateMergePanel({ projectId, gate = false, onLaunchAuditAnywa
 
 /** The audit section's slot: a banner while the merge is only offered, the panel once opened. */
 export function TemplateMergeOfferSlot({ offer, projectId }: { offer: TemplateMergeOffer; projectId: string }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   if (offer.mode !== 'closed') {
     return (
       <TemplateMergePanel
@@ -501,7 +505,7 @@ export function TemplateMergeOfferSlot({ offer, projectId }: { offer: TemplateMe
     return (
       <div className="tm-offer" data-testid="template-merge-offer" data-status={offer.status}>
         <CheckCircle2 size={14} className="tm-state-icon" />
-        <span>{t('templateMerge.integrate.title', offer.merge.branch_ahead_commits)}</span>
+        <span>{tp('templateMerge.integrate.title', offer.merge.branch_ahead_commits)}</span>
         <button type="button" className="tm-btn" onClick={offer.open}>
           {t('templateMerge.offer.view')}
         </button>

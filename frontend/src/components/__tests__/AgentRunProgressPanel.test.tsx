@@ -48,7 +48,7 @@ describe('AgentRunProgressPanel', () => {
     vi.useFakeTimers();
     renderPanel(liveRun({}));
     expect(screen.getByTestId('run-phase')).toHaveTextContent(
-      'Ouverture de la session et démarrage des serveurs MCP du projet · 3 serveur(s) MCP',
+      'Ouverture de la session et démarrage des serveurs MCP du projet · 3 serveurs MCP',
     );
     expect(screen.getByTestId('run-phase')).toHaveAttribute('aria-live', 'polite');
     const steps = screen.getAllByTestId('run-step');

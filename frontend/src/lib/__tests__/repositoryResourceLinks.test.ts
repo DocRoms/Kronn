@@ -166,7 +166,8 @@ describe('resource links', () => {
       // `send` is called by the page, so it is a dependency, not a feeder.
       expect(ticked.feeders).toEqual([key(reviewOne), key(cron)]);
       const t = (text: string, ...args: Array<string | number>) => (args.length ? `${text}:${args.join('|')}` : text);
-      expect(linkedToggleNote(t, graph, key(page), ticked)).toEqual({
+      const tp = (key: string, count: number, ...args: Array<string | number>) => t(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args);
+      expect(linkedToggleNote(t, tp, graph, key(page), ticked)).toEqual({
         tone: 'info',
         text: 'projects.repositoryResources.links.addedWithFeeders:projects.repositoryResources.links.added.other:5|projects.repositoryResources.links.feeders.other:2',
       });
@@ -188,18 +189,19 @@ describe('resource links', () => {
     it('words what happened: what came along, what was refused and by whom', () => {
       const graph = chain();
       const t = (text: string, ...args: Array<string | number>) => (args.length ? `${text}:${args.join('|')}` : text);
+      const tp = (key: string, count: number, ...args: Array<string | number>) => t(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args);
       const added = toggleLinked(graph, new Set(), key(nightly), tickable(graph));
-      expect(linkedToggleNote(t, graph, key(nightly), added)).toEqual({
+      expect(linkedToggleNote(t, tp, graph, key(nightly), added)).toEqual({
         tone: 'info',
         text: 'projects.repositoryResources.links.added.other:4',
       });
       const refused = toggleLinked(graph, added.checked, key(review), tickable(graph));
-      expect(linkedToggleNote(t, graph, key(review), refused)).toEqual({
+      expect(linkedToggleNote(t, tp, graph, key(review), refused)).toEqual({
         tone: 'warning',
         text: 'projects.repositoryResources.links.blocked:Review|projects.repositoryResources.links.requiredBy:Nightly triage',
       });
       const plain = toggleLinked(graph, new Set(), key(review), tickable(graph));
-      expect(linkedToggleNote(t, graph, key(review), plain)).toBeNull();
+      expect(linkedToggleNote(t, tp, graph, key(review), plain)).toBeNull();
     });
   });
 

@@ -1509,7 +1509,7 @@ describe('PagesPage', () => {
     expect(standaloneLink).toHaveAttribute('target', '_blank');
     expect(standaloneLink).toHaveAttribute('rel', 'noopener noreferrer');
     openHeaderDetails();
-    expect(screen.getByText('data r3 · HTML r2')).toBeInTheDocument();
+    expect(screen.getByText('pages.revisionSummary:3,2')).toBeInTheDocument();
     const refreshTrigger = screen.getByTestId('live-page-refresh-menu');
     expect(refreshTrigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('live-page-recent-refreshes')).not.toBeInTheDocument();
@@ -1531,9 +1531,9 @@ describe('PagesPage', () => {
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
     expect(pagesApi.publications).toHaveBeenCalledWith(page.id);
     expect(screen.getAllByLabelText('pages.openRefreshRun:Adobe cron')).toHaveLength(3);
-    expect(screen.getByText('data r3')).toBeInTheDocument();
-    expect(screen.getByText('data r2')).toBeInTheDocument();
-    expect(screen.getByText('data r1')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:3')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:2')).toBeInTheDocument();
+    expect(screen.getByText('pages.dataRevision:1')).toBeInTheDocument();
     expect(screen.getAllByText('pages.refreshChanged')).toHaveLength(2);
     expect(screen.getByText('pages.refreshUnchanged')).toBeInTheDocument();
     expect(screen.getByText('pages.unchangedDataset:summary')).toBeInTheDocument();
@@ -1900,7 +1900,7 @@ describe('PagesPage', () => {
     render(<PagesPage />);
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsMany:2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:2' }));
 
     await waitFor(() => expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(2));
     const launched = vi.mocked(workflowsApi.triggerStream).mock.calls.map(call => call[0]);
@@ -1924,7 +1924,7 @@ describe('PagesPage', () => {
     vi.mocked(workflowsApi.triggerStream).mockImplementation(() => new Promise<void>(() => {}));
     render(<PagesPage />);
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-    const button = screen.getByRole('button', { name: 'pages.runAllWorkflowsMany:2' });
+    const button = screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:2' });
 
     act(() => { button.click(); button.click(); });
 
@@ -1964,13 +1964,13 @@ describe('PagesPage', () => {
     }));
     render(<PagesPage />);
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-    fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsMany:2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:2' }));
     expect(screen.getByRole('button', { name: 'pages.runAllProgress:0,2' })).toBeInTheDocument();
 
     await act(async () => { finish['wf-1'](); });
     expect(screen.getByRole('button', { name: 'pages.runAllProgress:1,2' })).toBeInTheDocument();
     await act(async () => { finish['wf-2'](); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'pages.runAllWorkflowsMany:2' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:2' })).toBeEnabled());
 
     fireEvent.click(screen.getByLabelText('pages.runLinkedWorkflow:Adobe cron'));
     expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(3);
@@ -2015,7 +2015,7 @@ describe('PagesPage', () => {
     vi.mocked(workflowsApi.triggerStream).mockImplementation(() => new Promise<void>(() => {}));
     render(<PagesPage />);
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-    fireEvent.click(await screen.findByRole('button', { name: 'pages.runAllWorkflowsMany:2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'pages.runAllWorkflowsCount:2' }));
     expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(2);
 
     fireEvent.click(getCanonicalPageRow('Other Page'));
@@ -2036,7 +2036,7 @@ describe('PagesPage', () => {
     vi.mocked(workflowsApi.triggerStream).mockImplementation(() => new Promise<void>(() => {}));
     render(<PagesPage />);
     fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-    fireEvent.click(await screen.findByRole('button', { name: 'pages.runAllWorkflowsMany:2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'pages.runAllWorkflowsCount:2' }));
     expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(2);
 
     const runAll = screen.getByRole('button', { name: 'pages.runAllProgress:0,2' });
@@ -2531,7 +2531,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(toggle).toHaveAttribute('title', 'ui.detail.detailsHide');
       expect(screen.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
-      expect(panel).toHaveTextContent('data r3 · HTML r2');
+      expect(panel).toHaveTextContent('pages.revisionSummary:3,2');
       expect(panel.querySelector('.live-page-slug-pill')).not.toBeNull();
       // The sync content is on the other tab.
       expect(screen.queryByTestId('live-page-sync-workflows')).toBeNull();
@@ -2612,7 +2612,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       vi.mocked(pagesApi.workflows).mockResolvedValue([wf('wf-1'), wf('wf-3', false)]);
       render(<PagesPage />);
       fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-      const button = screen.getByRole('button', { name: 'pages.runAllWorkflowsOne:1' });
+      const button = screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:1' });
       expect(button).toBeEnabled();
     });
 
@@ -2623,7 +2623,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       render(<PagesPage />);
       fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
 
-      fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsMany:3' }));
+      fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:3' }));
 
       expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(3);
       expect(vi.mocked(workflowsApi.triggerStream).mock.calls.map(call => call[0])).toEqual(['wf-1', 'wf-2', 'wf-4']);
@@ -2638,10 +2638,10 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
         ? [wf('wf-1'), wf('wf-2')] : [wf('wf-5')]);
       render(<PagesPage />);
       fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
-      expect(await screen.findByRole('button', { name: 'pages.runAllWorkflowsMany:2' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'pages.runAllWorkflowsCount:2' })).toBeInTheDocument();
 
       fireEvent.click(getCanonicalPageRow('Other Page'));
-      expect(await screen.findByRole('button', { name: 'pages.runAllWorkflowsOne:1' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'pages.runAllWorkflowsCount:1' })).toBeInTheDocument();
     });
   });
 

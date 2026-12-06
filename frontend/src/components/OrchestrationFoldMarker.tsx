@@ -1,12 +1,12 @@
 import { memo } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useT } from '../lib/I18nContext';
 
 interface OrchestrationFoldMarkerProps {
   runId: string;
   count: number;
   expanded: boolean;
   onToggle: (runId: string) => void;
-  t: (key: string, ...args: (string | number)[]) => string;
 }
 
 /** KT-1330 — one compact, expandable stand-in for a run of orchestration
@@ -16,8 +16,8 @@ export const OrchestrationFoldMarker = memo(function OrchestrationFoldMarker({
   count,
   expanded,
   onToggle,
-  t,
 }: OrchestrationFoldMarkerProps) {
+  const { tp } = useT();
   return (
     <button
       type="button"
@@ -32,7 +32,7 @@ export const OrchestrationFoldMarker = memo(function OrchestrationFoldMarker({
         style={{ transition: 'transform 120ms', transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)', flexShrink: 0 }}
         aria-hidden="true"
       />
-      <span>{expanded ? t('disc.orchestration.collapse', count) : t('disc.orchestration.marker', count)}</span>
+      <span>{expanded ? tp('disc.orchestration.collapse', count) : tp('disc.orchestration.marker', count)}</span>
     </button>
   );
 });

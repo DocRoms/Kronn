@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:315-316#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:328-329#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -172,7 +172,7 @@ keep calling the originals.
 [src: file: backend/scripts/disc-introspection-mcp.py:8779-8794#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:734-736#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1086-1088#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:76-79#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:77-80#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -1417,7 +1417,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:197#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:208#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1583-1588#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]

@@ -88,7 +88,7 @@ describe('DiskDatabase', () => {
     expect(holds[0].textContent).toContain('settings.disk.db.holdRuns.other(50|1 Go)');
     const policy = screen.getByTestId('disk-db-policy').textContent ?? '';
     expect(policy).toContain('settings.disk.db.policy.windowOff');
-    expect(policy).toContain('settings.disk.db.policy.scheduled(50|30)');
+    expect(policy).toContain('settings.disk.db.policy.scheduled(settings.disk.db.policy.scheduled.n0.other(50)|settings.disk.db.policy.scheduled.n1.other(30))');
     expect(screen.getByText('settings.disk.db.notIncremental')).toBeTruthy();
   });
 
@@ -129,7 +129,7 @@ describe('DiskBackups', () => {
     expect(rows.map(row => row.getAttribute('data-kind'))).toEqual(['auto', 'partial']);
     // Dates follow the UI language (French by default), not the browser locale.
     expect(rows[0].textContent).toContain('27 nov. 2026');
-    expect(screen.getByTestId('disk-backups-policy').textContent).toBe('settings.disk.backups.policy(7|20 Go|5 Go)');
+    expect(screen.getByTestId('disk-backups-policy').textContent).toBe('settings.disk.backups.policy.other(7|20 Go|5 Go)');
     expect(screen.getByTestId('disk-backups-refused').textContent).toContain('free space after the copy');
   });
 
@@ -188,5 +188,14 @@ describe('RunStorageLimits', () => {
     const select = screen.getByTestId('run-storage-run_payload_scheduled_days') as HTMLSelectElement;
     expect(select.value).toBe('45');
     expect(Array.from(select.options).map(option => option.value)).toEqual(['7', '14', '30', '45', '60', '90', '0']);
+  });
+
+  it('labels each counted option with its plural entry, never the bare key', () => {
+    render(<RunStorageLimits values={values} onChange={vi.fn()} t={t} onError={vi.fn()} />);
+    const labels = (id: string) => Array.from((screen.getByTestId(id) as HTMLSelectElement).options).map(option => option.textContent);
+    expect(labels('run-storage-run_payload_keep_last_runs')).toContain(t('config.runPayloadKeepLast.suggested.other', 50));
+    expect(labels('run-storage-run_payload_keep_last_runs')).toContain(t('config.runPayloadKeepLast.runs.other', 10));
+    expect(labels('run-storage-run_payload_scheduled_days')).toContain(t('config.runPayloadRetention.suggested.other', 30));
+    expect(labels('run-storage-run_payload_scheduled_days')).toContain(t('config.executionVariableRetention.days.other', 7));
   });
 });

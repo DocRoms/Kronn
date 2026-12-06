@@ -17,7 +17,7 @@ function fmtTokens(n: number): string {
 const PHASES = ['briefing', 'audit', 'validation', 'total'] as const;
 
 export default function AuditRunCost({ cost }: { cost: AuditRunCostData }) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const notMeasured = t('projects.docAi.auditRecap.cost.notMeasured');
   const part = (value?: number) => (value == null ? '—' : value.toLocaleString(locale));
 
@@ -30,8 +30,8 @@ export default function AuditRunCost({ cost }: { cost: AuditRunCostData }) {
       title: [
         t('projects.docAi.auditRecap.cost.splitTitle', part(phase.input_tokens), part(phase.output_tokens),
           part(phase.cache_read_tokens), part(phase.cache_write_tokens)),
-        floor ? t('projects.docAi.auditRecap.cost.tokensFloorTitle', phase.items - phase.measured_items, phase.items) : '',
-        phase.carried_items > 0 ? t('projects.docAi.auditRecap.cost.carriedTitle', phase.carried_items) : '',
+        floor ? tp('projects.docAi.auditRecap.cost.tokensFloorTitle', phase.items - phase.measured_items, phase.items) : '',
+        phase.carried_items > 0 ? tp('projects.docAi.auditRecap.cost.carriedTitle', phase.carried_items) : '',
       ].filter(Boolean).join('\n'),
     };
   };
@@ -45,7 +45,7 @@ export default function AuditRunCost({ cost }: { cost: AuditRunCostData }) {
       ? t('projects.docAi.auditRecap.cost.floor', usd)
       : phase.cost_estimated ? t('auditTimeline.cost.estimated', usd) : t('auditTimeline.cost.short', usd);
     const title = [
-      floor ? t('projects.docAi.auditRecap.cost.floorTitle', phase.cost_unknown_items) : '',
+      floor ? tp('projects.docAi.auditRecap.cost.floorTitle', phase.cost_unknown_items) : '',
       phase.cost_estimated ? t('projects.docAi.auditRecap.cost.estimatedTitle') : '',
     ].filter(Boolean).join('\n');
     return { text, title: title || undefined };

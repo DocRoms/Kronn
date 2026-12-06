@@ -347,11 +347,18 @@ export interface WorkflowWizardProps {
   onNavigateSettings?: () => void;
 }
 
+/** One line of the prompt example, its `{{placeholders}}` in the accent colour. */
+function renderExampleLine(text: string) {
+  return text.split(/(\{\{[^}]+\}\})/).map((part, index) => (
+    part.startsWith('{{') ? <span key={index} className="text-accent">{part}</span> : part
+  ));
+}
+
 /** A workflow setting the wizard can be opened on. */
 export type WorkflowWizardSection = 'shadow';
 
 export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings }: WorkflowWizardProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // The access a step runs under: the workflow's once saved, the default before.
   const { view: workflowAccess } = useAccessLevel(
     editWorkflow?.id ? { scope: 'workflow', id: editWorkflow.id } : { scope: 'instance' },
@@ -2132,15 +2139,15 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               <div className="flex-row gap-4">
                 <div className="flex-1">
                   <label className="wf-label">{t('wiz.trackerOwner')}</label>
-                  <input className="wf-input" value={trackerOwner} onChange={e => setTrackerOwner(e.target.value)} placeholder="owner" aria-label={t('wiz.trackerOwner')} />
+                  <input className="wf-input" value={trackerOwner} onChange={e => setTrackerOwner(e.target.value)} placeholder={t('wiz.trackerOwnerPlaceholder')} aria-label={t('wiz.trackerOwner')} />
                 </div>
                 <div className="flex-1">
                   <label className="wf-label">{t('wiz.trackerRepo')}</label>
-                  <input className="wf-input" value={trackerRepo} onChange={e => setTrackerRepo(e.target.value)} placeholder="repo" aria-label={t('wiz.trackerRepo')} />
+                  <input className="wf-input" value={trackerRepo} onChange={e => setTrackerRepo(e.target.value)} placeholder={t('wiz.trackerRepoPlaceholder')} aria-label={t('wiz.trackerRepo')} />
                 </div>
               </div>
               <label className="wf-label mt-4">{t('wiz.labels')}</label>
-              <input className="wf-input" value={trackerLabels} onChange={e => setTrackerLabels(e.target.value)} placeholder="bug-5xx, auto-fix" aria-label={t('wiz.labels')} />
+              <input className="wf-input" value={trackerLabels} onChange={e => setTrackerLabels(e.target.value)} placeholder={t('wiz.trackerLabelsPlaceholder')} aria-label={t('wiz.labels')} />
               <label className="wf-label mt-4">{t('wiz.pollInterval')}</label>
               <input className="wf-input" value={trackerInterval} onChange={e => setTrackerInterval(e.target.value)} placeholder="*/5 * * * *" aria-label={t('wiz.pollInterval')} />
             </>
@@ -2271,25 +2278,25 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   ))}
                 </div>
                 <p className="text-2xs text-ghost mt-2" style={{ margin: '4px 0 0' }}>
-                  {`Auto-injecte quand des conditions (on_result) sont definies sur un step.`}
+                  {t('wiz.signalAutoInject')}
                 </p>
               </div>
 
               <div className="wf-help-section">
                 <div className="wf-help-title">{t('wiz.example')}</div>
                 <div className="wf-help-example">
-                  <div><span className="text-dim">{'// Step 1 : "analyze"'}</span></div>
-                  <div>Analyse le bug <span className="text-accent">{'{{issue.title}}'}</span> dans <span className="text-accent">{'{{issue.url}}'}</span>.</div>
-                  <div>Trouve la cause racine.</div>
+                  <div><span className="text-dim">{t('wiz.example.stepComment', 1, 'analyze')}</span></div>
+                  <div>{renderExampleLine(t('wiz.example.s1a'))}</div>
+                  <div>{renderExampleLine(t('wiz.example.s1b'))}</div>
                   <div style={{ height: 8 }} />
-                  <div><span className="text-dim">{'// Step 2 : "fix"'}</span></div>
-                  <div>Analyse : <span className="text-accent">{'{{previous_step.output}}'}</span></div>
-                  <div>Ecris le correctif.</div>
+                  <div><span className="text-dim">{t('wiz.example.stepComment', 2, 'fix')}</span></div>
+                  <div>{renderExampleLine(t('wiz.example.s2a'))}</div>
+                  <div>{renderExampleLine(t('wiz.example.s2b'))}</div>
                   <div style={{ height: 8 }} />
-                  <div><span className="text-dim">{'// Step 3 : "verify"'}</span></div>
-                  <div>Contexte : <span className="text-accent">{'{{steps.analyze.output}}'}</span></div>
-                  <div>Fix : <span className="text-accent">{'{{steps.fix.output}}'}</span></div>
-                  <div>Lance les tests et verifie.</div>
+                  <div><span className="text-dim">{t('wiz.example.stepComment', 3, 'verify')}</span></div>
+                  <div>{renderExampleLine(t('wiz.example.s3a'))}</div>
+                  <div>{renderExampleLine(t('wiz.example.s3b'))}</div>
+                  <div>{renderExampleLine(t('wiz.example.s3c'))}</div>
                 </div>
               </div>
             </div>
@@ -2542,9 +2549,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           <Info size={12} />
                           <span>
                             {t('wiz.batchAutoPrevNotice').replace('{name}', prev.name)}
-                            {prevStructured && prevLowEffort ? ' (Structured + reasoning_effort=low)'
-                              : prevStructured ? ' (Structured)'
-                              : ' (reasoning_effort=low)'}
+                            {prevStructured && prevLowEffort ? t('wiz.batchAuto.structuredLow')
+                              : prevStructured ? t('wiz.batchAuto.structured')
+                              : t('wiz.batchAuto.low')}
                           </span>
                         </div>
                       );
@@ -2833,7 +2840,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       className="wf-input text-sm mb-2"
                       value={step.notify_config?.url ?? ''}
                       onChange={e => updateStep(i, { notify_config: { ...step.notify_config ?? { url: '', method: 'POST', headers: {}, body_template: '' }, url: e.target.value } })}
-                      placeholder="https://hooks.slack.com/services/... ou {{steps.fetch.data.webhook_url}}"
+                      placeholder={t('wiz.notifyUrlPlaceholder')}
                       aria-label={t('wiz.notifyUrl')}
                     />
                     <div className="flex-row gap-4 mb-2">
@@ -2857,7 +2864,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       rows={4}
                       value={step.notify_config?.body_template ?? ''}
                       onChange={e => updateStep(i, { notify_config: { ...step.notify_config ?? { url: '', method: 'POST', headers: {}, body_template: '' }, body_template: e.target.value } })}
-                      placeholder={`{"text": "Workflow terminé : {{previous_step.summary}}"}`}
+                      placeholder={t('wiz.notifyBodyPlaceholder')}
                       aria-label={t('wiz.notifyBody')}
                     />
                     {i > 0 && (
@@ -3046,12 +3053,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                 }}
                               >
                                 <option value="">— {t('wiz.execSetupPresetPick')} —</option>
-                                <option value="composer">composer install (PHP)</option>
-                                <option value="npm-ci">npm ci (Node + package-lock.json)</option>
-                                <option value="pnpm">pnpm install (Node + pnpm-lock.yaml)</option>
-                                <option value="yarn">yarn install (Node + yarn.lock)</option>
-                                <option value="poetry">poetry install (Python + poetry.lock)</option>
-                                <option value="pip">pip install -r requirements.txt (Python)</option>
+                                <option value="composer">{t('wiz.installer.composer')}</option>
+                                <option value="npm-ci">{t('wiz.installer.npmCi')}</option>
+                                <option value="pnpm">{t('wiz.installer.pnpm')}</option>
+                                <option value="yarn">{t('wiz.installer.yarn')}</option>
+                                <option value="poetry">{t('wiz.installer.poetry')}</option>
+                                <option value="pip">{t('wiz.installer.pip')}</option>
                               </select>
                               <label className="text-xs text-muted mb-1">{t('wiz.execSetupCommand')}</label>
                               <select
@@ -3071,7 +3078,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                 rows={2}
                                 value={(step.exec_setup_args ?? []).join('\n')}
                                 onChange={e => updateStep(i, { exec_setup_args: e.target.value.split('\n').filter(s => s.length > 0) })}
-                                placeholder="install&#10;--no-interaction&#10;--prefer-dist"
+                                placeholder={t('wiz.execSetupArgsPlaceholder')}
                                 aria-label={t('wiz.execSetupArgs')}
                               />
                             </div>
@@ -3407,7 +3414,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                     updateSource({ quick_exec: { ...quickExecDraft, command } });
                                     if (command) setExecAllowlist(previous => previous.includes(command) ? previous : [...previous, command]);
                                   }}
-                                  placeholder="aws"
+                                  placeholder={t('qe.commandPlaceholder')}
                                   aria-label={t('wiz.collectQuickExecCommand')}
                                 />
                               </div>}
@@ -3439,7 +3446,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                         args: event.target.value.split('\n').filter(argument => argument.length > 0),
                                       },
                                     })}
-                                    placeholder={'cloudwatch\nget-metric-data\n--output\njson'}
+                                    placeholder={t('qe.argsPlaceholder')}
                                     aria-label={t('wiz.collectQuickExecArgs')}
                                   />
                                   <small>{t('wiz.collectQuickExecArgsHint')}</small>
@@ -3663,7 +3670,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <option value="">{t('wiz.transformDataInputSelect')}</option>
                         {steps.slice(0, i).map(previous => (
                           <option value={`steps.${previous.name}.data`} key={previous.name}>
-                            {previous.name} · {previous.step_type?.type ?? 'Agent'}
+                            {previous.name} · {previous.step_type?.type ?? t('wiz.stepTypeAgent')}
                           </option>
                         ))}
                       </select>
@@ -3688,7 +3695,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       ) : (
                         <>
                         <div className="wf-transform-selection-summary">
-                          <strong>{t('wiz.transformDataMappingsActive', config.fields.length)}</strong>
+                          <strong>{tp('wiz.transformDataMappingsActive', config.fields.length)}</strong>
                           <span>{t('wiz.transformDataMappingsExplain')}</span>
                           {config.fields.length > 0 && (
                             <>
@@ -3727,7 +3734,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           <section className="wf-transform-mapper-panel">
                             <div className="wf-transform-output-head">
                               <strong>{t('wiz.transformDataOutputTitle')}</strong>
-                              <span>{t('wiz.transformDataMappingCount', config.fields.length)}</span>
+                              <span>{tp('wiz.transformDataMappingCount', config.fields.length)}</span>
                             </div>
                             <p className="text-2xs text-ghost">{t('wiz.transformDataOutputExplain')}</p>
                             {transformPreviewResults[i] ? (
@@ -3777,9 +3784,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                               aria-label={t('wiz.transformDataType')}
                             >
                               <option value="">{t('wiz.transformDataPreserve')}</option>
-                              <option value="string">string</option>
-                              <option value="number">number</option>
-                              <option value="boolean">boolean</option>
+                              <option value="string">{t('wiz.varType.string')}</option>
+                              <option value="number">{t('wiz.varType.number')}</option>
+                              <option value="boolean">{t('wiz.varType.boolean')}</option>
                             </select>
                             <button
                               type="button"
@@ -3857,9 +3864,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     try {
                       const parsed = JSON.parse(raw);
                       if (Array.isArray(parsed)) {
-                        summary = t('wiz.jsonDataSummaryArray', parsed.length);
+                        summary = tp('wiz.jsonDataSummaryArray', parsed.length);
                       } else if (parsed && typeof parsed === 'object') {
-                        summary = t('wiz.jsonDataSummaryObject', Object.keys(parsed).length);
+                        summary = tp('wiz.jsonDataSummaryObject', Object.keys(parsed).length);
                       } else {
                         summary = t('wiz.jsonDataSummaryScalar');
                       }
@@ -4042,11 +4049,11 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         });
                         return (
                           <div className="wf-page-write" key={writeIndex}>
-                            <input className="wf-input text-sm" value={write.dataset} onChange={e => updateWrite({ dataset: e.target.value })} placeholder="dataset" aria-label="dataset" />
-                            <select className="wf-select text-sm" value={write.operation} onChange={e => updateWrite({ operation: e.target.value as typeof write.operation })} aria-label="operation">
-                              <option value="replace">replace</option><option value="append">append</option><option value="upsert">upsert</option><option value="clear">clear</option>
+                            <input className="wf-input text-sm" value={write.dataset} onChange={e => updateWrite({ dataset: e.target.value })} placeholder={t('wiz.pageWrite.dataset')} aria-label={t('wiz.pageWrite.dataset')} />
+                            <select className="wf-select text-sm" value={write.operation} onChange={e => updateWrite({ operation: e.target.value as typeof write.operation })} aria-label={t('wiz.pageWrite.operation')}>
+                              <option value="replace">{t('wiz.pageWrite.op.replace')}</option><option value="append">{t('wiz.pageWrite.op.append')}</option><option value="upsert">{t('wiz.pageWrite.op.upsert')}</option><option value="clear">{t('wiz.pageWrite.op.clear')}</option>
                             </select>
-                            <input className="wf-input text-sm" disabled={write.operation === 'clear'} value={write.value_from} onChange={e => updateWrite({ value_from: e.target.value })} placeholder={i > 0 ? `steps.${steps[i - 1].name}.data` : 'trigger'} aria-label="value_from" />
+                            <input className="wf-input text-sm" disabled={write.operation === 'clear'} value={write.value_from} onChange={e => updateWrite({ value_from: e.target.value })} placeholder={i > 0 ? `steps.${steps[i - 1].name}.data` : t('wiz.pageWrite.triggerSource')} aria-label="value_from" />
                             <button type="button" className="wf-icon-btn" onClick={() => setConfig({ ...config, writes: config.writes.filter((_, index) => index !== writeIndex) })}><X size={13} /></button>
                           </div>
                         );
@@ -4113,12 +4120,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       )}
                       {pendingChild && (
                         <p className="text-2xs text-ghost mt-2">
-                          {t('wiz.subWorkflowBundleNote', String(pendingChild.steps.length))}
+                          {tp('wiz.subWorkflowBundleNote', pendingChild.steps.length)}
                         </p>
                       )}
                       {selected && (
                         <p className="text-2xs text-ghost mt-2">
-                          {t('wiz.subWorkflowSelected', selected.name, String(selected.step_count))}
+                          {tp('wiz.subWorkflowSelected', selected.step_count, selected.name)}
                         </p>
                       )}
                       <ChildWorkflowVariablesEditor
@@ -4258,8 +4265,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           onChange={e => updateStep(i, { prompt_template: e.target.value })}
                           aria-label={t('wiz.promptLabel')}
                           placeholder={i === 0
-                            ? 'Prompt template... ex: Analyse le bug {{issue.title}}. Trouve la cause racine.'
-                            : `Prompt template... ex: Voici l'analyse : {{previous_step.output}}. Ecris le correctif.`
+                            ? t('wiz.promptPlaceholderFirst')
+                            : t('wiz.promptPlaceholderNext')
                           }
                         />
                       </MarkdownEditor>
@@ -4448,13 +4455,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       </span>
                       <span className="wf-agent-context-badges">
                         {(step.skill_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextSkillsCount', String(step.skill_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextSkillsCount', step.skill_ids?.length ?? 0)}</span>
                         )}
                         {(step.profile_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextProfilesCount', String(step.profile_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextProfilesCount', step.profile_ids?.length ?? 0)}</span>
                         )}
                         {(step.directive_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextDirectivesCount', String(step.directive_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextDirectivesCount', step.directive_ids?.length ?? 0)}</span>
                         )}
                         {(step.skill_ids?.length ?? 0) === 0
                           && (step.profile_ids?.length ?? 0) === 0
@@ -4593,7 +4600,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                               onChange={e => updateStep(i, {
                                 agent_settings: { ...step.agent_settings, max_tokens: e.target.value ? parseInt(e.target.value) : null }
                               })}
-                              placeholder="ex: 16000"
+                              placeholder={t('wiz.maxTokensPlaceholder')}
                               aria-label={t('wiz.maxTokens')}
                             />
                           </div>
@@ -4893,8 +4900,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             disabled={!step.retry}
                             aria-label={t('wiz.retry')}
                           >
-                            <option value="exponential">exponential</option>
-                            <option value="fixed">fixed</option>
+                            <option value="exponential">{t('wiz.backoff.exponential')}</option>
+                            <option value="fixed">{t('wiz.backoff.fixed')}</option>
                           </select>
                         </div>
                       </div>
@@ -4924,7 +4931,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             <button
                               className="wf-icon-btn"
                               onClick={() => removeCondition(i, j)}
-                              aria-label="Remove condition"
+                              aria-label={t('wiz.removeCondition')}
                               title={t('wiz.removeCondition')}
                             >
                               <X size={10} />
@@ -4989,9 +4996,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       {(step.on_result ?? []).length === 0 && (
                         <div className="flex-row gap-2 mt-2 flex-wrap">
                           <button className="wf-add-step-btn wf-add-step-btn-inline" onClick={() => addCondition(i)}>
-                            <Plus size={10} /> Condition custom
+                            <Plus size={10} /> {t('wiz.conditionCustom')}
                           </button>
-                          <span className="text-2xs text-ghost" style={{ alignSelf: 'center' }}>ou :</span>
+                          <span className="text-2xs text-ghost" style={{ alignSelf: 'center' }}>{t('wiz.or')}</span>
                           <button
                             className="wf-add-step-btn wf-add-step-btn-preset"
                             onClick={() => updateStep(i, { on_result: [{ contains: 'NO_RESULTS', action: { type: 'Stop' } }] })}
@@ -4999,7 +5006,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         </div>
                       )}
                       <p className="text-2xs text-ghost" style={{ margin: '4px 0 0' }}>
-                        L'agent recevra l'instruction de terminer par <code className="text-accent" style={{ opacity: 0.4 }}>[SIGNAL: mot-cle]</code> en derniere ligne.
+                        {t('wiz.signalHint.before')} <code className="text-accent" style={{ opacity: 0.4 }}>[SIGNAL: {t('wiz.signalKeyword')}]</code> {t('wiz.signalHint.after')}
                       </p>
                     </div>
                   </div>
@@ -5122,7 +5129,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         rows={3}
                         value={rb.notify_config?.body_template ?? ''}
                         onChange={e => updateRb({ notify_config: { ...rb.notify_config ?? { url: '', method: 'POST', headers: {}, body_template: '' }, body_template: e.target.value } })}
-                        placeholder={`{"text": "🚨 Workflow ${name || 'X'} échoué : {{failed_step.name}} — {{failed_step.output}}"}`}
+                        placeholder={t('wiz.notifyFailureBodyPlaceholder', name || 'X')}
                         aria-label={t('wiz.notifyBody')}
                       />
                     </>
@@ -5384,7 +5391,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   style={{ width: 90 }}
                   value={concurrencyLimit}
                   onChange={e => setConcurrencyLimit(e.target.value)}
-                  placeholder="illimite"
+                  placeholder={t('wiz.concurrencyPlaceholder')}
                   aria-label={t('wiz.concurrency')}
                 />
                 <label className="wf-label" style={{ marginTop: 8 }}>{t('wiz.concurrencyKey')}</label>
@@ -5487,17 +5494,17 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       {/* Step: Summary (last step in both modes) */}
       {wizardStep === lastStep && (
         <div>
-          <div className="wf-summary-row"><span className="wf-summary-label">Nom</span> {name}</div>
-          <div className="wf-summary-row"><span className="wf-summary-label">Projet</span> {projects.find(p => p.id === projectId)?.name ?? 'Aucun'}</div>
+          <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.name')}</span> {name}</div>
+          <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.project')}</span> {projects.find(p => p.id === projectId)?.name ?? t('wiz.summary.noProject')}</div>
           <div className="wf-summary-row">
-            <span className="wf-summary-label">Trigger</span>
+            <span className="wf-summary-label">{t('wiz.summary.trigger')}</span>
             {triggerType === 'Cron' ? `${cronHumanLabel()} (${buildCronExpr()}${cronTimezone.trim() ? `, ${cronTimezone.trim()}` : `, ${t('wiz.timezoneKronn')}`})`
-              : triggerType === 'Tracker' ? `Tracker: ${trackerOwner}/${trackerRepo}`
-              : triggerType === 'Watch' ? `Watch: ${watchDraft.interval}${watchDraft.timezone.trim() ? ` (${watchDraft.timezone.trim()})` : ` (${t('wiz.timezoneKronn')})`}`
-              : 'Manuel'}
+              : triggerType === 'Tracker' ? t('wiz.summary.tracker', trackerOwner, trackerRepo)
+              : triggerType === 'Watch' ? `${t('wiz.summary.watch', watchDraft.interval)}${watchDraft.timezone.trim() ? ` (${watchDraft.timezone.trim()})` : ` (${t('wiz.timezoneKronn')})`}`
+              : t('wiz.summary.manual')}
           </div>
           {concurrencyLimit && (
-            <div className="wf-summary-row"><span className="wf-summary-label">Concurrence</span> max {concurrencyLimit} runs</div>
+            <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.concurrency')}</span> {tp('wiz.summary.concurrencyValue', Number(concurrencyLimit))}</div>
           )}
           {concurrencyKey.trim() && (
             <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.concurrencyKey')}</span> <code>{concurrencyKey.trim()}</code></div>
@@ -5515,7 +5522,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               ? <AccessLevelControl target={{ scope: 'workflow', id: editWorkflow.id }} />
               : <span>{t('access.wizard.afterSave')}</span>}
           </div>
-          <div className="wf-summary-row"><span className="wf-summary-label">Steps</span> {steps.length}</div>
+          <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.steps')}</span> {steps.length}</div>
           {steps.map((s, i) => {
             const typeKind = s.step_type?.type ?? 'Agent';
             const typeLabel = typeKind === 'ApiCall' ? 'API'
@@ -5627,23 +5634,23 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             ? <span className="text-dim text-xs"> ({(() => {
                                 const p = s.json_data_payload;
                                 if (p === null || p === undefined) return t('wiz.jsonDataMissingPayload');
-                                if (Array.isArray(p)) return t('wiz.jsonDataSummaryArray', p.length);
-                                if (typeof p === 'object') return t('wiz.jsonDataSummaryObject', Object.keys(p as object).length);
+                                if (Array.isArray(p)) return tp('wiz.jsonDataSummaryArray', p.length);
+                                if (typeof p === 'object') return tp('wiz.jsonDataSummaryObject', Object.keys(p as object).length);
                                 return t('wiz.jsonDataSummaryScalar');
                               })()})</span>
                             : isCollectData
-                              ? <span className="text-dim text-xs"> ({t('wiz.collectApiSourcesCount', s.collect_api_data?.sources.length ?? 0)})</span>
+                              ? <span className="text-dim text-xs"> ({tp('wiz.collectApiSourcesCount', s.collect_api_data?.sources.length ?? 0)})</span>
                               : isTransformData
-                                ? <span className="text-dim text-xs"> ({s.transform_data?.fields.length ?? 0} fields)</span>
+                                ? <span className="text-dim text-xs"> ({tp('wiz.summary.fields', s.transform_data?.fields.length ?? 0)})</span>
                             : typeKind === 'Agent' ? <> ({AGENT_LABELS[s.agent] ?? s.agent})</>
                             : isPublishPage ? <span className="text-dim text-xs"> ({availablePages.find(page => page.id === s.page_publish?.page_id)?.title ?? t('wiz.publishPagePickerEmpty')})</span>
                             : null
               }
               {s.description && <span className="text-faint text-xs" style={{ fontStyle: 'italic' }}> &mdash; {s.description}</span>}
-              {s.on_result && s.on_result.length > 0 && <span className="text-dim text-xs"> [{s.on_result.length} condition{s.on_result.length > 1 ? 's' : ''}]</span>}
-              {s.retry && <span className="text-dim text-xs"> [retry x{s.retry.max_retries}]</span>}
-              {s.stall_timeout_secs && <span className="text-dim text-xs"> [timeout {s.stall_timeout_secs}s]</span>}
-              {s.delay_after_secs && <span className="text-dim text-xs"> [delai {s.delay_after_secs}s]</span>}
+              {s.on_result && s.on_result.length > 0 && <span className="text-dim text-xs"> [{tp('wiz.summary.conditions', s.on_result.length)}]</span>}
+              {s.retry && <span className="text-dim text-xs"> [{t('wiz.summary.retry', s.retry.max_retries)}]</span>}
+              {s.stall_timeout_secs && <span className="text-dim text-xs"> [{t('wiz.summary.timeout', s.stall_timeout_secs)}]</span>}
+              {s.delay_after_secs && <span className="text-dim text-xs"> [{t('wiz.summary.delay', s.delay_after_secs)}]</span>}
             </div>
             );
           })}
@@ -5660,7 +5667,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           )}
           {(wsHookAfterCreate || wsHookBeforeRun || wsHookAfterRun || wsHookBeforeRemove) && (
             <div className="wf-summary-row">
-              <span className="wf-summary-label">Hooks</span>
+              <span className="wf-summary-label">{t('wiz.summary.hooks')}</span>
               {[
                 wsHookAfterCreate && 'after_create',
                 wsHookBeforeRun && 'before_run',

@@ -11,7 +11,7 @@ import { expectFocusKeptIn } from '../../test/dialogFocus';
 
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length ? `${key} ${args.map(String).join(' ')}` : key,
   }),

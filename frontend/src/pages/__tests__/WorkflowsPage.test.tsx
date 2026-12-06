@@ -2147,7 +2147,7 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     expect(mockWorkflowsApi.stepArtifactCount).toHaveBeenCalledWith('wf-games', 'run-7');
     const text = String((confirm.mock.calls[0] as unknown[])[0]);
     expect(text).toContain('fichiers de travail');
-    expect(text).toContain('3 Artifact(s) de la bibliothèque');
+    expect(text).toContain('3 Artifacts de la bibliothèque');
     // Refused: nothing deleted.
     expect(mockWorkflowsApi.deleteRun).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
@@ -2176,7 +2176,7 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     await waitFor(() => expect(mockWorkflowsApi.deleteAllRuns).toHaveBeenCalledWith('wf-games'));
     expect(mockWorkflowsApi.stepArtifactCount).toHaveBeenCalledWith('wf-games');
     const text = String((confirm.mock.calls[0] as unknown[])[0]);
-    expect(text).toContain('5 Artifact(s) de la bibliothèque');
+    expect(text).toContain('5 Artifacts de la bibliothèque');
     vi.unstubAllGlobals();
   });
 
@@ -2248,7 +2248,7 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     const items = await openWorkflowMenu(workflow, summary);
     await act(async () => { fireEvent.click(items[items.length - 1]); });
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('4 run(s) et 2 Artifact(s) de la bibliothèque supprimés avec lui ; leurs discussions restent');
+    expect(dialog).toHaveTextContent('4 runs et 2 Artifacts de la bibliothèque supprimés avec lui ; leurs discussions restent');
     expect(mockWorkflowsApi.delete).not.toHaveBeenCalled();
   });
 });
@@ -3325,7 +3325,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       summary: 'created by Codex', enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [],
     }]);
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
-    expect(await screen.findByTestId('auto-disabled-banner')).toHaveTextContent('1 workflow(s)');
+    expect(await screen.findByTestId('auto-disabled-banner')).toHaveTextContent('1 workflow a été modifié');
     expect(screen.getByTestId('auto-disabled-badge')).toHaveTextContent('Créé par un agent');
     // KT-2127 — lines awaiting approval show on the card, enabled or not.
     expect(screen.getByTestId('pending-approval-badge')).toHaveTextContent("2 lignes en attente d'approbation");

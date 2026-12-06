@@ -18,6 +18,8 @@ import type {
 } from '../../lib/workflow-quick-start';
 import { filterQuickStart, quickStartStepsPreview } from '../../lib/workflow-quick-start';
 import { IconButton } from '../ui/IconButton';
+import { useT } from '../../lib/I18nContext';
+import { usePlural } from '../settings/usePlural';
 
 export interface WorkflowQuickStartPickerProps {
   /** Pre-built catalogue from `buildQuickStartCatalogue`. */
@@ -58,6 +60,7 @@ export function WorkflowQuickStartPicker({
   onApply,
   t,
 }: WorkflowQuickStartPickerProps) {
+  const tp = usePlural(t);
   // Picker is hidden during edit — the user already committed. Avoids
   // accidentally clobbering a careful manual config with one stray click.
   const [open, setOpen] = useState(false);
@@ -102,7 +105,7 @@ export function WorkflowQuickStartPicker({
         title={disabled ? disabledReason : undefined}
       >
         <Sparkles size={12} />
-        <span>{t('wiz.quickstart.toggle', entries.length)}</span>
+        <span>{tp('wiz.quickstart.toggle', entries.length)}</span>
         <ChevronRight size={10} className="wf-chevron" />
       </button>
     );
@@ -197,6 +200,13 @@ export function WorkflowQuickStartPicker({
   );
 }
 
+/** The adapters write a reason as `requires plugin: <slug>`; show it in the
+ *  UI language, and keep the raw text only for a reason this does not know. */
+function reasonLabel(reason: string, t: WorkflowQuickStartPickerProps['t']): string {
+  const plugin = /^requires plugin: (.+)$/.exec(reason);
+  return plugin ? t('wiz.quickstart.reason.requiresPlugin', plugin[1]) : reason;
+}
+
 interface QuickStartRowProps {
   entry: UnifiedQuickStart;
   onApply: (entry: UnifiedQuickStart) => void;
@@ -204,6 +214,7 @@ interface QuickStartRowProps {
 }
 
 function QuickStartRow({ entry, onApply, t }: QuickStartRowProps) {
+  const { tp } = useT();
   const stepNames = quickStartStepsPreview(entry, 4);
   return (
     <li
@@ -243,7 +254,7 @@ function QuickStartRow({ entry, onApply, t }: QuickStartRowProps) {
 
       <div className="wf-quickstart-row-meta">
         <span className="wf-quickstart-steps-count">
-          {t('wiz.quickstart.stepsCount', entry.stepsCount)}
+          {tp('wiz.quickstart.stepsCount', entry.stepsCount)}
         </span>
         {entry.badges.map(b => (
           <span key={b} className="wf-quickstart-row-tag">{b}</span>
@@ -257,7 +268,7 @@ function QuickStartRow({ entry, onApply, t }: QuickStartRowProps) {
 
       {!entry.applicable && entry.notApplicableReason && (
         <p className="wf-quickstart-row-warning">
-          {t('wiz.quickstart.notApplicable', entry.notApplicableReason)}
+          {t('wiz.quickstart.notApplicable', reasonLabel(entry.notApplicableReason, t))}
         </p>
       )}
 

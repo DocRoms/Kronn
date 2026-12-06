@@ -95,7 +95,7 @@ describe('AutoDisabledReview', () => {
     fireEvent.click(screen.getByText('wf.autoDisabled.details'));
     fireEvent.click(screen.getByText('wf.autoDisabled.reenableAll'));
     await waitFor(() => expect(onReenable).toHaveBeenCalledWith(['wf-manual', 'wf-cron']));
-    expect(confirmSpy).toHaveBeenCalledWith('wf.autoDisabled.confirmAllScheduled|2|1');
+    expect(confirmSpy).toHaveBeenCalledWith('wf.autoDisabled.confirmAllScheduled|wf.autoDisabled.confirmAllScheduled.n0|2|wf.autoDisabled.confirmAllScheduled.n1|1');
   });
   describe('lines awaiting approval (KT-2127)', () => {
     const line = (over: Partial<PendingApprovalLine>): PendingApprovalLine => ({

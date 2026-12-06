@@ -36,7 +36,7 @@ export function ThreadNotices({
   discussionId = null, messageRevision, onRevealMessage, agent, testMode, loadError, reconnecting,
   agentDisabled, readiness, unaudited, auditRunning, className,
 }: ThreadNoticesProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { questions, pendingCount } = useDiscussionQuestions(discussionId);
   useEffect(() => {
     if (discussionId) refreshDiscussionQuestions(discussionId);
@@ -69,7 +69,7 @@ export function ThreadNotices({
     notices.push({
       id: 'pendingQuestions',
       testId: 'disc-question-banner',
-      title: t('disc.question.bannerPending', pendingCount),
+      title: tp('disc.question.bannerPending', pendingCount),
       content: first ? <span className="thread-notice-question">{first.question}</span> : null,
       action: first && onRevealMessage ? {
         label: t('disc.question.bannerGo'),

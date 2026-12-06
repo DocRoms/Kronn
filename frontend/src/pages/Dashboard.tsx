@@ -281,7 +281,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       // discussion had steps succeed: those are being validated, only the
       // failed ones are left to resume. Without one, validation was skipped.
       toast(
-        t(msg.discussion_id ? 'audit.finishedPartialToast' : 'audit.finishedWarnToast', projName, warned),
+        tp(msg.discussion_id ? 'audit.finishedPartialToast' : 'audit.finishedWarnToast', msg.warned_steps.length, projName, warned),
         'warning',
       );
     }
@@ -825,7 +825,7 @@ export function Dashboard({ onReset }: DashboardProps) {
           >
             <div className="dash-modal-header">
               <h3 id="bootstrap-modal-title" className="dash-modal-title">{t('projects.bootstrap')}</h3>
-              <button onClick={() => setShowBootstrap(false)} className="dash-modal-close" aria-label="Close">
+              <button onClick={() => setShowBootstrap(false)} className="dash-modal-close" aria-label={t('common.close')}>
                 <X size={16} />
               </button>
             </div>
@@ -837,7 +837,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                 data-tour-id="tab-bootstrap"
               >
                 <Rocket size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                Bootstrap
+                {t('projects.bootstrapTab')}
               </button>
               <button
                 onClick={() => setNewProjectMode('clone')}
@@ -1130,7 +1130,7 @@ export function Dashboard({ onReset }: DashboardProps) {
 
                 {discoverSources.length > 0 && (
                   <div className="dash-discover-summary">
-                    {t('projects.clone.discovered').replace('{0}', String(discoveredRepos.length)).replace('{1}', discoverSources.join(', '))}
+                    {tp('projects.clone.discovered', discoveredRepos.length, discoverSources.join(', '))}
                   </div>
                 )}
 

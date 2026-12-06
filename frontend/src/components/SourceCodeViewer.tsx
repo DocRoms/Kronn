@@ -78,7 +78,7 @@ interface SearchResult {
 const EMPTY_SEARCH_RESULTS = new Map<string, number>();
 const HTML_FILE_PATH = /\.html?$/i;
 function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCommit, onPathChange }: SourceCodeViewerProps) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [tree, setTree] = useState<SourceFileNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [contentResult, setContentResult] = useState<ContentResult | null>(null);
@@ -576,13 +576,13 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
             {totalMatches > 0 ? (
               <>
                 <span>{globalMatchPosition} / {totalMatches}</span>
-                <span>{t('projects.source.filesCount', searchResults.size)}</span>
+                <span>{tp('projects.source.filesCount', searchResults.size)}</span>
                 {totalMatches > 1 && (
                   <span className="source-search-nav">
-                    <button type="button" onClick={goToPreviousMatch} title="Shift+Enter">
+                    <button type="button" onClick={goToPreviousMatch} title={t('ui.key.shiftEnter')}>
                       <ChevronUp size={10} />
                     </button>
-                    <button type="button" onClick={goToNextMatch} title="Enter">
+                    <button type="button" onClick={goToNextMatch} title={t('ui.key.enter')}>
                       <ChevronDown size={10} />
                     </button>
                   </span>
@@ -988,8 +988,8 @@ function SourceTreeNode({
       <FileCode2 size={12} />
       <span>{node.name}</span>
       {node.git_ignored && (
-        <span className="source-ignored" title="Git ignored">
-          ignored
+        <span className="source-ignored" title={t('source.gitIgnoredTitle')}>
+          {t('source.ignored')}
         </span>
       )}
       {matches > 0 && <span className="source-match-count">{matches}</span>}

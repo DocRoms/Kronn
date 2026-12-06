@@ -188,6 +188,16 @@ adds, never by regenerating the file.
   size), `breakpoint` +8 (`@container` widths); the nested rules of
   `styles/neon.css` add nothing.
 
+## KT-1914 — the literal-string baseline is empty
+
+The last 232 reports of `ui-guards/no-literal-ui-string` (34 files, French and
+English, plus the strings the guard cannot see: a model-picker reason, the
+Custom API tile, « Signoff », the browser's own « Choose File ») moved to the
+four locale files. The rule has no entry left in `eslint-suppressions.json`
+and fails at `error` level in `pnpm lint`: a new hard-coded string is a
+failing lint, not a baseline entry. `uiGuardsLint.test.ts` fails if an entry
+comes back.
+
 ## Measured before blocking (2026-11-22, base 428316a53)
 
 Each guard was run on the whole of `frontend/src` and its hits reviewed. The

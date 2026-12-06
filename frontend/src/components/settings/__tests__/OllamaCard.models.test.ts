@@ -101,17 +101,18 @@ describe('suggestedModelsFor — MLX only where the backend says it runs', () =>
 describe('every key of the download and update surface exists in all locales', () => {
   it('has the fold summary, the update action, its hint and the library verdicts', () => {
     const keys = [
-      'ollama.pullSummarySuggestions', 'ollama.pullSummaryActive', 'ollama.pullSummaryUpdates',
-      'ollama.updateButton', 'ollama.updateFor', 'ollama.updateHint',
+      'ollama.pullSummarySuggestions.one', 'ollama.pullSummarySuggestions.other', 'ollama.pullSummaryActive.one', 'ollama.pullSummaryActive.other',
+      'ollama.pullSummaryUpdates.one', 'ollama.pullSummaryUpdates.other', 'ollama.updateButton', 'ollama.updateFor', 'ollama.updateHint',
       'ollama.fresh.update_available', 'ollama.fresh.up_to_date', 'ollama.fresh.unknown',
       'ollama.fresh.unknownHint',
     ];
     for (const loc of ['fr', 'en', 'es', 'zh'] as const) {
       const dict = dictionaries[loc] as Record<string, string>;
       for (const key of keys) expect(dict[key], `${loc}: missing ${key}`).toBeTruthy();
-      expect(dict['ollama.pullSummarySuggestions'], loc).toContain('{0}');
-      expect(dict['ollama.pullSummaryActive'], loc).toContain('{0}');
-      expect(dict['ollama.pullSummaryUpdates'], loc).toContain('{0}');
+      for (const base of ['ollama.pullSummarySuggestions', 'ollama.pullSummaryActive', 'ollama.pullSummaryUpdates']) {
+        expect(dict[`${base}.one`], loc).toContain('{0}');
+        expect(dict[`${base}.other`], loc).toContain('{0}');
+      }
       expect(dict['ollama.updateFor'], loc).toContain('{0}');
     }
   });

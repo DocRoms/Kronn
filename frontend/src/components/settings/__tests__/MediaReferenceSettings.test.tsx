@@ -34,12 +34,12 @@ describe('model reference settings', () => {
     await screen.findByText('media.references.unknown');
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
-    await screen.findByText('media.references.effective:3');
+    await screen.findByText('media.references.effective.other:3');
     expect(api.setReferenceLimit).toHaveBeenCalledWith({ connection_id: 'conn', model: 'model-a', modality: 'image', max_input_references: 3 });
     api.setReferenceLimit.mockResolvedValue(envelope(0, 0));
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
-    await screen.findByText('media.references.effective:0');
+    await screen.findByText('media.references.effective.one:0');
     api.setReferenceLimit.mockResolvedValue(envelope(null));
     fireEvent.change(screen.getByLabelText('media.references.limit'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));

@@ -155,7 +155,7 @@ describe('OllamaCard — 4-state rendering', () => {
     expect(screen.getAllByText(/llama3\.2:latest/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/qwen2\.5-coder:14b/).length).toBeGreaterThan(0);
     // Status line carries the count via the i18n template.
-    expect(document.body.textContent).toMatch(/2 ollama\.models/);
+    expect(document.body.textContent).toMatch(/ollama\.models\.other\(2\)/);
   });
 });
 
@@ -496,7 +496,7 @@ describe('OllamaCard — download block fold (KT-930)', () => {
     await mountCard();
 
     expect(downloadBlock().open).toBe(false);
-    expect(downloadBlock()).toHaveTextContent(`ollama.pullSummarySuggestions(${SUGGESTED_MODELS.length})`);
+    expect(downloadBlock()).toHaveTextContent(`ollama.pullSummarySuggestions.other(${SUGGESTED_MODELS.length})`);
     expect(downloadBlock()).not.toHaveTextContent('ollama.pullSummaryActive');
   });
 
@@ -570,7 +570,7 @@ describe('OllamaCard — download block fold (KT-930)', () => {
     // The progress lives outside the foldable block, not merely un-hidden by it.
     expect(downloadBlock().contains(screen.getByText(/1 MB.*4 MB.*25%/))).toBe(false);
     expect(screen.getByRole('button', { name: 'ollama.pullCancel' })).toBeTruthy();
-    expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryActive(1)');
+    expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryActive.one(1)');
     await act(async () => resolvePull());
   });
 
@@ -762,7 +762,7 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'update_available'], ['gemma4:12b-mlx', 'update_available']]));
     await mountCard();
 
-    await waitFor(() => expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryUpdates(2)'));
+    await waitFor(() => expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryUpdates.other(2)'));
     expect(downloadBlock().open).toBe(false);
   });
 

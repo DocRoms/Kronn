@@ -13,13 +13,15 @@ import { useEffect, useState } from 'react';
 import { telemetry } from '../lib/api';
 import { compactTokens } from '../lib/tokenFormat';
 import type { DiscussionTokenCost as Cost } from '../types/generated';
+import { usePlural } from './settings/usePlural';
 
 interface Props {
   discussionId: string;
-  t: (key: string, ...args: string[]) => string;
+  t: (key: string, ...args: (string | number)[]) => string;
 }
 
 export function DiscussionTokenCost({ discussionId, t }: Props) {
+  const tp = usePlural(t);
   const [cost, setCost] = useState<Cost | null>(null);
 
   useEffect(() => {
@@ -84,10 +86,10 @@ export function DiscussionTokenCost({ discussionId, t }: Props) {
           {split && !splitCoversAll && (
             <span className="disc-token-cost-partial" data-testid="disc-token-cost-split-partial">
               {' '}
-              {t(
+              {tp(
                 'disc.tokenCostInAppSplitPartial',
-                String(split.messages),
-                String(cost.in_app_messages),
+                cost.in_app_messages,
+                split.messages,
               )}
             </span>
           )}
@@ -107,10 +109,10 @@ export function DiscussionTokenCost({ discussionId, t }: Props) {
             {cost.cli_sessions_unmeasured > 0 && (
               <span className="disc-token-cost-partial">
                 {' '}
-                {t(
+                {tp(
                   'disc.tokenCostPartial',
-                  String(cost.cli_sessions_measured),
-                  String(cost.cli_sessions),
+                  cost.cli_sessions,
+                  cost.cli_sessions_measured,
                 )}
               </span>
             )}

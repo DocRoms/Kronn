@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Loader2, MessageSquare, X } from 'lucide-react';
 import { highlightLine, languageForPath, parseDiffLines, type DiffLine } from '../lib/diff-syntax';
+import { usePlural } from './settings/usePlural';
 
 interface Props {
   path: string;
@@ -41,6 +42,7 @@ interface SelectionRange {
  * visualisation when its Git-diff mode is added. */
 export function GitDiffViewer({ path, content, loading, className = '', onCommentSelection, t }: Props) {
   const translate = t ?? ((key: string) => key);
+  const tp = usePlural(translate);
   const [rawRange, setRawRange] = useState<SelectionRange | null>(null);
   const range = rawRange && rawRange.forPath === path && rawRange.forContent === content ? rawRange : null;
 
@@ -117,7 +119,7 @@ export function GitDiffViewer({ path, content, loading, className = '', onCommen
         selectedIndexes ? (
           <div className="git-diff-selection-bar" role="toolbar">
             <span>
-              {translate('git.diffSelectionCount', selectedIndexes.hi - selectedIndexes.lo + 1)}
+              {tp('git.diffSelectionCount', selectedIndexes.hi - selectedIndexes.lo + 1)}
               {range?.truncated && ` · ${translate('git.diffSelectionTruncated')}`}
             </span>
             <button type="button" className="git-small-btn" onClick={confirmSelection}>

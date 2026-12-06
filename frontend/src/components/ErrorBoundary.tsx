@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ReactNode, ErrorInfo } from 'react';
 import { finishBootScreen } from '../lib/bootScreen';
+import { getUILocale, t } from '../lib/i18n';
 
 interface Props {
   children: ReactNode;
@@ -16,6 +17,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   fr: 'Une erreur est survenue.',
   en: 'Something went wrong.',
   es: 'Algo salió mal.',
+  zh: '出错了。',
 };
 
 function getErrorMessage(): string {
@@ -24,6 +26,13 @@ function getErrorMessage(): string {
     if (stored && stored in ERROR_MESSAGES) return ERROR_MESSAGES[stored];
   } catch { /* ignore */ }
   return ERROR_MESSAGES.fr;
+}
+
+/** The boundary sits above the provider: read the stored locale, and keep the
+ *  English word when its dictionary is not loaded yet (`t` returns the key). */
+function label(key: string, fallback: string): string {
+  const text = t(getUILocale(), key);
+  return text === key ? fallback : text;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -68,7 +77,7 @@ export class ErrorBoundary extends Component<Props, State> {
               fontFamily: 'JetBrains Mono, monospace', fontSize: 12,
             }}
           >
-            Retry
+            {label('errorBoundary.retry', 'Retry')}
           </button>
         </div>
       );
@@ -83,7 +92,7 @@ export class ErrorBoundary extends Component<Props, State> {
           {this.state.error.message}
         </pre>
         <button onClick={() => window.location.reload()} style={{ padding: '8px 16px', cursor: 'pointer', background: 'var(--kr-accent)', color: 'var(--kr-text-on-accent)', border: 'none', borderRadius: 4, fontFamily: 'JetBrains Mono, monospace' }}>
-          Reload
+          {label('errorBoundary.reload', 'Reload')}
         </button>
       </div>
     );

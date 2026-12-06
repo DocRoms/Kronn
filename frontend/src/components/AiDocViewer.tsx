@@ -70,7 +70,7 @@ interface DocSearchResult {
 const EMPTY_DOC_SEARCH_RESULTS = new Map<string, number>();
 
 function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, banner, staleSections, onOpenDocState }: AiDocViewerProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [tree, setTree] = useState<AiFileNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [contentResult, setContentResult] = useState<DocContentResult | null>(null);
@@ -450,7 +450,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
                     {globalPosition.current} / {globalPosition.total}
                   </span>
                   <span className="aidoc-search-files-count">
-                    ({filesWithMatches.length} {filesWithMatches.length > 1 ? t('projects.docAi.files') : t('projects.docAi.file')})
+                    ({tp('projects.docAi.files', filesWithMatches.length)})
                   </span>
                 </>
               ) : (
@@ -458,10 +458,10 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
               )}
               {globalPosition.total > 1 && (
                 <div className="aidoc-search-nav">
-                  <button onClick={goPrev} className="aidoc-nav-btn" title="Shift+Enter">
+                  <button onClick={goPrev} className="aidoc-nav-btn" title={t('ui.key.shiftEnter')}>
                     <ChevronUp size={10} />
                   </button>
-                  <button onClick={goNext} className="aidoc-nav-btn" title="Enter">
+                  <button onClick={goNext} className="aidoc-nav-btn" title={t('ui.key.enter')}>
                     <ChevronDown size={10} />
                   </button>
                 </div>

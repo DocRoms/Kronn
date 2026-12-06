@@ -90,7 +90,7 @@ describe('RecoveryRestorePanel', () => {
     fireEvent.click(screen.getByTestId('recovery-restore-submit'));
     await waitFor(() => expect(config.reencryptImported).toHaveBeenCalledWith('source pass', undefined));
     expect(config.restoreRecovery).not.toHaveBeenCalled();
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('mcp.recovery.reencrypted:2', 'success'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('mcp.recovery.reencrypted.other:2', 'success'));
     expect(onRestored).toHaveBeenCalled();
   });
 
@@ -101,12 +101,12 @@ describe('RecoveryRestorePanel', () => {
     render(<RecoveryRestorePanel toast={toast} t={tt} onRestored={onRestored} lockedFileRows={4} />);
     await waitFor(() => expect(screen.getByText('mcp.recovery.reencryptCta')).toBeTruthy());
     fireEvent.click(screen.getByTestId('recovery-restore-cta'));
-    expect(screen.getByTestId('recovery-locked-files-hint').textContent).toContain('lockedFilesHint:4');
+    expect(screen.getByTestId('recovery-locked-files-hint').textContent).toContain('lockedFilesHint.other:4');
     fireEvent.change(screen.getByTestId('recovery-restore-passphrase'), { target: { value: 'old pass' } });
     await waitFor(() => expect((screen.getByTestId('recovery-restore-submit') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('recovery-restore-submit'));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('mcp.recovery.reencrypted:3', 'success'));
-    expect(toast).toHaveBeenCalledWith('mcp.recovery.stillWaiting:1', 'error');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('mcp.recovery.reencrypted.other:3', 'success'));
+    expect(toast).toHaveBeenCalledWith('mcp.recovery.stillWaiting.one:1', 'error');
   });
 
   it('mode restore never asks the backend and starts open when asked', async () => {

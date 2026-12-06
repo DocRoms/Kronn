@@ -41,7 +41,7 @@ const MessagePreview = memo(function MessagePreview(message: DiscussionMonitorMe
 const DiscussionTile = memo(function DiscussionTile({ id, item, error, selected, onSelect }: {
   id: string; item?: DiscussionMonitorItem; error: boolean; selected: boolean; onSelect: (id: string) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const scroll = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const preview = item?.preview;
@@ -74,7 +74,7 @@ const DiscussionTile = memo(function DiscussionTile({ id, item, error, selected,
       {total > 0 ? <>
         <span>{t('disc.mosaic.plan', plan.done, total)}</span>
         <progress value={plan.done} max={total} aria-label={t('disc.mosaic.plan', plan.done, total)} />
-        <span>{t('disc.mosaic.planDetails', plan.in_progress, plan.ready, plan.blocked, plan.ideas)}</span>
+        <span>{t('disc.mosaic.planDetails', tp('disc.mosaic.planDetails.n0', plan.in_progress), tp('disc.mosaic.planDetails.n1', plan.ready), tp('disc.mosaic.planDetails.n2', plan.blocked), tp('disc.mosaic.planDetails.n3', plan.ideas))}</span>
       </> : <span>{t('disc.mosaic.noPlan')}</span>}
       {plan.awaiting_merge > 0 && <span>{t('disc.mosaic.awaitingMerge', plan.awaiting_merge)}</span>}
       {plan.later > 0 && <span>{t('disc.mosaic.later', plan.later)}</span>}

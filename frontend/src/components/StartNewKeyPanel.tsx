@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { config as configApi } from '../lib/api';
 import { Button } from './ui/Button';
 import type { StartNewKeyResponse } from '../types/generated';
+import { useT } from '../lib/I18nContext';
 
 interface StartNewKeyPanelProps {
   t: (key: string, ...args: (string | number)[]) => string;
@@ -13,6 +14,7 @@ interface StartNewKeyPanelProps {
 }
 
 export function StartNewKeyPanel({ t, onDone }: StartNewKeyPanelProps) {
+  const { tp } = useT();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export function StartNewKeyPanel({ t, onDone }: StartNewKeyPanelProps) {
   if (result) {
     return (
       <div data-testid="start-new-key-done">
-        <p>{t('startNewKey.done', result.rows, result.kept_file)}</p>
+        <p>{tp('startNewKey.done', result.rows, result.kept_file)}</p>
         {result.auth_token && (
           <>
             <p>{t('authLocked.newTokenDone')}</p>

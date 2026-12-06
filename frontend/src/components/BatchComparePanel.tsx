@@ -12,6 +12,7 @@ import { useT } from '../lib/I18nContext';
 import { AgentIdentity } from './ui/AgentIdentity';
 import { agentIdentityText, type AgentIdentityModel } from './ui/agentIdentityKinds';
 import './BatchComparePanel.css';
+import { usePlural } from './settings/usePlural';
 
 interface BatchComparePanelProps {
   runId: string;
@@ -115,6 +116,7 @@ export function BatchComparePanel({
   onClose,
   t,
 }: BatchComparePanelProps) {
+  const tp = usePlural(t);
   // AgentIdentity's own words (the unknown model state) come from the locale.
   const { t: tUi, locale } = useT();
   const [columnOrder, setColumnOrder] = useState<string[]>([]);
@@ -152,7 +154,7 @@ export function BatchComparePanel({
           <span className="disc-compare-icon" aria-hidden="true"><Scale size={18} /></span>
           <div>
             <h2 id="disc-compare-title">{t('disc.compare.title')}</h2>
-            <p>{label} · {t('disc.compare.count', discussions.length)}</p>
+            <p>{label} · {tp('disc.compare.count', discussions.length)}</p>
           </div>
         </div>
         <div className="disc-compare-header-actions">

@@ -52,9 +52,9 @@ is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
 `[src: file: frontend/src/components/MessageBubble.tsx:2115-2131#MarkdownRenderContext]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2137-2209#MarkdownPre]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2213-2218#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2253-2255#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2135-2207#MarkdownPre]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2211-2216#discussionMdComponents]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2251-2253#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

@@ -35,6 +35,7 @@ vi.mock('../ModelCatalogPicker', () => ({
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) => args.length > 0 ? `${key}:${args.join('/')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}.${count === 1 ? 'one' : 'other'}:${[count, ...args].join('/')}`,
   }),
 }));
 vi.mock('../RunStatusCard', () => ({
@@ -136,7 +137,7 @@ describe('LivePageActionCard', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     const resolved = screen.getByTestId('action-card-resolved');
     expect(resolved).not.toHaveAttribute('open');
-    expect(resolved.querySelector('summary')).toHaveTextContent('disc.action.resolvedValues.one');
+    expect(resolved.querySelector('summary')).toHaveTextContent('disc.action.resolvedValues.one:1');
     // The row is named on the card, and its value is still resolved from the Page.
     expect(screen.getByTestId('action-card-row')).toHaveTextContent('KT-538');
     expect(screen.getByText(/dynamicBinding.*KT-538/)).toBeInTheDocument();

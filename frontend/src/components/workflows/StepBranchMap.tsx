@@ -7,6 +7,7 @@ import type { ModelTiersConfig, WorkflowStep } from '../../types/generated';
 import type { AgentSwitchTarget } from '../AgentSwitchPicker';
 import { agentModelLabel, stepMainAgent } from './shadowRowModel';
 import './StepShadowRows.css';
+import { usePlural } from '../settings/usePlural';
 
 interface StepBranchMapProps {
   steps: WorkflowStep[];
@@ -47,6 +48,7 @@ export function StepBranchMap({
   selectedStepIndex,
   onSelectStep,
 }: StepBranchMapProps) {
+  const tp = usePlural(t);
   const edges = computeGotoEdges(steps);
   if (steps.length === 0) return null;
 
@@ -197,7 +199,7 @@ export function StepBranchMap({
         ) : (
           <span className="wf-bm-legend-linear" data-testid="wf-bm-legend-linear">
             │ {doubledSteps > 0
-              ? t(doubledSteps === 1 ? 'wf.branchMap.linearDoubledOne' : 'wf.branchMap.linearDoubledMany', doubledSteps)
+              ? tp('wf.branchMap.linearDoubled', doubledSteps)
               : t('wf.branchMap.linear')}
           </span>
         )}

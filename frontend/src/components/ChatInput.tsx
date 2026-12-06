@@ -1806,7 +1806,7 @@ export function ChatInput({
                 {f.disk_path ? <Image size={10} className="text-accent" /> : <FileText size={10} />}
                 <span className="disc-context-file-name">{f.filename}</span>
                 {onDeleteContextFile && (
-                  <button className="disc-context-file-remove" onClick={() => onDeleteContextFile(f.id)} aria-label="Remove file">
+                  <button className="disc-context-file-remove" onClick={() => onDeleteContextFile(f.id)} aria-label={t('disc.contextFile.remove')}>
                     <X size={9} />
                   </button>
                 )}
@@ -1877,7 +1877,7 @@ export function ChatInput({
               )}
               {paidLimit !== null && paidDelegations > paidLimit && (
                 <p className="disc-delegation-hint" data-testid="delegation-paid-limit">
-                  {t('disc.delegationPaidLimit', paidLimit)}
+                  {tp('disc.delegationPaidLimit', paidLimit)}
                 </p>
               )}
               <div className="disc-delegation-actions">
@@ -2186,7 +2186,7 @@ export function ChatInput({
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingFiles}
                   label={contextFiles.length > 0
-                    ? t('disc.attachFileCount', contextFiles.length)
+                    ? tp('disc.attachFileCount', contextFiles.length)
                     : t('disc.attachFile')}
                   icon={(
                     <>
@@ -2413,7 +2413,7 @@ export function ChatInput({
                 disabled={debateAgents.length < 2}
                 onClick={handleOrchestrate}
               >
-                {t('debate.launch', debateAgents.length)}
+                {tp('debate.launch', debateAgents.length)}
               </button>
             </div>
           )}

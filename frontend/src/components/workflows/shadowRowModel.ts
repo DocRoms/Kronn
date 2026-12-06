@@ -10,6 +10,7 @@ import { skillBaseId, skillPinnedVersion } from '../../lib/automationSkills';
 import type { ModelTiersConfig, QuickPrompt, ShadowAgent, Skill, StepShadow, WorkflowStep } from '../../types/generated';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
+type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
 
 /** Whether the step reads as a block (Principal row + shadows) rather than as its single agent line. */
 export const hasShadowBlock = (step: WorkflowStep) => stepCanCarryShadows(step) && (step.shadows?.length ?? 0) > 0;
@@ -83,14 +84,14 @@ export function shadowSkillIds(step: WorkflowStep, shadow: StepShadow, names: Lo
 }
 
 /** KT-1946 — the prompt and skills the principal runs with, e.g. « PR review v8 · 3 skills ». Empty when it names neither. */
-export function stepLoadLabel(step: WorkflowStep, names: LoadNames, t: Translate): string {
+export function stepLoadLabel(step: WorkflowStep, names: LoadNames, t: Translate, tp: TranslatePlural): string {
   const parts: string[] = [];
   if (step.quick_prompt_id) {
     const name = promptName(step.quick_prompt_id, names);
     parts.push(step.quick_prompt_version ? t('wf.shadow.rows.load.promptVersion', name, step.quick_prompt_version) : t('wf.shadow.rows.load.prompt', name));
   }
   const count = new Set(stepSkillIds(step, names).map(skillBaseId)).size;
-  if (count > 0) parts.push(t(count === 1 ? 'wf.shadow.rows.load.skill' : 'wf.shadow.rows.load.skills', count));
+  if (count > 0) parts.push(tp('wf.shadow.rows.load.skills', count));
   return parts.join(' · ');
 }
 

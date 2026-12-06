@@ -86,7 +86,7 @@ describe('app router', () => {
     await boot('/projects');
 
     expect(screen.getByText('shell exploded')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recharger' })).toBeInTheDocument();
     expect(screen.queryByText(/Unexpected Application Error/)).not.toBeInTheDocument();
   });
 });

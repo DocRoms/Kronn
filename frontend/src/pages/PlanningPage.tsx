@@ -422,7 +422,7 @@ function PlanningPageView({
       setTasks(previous => previous.map(task => archived.find(item => item.id === task.id) ?? task));
       refreshTasks();
       if (selectedId && archivedIds.has(selectedId)) setSelectedId(null);
-      toast(t('collection.archiveSuccess', selected.length), 'success');
+      toast(tp('collection.archiveSuccess', selected.length), 'success');
     } catch (cause) {
       toast(t('collection.deleteError', userError(cause)), 'error');
       throw cause;

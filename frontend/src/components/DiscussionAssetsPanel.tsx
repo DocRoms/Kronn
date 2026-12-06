@@ -8,6 +8,7 @@ import { MediaGenerateForm } from './MediaGenerateForm';
 import { VideoSequenceEditor } from './VideoSequenceEditor';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import { mediaKind } from '../lib/mediaKind';
+import { usePlural } from './settings/usePlural';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 type AssetFilter = 'all' | 'images' | 'videos' | 'files' | 'pending';
@@ -69,6 +70,7 @@ export function DiscussionAssetsPanel({
   /// Absent, the panel offers neither extraction nor attachment.
   onAssetExtracted?: (file: ContextFile) => void;
 }) {
+  const tp = usePlural(t);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<AssetFilter>('all');
   // KT-587 — keyed by the filter it counts for, so a narrower search starts at
@@ -174,12 +176,12 @@ export function DiscussionAssetsPanel({
   return (
     <aside className="disc-assets-panel" aria-label={t('disc.assets.title')}>
       <SidePanelHeaderSlot
-        meta={<span>{t('disc.assets.subtitle', files.length)}</span>}
+        meta={<span>{tp('disc.assets.subtitle', files.length)}</span>}
         standalone={(
           <header className="disc-assets-panel-header">
             <div>
               <h2>{t('disc.assets.title')}</h2>
-              <p>{t('disc.assets.subtitle', files.length)}</p>
+              <p>{tp('disc.assets.subtitle', files.length)}</p>
             </div>
             {onClose && (
               <button
@@ -309,7 +311,7 @@ export function DiscussionAssetsPanel({
                     className="btn btn-sm disc-assets-load-more"
                     onClick={() => setPaging({ key: pagingKey, count: shownCount + PAGE_SIZE })}
                   >
-                    {t('disc.assets.loadMore', filteredFiles.length - shownCount)}
+                    {tp('disc.assets.loadMore', filteredFiles.length - shownCount)}
                   </button>
                 )}
               </>

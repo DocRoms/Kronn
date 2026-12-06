@@ -81,6 +81,7 @@ import {
   usageModels,
 } from './usageFilters';
 import '../../pages/SettingsPage.css';
+import { usePlural } from './usePlural';
 
 /** KT-1925 — the state an agent card's status badge says. */
 type AgentCardState = 'ready' | 'disabled' | 'auth-required' | 'missing';
@@ -202,6 +203,7 @@ export function AgentsSection({
   sections,
 }: AgentsSectionProps) {
   const { locale } = useT();
+  const tp = usePlural(t);
   // The tier to point at, kept until it is found: the arrival intent is
   // acknowledged at once (a reload or a Back must not replay it), while the
   // picker only renders once the agents and the catalogue have loaded.
@@ -1202,7 +1204,7 @@ export function AgentsSection({
                 <span className="set-origin-badge">{agent.origin}</span>
                 {agent.version && <code className="set-code text-xs">v{agent.version}</code>}
                 {agent.installed && agent.host_managed && (
-                  <span className="text-2xs text-faint" title={t('config.hostManaged')}>{agent.host_label ?? 'host'}</span>
+                  <span className="text-2xs text-faint" title={t('config.hostManaged')}>{agent.host_label ?? t('config.hostLabel')}</span>
                 )}
               </>}
               status={<>
@@ -1310,7 +1312,7 @@ export function AgentsSection({
                     title={inDocker ? t('config.dockerInstallTooltip', agent.install_command ?? '') : undefined}
                     icon={installing === agent.name ? <Loader2 size={10} className="set-spin" /> : <Download size={10} />}
                   >
-                    {installing === agent.name ? '...' : 'Installer'}
+                    {installing === agent.name ? '...' : t('setup.install')}
                   </Button>
                 )}
                 {(agentMenuItems.length > 0 || agent.installed) && (
@@ -1527,7 +1529,7 @@ export function AgentsSection({
                     >
                       {isVis ? k.masked_value : k.masked_value.replace(/[^.]/g, '\u2022')}
                     </span>
-                    <IconButton size="sm" label={isVis ? 'Hide API key' : 'Show API key'}
+                    <IconButton size="sm" label={isVis ? t('config.apiKey.hide') : t('config.apiKey.show')}
                       onClick={() => setTokenVisible(prev => {
                         const next = new Set(prev);
                         if (next.has(k.id)) next.delete(k.id); else next.add(k.id);
@@ -1574,7 +1576,7 @@ export function AgentsSection({
                       onChange={e => setNewKeyInputs(prev => ({ ...prev, [tf.key]: { ...newInput, value: e.target.value } }))}
                     />
                     {newInput.value && (
-                      <IconButton size="sm" variant="neutral" label="Save API key" icon={<Save size={10} />}
+                      <IconButton size="sm" variant="neutral" label={t('config.apiKey.save')} icon={<Save size={10} />}
                         onClick={async () => {
                           try {
                             await configApi.saveApiKey({
@@ -1597,7 +1599,7 @@ export function AgentsSection({
                           } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
                         }} />
                     )}
-                    <IconButton size="sm" variant="neutral" onClick={() => setAddingKeyFor(null)} label="Cancel" icon={<X size={10} />} />
+                    <IconButton size="sm" variant="neutral" onClick={() => setAddingKeyFor(null)} label={t('common.cancel')} icon={<X size={10} />} />
                   </div>
                 ) : (
                   <Button
@@ -1804,9 +1806,7 @@ export function AgentsSection({
                         <option key={limit} value={limit}>
                           {limit === 0
                             ? t('config.agentHandoffPaidLimitZero')
-                            : limit === 1
-                              ? t('config.agentHandoffPaidLimitOne')
-                              : t('config.agentHandoffPaidLimitMany', limit)}
+                            : tp('config.agentHandoffPaidLimit', limit)}
                         </option>
                       ))}
                       <option value="unlimited">{t('config.agentHandoffPaidLimitUnlimited')}</option>
@@ -2033,11 +2033,11 @@ export function AgentsSection({
             <ExternalLink size={10} /> {t('config.bestPractices')}
           </div>
           <div className="flex-wrap text-xs" style={{ gap: '6px 16px' }}>
-            <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener noreferrer">Anthropic — Context Engineering</a>
-            <a href="https://help.openai.com/en/articles/6654000-best-practices-for-prompt-engineering-with-the-openai-api" target="_blank" rel="noopener noreferrer">OpenAI — Prompt Engineering</a>
-            <a href="https://help.mistral.ai/en/articles/347476-how-to-write-good-instructions-for-my-agent" target="_blank" rel="noopener noreferrer">Mistral — Agent Instructions</a>
-            <a href="https://ai.google.dev/gemini-api/docs/prompting-strategies" target="_blank" rel="noopener noreferrer">Google — Gemini Prompting</a>
-            <a href="https://kiro.dev/docs/cli/custom-agents/configuration-reference/" target="_blank" rel="noopener noreferrer">Kiro — Agent Configuration</a>
+            <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener noreferrer">{t('config.bestPractices.anthropic')}</a>
+            <a href="https://help.openai.com/en/articles/6654000-best-practices-for-prompt-engineering-with-the-openai-api" target="_blank" rel="noopener noreferrer">{t('config.bestPractices.openai')}</a>
+            <a href="https://help.mistral.ai/en/articles/347476-how-to-write-good-instructions-for-my-agent" target="_blank" rel="noopener noreferrer">{t('config.bestPractices.mistral')}</a>
+            <a href="https://ai.google.dev/gemini-api/docs/prompting-strategies" target="_blank" rel="noopener noreferrer">{t('config.bestPractices.google')}</a>
+            <a href="https://kiro.dev/docs/cli/custom-agents/configuration-reference/" target="_blank" rel="noopener noreferrer">{t('config.bestPractices.kiro')}</a>
           </div>
         </div>
 
@@ -2059,7 +2059,7 @@ export function AgentsSection({
               <h3 id="agent-update-title" className="dash-modal-title">
                 {t('config.agentUpdateModalTitle', updateModalFor.name)}
               </h3>
-              <IconButton onClick={() => setUpdateModalFor(null)} label="Close" icon={<X size={16} />} />
+              <IconButton onClick={() => setUpdateModalFor(null)} label={t('common.close')} icon={<X size={16} />} />
             </div>
             <div className="set-compression-modal-body">
               <p>

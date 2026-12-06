@@ -175,7 +175,7 @@ export function ProjectCard({
   location = null,
   onLocationChange,
 }: ProjectCardProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const isMobile = useIsMobile();
   // The address owns the view when it names one (`/projects/<id>/<view>`);
   // a bare project address opens on the view the reader used last.
@@ -742,7 +742,7 @@ export function ProjectCard({
     || contextBrokenRouteCount > 0
     || contextUnusedFileCount > 0;
   const contextSignalSummaries = [
-    contextGrowthCount > 0 ? t('projects.contextAudit.growthSummary', contextGrowthCount) : null,
+    contextGrowthCount > 0 ? tp('projects.contextAudit.growthSummary', contextGrowthCount) : null,
     contextBrokenRouteCount > 0 ? t('projects.contextAudit.brokenSummary', contextBrokenRouteCount) : null,
     contextUnusedFileCount > 0 ? t('projects.contextAudit.orphanSummary', contextUnusedFileCount) : null,
   ].filter((summary): summary is string => summary !== null);
@@ -803,7 +803,7 @@ export function ProjectCard({
       if (res.status === 'migrated') {
         const filesMoved = res.files_moved ?? 0;
         setMigrationSuccess({ filesMoved });
-        toast(t('migration.successToast', String(filesMoved)), 'success');
+        toast(tp('migration.successToast', filesMoved), 'success');
         // Hold the green confirmation row, then refetch.
         window.setTimeout(() => onRefetch(), 1600);
       } else if (res.status === 'already_migrated') {
@@ -1199,7 +1199,7 @@ export function ProjectCard({
           // second condition only narrows the type, a payload without an id
           // never reaches here (refused as malformed, no legacy fallback).
           if (info?.status === 'complete' && info.discussionId) {
-            toast(t('audit.partialValidationCreated', String(info.succeededSteps.length)), 'success');
+            toast(tp('audit.partialValidationCreated', info.succeededSteps.length), 'success');
             // Open — same UX as the Full validation flow; no auto-run (the
             // backend already spawned the agent post-commit).
             onOpenDiscussion(info.discussionId);
@@ -1207,14 +1207,14 @@ export function ProjectCard({
             // KT-1207 — re-verified unchanged: the run completed and the
             // sections are fresh. A validation opens only when none came back.
             if (info.discussionId) {
-              toast(t('audit.partialReverifiedValidation', String(info.unchangedSteps.length)), 'success');
+              toast(tp('audit.partialReverifiedValidation', info.unchangedSteps.length), 'success');
               onOpenDiscussion(info.discussionId);
             } else {
-              toast(t('audit.partialReverified', String(info.unchangedSteps.length)), 'success');
+              toast(tp('audit.partialReverified', info.unchangedSteps.length), 'success');
             }
           } else if (info?.discussionId) {
             // Interrupted, but its done steps got their validation discussion.
-            toast(t('audit.partialInterruptedValidation', String(info.succeededSteps.length + info.unchangedSteps.length)), 'error');
+            toast(tp('audit.partialInterruptedValidation', info.succeededSteps.length + info.unchangedSteps.length), 'error');
           } else {
             // Interrupted: some sections stayed stale — never a green toast.
             toast(t('audit.partialInterrupted'), 'error');
@@ -1251,7 +1251,7 @@ export function ProjectCard({
     } finally {
       setAuditAbortController(null);
     }
-  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, proj.id, t, toast, onRefetch, onRefetchDrift, onRefetchDiscussions, onOpenDiscussion]);
+  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, proj.id, t, tp, toast, onRefetch, onRefetchDrift, onRefetchDiscussions, onOpenDiscussion]);
 
   const startPartialAudit = useCallback(async (steps: number[], acceptUnverifiedAgents = false) => {
     await gateTemplateLaunch(() => void launchPartialAudit(steps, acceptUnverifiedAgents));
@@ -1268,7 +1268,7 @@ export function ProjectCard({
       (s.missing_paths ?? []).flatMap(m => m.paths.map(path => ({ doc: s.ai_file, section: m.section, path }))));
     try {
       await projectsApi.acknowledgeDrift(proj.id, sections, shownPaths);
-      toast(t('audit.driftAckDone', String(sections.length)), 'success');
+      toast(tp('audit.driftAckDone', sections.length), 'success');
       onRefetchDrift(proj.id);
     } catch (e) {
       toast(t('audit.driftAckFailed', userError(e)), 'error');
@@ -1276,7 +1276,7 @@ export function ProjectCard({
       driftAckRef.current = false;
       setDriftAcking(false);
     }
-  }, [proj.id, t, toast, onRefetchDrift]);
+  }, [proj.id, t, tp, toast, onRefetchDrift]);
 
   useEffect(() => {
     handleFullAuditRef.current = handleFullAudit;
@@ -1833,9 +1833,9 @@ export function ProjectCard({
               <div className="project-audit-details-content">
             {/* Project docs badge */}
             {proj.audit_status === 'NoTemplate' ? (
-              <span className="dash-badge-gray"><FileCode size={9} /> Project docs</span>
+              <span className="dash-badge-gray"><FileCode size={9} /> {t('projects.badge.projectDocs')}</span>
             ) : (
-              <span className="dash-badge-green"><FileCode size={9} /> Project docs</span>
+              <span className="dash-badge-green"><FileCode size={9} /> {t('projects.badge.projectDocs')}</span>
             )}
             {dockerRunning && (
               <span className="dash-badge-green" title={t('projects.master.dockerUp')}>
@@ -1850,14 +1850,14 @@ export function ProjectCard({
             {/* AI audit badge */}
             {auditActive ? (
               <span className="dash-badge-orange">
-                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> AI audit {auditStep}/{auditTotalSteps}
+                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> {t('projects.badge.aiAudit')} {auditStep}/{auditTotalSteps}
               </span>
             ) : (proj.audit_status === 'Bootstrapped' || proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? (
-              <span className="dash-badge-green"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-green"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             ) : proj.audit_status === 'TemplateInstalled' ? (
-              <span className="dash-badge-orange"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-orange"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             ) : (
-              <span className="dash-badge-gray"><Cpu size={9} /> AI audit</span>
+              <span className="dash-badge-gray"><Cpu size={9} /> {t('projects.badge.aiAudit')}</span>
             )}
             {/* Validated badge — hidden during an active audit (#326 / F6).
                When `auditActive=true`, the previous "Validated" / TD
@@ -1866,13 +1866,13 @@ export function ProjectCard({
                "AI audit X/16" orange badge above is the only truth
                while a run is in flight. */}
             {!auditActive && proj.audit_status === 'Validated' ? (
-              <span className="dash-badge-green"><ShieldCheck size={9} /> Validated</span>
+              <span className="dash-badge-green"><ShieldCheck size={9} /> {t('projects.badge.validated')}</span>
             ) : !auditActive && validationInProgress ? (
               <button type="button" className="dash-badge-orange cursor-pointer" data-testid="project-validation-badge" {...newTabClickProps(headerTimeline?.validation ? discussionPath(headerTimeline.validation.discussion_id) : PAGE_PATHS.discussions)} onClick={(e) => { e.stopPropagation(); if (headerTimeline?.validation) onOpenDiscussion(headerTimeline.validation.discussion_id); else onNavigate('discussions'); }}>
-                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> Validation
+                <Loader2 size={9} style={{ animation: 'spin 1s linear infinite' }} /> {t('projects.badge.validation')}
               </button>
             ) : !auditActive && (proj.audit_status === 'Audited' || proj.audit_status === 'TemplateInstalled') ? (
-              <span className="dash-badge-gray"><ShieldCheck size={9} /> Validated</span>
+              <span className="dash-badge-gray"><ShieldCheck size={9} /> {t('projects.badge.validated')}</span>
             ) : null}
             {!auditActive && <SourcesBadge drift={driftStatus} />}
             <TdTasksButton project={proj} auditActive={auditActive} toast={toast} />
@@ -1931,7 +1931,7 @@ export function ProjectCard({
                 type="button"
                 className="dash-badge-tech-debt"
                 data-testid="project-tech-debt-badge"
-                title={t('projects.techDebtBadge', proj.tech_debt_count ?? 0)}
+                title={tp('projects.techDebtBadge', proj.tech_debt_count ?? 0)}
                 onClick={(e) => {
                   e.stopPropagation();
                   // 0.8.1 UX fix: also expand the card itself if it's
@@ -2287,13 +2287,9 @@ export function ProjectCard({
                         </p>
                         {auditEvidence.audit_runs > 0 && (
                           <div className="project-context-audit-reliability">
-                            <span>{t('projects.contextAudit.runs', auditEvidence.audit_runs)}</span>
+                            <span>{tp('projects.contextAudit.runs', auditEvidence.audit_runs)}</span>
                             <span data-warning={auditEvidence.interrupted_runs > 0}>
-                              {t(
-                                'projects.contextAudit.interruptions',
-                                auditEvidence.interrupted_runs,
-                                auditEvidence.interruption_rate_percent.toFixed(1),
-                              )}
+                              {tp('projects.contextAudit.interruptions', auditEvidence.interrupted_runs, auditEvidence.interruption_rate_percent.toFixed(1))}
                             </span>
                             {auditEvidence.resumable_after_step !== null && (
                               <span data-tone="success">
@@ -2594,7 +2590,7 @@ export function ProjectCard({
                 {migrationSuccess && (
                   <div className="dash-migration-success" role="status">
                     <Check size={11} />
-                    {t('migration.successInline', String(migrationSuccess.filesMoved))}
+                    {tp('migration.successInline', migrationSuccess.filesMoved)}
                   </div>
                 )}
               </div>
@@ -2633,10 +2629,10 @@ export function ProjectCard({
                     {disc.title}
                   </span>
                   <span className="dash-row-disc-meta">
-                    {unseenBasis(disc)} msg · {disc.agent}
+                    {unseenBasis(disc)} {t('projects.badge.messages')} · {disc.agent}
                   </span>
                 </div>
-                <button className="dash-icon-btn" {...newTabClickProps(discussionPath(disc.id))} onClick={() => onOpenDiscussion(disc.id)} aria-label="Open discussion">
+                <button className="dash-icon-btn" {...newTabClickProps(discussionPath(disc.id))} onClick={() => onOpenDiscussion(disc.id)} aria-label={t('projects.openDiscussion')}>
                   <ChevronRight size={12} />
                 </button>
               </div>
@@ -2785,7 +2781,7 @@ export function ProjectCard({
             {!detailMode && (
               <button className="dash-collapsible-header" onClick={() => toggleSection('aiContext')} aria-expanded={isSectionOpen('aiContext')}>
                 {isSectionOpen('aiContext') ? <ChevronDown size={12} className="flex-shrink-0" /> : <ChevronRight size={12} className="flex-shrink-0" />}
-                <FileCode size={14} /> <span className="dash-section-title">AI Context</span>
+                <FileCode size={14} /> <span className="dash-section-title">{t('projects.aiContext')}</span>
                 <span className="dash-count">
                   {proj.audit_status === 'Validated' ? t('projects.status.valid') : validationInProgress ? t('projects.status.validating') : proj.audit_status === 'Audited' ? t('projects.status.auditOk') : proj.audit_status === 'Bootstrapped' ? t('projects.status.bootstrapped') : bootstrapInProgress ? t('projects.status.bootstrapping') : proj.audit_status === 'TemplateInstalled' ? t('projects.status.template') : t('projects.status.none')}
                 </span>

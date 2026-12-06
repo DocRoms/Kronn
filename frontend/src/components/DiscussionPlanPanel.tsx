@@ -94,7 +94,7 @@ export function DiscussionPlanPanel({
   onNavigateProject,
   toast,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const initialPanelState = useMemo(
     () => initialTaskId
       ? { selectedTaskId: initialTaskId, viewMode: 'focus' as const }
@@ -719,7 +719,7 @@ export function DiscussionPlanPanel({
           </span>
           {relation.active_blockers.length > 0 && (
             <span data-kind="blocked">
-              {t('planning.blockerCount', relation.active_blockers.length)}
+              {tp('planning.blockerCount', relation.active_blockers.length)}
             </span>
           )}
           {(relation.task.live_checks?.length ?? 0) > 0 && (
@@ -727,7 +727,7 @@ export function DiscussionPlanPanel({
               data-kind="live-check"
               title={relation.task.live_checks?.map(check => check.sentence).join('\n')}
             >
-              {t('planning.liveCheckCount', relation.task.live_checks?.length ?? 0)}
+              {tp('planning.liveCheckCount', relation.task.live_checks?.length ?? 0)}
             </span>
           )}
           <TaskAssigneeChips assignees={relation.task.assignees} max={2} />
@@ -867,7 +867,7 @@ export function DiscussionPlanPanel({
               {proposalInbox.proposals.map(proposal => (
                 <article className="plan-proposal-card" key={proposal.id}>
                   <div className="plan-proposal-card-meta">
-                    {t('planning.proposalFromAgent', proposal.items.length)}
+                    {tp('planning.proposalFromAgent', proposal.items.length)}
                   </div>
                   <PlanningProposalReview
                     proposal={proposal}
@@ -979,7 +979,7 @@ export function DiscussionPlanPanel({
                 {t('planning.focusDone', plan.stats.done)}
               </button>
               {plan.stats.ideas > 0 && (
-                <span data-kind="ideas">{t('planning.focusIdeas', plan.stats.ideas)}</span>
+                <span data-kind="ideas">{tp('planning.focusIdeas', plan.stats.ideas)}</span>
               )}
               {plan.stats.later > 0 && (
                 <button

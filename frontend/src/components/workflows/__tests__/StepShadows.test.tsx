@@ -151,14 +151,14 @@ describe('ShadowStatusButton', () => {
       step({ name: 'c', shadows: [shadow('off', { enabled: false })] }),
     ];
     rerender(<ShadowStatusButton steps={steps} projects={projects} onOpen={onOpen} t={fmt} />);
-    expect(entry).toHaveTextContent('wf.shadow.entryShadowsMany(3) · wf.shadow.entryStepsMany(2)');
+    expect(entry).toHaveTextContent('wf.shadow.entryShadows.other(3) · wf.shadow.entrySteps.other(2)');
     expect(entry).toHaveAttribute('title', 'wf.shadow.entryTitleOn(wf.shadow.entryAllProjects)');
 
     rerender(<ShadowStatusButton steps={[step({ shadows: [shadow('x', { project_ids: ['p2', 'gone'] })] })]} projects={projects} onOpen={onOpen} t={fmt} />);
     expect(entry).toHaveAttribute('title', 'wf.shadow.entryTitleOn(Beta, gone)');
     // One shadow on one step, merged: singular forms and the merge tag.
     rerender(<ShadowStatusButton steps={[step({ shadows: [shadow('x')], shadow_merge: { enabled: true, shadows: ['x'] } })]} projects={projects} onOpen={onOpen} t={fmt} />);
-    expect(entry).toHaveTextContent('wf.shadow.entryShadowsOne(1) · wf.shadow.entryStepsOne(1) · wf.shadow.entryMerge');
+    expect(entry).toHaveTextContent('wf.shadow.entryShadows.one(1) · wf.shadow.entrySteps.one(1) · wf.shadow.entryMerge');
   });
 });
 
@@ -424,7 +424,7 @@ describe('StepShadowCompare (KT-1459)', () => {
     renderCompare();
     const summary = await screen.findByTestId('wf-shadow-determinism-review');
     expect(summary).toHaveAttribute('data-distinct', '2');
-    expect(summary.textContent).toContain('2 sortie(s) distincte(s) sur 3');
+    expect(summary.textContent).toContain('2 sorties distinctes sur 3');
   });
 
   it('diffs each shadow against the main output', async () => {

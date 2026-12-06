@@ -12,7 +12,7 @@ vi.mock('../../../lib/api', () => buildApiMock({ workflows: { create: createMock
 
 // Key-passthrough i18n so assertions are locale-stable.
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) => (args.length > 0 ? `${key}:${args.join(',')}` : key),
     locale: 'fr',
     setLocale: () => {},

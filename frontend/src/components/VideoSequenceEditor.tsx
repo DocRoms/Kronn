@@ -11,6 +11,7 @@ import {
   clipCostUsd, clipDurationMs, filmTotals, formatUsd, gapAt, moveClip, orderVideos, slotForGap,
   type Gap, type Slot, type Zone,
 } from '../lib/videoSequence';
+import { usePlural } from './settings/usePlural';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 
@@ -136,6 +137,7 @@ export function VideoSequenceEditor({
   videos: ContextFile[];
   t: T;
 }) {
+  const tp = usePlural(t);
   // `null` until the stored order has been read: the list is not drawn in
   // one order and then jumped into another.
   const [arranged, setArranged] = useState<{ included: string[]; excluded: string[] } | null>(null);
@@ -322,7 +324,7 @@ export function VideoSequenceEditor({
   return (
     <section className="disc-sequence" data-testid="video-sequence-editor" aria-label={t('disc.assets.tabEditor')}>
       <div className="disc-sequence-head">
-        <p>{t('disc.assets.editorHint', zones.included.length)}</p>
+        <p>{tp('disc.assets.editorHint', zones.included.length)}</p>
         {/* What the final cut adds up to: only the clips in it. */}
         <dl className="disc-sequence-summary" data-testid="video-sequence-summary">
           <div>
@@ -330,8 +332,8 @@ export function VideoSequenceEditor({
             <dd data-testid="video-sequence-total-duration">
               {zones.included.length - totals.unknownDurations > 0 ? formatDuration(totals.durationMs, t) : '—'}
               {totals.unknownDurations > 0 && (
-                <small title={t('disc.assets.unknownDurations', totals.unknownDurations)}>
-                  {t('disc.assets.unknownDurations', totals.unknownDurations)}
+                <small title={tp('disc.assets.unknownDurations', totals.unknownDurations)}>
+                  {tp('disc.assets.unknownDurations', totals.unknownDurations)}
                 </small>
               )}
             </dd>
@@ -342,7 +344,7 @@ export function VideoSequenceEditor({
               {zones.included.length - totals.uncountedCosts > 0 ? formatUsd(totals.costUsd) : '—'}
               {totals.uncountedCosts > 0 && (
                 <small title={t('disc.assets.uncountedCostsHint')}>
-                  {t('disc.assets.uncountedCosts', totals.uncountedCosts)}
+                  {tp('disc.assets.uncountedCosts', totals.uncountedCosts)}
                 </small>
               )}
             </dd>
@@ -474,6 +476,7 @@ function SequencePlayer({
   t: T;
   onClose: () => void;
 }) {
+  const tp = usePlural(t);
   const [index, setIndex] = useState(0);
   const { urls, failed, load } = sources;
 
@@ -498,7 +501,7 @@ function SequencePlayer({
       <div className="disc-sequence-player-bar">
         <span data-testid="video-sequence-position">
           {finished
-            ? t('disc.assets.finalEnded', clips.length)
+            ? tp('disc.assets.finalEnded', clips.length)
             : t('disc.assets.clipPosition', index + 1, clips.length, clip.filename)}
         </span>
         <span className="disc-sequence-player-controls">

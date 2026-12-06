@@ -32,6 +32,16 @@ import { DiscussionSidebar } from '../DiscussionSidebar';
 import { discussionAgentModel } from '../../lib/agentModelResolution';
 import type { Discussion, Project, BatchRunSummary, ExecutionDiscussionLink } from '../../types/generated';
 
+// The sidebar reads the plural translator from the context, the rest from its `t` prop.
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    locale: 'en',
+    t: (key: string) => key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
+  }),
+}));
+
+
 const noop = () => {};
 const EXEC_CHILD_ROWS = '[data-section-id^="__exec_children__:"] .collection-row';
 const RUN = '[data-section-id="batch::run-123"]';
@@ -133,7 +143,7 @@ describe('DiscussionSidebar — grouping', () => {
     expect(summary.querySelector('.ui-agent-identity-name')).toHaveTextContent(/^OpenRouter$/);
     expect(summary).not.toHaveTextContent('Custom');
     expect(screen.getByRole('button', {
-      name: 'Discussion openrouter-disc — disc.row.messageCount, OpenRouter · ui.agentIdentity.model.providerDefault',
+      name: 'Discussion openrouter-disc — disc.row.messageCount:0, OpenRouter · ui.agentIdentity.model.providerDefault',
     })).toBeInTheDocument();
   });
 
@@ -147,7 +157,7 @@ describe('DiscussionSidebar — grouping', () => {
     expect(agent.querySelector('[data-testid="agent-identity-model"]')).toBeNull();
     expect(agent.querySelector('.ui-visually-hidden')).toHaveTextContent('gpt-5.5-codex');
     expect(agent).toHaveAttribute('title', 'Codex · gpt-5.5-codex');
-    expect(screen.getByRole('button', { name: 'Discussion model-disc — disc.row.messageCount, Codex · gpt-5.5-codex' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discussion model-disc — disc.row.messageCount:0, Codex · gpt-5.5-codex' })).toBeInTheDocument();
   });
 
   // KT-1936 review, finding 3 — the row names the model the header names: on a
@@ -172,9 +182,9 @@ describe('DiscussionSidebar — grouping', () => {
         }}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Discussion room — disc.row.messageCount, OpenCode · opencode-go/kimi-k3.1-pro' }))
+    expect(screen.getByRole('button', { name: 'Discussion room — disc.row.messageCount:0, OpenCode · opencode-go/kimi-k3.1-pro' }))
       .toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Discussion other — disc.row.messageCount, OpenCode · ui.agentIdentity.model.providerDefault' }))
+    expect(screen.getByRole('button', { name: 'Discussion other — disc.row.messageCount:0, OpenCode · ui.agentIdentity.model.providerDefault' }))
       .toBeInTheDocument();
     expect(document.querySelector('[title="OpenCode · opencode-go/kimi-k3.1-pro"]')).not.toBeNull();
   });
@@ -842,7 +852,7 @@ describe('DiscussionSidebar — batch groups', () => {
     expect(within(campaign as HTMLElement).getAllByText('Compare agents')).toHaveLength(1);
     expect(wrap!.textContent).not.toContain('Compare agents');
     // The campaign counts its discussions and says what the number is.
-    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:1,2')).toHaveClass('ui-visually-hidden');
+    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:disc.batchCampaignStats.n0:1,disc.batchCampaignStats.n1:2')).toHaveClass('ui-visually-hidden');
     // 2/2 messages ≥ 2 and none sending → "✓ 2/2" done pill.
     expect(runMeta()).toHaveAttribute('data-tone', 'success');
     expect(runMeta()).toHaveTextContent('2/2');
@@ -1166,7 +1176,7 @@ describe('DiscussionSidebar — batch groups', () => {
     const campaign = document.querySelector('[data-section-id="qp-batches::qp-review"]')!;
     expect(campaign).not.toBeNull();
     expect(within(campaign as HTMLElement).getAllByText('PR Review 3.3 shadow')).toHaveLength(1);
-    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:2,4')).toBeInTheDocument();
+    expect(within(campaign as HTMLElement).getByText('disc.batchCampaignStats:disc.batchCampaignStats.n0:2,disc.batchCampaignStats.n1:4')).toBeInTheDocument();
     const runs = campaign.querySelectorAll('[data-section-id^="batch::"]');
     expect(runs).toHaveLength(2);
     for (const run of runs) expect(run.textContent).not.toContain('PR Review 3.3 shadow');

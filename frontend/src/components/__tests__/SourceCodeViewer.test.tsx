@@ -27,7 +27,7 @@ function deferred<T>() {
 }
 
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: Array<string | number>) =>
       args.length ? `${key} ${args.join(' ')}` : key,
   }),
@@ -130,7 +130,7 @@ describe('SourceCodeViewer', () => {
     expect(await screen.findByText('feature/source-browser')).toBeInTheDocument();
     await waitFor(() => expect(projects.readSourceFile).toHaveBeenCalledWith('project-1', 'src/main.rs'));
     expect(container.querySelector('.source-code .hljs-keyword')).toBeInTheDocument();
-    expect(screen.getByText('ignored')).toHaveAttribute('title', 'Git ignored');
+    expect(screen.getByText('source.ignored')).toHaveAttribute('title', 'source.gitIgnoredTitle');
   });
 
   it('selects a deep-linked root configuration file instead of the default source', async () => {
@@ -231,12 +231,12 @@ describe('SourceCodeViewer', () => {
     render(<SourceCodeViewer projectId="project-1" initialPath="a.rs" onPathChange={onPathChange} />);
     const input = await screen.findByRole('textbox', { name: 'projects.source.search' });
     fireEvent.change(input, { target: { value: 'needle' } });
-    const next = await screen.findByTitle('Enter');
+    const next = await screen.findByTitle('ui.key.enter');
     await waitFor(() => expect(screen.getByTitle('a.rs')).toHaveAttribute('data-selected', 'true'));
 
     fireEvent.click(next);
     expect(onPathChange).toHaveBeenLastCalledWith('b.rs');
-    fireEvent.click(screen.getByTitle('Shift+Enter'));
+    fireEvent.click(screen.getByTitle('ui.key.shiftEnter'));
     expect(onPathChange).toHaveBeenLastCalledWith('a.rs');
     expect(onPathChange).toHaveBeenCalledTimes(2);
   });
@@ -627,7 +627,7 @@ describe('SourceCodeViewer', () => {
     const input = await screen.findByRole('textbox', { name: 'projects.source.search' });
     fireEvent.change(input, { target: { value: 'println' } });
 
-    const next = await screen.findByTitle('Enter');
+    const next = await screen.findByTitle('ui.key.enter');
     await waitFor(() => {
       expect(container.querySelector('mark[data-source-hl="0"]')).toHaveAttribute('data-active', 'true');
     });

@@ -4,10 +4,15 @@
 // asymmetry between Claude (scope-aware) and Gemini/Codex/Copilot
 // (always top-level).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { Project } from '../../types/generated';
 import { HostSyncPreview } from '../HostSyncPreview';
+
+vi.mock('../../lib/I18nContext', async () => {
+  const { dictionaries } = await import('../../lib/i18n/testing');
+  return { useT: () => ({ t: (key: string) => dictionaries.fr[key] ?? key }) };
+});
 
 function mkProject(id: string, name: string, path: string): Project {
   return {
@@ -31,7 +36,7 @@ describe('HostSyncPreview', () => {
 
   it('renders Claude top-level when isGlobal=true', () => {
     render(<HostSyncPreview isGlobal projectIds={[]} projects={projects} />);
-    expect(screen.getByText(/~\/.claude.json \(top-level, tous projets\)/)).toBeInTheDocument();
+    expect(screen.getByText(/~\/.claude.json \(niveau racine, tous les projets\)/)).toBeInTheDocument();
   });
 
   it('renders Claude per-project when isGlobal=false and project_ids set', () => {
@@ -48,14 +53,14 @@ describe('HostSyncPreview', () => {
 
   it('shows asymmetry hint on Gemini/Codex/Copilot when scope is per-project', () => {
     render(<HostSyncPreview isGlobal={false} projectIds={['p1']} projects={projects} />);
-    // The "scope projet non supporté" hint should appear on Gemini/Codex/Copilot
-    const hints = screen.getAllByText(/scope projet non supporté/);
+    // The "portée projet non prise en charge" hint should appear on Gemini/Codex/Copilot
+    const hints = screen.getAllByText(/portée projet non prise en charge/);
     expect(hints.length).toBeGreaterThanOrEqual(3);
   });
 
   it('does NOT show asymmetry hint when scope is global', () => {
     render(<HostSyncPreview isGlobal projectIds={[]} projects={projects} />);
-    expect(screen.queryByText(/scope projet non supporté/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/portée projet non prise en charge/)).not.toBeInTheDocument();
   });
 
   it('always lists all 4 CLIs', () => {

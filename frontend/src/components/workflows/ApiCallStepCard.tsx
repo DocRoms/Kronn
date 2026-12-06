@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { previewString } from '../../lib/workflowUiUtils';
+import { useT } from '../../lib/I18nContext';
 import { Plug, Play, Loader2, ChevronDown, ChevronRight as ChevRight, KeyRound, Link2, X as XIcon } from 'lucide-react';
 import { workflows as workflowsApi } from '../../lib/api';
 import type { AgentType, McpConfigDisplay, McpServer, WorkflowStep, ExtractSpec, StepType, QuickApi, JsonValue } from '../../types/generated';
@@ -8,6 +9,7 @@ import { Dropdown } from '../Dropdown';
 import { authSlotsForServer, type AuthSlot } from './apiCallAuth';
 import { suggestPaths, type PathSuggestion } from './apiCallSuggestions';
 import { collectPlaceholders, substitutePlaceholders } from './apiCallPlaceholders';
+import { usePlural } from '../settings/usePlural';
 
 /** Plugin + config pair rendered in the plugin picker. */
 export interface ApiPluginOption {
@@ -831,7 +833,7 @@ function AuthManagedSlots({
         <div key={`${slot.kind}:${slot.name}`} className="wf-apicall-param-row wf-apicall-auth-row">
           <span className="wf-apicall-param-key">
             {slot.name}
-            <span className="wf-apicall-auth-kind">{slot.kind === 'query' ? 'query' : 'header'}</span>
+            <span className="wf-apicall-auth-kind">{slot.kind === 'query' ? t('wf.apicall.slotKind.query') : t('wf.apicall.slotKind.header')}</span>
           </span>
           <code className="wf-apicall-auth-value">
             {reveal ? `(env: ${slot.envKey})` : '••••••••'}
@@ -864,6 +866,7 @@ function KeyValueEditor({
   onChange: (next: Record<string, string> | null) => void;
   valuePlaceholder: string;
 }) {
+  const { t } = useT();
   const entries = Object.entries(params);
   const [draftKey, setDraftKey] = useState('');
   const [draftValue, setDraftValue] = useState('');
@@ -894,13 +897,13 @@ function KeyValueEditor({
         <div key={k} className="wf-apicall-param-row">
           <span className="wf-apicall-param-key">{k}</span>
           <input type="text" value={v} onChange={e => update(k, e.target.value)} />
-          <button type="button" onClick={() => remove(k)} aria-label={`Remove ${k}`}>×</button>
+          <button type="button" onClick={() => remove(k)} aria-label={t('wf.apicall.removeKey', k)}>×</button>
         </div>
       ))}
       <div className="wf-apicall-param-row" onBlur={commitOnBlur}>
         <input
           type="text"
-          placeholder="key"
+          placeholder={t('wf.apicall.keyPlaceholder')}
           value={draftKey}
           onChange={e => setDraftKey(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
@@ -930,6 +933,7 @@ function BodyEditor({
   onChange: (next: JsonValue | null) => void;
   label: string;
 }) {
+  const { t } = useT();
   // Local draft so the user can type freely without losing focus on
   // every keystroke. We commit to the parent on blur, after JSON parse.
   const initial = value === null || value === undefined
@@ -973,12 +977,12 @@ function BodyEditor({
         value={draft}
         onChange={e => setDraft(e.target.value)}
         onBlur={commit}
-        placeholder='{"key": "value"} — supporte {{steps.X.data}} dans les valeurs string'
+        placeholder={t('wf.apicall.bodyPlaceholder')}
         className="wf-apicall-body-textarea"
         spellCheck={false}
       />
       {parseError && (
-        <div className="wf-apicall-preview-error">JSON invalide: {parseError}</div>
+        <div className="wf-apicall-preview-error">{t('wf.apicall.invalidJson', parseError)}</div>
       )}
     </fieldset>
   );
@@ -999,7 +1003,7 @@ function QueryParamsEditor({
 }: {
   params: Record<string, string>;
   onChange: (next: Record<string, string> | null) => void;
-  t: (k: string) => string;
+  t: (k: string, ...a: (string | number)[]) => string;
 }) {
   const entries = Object.entries(params);
   const [draftKey, setDraftKey] = useState('');
@@ -1040,20 +1044,20 @@ function QueryParamsEditor({
             value={v}
             onChange={e => update(k, e.target.value)}
           />
-          <button type="button" onClick={() => remove(k)} aria-label={`Remove ${k}`}>×</button>
+          <button type="button" onClick={() => remove(k)} aria-label={t('wf.apicall.removeKey', k)}>×</button>
         </div>
       ))}
       <div className="wf-apicall-param-row" onBlur={commitOnBlur}>
         <input
           type="text"
-          placeholder="key"
+          placeholder={t('wf.apicall.keyPlaceholder')}
           value={draftKey}
           onChange={e => setDraftKey(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
         />
         <input
           type="text"
-          placeholder="value (can use {{steps.X.data}})"
+          placeholder={t('wf.apicall.valuePlaceholder')}
           value={draftValue}
           onChange={e => setDraftValue(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
@@ -1093,10 +1097,11 @@ function JsonNode({
   wildcardSegments?: string[];
   onPick: (path: string) => void;
 }) {
+  const { t } = useT();
   const path = segmentsToJsonPath(pathSegments);
 
   if (value === null) {
-    return <Leaf path={path} label="null" onPick={onPick} />;
+    return <Leaf path={path} label={t('wf.apicall.nullLeaf')} onPick={onPick} />;
   }
   if (typeof value === 'string') {
     return <Leaf path={path} label={`"${truncate(value, 60)}"`} onPick={onPick} />;
@@ -1148,7 +1153,7 @@ function JsonNode({
                 </div>
               );
             })}
-            {value.length > 10 && <div style={{ opacity: 0.5 }}>… {value.length - 10} more</div>}
+            {value.length > 10 && <div style={{ opacity: 0.5 }}>{t('wf.apicall.moreItems', value.length - 10)}</div>}
           </div>
         )}
       </span>
@@ -1408,7 +1413,11 @@ function SuggestChip({
   onPick: (path: string) => void;
   t: (k: string, ...a: (string | number)[]) => string;
 }) {
-  const label = t(suggestion.i18nKey as 'wf.apicall.suggest.iterate', ...suggestion.args);
+  const tp = usePlural(t);
+  const [first, ...rest] = suggestion.args;
+  const label = suggestion.kind === 'array-field' || suggestion.kind === 'array-iter'
+    ? tp(suggestion.i18nKey, Number(first), ...rest)
+    : t(suggestion.i18nKey, ...suggestion.args);
   return (
     <button
       type="button"

@@ -21,7 +21,7 @@ export function PlanningActionCard({
   sourceMessageId,
   fenceIndex,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const proposalId = proposal.action !== 'open' && sourceMessageId && fenceIndex !== undefined
     ? `proposal:${sourceMessageId}:${fenceIndex}`
     : null;
@@ -35,10 +35,8 @@ export function PlanningActionCard({
   const loading = Boolean(proposalId && result.proposalId !== proposalId);
 
   // What the proposal does; the task it names is the item below, said once.
-  const title = proposal.action === 'create'
-    ? t('planning.proposalCreateOne')
-    : proposal.action === 'create_many'
-      ? t('planning.proposalCreateMany', proposal.tasks.length)
+  const title = proposal.action === 'create' || proposal.action === 'create_many'
+    ? tp('planning.proposalCreate', proposal.action === 'create' ? 1 : proposal.tasks.length)
       : proposal.action === 'open'
         ? t('planning.proposalOpen')
         : t('planning.proposalUpdate', proposal.task_id);
@@ -96,9 +94,7 @@ export function PlanningActionCard({
         <span className="planning-proposal-project">{t('planning.proposalProject', durable.project_name)}</span>
       )}
       summary={durable && (aggregate === 'applied' || aggregate === 'dismissed')
-        ? t('planning.proposalDecided',
-          durable.items.filter(item => item.state === 'accepted').length,
-          durable.items.filter(item => item.state === 'rejected').length)
+        ? t('planning.proposalDecided', tp('planning.proposalDecided.n0', durable.items.filter(item => item.state === 'accepted').length), tp('planning.proposalDecided.n1', durable.items.filter(item => item.state === 'rejected').length))
         : undefined}
       primary={proposal.action === 'open' ? { label: t('planning.proposalOpen'), onClick: open } : undefined}
     >

@@ -320,7 +320,7 @@ describe('PlaceholderDocsBadge', () => {
       { path: 'docs/workflow/tickets.md', step: null },
     ]} />);
     const badge = screen.getByTestId('project-placeholder-docs');
-    expect(badge.textContent).toContain('1 doc(s) à compléter');
+    expect(badge.textContent).toContain('1 doc à compléter');
     expect(badge.getAttribute('title')).toContain('docs/workflow/tickets.md');
     fireEvent.click(screen.getByTestId('project-placeholder-fill'));
     expect(onRun).toHaveBeenCalledWith([2]);

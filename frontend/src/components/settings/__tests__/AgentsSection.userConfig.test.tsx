@@ -62,6 +62,6 @@ describe('AgentsSection RTK badge and the personal configuration', () => {
     await waitFor(() => expect([...states()].sort()).toEqual(['active', 'active', 'ignored']));
     // The RTK card agrees with the badges: the ignored hooks are not configured.
     expect(screen.queryByText('config.rtk.stateAll')).not.toBeInTheDocument();
-    expect(screen.getByText('config.rtk.statePartial')).toBeInTheDocument();
+    expect(screen.getByText(/^config\.rtk\.statePartial\.other/)).toBeInTheDocument();
   });
 });

@@ -43,7 +43,7 @@ export function ProjectDockerPanel({
   onOpenConfig,
   onRunningChange,
 }: ProjectDockerPanelProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [status, setStatus] = useState<ProjectDockerStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -338,7 +338,7 @@ export function ProjectDockerPanel({
                         {service.endpoints.slice(0, 3).map(endpointLink)}
                         {service.endpoints.length > 3 && (
                           <details>
-                            <summary>{t('projects.docker.moreEndpoints', service.endpoints.length - 3)}</summary>
+                            <summary>{tp('projects.docker.moreEndpoints', service.endpoints.length - 3)}</summary>
                             <div>{service.endpoints.slice(3).map(endpointLink)}</div>
                           </details>
                         )}

@@ -26,7 +26,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: Array<string | number>) =>
       args.length ? `${key} ${args.join(' ')}` : key,
   }),
@@ -67,7 +67,7 @@ describe('TelemetryCoveragePanel', () => {
     mockCoverage.mockResolvedValue([row({ sessions: 4, attributed: 2 })]);
     render(<TelemetryCoveragePanel />);
     await waitFor(() => expect(screen.getByText('50 %')).toBeTruthy());
-    expect(screen.getByText(/telemetryCoverage\.unknownMany 2/)).toBeTruthy();
+    expect(screen.getByText(/telemetryCoverage\.unknown 2/)).toBeTruthy();
   });
 
   it('does not credit a vendor whose rows carry no counters', async () => {
@@ -78,7 +78,7 @@ describe('TelemetryCoveragePanel', () => {
     ]);
     render(<TelemetryCoveragePanel />);
     await waitFor(() => expect(screen.getByText('0 %')).toBeTruthy());
-    expect(screen.getByText(/telemetryCoverage\.unknownMany 3/)).toBeTruthy();
+    expect(screen.getByText(/telemetryCoverage\.unknown 3/)).toBeTruthy();
   });
 
   it('renders a failed query as unknown, never as zero coverage', async () => {

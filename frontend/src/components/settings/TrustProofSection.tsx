@@ -85,7 +85,7 @@ function withSlot(text: string, slot: ReactNode) {
 }
 
 export function TrustProofSection({ toast }: { toast?: ToastFn }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [status, setStatus] = useState<TrustProofView | null>(null);
   const [sandbox, setSandbox] = useState<TrustOverview['sandbox'] | null>(null);
   const [enrolment, setEnrolment] = useState<TrustEnrolment | null>(null);
@@ -185,7 +185,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
     </label>
   );
   const badge = status.enrolled
-    ? { on: 'true', label: t('trust.proof.badgeActive', String(status.recovery_codes_left)) }
+    ? { on: 'true', label: tp('trust.proof.badgeActive', status.recovery_codes_left) }
     : status.pending
       ? { on: 'pending', label: t('trust.proof.badgePending') }
       : { on: 'false', label: t('trust.proof.badgeNone') };
@@ -277,7 +277,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
               <ul className="set-meta trust-path-list" data-testid="trust-proof-admin-commands">
                 <li>macOS : <CopyablePath value={MAC_COMMAND} testId="trust-proof-admin-command-mac" /></li>
                 <li>Linux : <CopyablePath value={LINUX_COMMAND} testId="trust-proof-admin-command-linux" /></li>
-                <li>Windows (PowerShell) : <CopyablePath value={WINDOWS_COMMAND} testId="trust-proof-admin-command-windows" /></li>
+                <li>{t('trust.proof.windowsLabel')} <CopyablePath value={WINDOWS_COMMAND} testId="trust-proof-admin-command-windows" /></li>
                 <li>{t('trust.proof.adminSecretDockerNote')}</li>
               </ul>
             )}
@@ -317,7 +317,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
         {!enrolment && status.enrolled && (
           <>
             <p className="set-meta" data-testid="trust-proof-status">
-              {t('trust.proof.statusEnrolled', String(status.recovery_codes_left))}
+              {tp('trust.proof.statusEnrolled', status.recovery_codes_left)}
             </p>
             {locked && (
               <p className="trust-blocked" role="alert" data-testid="trust-proof-locked">

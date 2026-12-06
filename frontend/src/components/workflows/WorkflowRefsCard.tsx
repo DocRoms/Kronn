@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Info, Link2, Plus, Trash2 } from 'lucide-react';
 import type { ResourceRef, ResourceRefKind } from '../../types/generated';
 import { REF_KINDS, isSafeRefId, isValidRefName, type RefOptions } from '../../lib/workflowRefs';
+import { useT } from '../../lib/I18nContext';
 
 type Refs = Partial<Record<string, ResourceRef>>;
 
@@ -18,6 +19,7 @@ interface WorkflowRefsCardProps {
 }
 
 export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCardProps) {
+  const { tp } = useT();
   const entries = Object.entries(value).filter((entry): entry is [string, ResourceRef] => Boolean(entry[1]));
   const [expanded, setExpanded] = useState(entries.length > 0);
   const [name, setName] = useState('');
@@ -48,7 +50,7 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Link2 size={14} />
         <span>{t('wiz.refs.title')}</span>
-        <span className="text-muted wf-retention-summary">{t('wiz.refs.count', entries.length)}</span>
+        <span className="text-muted wf-retention-summary">{tp('wiz.refs.count', entries.length)}</span>
       </button>
       {expanded && (
         <div className="wf-retention-body">
@@ -72,7 +74,7 @@ export function WorkflowRefsCard({ value, onChange, options, t }: WorkflowRefsCa
             <input
               className="wf-input"
               value={name}
-              placeholder="board"
+              placeholder={t('wiz.refs.namePlaceholder')}
               aria-label={t('wiz.refs.name')}
               aria-invalid={Boolean(nameError)}
               onChange={e => setName(e.target.value)}

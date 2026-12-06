@@ -58,7 +58,7 @@ describe('ProjectDocsLocationSetting (KT-263)', () => {
     await waitFor(() => expect(screen.getByTestId('project-docs-location-effective'))
       .toHaveTextContent('projects.docsLocation.source.detected:docs/'));
     expect(setDocsLocationMock).toHaveBeenCalledWith('p1', null);
-    expect(screen.getByTestId('project-docs-location-input')).toHaveAttribute('placeholder', 'docs');
+    expect(screen.getByTestId('project-docs-location-input')).toHaveAttribute('placeholder', 'projects.docsLocation.placeholder');
   });
 
   it('surfaces the server refusal and keeps the saved value', async () => {

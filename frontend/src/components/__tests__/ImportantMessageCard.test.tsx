@@ -19,7 +19,7 @@ vi.mock('../../lib/api', () => ({
 vi.mock('../../lib/I18nContext', () => ({
   // Echo the key plus its arguments: a test that asserts on English prose
   // starts failing the day somebody rewords a label, which teaches nothing.
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: string[]) => [key, ...args].join('|'),
   }),
 }));

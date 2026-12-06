@@ -261,7 +261,14 @@ describe('the baseline of the guards (eslint-suppressions.json)', () => {
         && !file.endsWith('pages/DiscussionsPage.tsx')) imports.push(file);
     }
     expect(imports).toHaveLength(10);
-    for (const rule of RULES) expect(Object.values(BASELINE).some(r => r[rule]), rule).toBe(true);
+    // KT-1914: the literal-string baseline is empty, so a new hard-coded string fails the lint.
+    for (const rule of RULES.filter(r => r !== 'ui-guards/no-literal-ui-string')) {
+      expect(Object.values(BASELINE).some(r => r[rule]), rule).toBe(true);
+    }
+  });
+
+  it('holds no literal UI string in the baseline (KT-1914)', () => {
+    expect(Object.values(BASELINE).filter(rules => rules['ui-guards/no-literal-ui-string'])).toEqual([]);
   });
 
   it('keeps a test file out of the guards', async () => {

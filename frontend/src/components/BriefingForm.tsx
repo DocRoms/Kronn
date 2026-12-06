@@ -84,7 +84,7 @@ interface BriefingFormProps {
 export function BriefingForm({
   projectId, onClose, onSaved, agent, tier, review = true, toast, linkedRepos, onLinkedReposChange,
 }: BriefingFormProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [form, setForm] = useState({
     purpose: '',
     team: '',
@@ -493,7 +493,7 @@ export function BriefingForm({
           className="briefing-card-input"
           value={docsDir}
           disabled={!docsDirLoaded}
-          placeholder="docs"
+          placeholder={t('projects.docsLocation.placeholder')}
           maxLength={255}
           onChange={e => setDocsDir(e.target.value)}
           data-testid="briefing-docs-dir-input"
@@ -507,7 +507,7 @@ export function BriefingForm({
       </label>
       {humanDocs && (
         <fieldset className="briefing-card" data-testid="briefing-existing-docs">
-          <legend className="briefing-form-q">{t('briefing.existingHuman', `${normalizedDir}/`, humanDocs.files)}</legend>
+          <legend className="briefing-form-q">{tp('briefing.existingHuman', humanDocs.files, `${normalizedDir}/`)}</legend>
           <label className="briefing-form-option">
             <input
               type="radio"
@@ -532,7 +532,7 @@ export function BriefingForm({
               {' — '}
               {humanDocs.legacy_exists
                 ? t('briefing.existingLegacyExists', `${normalizedDir}/legacy/`)
-                : t('briefing.existingWarning', humanDocs.files, `${normalizedDir}/legacy/`)}
+                : tp('briefing.existingWarning', humanDocs.files, `${normalizedDir}/legacy/`)}
               {humanDocs.site_generator && <> {t('briefing.existingSite', humanDocs.site_generator)}</>}
             </span>
           </label>

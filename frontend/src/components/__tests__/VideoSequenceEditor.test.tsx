@@ -218,7 +218,7 @@ describe('VideoSequenceEditor', () => {
     expect(listed()).toEqual(['intro.mp4', 'outro.mp4']);
     expect(aside()).toEqual(['middle.mp4']);
     expect(discussionsApi.setVideoSequence).toHaveBeenLastCalledWith('disc-1', ['intro', 'outro'], ['middle']);
-    expect(screen.getByText('disc.assets.editorHint:2')).toBeInTheDocument();
+    expect(screen.getByText('disc.assets.editorHint.other:2')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'disc.assets.includeClip:middle.mp4' }));
     expect(listed()).toEqual(['intro.mp4', 'outro.mp4', 'middle.mp4']);
@@ -306,7 +306,7 @@ describe('VideoSequenceEditor', () => {
     expect(position).toHaveTextContent('disc.assets.clipPosition:3,3,middle.mp4');
     fireEvent.ended(await within(player).findByTestId('video-sequence-video'));
 
-    expect(position).toHaveTextContent('disc.assets.finalEnded:3');
+    expect(position).toHaveTextContent('disc.assets.finalEnded.other:3');
     fireEvent.click(within(player).getByTestId('video-sequence-replay'));
     expect(position).toHaveTextContent('disc.assets.clipPosition:1,3,outro.mp4');
     // Once per clip, shared by the thumbnails and the player.
@@ -324,7 +324,7 @@ describe('VideoSequenceEditor', () => {
     fireEvent.ended(await within(player).findByTestId('video-sequence-video'));
     expect(position).toHaveTextContent('disc.assets.clipPosition:2,2,intro.mp4');
     fireEvent.ended(await within(player).findByTestId('video-sequence-video'));
-    expect(position).toHaveTextContent('disc.assets.finalEnded:2');
+    expect(position).toHaveTextContent('disc.assets.finalEnded.other:2');
   });
 
   it('steps between clips by hand', async () => {
@@ -387,7 +387,7 @@ describe('VideoSequenceEditor', () => {
     const cost = screen.getByTestId('video-sequence-total-cost');
     expect(cost).toHaveTextContent('$0.19');
     // The unpriced clip is said, not counted as free.
-    expect(cost).toHaveTextContent('disc.assets.uncountedCosts:1');
+    expect(cost).toHaveTextContent('disc.assets.uncountedCosts.one:1');
   });
 
   it('adds up only the clips of the final cut', async () => {
@@ -408,7 +408,7 @@ describe('VideoSequenceEditor', () => {
     await screen.findByTestId('video-sequence-editor');
     const total = screen.getByTestId('video-sequence-total-duration');
     expect(total).toHaveTextContent('disc.assets.durationSeconds:58');
-    expect(total).toHaveTextContent('disc.assets.unknownDurations:1');
+    expect(total).toHaveTextContent('disc.assets.unknownDurations.one:1');
 
     const [uploadThumb] = screen.getAllByTestId('video-sequence-thumb');
     const video = await waitFor(() => {
@@ -432,7 +432,7 @@ describe('VideoSequenceEditor', () => {
     expect(screen.getAllByTestId('video-sequence-meta')[0]).toHaveTextContent('disc.assets.durationSeconds:6 · run.media.byok');
     const cost = screen.getByTestId('video-sequence-total-cost');
     expect(cost).toHaveTextContent('$0.10');
-    expect(cost).toHaveTextContent('disc.assets.uncountedCosts:1');
+    expect(cost).toHaveTextContent('disc.assets.uncountedCosts.one:1');
   });
 
   it('has no total to show when no clip of the film has a price', async () => {
@@ -440,7 +440,7 @@ describe('VideoSequenceEditor', () => {
     await screen.findByTestId('video-sequence-editor');
 
     expect(screen.getByTestId('video-sequence-total-cost')).toHaveTextContent('—');
-    expect(screen.getByTestId('video-sequence-total-cost')).toHaveTextContent('disc.assets.uncountedCosts:3');
+    expect(screen.getByTestId('video-sequence-total-cost')).toHaveTextContent('disc.assets.uncountedCosts.other:3');
   });
 
   it('fetches a clip only once its row is on screen, or when it is played', async () => {

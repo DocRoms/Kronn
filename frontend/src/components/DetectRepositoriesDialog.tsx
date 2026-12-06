@@ -21,7 +21,7 @@ export interface DetectRepositoriesDialogProps {
  * ones left checked are added; "Hide" keeps one from coming back.
  */
 export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepositoriesDialogProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [repos, setRepos] = useState<DetectedRepo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
@@ -72,7 +72,7 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
         await projectsApi.create(repo);
         added += 1;
       }
-      toast(t('projects.detect.added', added), 'success');
+      toast(tp('projects.detect.added', added), 'success');
       onAdded();
       onClose();
     } catch (e) {
@@ -158,7 +158,7 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
             onClick={() => void add()}
             icon={adding ? <Loader2 size={12} className="spin" /> : undefined}
           >
-            {t('projects.detect.add', keptCount)}
+            {tp('projects.detect.add', keptCount)}
           </Button>
         </div>
       </div>

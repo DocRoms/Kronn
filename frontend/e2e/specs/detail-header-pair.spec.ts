@@ -204,7 +204,7 @@ for (const theme of ['light', 'dark'] as const) {
       const panel = page.locator('#live-page-side-panel');
       await expect(panel).toBeVisible();
       await expect(page.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
-      await expect(panel).toContainText(/data r\d+ · HTML r\d+/);
+      await expect(panel).toContainText(/données r\d+ · HTML r\d+/);
       await expect(panel.locator('.live-page-slug-pill')).toBeVisible();
       await page.screenshot({ path: `test-results/kt1530-artifact-panel-${theme}.png` });
 

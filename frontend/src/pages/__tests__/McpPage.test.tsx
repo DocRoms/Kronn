@@ -2894,7 +2894,7 @@ describe('McpPage', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('mcp-rescan-preview-button')); });
     expect(screen.getByRole('region', { name: 'Aperçu du rescan' })).toHaveTextContent('4 projets concernés');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Appliquer le rescan' })); });
-    expect(screen.getByText(/2 créées, 1 fusionnées, 5 fichiers de projet réécrits, 3 doublons supprimés/)).toBeInTheDocument();
+    expect(screen.getByText(/2 créées, 1 fusionnée, 5 fichiers de projet réécrits, 3 doublons supprimés/)).toBeInTheDocument();
   });
 
   it('shows a rescan failure on screen and keeps the preview', async () => {

@@ -18,6 +18,7 @@ const invokeTauri = vi.fn();
 vi.mock('../../lib/tauri', () => ({
   isTauriRuntime: () => isTauriRuntime(),
   invokeTauri: (...args: unknown[]) => invokeTauri(...args),
+  syncDesktopLanguage: async () => {},
 }));
 
 import { setup as setupApi } from '../../lib/api';

@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { WorkflowQuickStartPicker } from '../WorkflowQuickStartPicker';
+import { dictionaries } from '../../../lib/i18n/testing';
 import type { UnifiedQuickStart } from '../../../lib/workflow-quick-start';
 import type { WorkflowStep } from '../../../types/generated';
 
@@ -137,7 +138,7 @@ describe('WorkflowQuickStartPicker — expanded state', () => {
 
   it('disables the Apply button on a non-applicable entry + shows reason', () => {
     setup();
-    expect(screen.getByText(/requires plugin: mcp-chartbeat/)).toBeInTheDocument();
+    expect(screen.getByText(/wiz\.quickstart\.reason\.requiresPlugin:mcp-chartbeat/)).toBeInTheDocument();
     const buttons = screen.getAllByRole('button', { name: /wiz\.quickstart\.apply/ });
     // 3 entries, 3 apply buttons. The one tied to Chartbeat is disabled.
     const disabled = buttons.filter(b => (b as HTMLButtonElement).disabled);
@@ -253,5 +254,32 @@ describe('WorkflowQuickStartPicker — disabled gate', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /wiz\.quickstart\.toggle/i })).not.toBeDisabled();
+  });
+});
+
+describe('WorkflowQuickStartPicker — reason in the UI language (KT-1914)', () => {
+  const tReal = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), dictionaries.fr[key] ?? key);
+  const renderWith = (reason: string) => {
+    render(
+      <WorkflowQuickStartPicker
+        t={tReal}
+        entries={[entry({ id: 'starter:x', source: 'starter', applicable: false, notApplicableReason: reason })]}
+        isEdit={false}
+        onApply={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('button')[0]);
+  };
+
+  it('translates the plugin reason instead of showing the raw English text', () => {
+    renderWith('requires plugin: chartbeat');
+    expect(screen.getByText('Non disponible : nécessite le plugin chartbeat')).toBeInTheDocument();
+    expect(screen.queryByText(/requires plugin/)).toBeNull();
+  });
+
+  it('keeps an unknown reason as it is', () => {
+    renderWith('some other reason');
+    expect(screen.getByText('Non disponible : some other reason')).toBeInTheDocument();
   });
 });

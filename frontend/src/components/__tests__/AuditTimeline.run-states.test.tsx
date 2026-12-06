@@ -94,7 +94,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     {
       state: 'first audit interrupted', auditStatus: 'TemplateInstalled', runStatus: 'Interrupted',
       steps: [step(1), step(2), failed(3)], over: { resumable: resumable([3]) },
-      action: fr['audit.resumeRedoSteps'].replace('{0}', '3'),
+      action: fr['audit.resumeRedoSteps.one'].replace('{1}', '3'),
     },
     {
       state: 'restarted with nothing to resume', auditStatus: 'TemplateInstalled', runStatus: 'Interrupted',
@@ -103,7 +103,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     {
       state: 're-audit interrupted', auditStatus: 'Audited', runStatus: 'Interrupted',
       steps: [step(1), step(2), failed(3)], over: { resumable: resumable([3]) },
-      action: fr['audit.resumeRedoSteps'].replace('{0}', '3'),
+      action: fr['audit.resumeRedoSteps.one'].replace('{1}', '3'),
     },
     {
       state: 'every failure accepted', auditStatus: 'Audited', runStatus: 'Interrupted',
@@ -187,7 +187,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     fireEvent.click(await screen.findByTestId('audit-timeline-relaunch-full'));
     expect(onRelaunchFull).not.toHaveBeenCalled();
     const dialog = screen.getByTestId('audit-timeline-relaunch-confirm');
-    expect(dialog).toHaveTextContent(fr['auditTimeline.confirmRelaunch.body'].replace('{0}', '1'));
+    expect(dialog).toHaveTextContent(fr['auditTimeline.confirmRelaunch.body.one'].replace('{0}', '1'));
 
     // « Voir les étapes en échec » opens the group holding them.
     fireEvent.click(screen.getByTestId('audit-timeline-relaunch-confirm-review'));
@@ -245,7 +245,7 @@ describe('AuditTimeline — every run state offers an action', () => {
 
     // The action: resume, naming the steps that are left; each step also retries alone.
     const launch = screen.getByTestId('audit-timeline-launch');
-    expect(launch).toHaveTextContent(fr['audit.resumeRedoSteps'].replace('{0}', formatStepList(left)));
+    expect(launch).toHaveTextContent(fr['audit.resumeRedoSteps.other'].replace('{1}', formatStepList(left)));
     expect(launch).toBeEnabled();
     expect(screen.getByTestId('audit-timeline-step-retry-4')).toBeEnabled();
     fireEvent.click(launch);
