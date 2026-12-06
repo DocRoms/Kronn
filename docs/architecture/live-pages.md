@@ -424,6 +424,15 @@ workflow side is graded per step: see « Heavy step outputs » in
 `docs/operations/workflow-heavy-outputs.md`.
 `[src: file: frontend/src/lib/live-page-weight.ts:15-26]`
 
+A single dataset write is capped at 8 MiB of serialized JSON (#893), on every
+path: `initial` values (`page_create`, `page_add_dataset`, artifact import),
+and each PublishPageData write (a collection upsert is checked on its merged
+result). Override with `KRONN_PAGE_DATASET_MAX_BYTES` (bytes). The refusal names
+the dataset, the size and the limit. Every page load ships the whole dataset,
+so serve heavy media (audio, images, base64) by URL, never inline. Values stored
+before the limit are neither changed nor rejected on read.
+`[src: file: backend/src/db/live_pages.rs:1315-1321#max_dataset_write_bytes]`
+
 JSON is the dataset payload format. Snapshot and collection values are stored
 as one JSON value. Time-series observations are stored as individual rows so a
 new point does not rewrite the full history.
