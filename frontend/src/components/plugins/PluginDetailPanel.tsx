@@ -24,6 +24,7 @@ import { TokenRefusedNotice } from './TokenRefusedNotice';
 import { TokenCheckStatus } from './TokenCheckStatus';
 import { ScanUnavailablePanel, SecurityScanPanel } from '../security/SecurityScanPanel';
 import type { McpPageState } from './useMcpPageState';
+import { usePlural } from '../settings/usePlural';
 
 /**
  * Plugin detail/edit side panel — the "fiche" for one installed config.
@@ -52,6 +53,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     handleSaveAccessPolicy,
     handleOpenContext, healthFor,
   } = state;
+  const tp = usePlural(t);
   const [activeTab, setActiveTab] = useState<'status' | 'access' | 'credentials' | 'advanced'>('status');
   const { confirm, dialog: confirmDialog } = useConfirm();
 
@@ -336,7 +338,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           </div>
           {endpointDrifts.map(drift => <div className="mcp-registry-drift" role="status" key={`${drift.endpoint_path}-${drift.http_status}`}>
             <Info size={16} aria-hidden="true" />
-            <div><strong>{t('mcp.drift.short')}</strong><p>{t(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`)}</p></div>
+            <div><strong>{t('mcp.drift.short')}</strong><p>{tp(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`)}</p></div>
           </div>)}
         </section>
         {/* An API-only plugin launches nothing and lists no tools: nothing to scan. */}

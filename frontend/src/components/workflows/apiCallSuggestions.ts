@@ -113,7 +113,7 @@ export function suggestPaths(value: unknown): PathSuggestion[] {
       out.push({
         path: `${path}[*].${field}`,
         i18nKey: 'wf.apicall.suggest.allField',
-        args: [field, arr.length],
+        args: [arr.length, field],
         sample: previewOf(sampleItem[field]),
         kind: 'array-field',
       });

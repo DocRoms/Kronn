@@ -44,6 +44,7 @@ import {
   type Translator,
 } from './customApiAiHelperUtils';
 import './aiHelper.css';
+import { useT } from '../lib/I18nContext';
 
 function toUILocale(lang: string | undefined): UILocale {
   if (lang === 'fr' || lang === 'en' || lang === 'es' || lang === 'zh') return lang;
@@ -88,6 +89,7 @@ export function CustomApiAiHelper({
   onConversationStarted,
   t,
 }: CustomApiAiHelperProps) {
+  const { tp } = useT();
   const agentLocale = toUILocale(configLanguage);
   const agentT = useCallback<Translator>(
     (key, ...args) => translate(agentLocale, key, ...args),
@@ -433,7 +435,7 @@ export function CustomApiAiHelper({
               {formSnapshot.name || t('mcp.custom.helper.ctx.unnamed')}
               {formSnapshot.base_url ? ` · ${formSnapshot.base_url}` : ''}
               {formSnapshot.fields.filter(f => f.label.trim()).length > 0
-                ? ` · ${t('mcp.custom.helper.ctx.fieldsCount', formSnapshot.fields.filter(f => f.label.trim()).length)}`
+                ? ` · ${tp('mcp.custom.helper.ctx.fieldsCount', formSnapshot.fields.filter(f => f.label.trim()).length)}`
                 : ''}
             </span>
           </div>

@@ -97,10 +97,10 @@ describe('StepBranchMap — step shadows', () => {
 
   it('reads « linear · N steps doubled » instead of « no branches », with plurals', () => {
     const { unmount } = render(<StepBranchMap steps={steps} t={t} />);
-    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubledOne:1');
+    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubled.one:1');
     unmount();
     render(<StepBranchMap steps={[steps[0], steps[1], { ...steps[1], name: 'again' }]} t={t} />);
-    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubledMany:2');
+    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubled.other:2');
   });
 
   it('keeps « no branches » for a workflow without shadows', () => {

@@ -63,7 +63,7 @@ const baseProps = {
   discussionId: 'disc-test',
   projectId: null,
   onNavigate: () => {},
-  t: (key: string) => key,
+  t: (key: string, ...args: (string | number)[]) => [key, ...args].join(' '),
 };
 
 function renderBubble(lint: LintReport | null) {

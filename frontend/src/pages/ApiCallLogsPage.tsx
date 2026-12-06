@@ -24,7 +24,7 @@ type StatusFilter = ApiCallLogsFilter['status'] | 'all';
 const REFRESH_INTERVAL_MS = 10_000;
 
 export function ApiCallLogsPage() {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [rows, setRows] = useState<ApiCallLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -157,7 +157,7 @@ export function ApiCallLogsPage() {
               if (Number.isNaN(days) || days < 1) return;
               try {
                 const removed = await apiCallLogs.purge(days);
-                alert(t('apiCallLogs.purgeDone', String(removed), String(days)));
+                alert(tp('apiCallLogs.purgeDone', removed, String(days)));
                 refresh();
               } catch (e) {
                 alert(t('apiCallLogs.purgeFailed', String(e)));

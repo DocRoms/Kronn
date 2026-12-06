@@ -26,7 +26,7 @@ interface Props {
  *  confirmation, a conflict without a chosen version is skipped, and nothing
  *  is committed. */
 export function RepositorySkillMigration({ projectId, canWrite, onClose, onOpenGit }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [plan, setPlan] = useState<SkillMigrationPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [choices, setChoices] = useState<MigrationChoices>({});
@@ -96,12 +96,12 @@ export function RepositorySkillMigration({ projectId, canWrite, onClose, onOpenG
       {result && (
         <section className="rr-section" data-testid="skill-migration-done">
           <h3>{t('projects.repositoryResources.skillMigration.done.title')}</h3>
-          <p>{t('projects.repositoryResources.skillMigration.done.moved', result.moved.length)}</p>
+          <p>{tp('projects.repositoryResources.skillMigration.done.moved', result.moved.length)}</p>
           {result.unresolved.length > 0 && (
-            <p className="rr-muted">{t('projects.repositoryResources.skillMigration.done.unresolved', result.unresolved.length)}</p>
+            <p className="rr-muted">{tp('projects.repositoryResources.skillMigration.done.unresolved', result.unresolved.length)}</p>
           )}
           {result.kept.length > 0 && (
-            <p className="rr-muted">{t('projects.repositoryResources.skillMigration.done.kept', result.kept.length)}</p>
+            <p className="rr-muted">{tp('projects.repositoryResources.skillMigration.done.kept', result.kept.length)}</p>
           )}
           <p className="rr-muted">
             <GitBranch size={13} aria-hidden="true" /> {t('projects.repositoryResources.skillMigration.done.notCommitted')}
@@ -185,7 +185,7 @@ export function RepositorySkillMigration({ projectId, canWrite, onClose, onOpenG
               ))}
               {skipped > 0 && (
                 <p className="rr-muted" data-testid="skill-migration-skipped">
-                  {t('projects.repositoryResources.skillMigration.skipped', skipped)}
+                  {tp('projects.repositoryResources.skillMigration.skipped', skipped)}
                 </p>
               )}
             </section>

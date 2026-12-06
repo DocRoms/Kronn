@@ -4,6 +4,7 @@ import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
 import { accessHealth, isAvailableLocally } from './pluginHealth';
 import { PluginHealthBadge } from './PluginHealthBadge';
 import type { McpPageState } from './useMcpPageState';
+import { usePlural } from '../settings/usePlural';
 
 const ACCESS_ORDER: PluginInterface[] = ['mcp', 'api', 'cli'];
 
@@ -19,6 +20,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
     checkingAllTokens, handleCheckAllTokens,
     setShowAddMcp, setAddMcpSelected, setAddMcpSearch,
   } = state;
+  const tp = usePlural(t);
   const selectedProject = projects.find(project => project.id === selectedProjectId);
   const scopeLabel = selectedProjectId === '__all__'
     ? t('mcp.allProjects')
@@ -85,10 +87,10 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
     {rescanPreview && <div className="mcp-rescan-preview" role="region" aria-label={t('mcp.rescanPreviewTitle')}>
       <strong>{t('mcp.rescanPreviewTitle')}</strong>
       <ul>
-        <li>{t('mcp.rescanCreated', rescanPreview.configs_created)}</li>
-        <li>{t('mcp.rescanMerged', rescanPreview.configs_merged)}</li>
-        <li>{t('mcp.rescanDeleted', rescanPreview.configs_deleted)}</li>
-        <li>{t('mcp.rescanProjects', rescanPreview.projects_affected)}</li>
+        <li>{tp('mcp.rescanCreated', rescanPreview.configs_created)}</li>
+        <li>{tp('mcp.rescanMerged', rescanPreview.configs_merged)}</li>
+        <li>{tp('mcp.rescanDeleted', rescanPreview.configs_deleted)}</li>
+        <li>{tp('mcp.rescanProjects', rescanPreview.projects_affected)}</li>
       </ul>
       <div className="mcp-rescan-preview-actions">
         <Button disabled={syncing} onClick={handleApplyRescan}>{t('mcp.rescanApply')}</Button>

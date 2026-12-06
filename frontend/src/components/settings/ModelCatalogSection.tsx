@@ -58,7 +58,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
   onCatalogChanged?: () => void;
   sharedCatalog?: ReturnType<typeof useModelCatalogSnapshot>;
 } = {}) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const localCatalog = useModelCatalogSnapshot(!sharedCatalog);
   const catalog = sharedCatalog ?? localCatalog;
@@ -511,8 +511,8 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
         {models.length > 0 && (
         <p className="set-hint">
           {visibleRows.length === models.length
-            ? t('modelCatalog.count', models.length)
-            : t('modelCatalog.shown', visibleRows.length, models.length)}
+            ? tp('modelCatalog.count', models.length)
+            : tp('modelCatalog.shown', models.length, visibleRows.length)}
         </p>
         )}
       </div>

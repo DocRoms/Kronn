@@ -281,7 +281,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       // discussion had steps succeed: those are being validated, only the
       // failed ones are left to resume. Without one, validation was skipped.
       toast(
-        t(msg.discussion_id ? 'audit.finishedPartialToast' : 'audit.finishedWarnToast', projName, warned),
+        tp(msg.discussion_id ? 'audit.finishedPartialToast' : 'audit.finishedWarnToast', msg.warned_steps.length, projName, warned),
         'warning',
       );
     }
@@ -1130,7 +1130,7 @@ export function Dashboard({ onReset }: DashboardProps) {
 
                 {discoverSources.length > 0 && (
                   <div className="dash-discover-summary">
-                    {t('projects.clone.discovered').replace('{0}', String(discoveredRepos.length)).replace('{1}', discoverSources.join(', '))}
+                    {tp('projects.clone.discovered', discoveredRepos.length, discoverSources.join(', '))}
                   </div>
                 )}
 

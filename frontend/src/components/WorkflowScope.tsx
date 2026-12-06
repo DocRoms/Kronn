@@ -158,7 +158,7 @@ export function WorkflowScopeEditor({
   toast: ToastFn;
   t: T;
 }) {
-  const { locale } = useT();
+  const { tp, locale } = useT();
   const { scope, setLoaded } = useWorkflowScope(workflowId);
   const [draft, setDraft] = useState<{ id: string; levels: Record<string, ScopeAccess>; all: Level } | null>(null);
   const [query, setQuery] = useState('');
@@ -299,7 +299,7 @@ export function WorkflowScopeEditor({
                   aria-label={t('wf.scopeSearch')}
                 />
               </label>
-              <span className="wfs-count">{t('wf.scopeChosen', chosen)}</span>
+              <span className="wfs-count">{tp('wf.scopeChosen', chosen)}</span>
             </div>
             <ul className="wfs-grid">
               {candidates.map(project => {

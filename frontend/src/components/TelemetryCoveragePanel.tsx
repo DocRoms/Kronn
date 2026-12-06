@@ -17,7 +17,7 @@ import type { AgentType, TelemetryCoverage } from '../types/generated';
  * what is not.
  */
 export function TelemetryCoveragePanel() {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [rows, setRows] = useState<TelemetryCoverage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -104,14 +104,9 @@ export function TelemetryCoveragePanel() {
                       {unknown > 0 && (
                         <span
                           className="telemetry-coverage__unknown"
-                          title={t('telemetryCoverage.unknownHint', unknown)}
+                          title={tp('telemetryCoverage.unknownHint', unknown)}
                         >
-                          {' '}· {t(
-                            unknown === 1
-                              ? 'telemetryCoverage.unknownOne'
-                              : 'telemetryCoverage.unknownMany',
-                            unknown,
-                          )}
+                          {' '}· {tp('telemetryCoverage.unknown', unknown)}
                         </span>
                       )}
                     </td>

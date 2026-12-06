@@ -368,7 +368,7 @@ describe('SettingsPage', () => {
     expect(nav).toBeTruthy();
     expect(document.querySelector('.set-layout')).toBeTruthy();
     expect(document.body.textContent).toContain('Centre de contrôle');
-    expect(document.body.textContent).toContain('1/1 agents actifs');
+    expect(document.body.textContent).toContain('1/1 agent actif');
     expect(document.body.textContent).toContain('1 racine scannée');
 
     const you = screen.getByTestId('settings-subpage-you');

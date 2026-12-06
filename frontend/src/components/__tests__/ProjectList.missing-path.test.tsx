@@ -252,7 +252,7 @@ describe('ProjectList — missing-path banner', () => {
       proj('p2', 'Beta', '/repos/beta', false),
     ]);
     expect(screen.getByTestId('missing-path-banner')).toBeInTheDocument();
-    expect(screen.getByText('projects.missingBanner.one')).toBeInTheDocument();
+    expect(screen.getByText('projects.missingBanner 1')).toBeInTheDocument();
   });
 
   it('shows the plural banner with the count for several missing projects', () => {
@@ -261,7 +261,7 @@ describe('ProjectList — missing-path banner', () => {
       proj('p2', 'Beta', '/repos/beta', false),
       proj('p3', 'Gamma', '/repos/gamma', true),
     ]);
-    expect(screen.getByText('projects.missingBanner.plural 2')).toBeInTheDocument();
+    expect(screen.getByText('projects.missingBanner 2')).toBeInTheDocument();
   });
 
   it('filters down to only the missing projects when the toggle is clicked', () => {

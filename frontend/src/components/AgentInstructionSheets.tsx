@@ -151,7 +151,7 @@ interface ProfileSheetProps {
 
 /** A profile, read in place, with « Profil par défaut de ces projets ». */
 export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError }: ProfileSheetProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // The page's project list is not re-read here: what was just set is kept
   // until the next one comes.
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
@@ -232,7 +232,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
               confirmLabel={t('automation.deleteConfirmAction')}
               itemName={profile.persona_name || profile.name}
               testId={`profile-delete-${profile.id}`}
-              impact={() => (defaults.size === 0 ? t('automation.deleteImpactNone') : t('instructions.profile.deleteImpact', defaults.size))}
+              impact={() => (defaults.size === 0 ? t('automation.deleteImpactNone') : tp('instructions.profile.deleteImpact', defaults.size))}
               onError={onError}
               onConfirm={onDelete}
             />

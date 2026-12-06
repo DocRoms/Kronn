@@ -307,7 +307,7 @@ export function PagesPage({
   };
   const finishArtifactExport = async ({ pageId, filename, blob }: ArtifactExportFile) => {
     triggerDownload(filename, blob);
-    const notice = await exportRedactionNotice(blob, t);
+    const notice = await exportRedactionNotice(blob, t, tp);
     if (notice) setExportNotice({ pageId, text: notice });
   };
   const exportArtifact = async () => {
@@ -902,7 +902,7 @@ export function PagesPage({
     const label = folderLabel(folder, t);
     const confirmed = await confirm({
       title: t('pages.runFolders.deleteConfirmTitle', label),
-      message: t('pages.runFolders.deleteConfirm', folder.artifacts.length),
+      message: tp('pages.runFolders.deleteConfirm', folder.artifacts.length),
       confirmLabel: t('pages.runFolders.deleteFolder'),
       tone: 'danger',
     });
@@ -1439,7 +1439,7 @@ export function PagesPage({
                     title={t('pages.datasetStorageTitle', formatBytes(totalDatasetSize))}
                     aria-label={t('pages.datasetStorage')}
                   >
-                    <span>{t('pages.datasetCount', detail.datasets.length)}</span>
+                    <span>{tp('pages.datasetCount', detail.datasets.length)}</span>
                     <span className="live-pages-data-size"><Database size={11} /> {formatBytes(totalDatasetSize)}</span>
                     <ChevronDown size={11} />
                   </button>
@@ -1575,7 +1575,7 @@ export function PagesPage({
                         onChange={event => compareWithRevision(event.target.value || null)}
                         aria-label={t('pages.compareRevision')}
                       >
-                        <option value="">{t('pages.revisionHistory', revisions.length)}</option>
+                        <option value="">{tp('pages.revisionHistory', revisions.length)}</option>
                         {revisions.filter(revision => revision.id !== detail.revision.id).map(revision => (
                           <option key={revision.id} value={revision.id}>
                             r{revision.revision} · {new Date(revision.created_at).toLocaleString(locale)}
@@ -1744,9 +1744,7 @@ export function PagesPage({
                       ? t('pages.runAllWorkflowsReplaying')
                       : queuedWorkflows.length === 0
                         ? t('pages.runAllWorkflows')
-                        : queuedWorkflows.length === 1
-                          ? t('pages.runAllWorkflowsOne', 1)
-                          : t('pages.runAllWorkflowsMany', queuedWorkflows.length)}
+                        : tp('pages.runAllWorkflowsCount', queuedWorkflows.length)}
                 </button>
               </header>
               {linkedWorkflows.length > 0 ? (
@@ -1878,10 +1876,10 @@ export function PagesPage({
                                   <span key={`unchanged-${dataset}`} data-kind="unchanged">{t('pages.unchangedDataset', dataset)}</span>
                                 ))}
                                 {publication.points_added > 0 && (
-                                  <span data-kind="points">{t('pages.pointsAdded', publication.points_added)}</span>
+                                  <span data-kind="points">{tp('pages.pointsAdded', publication.points_added)}</span>
                                 )}
                                 {publication.points_removed > 0 && (
-                                  <span data-kind="retention">{t('pages.pointsRemoved', publication.points_removed)}</span>
+                                  <span data-kind="retention">{tp('pages.pointsRemoved', publication.points_removed)}</span>
                                 )}
                               </span>
                             </span>

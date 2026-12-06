@@ -23,6 +23,7 @@ import { agentModelLabel, shadowDifferences, stepLoadLabel, stepMainAgent, type 
 import { AgentSwitchPicker, TransportBadge, type AgentSwitchTarget, type ExactModelSelection, type MainAgent } from '../AgentSwitchPicker';
 import './StepShadowRows.css';
 import type { ModelTiersConfig, StepShadow, WorkflowStep } from '../../types/generated';
+import { usePlural } from '../settings/usePlural';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -145,6 +146,7 @@ function Toggle({ kind, on, label, title, disabled, onClick, testId }: {
 export function StepShadowRows({
   step, nextStepName, choices, modelTiers, names, onEdit, addWhenEmpty = false, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
 }: Props) {
+  const tp = usePlural(t);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusAdd) return;
@@ -166,7 +168,7 @@ export function StepShadowRows({
   const agentName = (shadow: StepShadow) => agentModelLabel(shadow.agent, main, targets, t, modelTiers);
   const mergedNames = shadows.filter(shadow => merged.includes(shadow.id)).map(shadow => t('wf.shadow.rows.shadowNamed', agentName(shadow)));
   const editable = !!onEdit;
-  const load = names ? stepLoadLabel(step, names, t) : '';
+  const load = names ? stepLoadLabel(step, names, t, tp) : '';
 
   return (
     <div ref={rootRef} className="wf-shadow-rows" data-testid={testId} data-block={shadows.length > 0} onClick={event => event.stopPropagation()}>

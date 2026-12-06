@@ -63,7 +63,7 @@ describe('the orange dot', () => {
     act(() => { recordServerError({ status: 500, method: 'GET', path: '/projects' }); });
     expect(screen.getByTestId('activity-bell-dot')).toBeInTheDocument();
     expect(bell).toHaveAttribute('data-unread', 'true');
-    expect(bell).toHaveAccessibleName('Activité — rien en cours — 1 non lue(s)');
+    expect(bell).toHaveAccessibleName('Activité — rien en cours — 1 non lue');
 
     await act(async () => { fireEvent.click(bell); });
     // « Récemment » is in the panel: opening it reads it and clears the dot.
@@ -146,7 +146,7 @@ describe('the notices of the install (KT-1686)', () => {
     await renderBell();
     act(() => { setNotices('key', [{ id: 'beside-data', kind: 'key_beside_data', category: 'kronn' }]); });
     expect(screen.queryByTestId('activity-panel')).toBeNull();
-    expect(screen.getByTestId('activity-bell-live')).toHaveTextContent('1 non lue(s)');
+    expect(screen.getByTestId('activity-bell-live')).toHaveTextContent('1 non lue');
     expect(screen.getByTestId('activity-bell-dot')).toBeInTheDocument();
   });
 });
@@ -165,7 +165,7 @@ describe('what is in progress (KT-1684) and what waits (KT-2247)', () => {
     const bell = await renderBell();
     expect(screen.getByTestId('activity-bell-badge')).toHaveTextContent('1');
     expect(screen.queryByTestId('activity-bell-count')).toBeNull();
-    expect(bell).toHaveAccessibleName('Activité — 1 vous attendent, 2 en cours');
+    expect(bell).toHaveAccessibleName('Activité — 1 vous attend, 2 en cours');
     expect(bell).not.toHaveAttribute('title');
 
     await act(async () => { fireEvent.click(bell); });

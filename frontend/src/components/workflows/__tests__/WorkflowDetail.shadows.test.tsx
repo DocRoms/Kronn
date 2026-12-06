@@ -88,13 +88,13 @@ describe('WorkflowDetail — shadows in the step list', () => {
     renderDetail();
     expect(screen.getByTestId('wf-bm-shadow-tag-1')).toHaveTextContent('⑂ 2');
     expect(screen.getByTestId('wf-bm-merge-tag-1')).toHaveTextContent('⊕');
-    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubledOne');
+    expect(screen.getByTestId('wf-bm-legend-linear')).toHaveTextContent('wf.branchMap.linearDoubled');
     expect(screen.getByTestId('wf-bm-legend-linear')).not.toHaveTextContent(/wf\.branchMap\.linear(?!Doubled)/);
   });
 
   it('the header button counts shadows, steps and the merge', () => {
     renderDetail();
-    expect(screen.getByTestId('wf-shadow-entry')).toHaveTextContent('wf.shadow.entryShadowsMany · wf.shadow.entryStepsOne · wf.shadow.entryMerge');
+    expect(screen.getByTestId('wf-shadow-entry')).toHaveTextContent('wf.shadow.entryShadows.other · wf.shadow.entrySteps.one · wf.shadow.entryMerge');
   });
 });
 

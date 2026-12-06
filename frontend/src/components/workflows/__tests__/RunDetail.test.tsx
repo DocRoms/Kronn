@@ -23,7 +23,7 @@ const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
 
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({ t }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t }),
 }));
 
 const mkResult = (over: Partial<StepResult>): StepResult => ({
@@ -360,7 +360,7 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     render(<RunDetail run={run} onDelete={() => {}} />);
     // PARTIAL surfacing: the engine keeps the step Success, the chip warns.
     expect(screen.getByTestId('wf-foreach-chip').textContent).toContain('2/3');
-    expect(screen.getByTestId('wf-foreach-chip').textContent).toContain('1 wf.foreachFailedChip');
+    expect(screen.getByTestId('wf-foreach-chip').textContent).toContain('wf.foreachFailedChip:1');
     // expand → per-task table with ids, statuses (0 tk hint) and child runs
     await act(async () => { screen.getByText('feasibility_impl').click(); });
     const table = screen.getByTestId('wf-foreach-table');

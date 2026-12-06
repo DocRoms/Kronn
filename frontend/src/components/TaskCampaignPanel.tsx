@@ -16,7 +16,7 @@ interface Props {
  * now, why the others cannot, and what the principal currently owes.
  */
 export function TaskCampaignPanel({ view, onLaunch, busyTaskReference }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const runId = view?.run.id ?? '';
   // Read once on mount: the stored answer is about this campaign, and re-reading
   // on every render would fight the user's click.
@@ -57,7 +57,7 @@ export function TaskCampaignPanel({ view, onLaunch, busyTaskReference }: Props) 
         );
   const rules =
     run?.target_branch && reviewerLabel
-      ? t('orch.rules', run.target_branch, roundsLimitLabel(run.max_review_rounds), reviewerLabel)
+      ? tp('orch.rules', run.max_review_rounds, run.target_branch, reviewerLabel, roundsLimitLabel(run.max_review_rounds))
       : null;
   const live =
     (attention?.active_executions ?? 0) +

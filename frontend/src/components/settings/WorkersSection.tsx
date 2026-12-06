@@ -62,12 +62,14 @@ import {
   type LaneWarmDraft,
 } from '../../lib/laneWarm';
 import '../../pages/SettingsPage.css';
+import { usePlural } from './usePlural';
 
 interface Props {
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
 export function WorkersSection({ t }: Props) {
+  const tp = usePlural(t);
   const [saved, setSaved] = useState<WorkersConfig | null>(null);
   const bashDefaultId = useId();
   const bashMaxId = useId();
@@ -236,7 +238,7 @@ export function WorkersSection({ t }: Props) {
     ? '…'
     : saved.review_rounds_unlimited
       ? t('config.workers.currentUnlimited')
-      : t('config.workers.currentRounds', saved.default_max_review_rounds);
+      : tp('config.workers.currentRounds', saved.default_max_review_rounds);
 
   return (
     <div id="settings-workers" className="set-card" data-testid="workers-section">

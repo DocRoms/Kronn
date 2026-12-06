@@ -11,6 +11,7 @@ import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, Mcp
 import { compactPluginCredentials } from '../../lib/pluginCredentials';
 import { hasAgentScope, slugify } from './mcpPageHelpers';
 import { configHealth, isAvailableLocally, visibleToPluginProject, type PluginHealthState } from './pluginHealth';
+import { useT } from '../../lib/I18nContext';
 
 const MCP_COLLAPSED_GROUPS_STORAGE_KEY = 'kronn:mcpCollapsedGroups';
 const getConfigId = (config: McpConfigDisplay) => config.id;
@@ -69,6 +70,7 @@ interface UsePluginListStateArgs {
  *  monolithic `useMcpPageState` (KT-830) to stay under the page's
  *  per-file line budget — this is the "liste + fiche" half. */
 export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, t, toast, isMobile }: UsePluginListStateArgs) {
+  const { tp } = useT();
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [editingLabelText, setEditingLabelText] = useState('');
 
@@ -190,7 +192,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       const { results } = await mcpsApi.checkTokens();
       refetchMcps();
       const refused = results.filter(result => result.check.outcome === 'refused').length;
-      toast(t('mcp.tokenCheck.allDone', results.length, refused), refused > 0 ? 'error' : 'success');
+      toast(tp('mcp.tokenCheck.allDone', results.length, refused), refused > 0 ? 'error' : 'success');
     } catch (error) {
       console.warn('Failed to check the tokens:', error);
       toast(t('mcp.tokenCheck.failed', userError(error)), 'error');
@@ -218,7 +220,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
         ...Object.fromEntries(results.map(result => [result.config_id, testedAt])),
       }));
       refetchMcps();
-      toast(t('mcp.projectTestComplete', results.length), 'success');
+      toast(tp('mcp.projectTestComplete', results.length), 'success');
     } catch (error) {
       console.warn('Failed to test plugin project:', error);
       toast(t('mcp.projectTestFailed', userError(error)), 'error');
@@ -247,10 +249,10 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       refetchMcps();
       toast(t(
         'mcp.rescanApplied',
-        report.configs_created,
-        report.configs_merged,
-        report.projects_rewritten ?? 0,
-        report.configs_deleted,
+        tp('mcp.rescanApplied.n0', report.configs_created),
+        tp('mcp.rescanApplied.n1', report.configs_merged),
+        tp('mcp.rescanApplied.n2', report.projects_rewritten ?? 0),
+        tp('mcp.rescanApplied.n3', report.configs_deleted),
       ), 'success');
     } catch (error) {
       console.warn('Failed to apply MCP rescan:', error);
@@ -306,7 +308,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await Promise.all(selected.map(config => mcpsApi.deleteConfig(config.id)));
       if (selectedConfigId && selected.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
       refetchMcps();
-      toast(t('collection.deleteSuccess', selected.length), 'success');
+      toast(tp('collection.deleteSuccess', selected.length), 'success');
     } catch (cause) {
       toast(t('collection.deleteError', userError(cause)), 'error');
       throw cause;

@@ -38,7 +38,7 @@ export function DiscussionNotesPanel({
   toast,
   t,
 }: DiscussionNotesPanelProps) {
-  const { locale } = useT();
+  const { tp, locale } = useT();
   const [loaded, setLoaded] = useState<{
     discussionId: string; notes: DiscussionNote[]; nextCursor: number | null; total: number;
   } | null>(null);
@@ -317,7 +317,7 @@ export function DiscussionNotesPanel({
           data-testid="disc-notes-more"
         >
           {loadingMore ? <Loader2 size={12} className="spin" /> : null}
-          {t('disc.note.showMore', loaded.total - loaded.notes.length)}
+          {tp('disc.note.showMore', loaded.total - loaded.notes.length)}
         </button>
       )}
     </section>

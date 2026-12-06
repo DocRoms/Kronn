@@ -29,7 +29,7 @@ export function GithubConnectDialog({
   onConnectToken: (token: string) => void;
   onCancel: () => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const titleId = useId();
   const tokenId = useId();
   const [token, setToken] = useState('');
@@ -66,7 +66,7 @@ export function GithubConnectDialog({
           {connection.machine_token_available ? (
             <>
               <span className="gh-dialog-scope" data-testid="github-dialog-scope">
-                {githubScopeSummary(scope, t)}
+                {githubScopeSummary(scope, t, tp)}
               </span>
               {broad && (
                 <p className="gh-dialog-recommend" data-testid="github-broad-warning">
@@ -173,7 +173,7 @@ function TurnOffDialog({
 
 /** The project's GitHub row (Overview): state, scope, connect / turn off. */
 export function ProjectGithubRow({ projectId, enabled }: { projectId: string; enabled: boolean }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [connection, setConnection] = useState<ProjectGithubConnection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -287,7 +287,7 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
         </span>
         {(connected || connection.scope) && (
           <span className="project-overview-git-chip" data-tone={connection.scope?.verified ? undefined : 'warning'} data-testid="github-scope">
-            {githubScopeSummary(connection.scope, t)}
+            {githubScopeSummary(connection.scope, t, tp)}
           </span>
         )}
         {connection.scope?.login && (
@@ -328,7 +328,7 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
 
 /** The project's GitHub state as a chip, for the discussion header. */
 export function GithubConnectionChip({ projectId }: { projectId: string }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [connection, setConnection] = useState<ProjectGithubConnection | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -344,7 +344,7 @@ export function GithubConnectionChip({ projectId }: { projectId: string }) {
       className="gh-chip"
       data-tone={githubStateTone(connection.state)}
       data-testid="github-connection-chip"
-      title={`${t('github.chip.label', label)} — ${githubScopeSummary(connection.scope, t)}`}
+      title={`${t('github.chip.label', label)} — ${githubScopeSummary(connection.scope, t, tp)}`}
     >
       <KeyRound size={9} aria-hidden="true" />
       {t('github.chip.label', label)}

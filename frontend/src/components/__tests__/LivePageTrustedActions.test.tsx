@@ -4,7 +4,7 @@ import type { LivePageActionTrustState } from '../../types/generated';
 
 vi.mock('../../lib/api', () => ({ pages: { trustAction: vi.fn(), revokeActionTrust: vi.fn() } }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
 }));
 
 import { pages as pagesApi } from '../../lib/api';

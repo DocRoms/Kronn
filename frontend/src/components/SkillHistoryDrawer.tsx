@@ -44,7 +44,7 @@ function fmtDate(iso: string, locale: string): string {
 }
 
 export default function SkillHistoryDrawer({ skillId, skillName, refreshKey, onRestored }: Props) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [open, setOpen] = useState(false);
   const [load, setLoad] = useState<Load | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -114,7 +114,7 @@ export default function SkillHistoryDrawer({ skillId, skillName, refreshKey, onR
         onClick={() => { setActionError(null); setRestored(null); setOpen(true); }}
         title={t('skills.history.openTitle', skillName)}
       >
-        {t('skills.history.openLabel', count ?? '…')}
+        {count == null ? '…' : tp('skills.history.openLabel', count)}
       </Button>
 
       <Drawer

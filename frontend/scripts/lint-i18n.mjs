@@ -13,6 +13,11 @@
  *      weight, gets imported into the bundle. Reported as a warning, not
  *      an error (some keys are used dynamically via `t(\`prefix.${kind}\`)`).
  *
+ * It also refuses the old plural spellings (KT-1916): "item(s)", "{{plural}}",
+ * `…One` / `…Many` / `…Plural` twin keys, and a plain English "{0} things" label
+ * that is not on the reviewed allowlist below. A counted label is `<key>.one` +
+ * `<key>.other`, read with tp().
+ *
  * Usage:
  *   node frontend/scripts/lint-i18n.mjs
  *   pnpm run lint:i18n
@@ -97,6 +102,28 @@ for (const lang of LOCALES.filter(locale => locale !== 'fr')) {
   }
 }
 
+// ── 2b. One plural mechanism (KT-1916) ───────────────────────────────────
+// A counted label is a `<key>.one` / `<key>.other` pair read with `tp(key,
+// count)`. The older ways of writing a plural are refused: a suffix written in
+// the text ("item(s)", "elemento(s)", "{{plural}}") and a `Plural`/`.plural`
+// twin key. docs/conventions/ui-text.md
+const FORBIDDEN_TEXT = [
+  [/\{\{\s*plural\s*\}\}/i, '"{{plural}}" placeholder'],
+  [/[\p{L}]\((?:s|es|ies|x|aux|nt|n)\)|[\p{L}]（s）/iu, 'optional plural suffix such as "item(s)"'],
+];
+for (const lang of LOCALES) {
+  for (const line of localeBlocks[lang].split('\n')) {
+    const entry = line.match(/^[\t ]+(['"])([^'"\n]*\.[^'"\n]*)\1:\s*(.*)$/);
+    if (!entry) continue;
+    const [, , key, value] = entry;
+    for (const [re, label] of FORBIDDEN_TEXT) {
+      if (re.test(value)) errors.push(`[plural] '${key}' in ${lang} uses a ${label}: write '${key}.one' and '${key}.other' and read them with tp()`);
+    }
+    if (/(?:Plural|\.plural|Many)$/.test(key) || (/One$/.test(key) && localeKeys[lang].has(key.replace(/One$/, 'Many')))) {
+      errors.push(`[plural] '${key}' in ${lang} is a singular/plural twin key: write '<key>.one' and '<key>.other' and read them with tp()`);
+    }
+  }
+}
 // ── 3. Source usage scan ─────────────────────────────────────────────────
 // Walk src/ and collect every `t('key.name')` literal. Dynamic keys
 // (`t(\`prefix.${x}\`)` and `t(variable)`) are skipped — too brittle to
@@ -167,6 +194,61 @@ for (const k of ref) {
     if (/^(agent\.[a-z_]+\.|tour\.step\.\d|nav\.\w+|wf\.step\.|qa\.[a-z_]+\.)/i.test(k)) continue;
     warnings.push(`[unused?] '${k}' defined in fr but not found via static t('…') scan`);
   }
+}
+
+// A plain English "{0} things" label reads wrong for 1 ("1 items"). Every one is
+// either converted to a counted pair (`<key>.one` / `<key>.other`, read with tp())
+// or listed here with the reason it never needs one. The check is blocking: a new
+// label has to be one or the other, and an entry that no longer matches is stale.
+// A sentence with several counts is split into `<key>.n<i>.one/.other` fragments;
+// its template is exempt without a listing.
+const PLAIN_COUNT_ALLOWLIST = [
+  ['the {0} is a name, a path or a program, not a count (the heuristic matched a word ending in "s")', [
+    'serverReason.fullAccessRequired', 'serverReason.modelNotChat', 'pages.datasetSizeTitle', 'briefing.existingLegacyExists',
+    'disc.participantDetails', 'disc.participantStateDetails', 'disc.delegationExplain', 'disc.delegationOrchestrate',
+    'pages.embed.reloadPendingDetail', 'exec.unmodelledApprove', 'exec.approvalNeeded', 'exec.approvalGiven',
+    'qe.pendingHint', 'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'wf.qeApprove',
+    'exp.cited.broughtBack', 'projects.contextAudit.history.restoreConfirm', 'readiness.reason.full_access_required',
+    'readiness.reason.login_unverified', 'access.agent.setLevel', 'wf.shadow.rows.mergeTip', 'fallback.loop',
+  ]],
+  ['no counted noun: "{0} in progress" follows the number with a word that ends in "s"', [
+    'activity.bell.labelRunning',
+  ]],
+  ['a constant of the code or the server (a limit, a minimum, a fixed window), never below 2', [
+    'disc.mosaic.selection', 'projects.docker.lastLogLines', 'designSystem.demo.log.note', 'config.workers.managedRootsInvalid',
+    'fallback.tooDeep', 'mcp.portability.passphrase', 'settings.recovery.tooShort', 'wf.guards.summaryDefaults',
+  ]],
+  ['a range ("between {0} and {1}", "{0} to {1}"): always plural', [
+    'laneWarm.timeoutInvalid', 'laneWarm.validationCeilingHelp', 'laneWarm.validationCeilingInvalid', 'briefing.crossAudit.estimateTokens',
+  ]],
+  ['"first {0} of {1}": shown only once a list passes its limit, so the total is far above 1', [
+    'projects.tasks.truncated', 'planning.truncated', 'setup.browseTruncated', 'pages.datasetPreviewLimit',
+  ]],
+  ['only shown when two or more are involved (a guard in the component, or a loop that needs two turns)', [
+    'disc.parallelLaunchCount', 'disc.multiAgentIndependentHint', 'wf.guards.stoppedBy.loopDetection',
+  ]],
+  ['a buffer capacity or a figure made of token amounts: the unit is never exactly 1', [
+    'settings.debugBufferedCount', 'usage.analysis.tokensPerDollar', 'config.rtk.savings', 'wf.tokensCount',
+    'wf.detail.testTokens', 'disc.tokenCostInAppSplitHint',
+  ]],
+];
+const plainAllowed = new Map(PLAIN_COUNT_ALLOWLIST.flatMap(([reason, keys]) => keys.map(key => [key, reason])));
+const plainCounted = [];
+const plainFlagged = new Set();
+for (const k of localeKeys.en) {
+  if (/\.(one|other)$/.test(k)) continue;
+  if (localeKeys.en.has(`${k}.n0.one`)) continue; // template of a fragmented sentence
+  const m = localeBlocks.en.match(new RegExp(`^[\\t ]+(['"])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1:\\s*(.*)$`, 'm'));
+  if (m && /(?:^|[^\w.$])\{\d\}\s+(?:[a-z-]+\s+)?[a-z]{3,}s\b/.test(m[2])) {
+    plainFlagged.add(k);
+    if (!plainAllowed.has(k)) plainCounted.push(k);
+  }
+}
+for (const k of plainCounted) {
+  errors.push(`[plural] '${k}' is a plain English "{0} things" label: write '${k}.one' and '${k}.other' and read them with tp(), or list it in PLAIN_COUNT_ALLOWLIST with the reason it is never 1`);
+}
+for (const k of plainAllowed.keys()) {
+  if (!plainFlagged.has(k)) errors.push(`[plural] '${k}' is in PLAIN_COUNT_ALLOWLIST but is no longer a plain "{0} things" label: remove it from the list`);
 }
 
 // ── 4. Report ────────────────────────────────────────────────────────────

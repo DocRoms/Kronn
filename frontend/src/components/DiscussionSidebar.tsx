@@ -539,7 +539,7 @@ export function DiscussionSidebar({
         if (isRunningDisc(disc)) return { tone: 'info', label: t('disc.row.running'), hint: t('disc.running'), icon: <Loader2 className="spin" />, testId: 'disc-running-status' };
         // KT-595 — a decision this room waits on: nothing moves until it is answered.
         const questions = (disc as Discussion & { pending_question_count?: number }).pending_question_count ?? 0;
-        if (questions > 0) return { tone: 'warning', label: t('disc.question.pendingTitle'), hint: t('disc.question.bannerPending', questions), icon: <AlertOctagon />, testId: 'disc-question-badge' };
+        if (questions > 0) return { tone: 'warning', label: t('disc.question.pendingTitle'), hint: tp('disc.question.bannerPending', questions), icon: <AlertOctagon />, testId: 'disc-question-badge' };
         // Queued: the job waits for an agent slot. Silent, it reads as a dead room.
         if (isQueuedDisc(disc)) return { tone: 'neutral', label: t('disc.row.queued'), hint: t('disc.queued'), icon: <Hourglass />, testId: 'disc-queued-status' };
         return null;
@@ -706,7 +706,7 @@ export function DiscussionSidebar({
             onSelect: () => {
               void askConfirm({
                 title: t('disc.batchRetryTitle'),
-                message: t('disc.batchRetryConfirm', bg.total, campaign.label),
+                message: tp('disc.batchRetryConfirm', bg.total, campaign.label),
                 confirmLabel: t('disc.batchRetryConfirmLabel'),
                 tone: 'primary',
               }).then(ok => { if (ok) onRetryBatch(bg.runId, qpId, discIds); });
@@ -732,7 +732,7 @@ export function DiscussionSidebar({
             id: 'delete', label: t('disc.batchDeleteAction'), icon: <Trash2 />,
             onSelect: () => {
               void askConfirm({
-                title: t('disc.batchDeleteTitle', bg.total),
+                title: tp('disc.batchDeleteTitle', bg.total),
                 message: t('disc.batchDeleteConfirm', bg.total, campaign.label),
                 confirmLabel: t('disc.batchDeleteConfirmLabel'),
               }).then(ok => { if (ok) onDeleteBatch(bg.runId, bg.total); });
@@ -746,7 +746,7 @@ export function DiscussionSidebar({
         icon: campaign.icon,
         hint: campaign.label,
         count: campaignTotal,
-        countLabel: t('disc.batchCampaignStats', campaign.runs.length, campaignTotal),
+        countLabel: t('disc.batchCampaignStats', tp('disc.batchCampaignStats.n0', campaign.runs.length), tp('disc.batchCampaignStats.n1', campaignTotal)),
         collapsed: !searching && collapsedGroups.has(campaign.key)
           && !campaign.runs.some(run => run.discs.some(disc => disc.id === activeId))
           && !campaign.runs.some(run => run.anySending || run.queued > 0),
@@ -1071,7 +1071,7 @@ export function DiscussionSidebar({
     id: 'mark-all-read',
     label: t('disc.markAllRead'),
     icon: <CheckCheck size={14} />,
-    hint: t('disc.markAllReadTooltip', totalUnseenAll),
+    hint: tp('disc.markAllReadTooltip', totalUnseenAll),
     count: totalUnseenAll,
     onSelect: onMarkAllRead,
   });
@@ -1221,7 +1221,7 @@ export function DiscussionSidebar({
               } catch (error) {
                 if (error instanceof DiscussionsDeleteRefused) {
                   const titleOf = (id: string) => items.find(disc => disc.id === id)?.title;
-                  toast(t('disc.bulk.deleteRefused', error.refused.length), 'error', {
+                  toast(tp('disc.bulk.deleteRefused', error.refused.length), 'error', {
                     copyable: describeDeleteRefusals(error.refused, titleOf),
                   });
                 } else {

@@ -9,7 +9,7 @@ const INCOMPLETE = ['Unsupported', 'Unavailable', 'Error', 'TimedOut', 'NotInsta
 
 /** The project's dependency freshness: last known result at once, refreshed behind it. */
 export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: string; enabled: boolean }) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [savingMonitoring, setSavingMonitoring] = useState(false);
   const [monitoringError, setMonitoringError] = useState(false);
   const { data, refreshing, error, refresh, set } = useCachedResource<DependencyUpdateSummary>({
@@ -51,12 +51,12 @@ export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: st
       return { tone: 'warning', label: t('projects.master.overview.dependencyOutdatedCount', data.total_outdated) };
     }
     if (incomplete > 0) {
-      return { tone: 'muted', label: t('projects.master.overview.dependenciesPartial', incomplete) };
+      return { tone: 'muted', label: tp('projects.master.overview.dependenciesPartial', incomplete) };
     }
     return { tone: 'success', label: t('projects.master.overview.dependenciesUpToDate') };
   })();
   const major = !!data?.total_outdated && data.total_major > 0
-    ? t('projects.master.overview.dependencyMajorCount', data.total_major)
+    ? tp('projects.master.overview.dependencyMajorCount', data.total_major)
     : null;
 
   return (
@@ -143,7 +143,7 @@ export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: st
                   {manager.major > 0 && (
                     <strong className="project-overview-dependency-major">
                       {' · '}
-                      {t('projects.master.overview.dependencyMajorCount', manager.major)}
+                      {tp('projects.master.overview.dependencyMajorCount', manager.major)}
                     </strong>
                   )}
                 </>

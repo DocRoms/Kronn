@@ -80,7 +80,7 @@ interface CardProps extends FavoriteProps {
 /** A skill in the main column while none is open: same card as the other
  *  types, opening its sheet. */
 export function SkillCard({ skill, pinned, onTogglePinned, projectCount, repository, syncStates, onOpen }: CardProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   return (
     <div className="qp-card skill-card" data-kind="skill">
       <div className="qp-card-header">
@@ -102,7 +102,7 @@ export function SkillCard({ skill, pinned, onTogglePinned, projectCount, reposit
       <div className="qp-card-meta">
         <SkillBadges skill={skill} repository={repository} />
         <SkillGroupBadges traits={catalogSkillTraits(skill, repository, syncStates)} />
-        <span className="skill-card-projects">{t('automation.skill.projectCount', projectCount)}</span>
+        <span className="skill-card-projects">{tp('automation.skill.projectCount', projectCount)}</span>
       </div>
     </div>
   );
@@ -142,7 +142,7 @@ interface SheetProps extends FavoriteProps {
  *  SKILL.md rendered as safe Markdown (never raw HTML) or as source. There is
  *  no launch and no variable here — a skill is read, not run. */
 export function SkillSheet({ skill, projects, usedBy, repository, contentStatus, pinned, onTogglePinned, onDelete, onEdit, onError, onRestored, onToggleAttached, autoActivation, security }: SheetProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [view, setView] = useState<TextView>('rendered');
   // What was just attached or detached, until the page's project list follows.
   const [attachedOverrides, setAttachedOverrides] = useState<Record<string, boolean>>({});
@@ -309,7 +309,7 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
                 testId={`skill-delete-${skill.id}`}
                 impact={() => (users.length === 0
                   ? t('automation.deleteImpactNone')
-                  : t('automation.skill.deleteImpact', users.length))}
+                  : tp('automation.skill.deleteImpact', users.length))}
                 onError={onError}
                 onConfirm={onDelete}
               />

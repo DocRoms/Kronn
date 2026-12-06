@@ -33,7 +33,7 @@ const SHEETS = [
 const LOCALES = { en, es, fr, zh } as Record<string, Record<string, string>>;
 const labels = Object.values(LOCALES).map(dict => dict['automation.deleteConfirmAction']);
 const LONGEST = [...labels].sort((a, b) => b.length - a.length)[0];
-const LONG_IMPACT = fr['wf.deleteImpact'].replace('{0}', '1 248');
+const LONG_IMPACT = fr['wf.deleteImpact.other'].replace('{0}', '1 248');
 
 type HappyWindow = { happyDOM?: { setViewport(v: { width: number; height: number }): void } };
 const setViewport = (width: number) => {

@@ -263,7 +263,7 @@ function formatDuration(ms?: number | null): string {
 }
 
 export function AuditTimeline(props: AuditTimelineProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const {
     projectId, auditStatus, auditActive, resumable, refreshTrigger, liveStep,
   } = props;
@@ -545,7 +545,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
     : failed.length > 0 ? 'failed' : audited ? 'done' : 'pending';
   const launchLabel = auditActive ? t('auditTimeline.launch.running') : resumable
     ? (resumable.steps_to_redo && resumable.steps_to_redo.length > 0
-      ? t('audit.resumeRedoSteps', formatStepList(resumable.steps_to_redo))
+      ? tp('audit.resumeRedoSteps', resumable.steps_to_redo.length, formatStepList(resumable.steps_to_redo))
       // Every failed step was accepted: the resume only finalizes the run.
       : resumable.steps_to_redo ? t('auditTimeline.audit.finalize')
         : t('audit.resumeFromStep', resumable.last_completed_step + 1))
@@ -700,12 +700,12 @@ export function AuditTimeline(props: AuditTimelineProps) {
             eyebrow={t('auditTimeline.phase.n', 2)}
             title={t('auditTimeline.audit.title')}
             tag={auditActive ? t('auditTimeline.status.running')
-              : failed.length > 0 ? t(resumable ? 'auditTimeline.audit.toResume' : 'auditTimeline.audit.failedCount', failed.length)
+              : failed.length > 0 ? tp(resumable ? 'auditTimeline.audit.toResume' : 'auditTimeline.audit.failedCount', failed.length)
                 : audited ? t('auditTimeline.status.done') : t('auditTimeline.status.todo')}
           >
             {total > 0 && (
               <>
-                <p className="audit-tl-muted">{t('auditTimeline.audit.summary', done, total)}</p>
+                <p className="audit-tl-muted">{tp('auditTimeline.audit.summary', total, done)}</p>
                 {cost.kind !== 'none' && (
                   <p className="audit-tl-muted audit-tl-mono" data-testid="audit-timeline-cost-total"
                     title={(cost.kind === 'exact' || cost.kind === 'floor') && cost.estimated
@@ -714,7 +714,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                     {cost.kind === 'exact'
                       ? t(cost.estimated ? 'auditTimeline.cost.totalEstimated' : 'auditTimeline.cost.total', formatUsd(cost.usdMicros, locale))
                       : cost.kind === 'floor'
-                        ? t(cost.estimated ? 'auditTimeline.cost.totalEstimatedFloor' : 'auditTimeline.cost.totalFloor', formatUsd(cost.usdMicros, locale), cost.unknownSteps)
+                        ? tp(cost.estimated ? 'auditTimeline.cost.totalEstimatedFloor' : 'auditTimeline.cost.totalFloor', cost.unknownSteps, formatUsd(cost.usdMicros, locale))
                         : t('auditTimeline.cost.totalUnknown')}
                   </p>
                 )}
@@ -780,7 +780,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                       disabled={launchBlocked || !selected}
                       data-testid="audit-timeline-redo-drifted"
                     >
-                      <RotateCcw size={11} /> {t('auditTimeline.drift.redo', inheritedDone.length)}
+                      <RotateCcw size={11} /> {tp('auditTimeline.drift.redo', inheritedDone.length)}
                     </button>
                   )}
                 </div>
@@ -792,7 +792,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                 <div>
                   {docNotes.preexisting.length > 0 && (
                     <details data-testid="audit-timeline-documentary-preexisting">
-                      <summary>{t('auditTimeline.docnotes.preexisting', docNotes.preexisting.length)}</summary>
+                      <summary>{tp('auditTimeline.docnotes.preexisting', docNotes.preexisting.length)}</summary>
                       <ul>
                         {docNotes.preexisting.map((item, i) => (
                           <li key={`${item.path}-${i}`}><code>{item.path}</code> — {item.message}</li>
@@ -802,7 +802,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   )}
                   {docNotes.autofixes.length > 0 && (
                     <details data-testid="audit-timeline-documentary-autofixes">
-                      <summary>{t('auditTimeline.docnotes.autofixes', docNotes.autofixes.length)}</summary>
+                      <summary>{tp('auditTimeline.docnotes.autofixes', docNotes.autofixes.length)}</summary>
                       <ul>
                         {docNotes.autofixes.map((fix, i) => (
                           <li key={`${fix.path}-${i}`}>
@@ -814,7 +814,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   )}
                   {docNotes.unverified.length > 0 && (
                     <details data-testid="audit-timeline-documentary-unverified">
-                      <summary>{t('auditTimeline.docnotes.unverified', docNotes.unverified.length)}</summary>
+                      <summary>{tp('auditTimeline.docnotes.unverified', docNotes.unverified.length)}</summary>
                       <ul>
                         {docNotes.unverified.map((item, i) => (
                           <li key={`${item.doc}-${i}`}>
@@ -826,7 +826,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   )}
                   {docNotes.advisories.length > 0 && (
                     <details data-testid="audit-timeline-documentary-advisories">
-                      <summary>{t('auditTimeline.docnotes.advisories', docNotes.advisories.length)}</summary>
+                      <summary>{tp('auditTimeline.docnotes.advisories', docNotes.advisories.length)}</summary>
                       <ul>
                         {docNotes.advisories.map((item, i) => (
                           <li key={`${item.path}-${i}`}>
@@ -838,7 +838,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   )}
                   {docNotes.unverified_commands.length > 0 && (
                     <details data-testid="audit-timeline-documentary-commands">
-                      <summary>{t('auditTimeline.docnotes.commands', docNotes.unverified_commands.length)}</summary>
+                      <summary>{tp('auditTimeline.docnotes.commands', docNotes.unverified_commands.length)}</summary>
                       <ul>
                         {docNotes.unverified_commands.map((item, i) => (
                           <li key={`${item.path}-${i}`}>
@@ -1146,7 +1146,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
           >
             <p className="audit-tl-muted">{t('auditTimeline.validation.desc')}</p>
             {audited && tdTotal > 0 && (
-              <p className="audit-tl-muted" data-testid="audit-timeline-td-count">{t('auditTimeline.validation.tdCount', tdTotal)}</p>
+              <p className="audit-tl-muted" data-testid="audit-timeline-td-count">{tp('auditTimeline.validation.tdCount', tdTotal)}</p>
             )}
             {repoRun?.newer_than_local && !auditActive && (
               <div className="audit-tl-validation-actions" data-testid="audit-timeline-repo-run">
@@ -1161,7 +1161,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   )}
                 </p>
                 <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-td">
-                  {t('auditTimeline.repo.td', repoRun.td_total, repoRun.td_settled)}
+                  {t('auditTimeline.repo.td', tp('auditTimeline.repo.td.n0', repoRun.td_total), tp('auditTimeline.repo.td.n1', repoRun.td_settled))}
                 </p>
                 {!repoRun.committed && (
                   <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-uncommitted">{t('auditTimeline.repo.uncommitted')}</p>
@@ -1275,7 +1275,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
             {validated && !auditActive && outsideKronn.length > 0 && (
               <div className="audit-tl-note" role="status" data-testid="audit-timeline-outside-kronn">
                 {versionBroken.length > 0 ? (
-                  <p>⚠ {t('auditTimeline.validated.outside.broken', versionBroken.length)}</p>
+                  <p>⚠ {tp('auditTimeline.validated.outside.broken', versionBroken.length)}</p>
                 ) : (
                   <>
                     <p>⚠ {recordedValidatedAt
@@ -1320,7 +1320,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                 </div>
                 {versionBroken.length > 0 ? (
                   <details data-testid="audit-timeline-outside-broken">
-                    <summary>{t('auditTimeline.validated.outside.brokenList', versionBroken.length)}</summary>
+                    <summary>{tp('auditTimeline.validated.outside.brokenList', versionBroken.length)}</summary>
                     <ul>
                       {versionBroken.map(b => (
                         <li key={`${b.doc}:${b.citation.cite}`}>
@@ -1331,7 +1331,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                   </details>
                 ) : (
                   <details data-testid="audit-timeline-outside-docs">
-                    <summary>{t('auditTimeline.validated.outside.docs', outsideKronn.length)}</summary>
+                    <summary>{tp('auditTimeline.validated.outside.docs', outsideKronn.length)}</summary>
                     <ul>
                       {outsideKronn.map(doc => <li key={doc}><code>{doc}</code></li>)}
                     </ul>
@@ -1465,7 +1465,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                 <AlertTriangle size={13} aria-hidden="true" />
                 <div>
                   <p><strong>{t('auditTimeline.confirmRelaunch.title')}</strong></p>
-                  <p>{t('auditTimeline.confirmRelaunch.body', failed.length)}</p>
+                  <p>{tp('auditTimeline.confirmRelaunch.body', failed.length)}</p>
                   <div className="audit-tl-validation-actions">
                     <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => { setConfirmRelaunch(false); props.onLaunch(); }} data-testid="audit-timeline-relaunch-confirm-resume">
                       <RotateCcw size={12} /> {launchLabel}

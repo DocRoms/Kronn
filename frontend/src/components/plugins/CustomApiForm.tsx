@@ -9,6 +9,7 @@ import { IconButton } from '../ui/IconButton';
 import { PluginScopeEditor } from './PluginScopeEditor';
 import { effectiveTestEndpoint, isTestableEndpoint } from './testEndpoint';
 import type { McpPageState } from './useMcpPageState';
+import { useT } from '../../lib/I18nContext';
 
 /**
  * Custom API / JSON plugin editor. Rendered in TWO places, driven by the
@@ -19,6 +20,7 @@ import type { McpPageState } from './useMcpPageState';
  * component instead of a JSX const closing over the page's state.
  */
 export function CustomApiForm({ state }: { state: McpPageState }) {
+  const { tp } = useT();
   const {
     t,
     customName, setCustomName,
@@ -158,7 +160,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
         <p className="mcp-env-key-desc mb-3">
           {customEndpoints.length === 0
             ? t('mcp.custom.endpoints.emptyHint')
-            : t('mcp.custom.endpoints.populatedHint', customEndpoints.length)}
+            : tp('mcp.custom.endpoints.populatedHint', customEndpoints.length)}
         </p>
         {customEndpoints.length > 0 && (
           <p className="mcp-env-key-desc mb-3" data-testid="mcp-custom-test-endpoint-hint">

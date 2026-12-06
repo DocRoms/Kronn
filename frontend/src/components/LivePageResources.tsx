@@ -68,7 +68,7 @@ function refLabel(resource: LivePageResource, ref: string | null, t: Translate, 
 }
 
 export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [resources, setResources] = useState<LivePageResource[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -154,7 +154,7 @@ export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
         <strong>{t('pages.resources.title')}</strong>
         <span className="live-pages-resources-count">{resources.length}</span>
         {shadowed > 0 && (
-          <span className="live-pages-resources-shadow"><FlaskConical size={11} aria-hidden /> {t('pages.resources.inShadow', shadowed)}</span>
+          <span className="live-pages-resources-shadow"><FlaskConical size={11} aria-hidden /> {tp('pages.resources.inShadow', shadowed)}</span>
         )}
       </summary>
       {error && <p className="live-pages-resources-error" role="alert">{error}</p>}

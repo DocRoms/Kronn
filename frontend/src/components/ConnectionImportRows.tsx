@@ -6,6 +6,7 @@
  * later », which leaves the steps on the file's id).
  */
 import { Cpu, ExternalLink, Puzzle } from 'lucide-react';
+import { usePlural } from './settings/usePlural';
 import { PAGE_PATHS, settingsSectionPath } from '../lib/routes';
 import {
   connectionKey as keyOf, connectionNoteText, connectionRequirement, connectionTarget, promptWithoutConnection, type ConnectionPicks,
@@ -24,6 +25,7 @@ export function ConnectionImportRows({ needs, picks, onPick, disabled, t }: {
   disabled?: boolean;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
+  const tp = usePlural(t);
   if (needs.length === 0) return null;
   const bound = needs.filter(need => connectionTarget(need, picks)).length;
   return (
@@ -31,7 +33,7 @@ export function ConnectionImportRows({ needs, picks, onPick, disabled, t }: {
       <header className="conn-import-head">
         <strong id="conn-import-title">{t('imp.connections.title')}</strong>
         <span className="conn-import-chip" data-complete={bound === needs.length}>
-          {t(bound === 1 ? 'imp.connections.count' : bound === 0 ? 'imp.connections.countNone' : 'imp.connections.countMany', bound, needs.length)}
+          {tp('imp.connections.count', bound, needs.length)}
         </span>
       </header>
       <ul>
@@ -62,11 +64,11 @@ export function ConnectionImportRows({ needs, picks, onPick, disabled, t }: {
                     if (usage.steps.length > 0) {
                       // The trigger is listed with the steps: the summary says so.
                       const summary = usage.trigger
-                        ? (usage.steps.length > 1 ? 'imp.connections.stepsManyAndTrigger' : 'imp.connections.stepsAndTrigger')
-                        : (usage.steps.length > 1 ? 'imp.connections.stepsMany' : 'imp.connections.steps');
+                        ? 'imp.connections.stepsAndTrigger'
+                        : 'imp.connections.steps';
                       return (
                         <details key={key} className="conn-import-usage">
-                          <summary>{t(summary, usage.steps.length, usage.owner)}</summary>
+                          <summary>{tp(summary, usage.steps.length, usage.owner)}</summary>
                           <ol>
                             {usage.steps.map(step => <li key={step}>{step}</li>)}
                             {usage.trigger && <li>{t('imp.connections.trigger', usage.owner)}</li>}

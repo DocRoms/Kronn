@@ -14,7 +14,7 @@ const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
 
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({ t }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t }),
 }));
 
 const mkRun = (state: Record<string, string>): WorkflowRun => ({

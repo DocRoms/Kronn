@@ -8,7 +8,7 @@ import type { DriftCheckResponse } from '../types/generated';
  * line changes, without a new audit.
  */
 export function SourcesBadge({ drift }: { drift: DriftCheckResponse | undefined }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   if (!drift || drift.sources_state === 'unknown') return null;
   if (drift.sources_state === 'clean') {
     return (
@@ -21,10 +21,10 @@ export function SourcesBadge({ drift }: { drift: DriftCheckResponse | undefined 
   // cited lines that changed: the label says which is which.
   const paths = drift.missing_paths ?? 0;
   const label = paths === 0
-    ? t('audit.sourcesToReverify', String(drift.broken_citations))
+    ? tp('audit.sourcesToReverify', drift.broken_citations)
     : drift.broken_citations === 0
-      ? t('audit.sourcesToReverifyPathsOnly', String(paths))
-      : t('audit.sourcesToReverifyPaths', String(drift.broken_citations), String(paths));
+      ? tp('audit.sourcesToReverifyPathsOnly', paths)
+      : t('audit.sourcesToReverifyPaths', tp('audit.sourcesToReverifyPaths.n0', drift.broken_citations), tp('audit.sourcesToReverifyPaths.n1', paths));
   return (
     <span className="dash-badge-drift" data-testid="project-sources-state" data-state="needs_reverification" title={t('audit.sourcesToReverifyHint')}>
       <AlertTriangle size={9} /> {label}

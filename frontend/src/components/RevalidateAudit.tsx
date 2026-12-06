@@ -63,7 +63,7 @@ export function RevalidateAudit({
   drift, reconfirmCount = null, docStateUnknown = false,
   onUpdateStale, onAcknowledgeStale, driftAcking = false, onFillPlaceholders, onReconfirm, onFullAudit,
 }: RevalidateAuditProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = useCallback((next: boolean) => {
@@ -305,7 +305,7 @@ export function RevalidateAudit({
     const { info } = phase;
     if (info.kind === 'deterministic') {
       return info.status === 'clean'
-        ? <p className="rv-outcome" data-tone="success">{t('audit.revalidate.done.clean', String(info.reanchored))}</p>
+        ? <p className="rv-outcome" data-tone="success">{tp('audit.revalidate.done.clean', info.reanchored)}</p>
         : <p className="rv-outcome" data-tone="warning">{t('audit.revalidate.done.todo', String(info.reanchored))}</p>;
     }
     const partial = info.info;
@@ -338,7 +338,7 @@ export function RevalidateAudit({
     }
     return (
       <div className="rv-outcome" data-tone="error" role="alert">
-        <p>{t('audit.revalidate.done.interrupted', String(partial.failedSteps.length))}</p>
+        <p>{tp('audit.revalidate.done.interrupted', partial.failedSteps.length)}</p>
         {openValidation}
       </div>
     );
@@ -483,7 +483,7 @@ export function RevalidateAudit({
               <div className="rv-placeholder-action">
                 <p>{t('docState.placeholders.explanation')}</p>
                 <button type="button" className="rv-btn" data-testid="revalidate-placeholder-fill" disabled={auditActive} onClick={() => onFillPlaceholders(fillSteps)}>
-                  <RefreshCw size={11} /> {t('audit.fillPlaceholders', fillSteps.length)}
+                  <RefreshCw size={11} /> {tp('audit.fillPlaceholders', fillSteps.length)}
                 </button>
               </div>
             )}
@@ -517,16 +517,12 @@ export function RevalidateAudit({
                 )}
                 {plan.relevance && plan.relevance.sections > 0 && (
                   <p className="rv-hint" data-testid="revalidate-relevance-counts">
-                    {t('audit.revalidate.relevance',
-                      String(plan.relevance.anchors_intact),
-                      String(plan.relevance.anchors_intact + plan.relevance.outdated + plan.relevance.no_longer_relevant),
-                      String(plan.relevance.outdated), String(plan.relevance.no_longer_relevant),
-                      String(plan.relevance.unanchored), String(plan.relevance.untouched_stale))}
+                    {t('audit.revalidate.relevance', String(plan.relevance.anchors_intact), tp('audit.revalidate.relevance.n1', plan.relevance.anchors_intact + plan.relevance.outdated + plan.relevance.no_longer_relevant), tp('audit.revalidate.relevance.n2', plan.relevance.outdated), tp('audit.revalidate.relevance.n3', plan.relevance.no_longer_relevant), tp('audit.revalidate.relevance.n4', plan.relevance.unanchored), tp('audit.revalidate.relevance.n5', plan.relevance.untouched_stale))}
                   </p>
                 )}
                 {(plan.unanchored ?? []).length > 0 && (
                   <details className="rv-unanchored" data-testid="revalidate-unanchored">
-                    <summary>{t('audit.revalidate.relevance.unanchored.title', String(plan.unanchored.length))}</summary>
+                    <summary>{tp('audit.revalidate.relevance.unanchored.title', plan.unanchored.length)}</summary>
                     <p className="rv-hint">{t('audit.revalidate.relevance.unanchored.hint')}</p>
                     <ul>
                       {plan.unanchored.map(u => (
@@ -556,9 +552,7 @@ export function RevalidateAudit({
                   : (
                     <>
                       <p className="rv-summary">
-                        {t('audit.revalidate.summary',
-                          String(plan.sections.length), String(plan.reanchor_count),
-                          String(plan.agent_steps.length), String(plan.human_count))}
+                        {t('audit.revalidate.summary', tp('audit.revalidate.summary.n0', plan.sections.length), tp('audit.revalidate.summary.n1', plan.reanchor_count), tp('audit.revalidate.summary.n2', plan.agent_steps.length), tp('audit.revalidate.summary.n3', plan.human_count))}
                       </p>
                       <ul className="rv-sections">{plan.sections.map(sectionRow)}</ul>
                     </>

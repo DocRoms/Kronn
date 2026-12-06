@@ -25,7 +25,7 @@ describe('WorkersSection (KT-1345)', () => {
     render(<WorkersSection t={t} />);
     const input = await screen.findByTestId('workers-rounds-input');
     await waitFor(() => expect(input).toHaveValue(5));
-    expect(screen.getByTestId('workers-current')).toHaveTextContent('config.workers.currentRounds(5)');
+    expect(screen.getByTestId('workers-current')).toHaveTextContent('config.workers.currentRounds.other(5)');
     expect(screen.getByTestId('workers-applies')).toHaveTextContent('config.workers.appliesTo');
     expect(screen.queryByTestId('workers-unlimited-warning')).not.toBeInTheDocument();
     expect(screen.getByTestId('workers-save')).toBeDisabled();
@@ -53,7 +53,7 @@ describe('WorkersSection (KT-1345)', () => {
       lane_warm: {},
     }));
     await waitFor(() => expect(screen.getByTestId('workers-current'))
-      .toHaveTextContent('config.workers.currentRounds(8)'));
+      .toHaveTextContent('config.workers.currentRounds.other(8)'));
   });
 
   it('warns about token burn as soon as Unlimited is ticked, and saves it keeping the integer', async () => {

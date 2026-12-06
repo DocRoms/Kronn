@@ -70,7 +70,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     expect(buttons).toHaveLength(5);
 
     fireEvent.click(buttons[1]!); // the `-    let x = 1;` line
-    expect(screen.getByText('git.diffSelectionCount(1)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.one(1)')).toBeDefined();
     // The tip is replaced by the action bar once something is selected.
     expect(screen.queryByText('git.diffSelectionTip')).toBeNull();
 
@@ -91,7 +91,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     const buttons = commentButtons();
     fireEvent.click(buttons[0]!); // ` fn main() {`
     fireEvent.click(buttons[3]!); // extend to `+    let y = 3;`, no shiftKey
-    expect(screen.getByText('git.diffSelectionCount(4)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.other(4)')).toBeDefined();
 
     fireEvent.click(screen.getByText('git.diffTalkAboutIt'));
     const [{ lines }] = onCommentSelection.mock.calls[0]!;
@@ -103,7 +103,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     const buttons = commentButtons();
     fireEvent.click(buttons[0]!);
     fireEvent.click(buttons[3]!, { shiftKey: true });
-    expect(screen.getByText('git.diffSelectionCount(4)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.other(4)')).toBeDefined();
 
     fireEvent.click(screen.getByText('git.diffTalkAboutIt'));
     const [{ lines }] = onCommentSelection.mock.calls[0]!;
@@ -115,7 +115,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     const buttons = commentButtons();
     fireEvent.click(buttons[3]!); // anchor = `+    let y = 3;`
     fireEvent.click(buttons[0]!); // extend up to ` fn main() {`
-    expect(screen.getByText('git.diffSelectionCount(4)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.other(4)')).toBeDefined();
 
     fireEvent.click(screen.getByText('git.diffTalkAboutIt'));
     const [{ lines }] = onCommentSelection.mock.calls[0]!;
@@ -128,7 +128,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     const buttons = commentButtons();
     fireEvent.click(buttons[1]!); // anchor
     fireEvent.click(buttons[3]!); // extend
-    expect(screen.getByText('git.diffSelectionCount(3)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.other(3)')).toBeDefined();
 
     fireEvent.click(buttons[1]!); // re-click the anchor
     expect(screen.queryByText(/git.diffSelectionCount/)).toBeNull();
@@ -151,7 +151,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     // The clamp is silent by count alone — it must also say so explicitly,
     // since "50 selected" reads as "exactly what I clicked" otherwise.
     expect(
-      screen.getByText(`git.diffSelectionCount(${MAX_COMMENT_SELECTION_LINES}) · git.diffSelectionTruncated`),
+      screen.getByText(`git.diffSelectionCount.other(${MAX_COMMENT_SELECTION_LINES}) · git.diffSelectionTruncated`),
     ).toBeDefined();
     fireEvent.click(screen.getByText('git.diffTalkAboutIt'));
     const [{ lines }] = onCommentSelection.mock.calls[0]!;
@@ -170,7 +170,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
       />,
     );
     fireEvent.click(commentButtons()[0]!);
-    expect(screen.getByText('git.diffSelectionCount(1)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.one(1)')).toBeDefined();
 
     // Switching to a different file's diff must not leave a stale,
     // now-meaningless index-based selection active.
@@ -198,7 +198,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
       />,
     );
     fireEvent.click(commentButtons()[0]!);
-    expect(screen.getByText('git.diffSelectionCount(1)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.one(1)')).toBeDefined();
 
     // Same file, but a refetch (e.g. after a commit) returns different diff
     // text — the old index-based selection is just as stale here.
@@ -234,7 +234,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
     // Stops at the end of the first hunk — never swallows the `@@` header
     // or jumps into the unrelated second hunk.
     expect(
-      screen.getByText('git.diffSelectionCount(2) · git.diffSelectionTruncated'),
+      screen.getByText('git.diffSelectionCount.other(2) · git.diffSelectionTruncated'),
     ).toBeDefined();
 
     fireEvent.click(screen.getByText('git.diffTalkAboutIt'));
@@ -245,7 +245,7 @@ describe('GitDiffViewer — comment-on-line/-range (KT-453/461)', () => {
   it('cancel clears the selection without calling back', () => {
     const onCommentSelection = renderViewer(SAMPLE_DIFF);
     fireEvent.click(commentButtons()[0]!);
-    expect(screen.getByText('git.diffSelectionCount(1)')).toBeDefined();
+    expect(screen.getByText('git.diffSelectionCount.one(1)')).toBeDefined();
 
     fireEvent.click(screen.getByLabelText('common.cancel'));
     expect(screen.queryByText(/git.diffSelectionCount/)).toBeNull();

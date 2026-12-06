@@ -227,7 +227,7 @@ export function SettingsPage({
   onOpenSubPage,
   onOpenAnchor,
 }: SettingsPageProps) {
-  const { t, locale, setLocale } = useT();
+  const { t, locale, setLocale, tp } = useT();
   // KT-1925 — a destructive action of Settings asks through a ConfirmDialog.
   const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   const { theme, setTheme, unlockedThemes, unlockTheme } = useTheme();
@@ -1043,7 +1043,7 @@ export function SettingsPage({
             <FolderSearch size={14} className="text-accent" />
             <span className="font-semibold text-lg">{t('config.scanPaths')}</span>
             <span className="text-sm text-dim" style={{ marginLeft: 'auto' }}>
-              {scanPaths.length} {scanPaths.length > 1 ? t('config.pathsPlural') : t('config.path')}
+              {tp('config.pathCount', scanPaths.length)}
             </span>
           </div>
 
@@ -1148,7 +1148,7 @@ export function SettingsPage({
               <Filter size={12} className="text-muted" />
               <span className="label">{t('config.scanIgnore')}</span>
               <span className="text-sm text-dim" style={{ marginLeft: 'auto' }}>
-                {scanIgnore.length} {scanIgnore.length > 1 ? t('config.patternsPlural') : t('config.pattern')}
+                {tp('config.patternCount', scanIgnore.length)}
               </span>
             </div>
             <p className="text-sm text-faint mb-4">
@@ -1411,11 +1411,11 @@ export function SettingsPage({
               }}
             >
               <option value={0}>{t('config.executionVariableRetention.activeRun')}</option>
-              <option value={7}>{t('config.executionVariableRetention.days', 7)}</option>
-              <option value={30}>{t('config.executionVariableRetention.days', 30)}</option>
-              <option value={60}>{t('config.executionVariableRetention.days', 60)}</option>
-              <option value={90}>{t('config.executionVariableRetention.days', 90)}</option>
-              <option value={365}>{t('config.executionVariableRetention.days', 365)}</option>
+              <option value={7}>{tp('config.executionVariableRetention.days', 7)}</option>
+              <option value={30}>{tp('config.executionVariableRetention.days', 30)}</option>
+              <option value={60}>{tp('config.executionVariableRetention.days', 60)}</option>
+              <option value={90}>{tp('config.executionVariableRetention.days', 90)}</option>
+              <option value={365}>{tp('config.executionVariableRetention.days', 365)}</option>
             </select>
             <small>{t('config.executionVariableRetentionHint')}</small>
           </label>
@@ -1441,10 +1441,10 @@ export function SettingsPage({
               }}
             >
               {runPayloadRetentionDays === null && <option value="" />}
-              <option value={7}>{t('config.executionVariableRetention.days', 7)}</option>
-              <option value={30}>{t('config.runPayloadRetention.suggested', 30)}</option>
-              <option value={90}>{t('config.executionVariableRetention.days', 90)}</option>
-              <option value={365}>{t('config.executionVariableRetention.days', 365)}</option>
+              <option value={7}>{tp('config.executionVariableRetention.days', 7)}</option>
+              <option value={30}>{tp('config.runPayloadRetention.suggested', 30)}</option>
+              <option value={90}>{tp('config.executionVariableRetention.days', 90)}</option>
+              <option value={365}>{tp('config.executionVariableRetention.days', 365)}</option>
               <option value={0}>{t('config.runPayloadRetention.forever')}</option>
             </select>
             {runPayloadRetentionDays === null && serverConfigError && (
@@ -1529,7 +1529,7 @@ export function SettingsPage({
                       }
                     }
                     if (result.invalid_paths.length > 0) {
-                      toast(t('config.importPathWarning', result.invalid_paths.length), 'info');
+                      toast(tp('config.importPathWarning', result.invalid_paths.length), 'info');
                     }
                     toast(t('config.importSuccess'), 'success');
                   } catch {
@@ -1605,11 +1605,11 @@ export function SettingsPage({
           <div className="set-page-summary" aria-label={t('config.summary')}>
             <span className="set-summary-chip">
               <Cpu size={13} />
-              {t('config.agentSummary', agents.filter(agent => agent.installed && agent.enabled).length, agents.length)}
+              {tp('config.agentSummary', agents.length, agents.filter(agent => agent.installed && agent.enabled).length)}
             </span>
             <span className="set-summary-chip">
               <FolderSearch size={13} />
-              {t(scanPaths.length === 1 ? 'config.scanSummaryOne' : 'config.scanSummary', scanPaths.length)}
+              {tp('config.scanSummary', scanPaths.length)}
             </span>
           </div>
         </header>

@@ -1145,7 +1145,7 @@ describe('ExternalApiSection', () => {
       fireEvent.click(screen.getByTestId('ext-api-test'));
 
       await waitFor(() => expect(screen.getByTestId('ext-api-model-sweep')).toHaveAttribute('data-refused', '3'));
-      expect(screen.getByTestId('ext-api-model-sweep')).toHaveTextContent('config.extApi.modelSweep:5,2,3');
+      expect(screen.getByTestId('ext-api-model-sweep')).toHaveTextContent('config.extApi.modelSweep:config.extApi.modelSweep.n0,config.extApi.modelSweep.n1,config.extApi.modelSweep.n2');
       const input = screen.getByTestId('ext-api-tier-economy');
       fireEvent.focus(input);
       // Never put on a tier, yet called by the test: marked and not selectable.

@@ -78,7 +78,7 @@ interface SearchResult {
 const EMPTY_SEARCH_RESULTS = new Map<string, number>();
 const HTML_FILE_PATH = /\.html?$/i;
 function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCommit, onPathChange }: SourceCodeViewerProps) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [tree, setTree] = useState<SourceFileNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [contentResult, setContentResult] = useState<ContentResult | null>(null);
@@ -576,7 +576,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
             {totalMatches > 0 ? (
               <>
                 <span>{globalMatchPosition} / {totalMatches}</span>
-                <span>{t('projects.source.filesCount', searchResults.size)}</span>
+                <span>{tp('projects.source.filesCount', searchResults.size)}</span>
                 {totalMatches > 1 && (
                   <span className="source-search-nav">
                     <button type="button" onClick={goToPreviousMatch} title="Shift+Enter">

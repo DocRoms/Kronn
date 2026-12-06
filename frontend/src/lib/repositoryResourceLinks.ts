@@ -118,10 +118,12 @@ export interface LinkNote {
 }
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
+type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
 
 /** The sentence a toggle earns: what came along, or why it was refused. */
 export function linkedToggleNote(
   t: Translate,
+  tp: TranslatePlural,
   graph: RowGraph,
   key: string,
   toggle: LinkedToggle,
@@ -137,27 +139,21 @@ export function linkedToggleNote(
     };
   }
   if (toggle.added.length > 0) {
-    const added = toggle.added.length === 1
-      ? t('projects.repositoryResources.links.added.one')
-      : t('projects.repositoryResources.links.added.other', toggle.added.length);
+    const added = tp('projects.repositoryResources.links.added', toggle.added.length);
     const feeders = toggle.feeders.length;
     return {
       tone: 'info',
       text: feeders === 0 ? added : t(
         'projects.repositoryResources.links.addedWithFeeders',
         added,
-        feeders === 1
-          ? t('projects.repositoryResources.links.feeders.one')
-          : t('projects.repositoryResources.links.feeders.other', feeders),
+        tp('projects.repositoryResources.links.feeders', feeders),
       ),
     };
   }
   if (toggle.removed.length > 0) {
     return {
       tone: 'info',
-      text: toggle.removed.length === 1
-        ? t('projects.repositoryResources.links.removed.one')
-        : t('projects.repositoryResources.links.removed.other', toggle.removed.length),
+      text: tp('projects.repositoryResources.links.removed', toggle.removed.length),
     };
   }
   return null;

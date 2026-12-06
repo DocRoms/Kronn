@@ -350,7 +350,7 @@ export function DiscussionsPage({
   mcpIncompatibilities = [],
   onLaunchWorkflowFromPreset,
 }: DiscussionsPageProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const isMobile = useIsMobile();
   // KT-1902 — under the first breakpoint, a message's actions go into its menu.
   const compactMessageActions = useIsMobile(BREAKPOINTS.sm);
@@ -1654,7 +1654,7 @@ export function DiscussionsPage({
       } else {
         // No 'warning' variant in useToast — use 'info' so the toast still
         // shows distinctively without crashing the type check.
-        toast(t('qp.batch.toast.partial', name, msg.batch_completed, msg.batch_failed), 'warning');
+        toast(tp('qp.batch.toast.partial', msg.batch_failed, name, msg.batch_completed), 'warning');
       }
     }
     // Batch child STARTED — set the per-disc "Agent en cours..." indicator on.
@@ -1713,7 +1713,7 @@ export function DiscussionsPage({
         const held = partialPendingRef.current;
         if (held?.discId === id) resendPartialRef.current?.(held);
       }
-      toast(t('disc.partialRecoveredToast', msg.discussion_ids.length), 'info');
+      toast(tp('disc.partialRecoveredToast', msg.discussion_ids.length), 'info');
     }
     // Backend boot found agent runs that were OWED but never started (queued
     // batch children, or auto-replies not yet spawned) — marked interrupted,
@@ -1732,7 +1732,7 @@ export function DiscussionsPage({
         delete abortControllers.current[id];
         reloadDiscussion(id);
       }
-      toast(t('disc.agentRunsInterruptedToast', msg.discussion_ids.length), 'info');
+      toast(tp('disc.agentRunsInterruptedToast', msg.discussion_ids.length), 'info');
     }
   }, [
     abortControllers,
@@ -1748,6 +1748,7 @@ export function DiscussionsPage({
     setSendingMap,
     t,
     toast,
+    tp,
   ]);
 
   // Reliable presence SNAPSHOT. The `presence` WS events above are edge-triggered
@@ -3965,7 +3966,6 @@ export function DiscussionsPage({
                   count={item.messages.length}
                   expanded={item.expanded}
                   onToggle={toggleOrchestrationRun}
-                  t={t}
                 />
                 {pending}
               </Fragment>
@@ -4166,9 +4166,9 @@ export function DiscussionsPage({
               toast(
                 t(
                   'disc.portability.importDone',
-                  report.imported_messages,
-                  report.imported_attachments,
-                  report.imported_tasks,
+                  tp('disc.portability.importDone.n0', report.imported_messages),
+                  tp('disc.portability.importDone.n1', report.imported_attachments),
+                  tp('disc.portability.importDone.n2', report.imported_tasks),
                 ),
                 report.conflicts.length > 0 ? 'warning' : 'success',
               );
@@ -4189,7 +4189,7 @@ export function DiscussionsPage({
           onDeleteBatch={async (runId, count) => {
             try {
               const res = await workflowsApi.deleteBatchRun(runId);
-              toast(t('disc.batchDeletedToast', res.discussions_deleted), 'success');
+              toast(tp('disc.batchDeletedToast', res.discussions_deleted), 'success');
               setOpenBatchRuns(prev => {
                 const next = new Set(prev);
                 next.delete(runId);
@@ -4229,7 +4229,7 @@ export function DiscussionsPage({
                 setTimeout(() => controller.abort(), 500);
               });
               setOpenBatchRuns(previous => new Set(previous).add(retried.run_id));
-              toast(t('disc.batchRetryToast', retried.batch_total), 'success');
+              toast(tp('disc.batchRetryToast', retried.batch_total), 'success');
               refetchDiscussions();
               refetchBatchSummaries();
               void qpId; // retained in the sidebar callback for compatibility.
@@ -4319,7 +4319,7 @@ export function DiscussionsPage({
               <header className="disc-batch-review-head">
                 <div>
                   <h2 id="disc-batch-review-title">{t('disc.batchReviewTitle')}</h2>
-                  <p>{batchReview.label} · {t('disc.batchReviewCount', batchReview.discIds.length)}</p>
+                  <p>{batchReview.label} · {tp('disc.batchReviewCount', batchReview.discIds.length)}</p>
                 </div>
                 <button type="button" className="btn btn-ghost btn-icon" onClick={() => setBatchReview(null)} aria-label={t('common.close')}>
                   <X size={16} />
@@ -4359,7 +4359,7 @@ export function DiscussionsPage({
                         <div className="disc-batch-review-meta">
                           <span className="badge">{verdict}</span>
                           <span className="badge badge-muted">{confidence}</span>
-                          <span className="badge badge-muted">{t('disc.batchReviewQuestions', questions)}</span>
+                          <span className="badge badge-muted">{tp('disc.batchReviewQuestions', questions)}</span>
                         </div>
                         <div className="disc-batch-review-actions">
                           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setActiveDiscussionId(row.discussion.id)}>
@@ -4766,7 +4766,7 @@ export function DiscussionsPage({
                 ];
                 return (
                   <Notice className="disc-cta-notice" tone="success" action={{
-                    label: t('wf.createBundleBtn', extras),
+                    label: tp('wf.createBundleBtn', extras),
                     icon: <Check />,
                     onClick: async () => {
                       try {
@@ -5441,7 +5441,7 @@ export function DiscussionsPage({
                 git: {
                   label: t('disc.panelRail.git'),
                   description: pendingFilesCount > 0
-                  ? t('git.pendingFilesTooltip', pendingFilesCount)
+                  ? tp('git.pendingFilesTooltip', pendingFilesCount)
                   : t('git.filesBtn'),
                   icon: <GitBranch size={18} />,
                   badge: pendingFilesCount > 0 ? (pendingFilesCount > 9 ? '9+' : pendingFilesCount) : undefined,

@@ -20,6 +20,7 @@ import { generateRecoveryPhrase } from '../../lib/recoveryPhrase';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
+import { usePlural } from './usePlural';
 
 interface RecoverySectionProps {
   toast: ToastFn;
@@ -32,6 +33,7 @@ interface RecoverySectionProps {
 const MIN_PASSPHRASE_LEN = 12;
 
 export function RecoverySection({ toast, t }: RecoverySectionProps) {
+  const tp = usePlural(t);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [status, setStatus] = useState<RecoveryStatus | null>(null);
   const [passphrase, setPassphrase] = useState('');
@@ -212,7 +214,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
         {status && (status.locked_credentials ?? 0) > 0 && (
           <div className="set-expose-warn" data-testid="recovery-locked-credentials">
             <AlertTriangle size={13} />
-            <span>{t('settings.recovery.lockedCredentialsWarning', status.locked_credentials)}</span>
+            <span>{tp('settings.recovery.lockedCredentialsWarning', status.locked_credentials)}</span>
           </div>
         )}
         {status && !status.key_locked && status.credentials_unavailable && (

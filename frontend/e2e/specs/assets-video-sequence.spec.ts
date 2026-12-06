@@ -148,7 +148,7 @@ test('orders the clips of a discussion, sets one aside and plays the others in t
   // Uploads have no price: the total says so rather than showing $0.00.
   const totalCost = panel.getByTestId('video-sequence-total-cost');
   await expect(totalCost).toContainText('—');
-  await expect(totalCost).toContainText('+ 2 clip(s) non compté(s)');
+  await expect(totalCost).toContainText('+ 2 clips non comptés');
 
   // Each clip shows its first frame, decoded by the browser.
   const thumbs = panel.getByTestId('video-sequence-thumb').locator('video');

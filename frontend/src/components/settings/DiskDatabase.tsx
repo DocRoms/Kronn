@@ -136,14 +136,14 @@ export function DiskDatabase({ database, busy, reload, toast, t }: DatabaseProps
       <ul className="set-hint set-db-list" data-testid="disk-db-policy">
         <li>
           {retention.payload_days > 0
-            ? t('settings.disk.db.policy.window', retention.payload_days)
+            ? tp('settings.disk.db.policy.window', retention.payload_days)
             : t('settings.disk.db.policy.windowOff')}
         </li>
         <li>
           {t(
             'settings.disk.db.policy.scheduled',
-            limit(retention.keep_last_runs, v => String(v)),
-            limit(retention.scheduled_days, v => String(v)),
+            limit(retention.keep_last_runs, v => tp('settings.disk.db.policy.scheduled.n0', v)),
+            limit(retention.scheduled_days, v => tp('settings.disk.db.policy.scheduled.n1', v)),
           )}
         </li>
         <li>
@@ -250,7 +250,7 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
       </div>
       <p className="set-hint">{t('settings.disk.backups.dir', backups.dir)}</p>
       <p className="set-hint" data-testid="disk-backups-policy">
-        {t('settings.disk.backups.policy', backups.keep, formatBytes(backups.max_bytes), formatBytes(backups.min_free_bytes))}
+        {tp('settings.disk.backups.policy', backups.keep, formatBytes(backups.max_bytes), formatBytes(backups.min_free_bytes))}
       </p>
       {backups.last_refusal && (
         <p className="set-db-usage-error" role="alert" data-testid="disk-backups-refused">

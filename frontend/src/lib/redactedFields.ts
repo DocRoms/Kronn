@@ -1,4 +1,5 @@
 import type { RedactedField } from '../types/generated';
+import type { TranslatePlural } from './i18n/plural';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -27,10 +28,10 @@ export function describeRedacted(field: RedactedField, t: Translate): string {
 }
 
 /** Notice to show after an export download, or null when nothing was masked. */
-export async function exportRedactionNotice(blob: Blob, t: Translate): Promise<string | null> {
+export async function exportRedactionNotice(blob: Blob, t: Translate, tp: TranslatePlural): Promise<string | null> {
   const fields = redactedFieldsIn(await blob.text());
   if (!fields.length) return null;
   const listed = fields.slice(0, 3).map(field => describeRedacted(field, t)).join(' ; ');
   const more = fields.length > 3 ? ` (+${fields.length - 3})` : '';
-  return t('imp.exportRedacted', fields.length, `${listed}${more}`);
+  return tp('imp.exportRedacted', fields.length, `${listed}${more}`);
 }

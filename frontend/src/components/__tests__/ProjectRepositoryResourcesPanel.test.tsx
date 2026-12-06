@@ -39,7 +39,7 @@ vi.mock('../../lib/api', () => ({
   workflows: { get: vi.fn(), delete: vi.fn() },
 }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     // "key" alone, or "key:arg|arg" so a test can see what a sentence was given.
     t: (key: string, ...args: Array<string | number>) => (args.length > 0 ? `${key}:${args.join('|')}` : key),
   }),
@@ -1841,10 +1841,10 @@ describe('ProjectRepositoryResourcesPanel', () => {
       await show(linked());
       openTab('automation');
 
-      const nightly = badge(rowOf('Nightly triage'), `${R}links.count.other:4`);
+      const nightly = badge(rowOf('Nightly triage'), `${R}links.count:4`);
       expect(nightly).toHaveAttribute('data-missing', 'true');
       expect(nightly).toHaveAttribute('title', `${R}links.summary:4|0`);
-      const review = badge(rowOf('Review'), `${R}links.count.one`);
+      const review = badge(rowOf('Review'), `${R}links.count:1`);
       expect(review).not.toHaveAttribute('data-missing');
       expect(review).toHaveAttribute('title', `${R}links.summary:0|1`);
     });
@@ -1917,7 +1917,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
       tick('Nightly triage');
 
-      expect(screen.getByTestId('link-note')).toHaveTextContent(`${R}links.added.other:3`);
+      expect(screen.getByTestId('link-note')).toHaveTextContent(`${R}links.added:3`);
       ticked('Nightly triage');
       ticked('Review');
       ticked('Fetch');
@@ -1969,7 +1969,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       const dialog = within(await screen.findByRole('dialog'));
 
       const announced = within(dialog.getByTestId('transfer-linked'));
-      expect(announced.getByText(`${R}links.transfer.introRepository:Nightly triage|3`)).toBeInTheDocument();
+      expect(announced.getByText(`${R}links.transfer.introRepository:3|Nightly triage`)).toBeInTheDocument();
       ['Review', 'Fetch', 'Board'].forEach(name => expect(announced.getByText(name)).toBeInTheDocument());
       expect(announced.getByRole('checkbox', { name: `${R}links.transfer.include:3` })).toBeChecked();
       expect(announced.queryByRole('alert')).not.toBeInTheDocument();
@@ -2007,7 +2007,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       fireEvent.click(actionIn(rowOf('Nightly triage'), 'import'));
       const dialog = within(await screen.findByRole('dialog'));
       const announced = within(dialog.getByTestId('transfer-linked'));
-      expect(announced.getByText(`${R}links.transfer.introKronn:Nightly triage|3`)).toBeInTheDocument();
+      expect(announced.getByText(`${R}links.transfer.introKronn:3|Nightly triage`)).toBeInTheDocument();
       expect(announced.getByRole('checkbox', { name: `${R}links.transfer.include:3` })).toBeChecked();
 
       fireEvent.click(dialog.getByRole('button', { name: `${R}action.import` }));
@@ -2067,7 +2067,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
         fireEvent.click(line(dialog, /Parent flow/));
 
         expect(line(dialog, /Child prompt/)).toBeChecked();
-        expect(dialog.getByTestId('align-link-note')).toHaveTextContent(`${R}links.added.one`);
+        expect(dialog.getByTestId('align-link-note')).toHaveTextContent(`${R}links.added:1`);
         fireEvent.click(dialog.getByRole('button', { name: `${R}align.confirm:3` }));
         await waitFor(() => expect(publishRepositoryResource).toHaveBeenCalledTimes(2));
         expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'quick_prompt', slug: 'remote', overwrite_kronn_changes: false });
@@ -2088,7 +2088,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
         expect(line(dialog, /Alpha flow/)).not.toBeChecked();
         expect(line(dialog, /Beta flow/)).not.toBeChecked();
-        expect(dialog.getByTestId('align-link-note')).toHaveTextContent(`${R}links.removed.one`);
+        expect(dialog.getByTestId('align-link-note')).toHaveTextContent(`${R}links.removed:1`);
 
         fireEvent.click(line(dialog, /Alpha flow/));
         expect(line(dialog, /Beta flow/)).toBeChecked();
@@ -2115,7 +2115,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
         tick('Beta flow');
         expect(screen.getByRole('checkbox', { name: `${R}include:Alpha flow` })).not.toBeChecked();
         expect(screen.getByRole('checkbox', { name: `${R}include:Beta flow` })).not.toBeChecked();
-        expect(screen.getByTestId('link-note')).toHaveTextContent(`${R}links.removed.one`);
+        expect(screen.getByTestId('link-note')).toHaveTextContent(`${R}links.removed:1`);
       });
     });
   });

@@ -16,7 +16,7 @@ vi.mock('../../hooks/useAccessLevel', () => ({
   accessLevelTone: () => 'neutral',
 }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key) }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string, ...args: (string | number)[]) => (args.length ? `${key}:${args.join('|')}` : key) }),
 }));
 
 import { WorkflowAccessChip, WorkflowScopeEditor, WorkflowScopeSummary } from '../WorkflowScope';

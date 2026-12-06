@@ -3,6 +3,7 @@
 // a finished run stores each step output up to a size.
 import { config as configApi } from '../../lib/api';
 import { formatBytes } from '../../lib/weightFormat';
+import { usePlural } from './usePlural';
 
 export interface RunStorageLimitValues {
   keepLastRuns: number;
@@ -32,6 +33,7 @@ function withCurrent(options: number[], current: number | undefined): number[] {
 }
 
 export function RunStorageLimits({ values: current, onChange, t, onError }: Props) {
+  const tp = usePlural(t);
   const save = async (key: keyof RunStorageLimitValues, field: Field, value: number) => {
     if (!current) return;
     onChange({ ...current, [key]: value });
@@ -75,11 +77,11 @@ export function RunStorageLimits({ values: current, onChange, t, onError }: Prop
       {select('keepLastRuns', 'run_payload_keep_last_runs', t('config.runPayloadKeepLast'), KEEP_LAST, value =>
         value === 0
           ? t('config.runPayloadNoLimit')
-          : t(value === SUGGESTED.keepLastRuns ? 'config.runPayloadKeepLast.suggested' : 'config.runPayloadKeepLast.runs', value))}
+          : tp(value === SUGGESTED.keepLastRuns ? 'config.runPayloadKeepLast.suggested' : 'config.runPayloadKeepLast.runs', value))}
       {select('scheduledDays', 'run_payload_scheduled_days', t('config.runPayloadScheduledDays'), SCHEDULED_DAYS, value =>
         value === 0
           ? t('config.runPayloadNoLimit')
-          : t(value === SUGGESTED.scheduledDays ? 'config.runPayloadRetention.suggested' : 'config.executionVariableRetention.days', value),
+          : tp(value === SUGGESTED.scheduledDays ? 'config.runPayloadRetention.suggested' : 'config.executionVariableRetention.days', value),
       t('config.runPayloadScheduledHint'))}
       {select('stepOutputMaxKib', 'run_step_output_max_kib', t('config.runStepOutputMax'), STEP_MAX_KIB, value =>
         value === 0

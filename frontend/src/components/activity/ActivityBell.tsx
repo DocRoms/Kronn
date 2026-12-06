@@ -43,7 +43,7 @@ export interface ActivityBellProps {
  * its polling, so a refresh re-renders the bell and its panel, not the dashboard.
  */
 export function ActivityBell({ onOpenLink, locationKey, onActionSettled, handlers = ACTIVITY_ACTION_HANDLERS }: ActivityBellProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { overview, failed, updatedAt, refetch } = useActivityOverview();
   const notifications = useNotifications();
   const [open, setOpen] = useState(false);
@@ -113,14 +113,14 @@ export function ActivityBell({ onOpenLink, locationKey, onActionSettled, handler
   }, [notifications.notices, open]);
 
   const activityLabel = waiting > 0
-    ? t('activity.bell.labelWaiting', waiting, inProgress)
+    ? t('activity.bell.labelWaiting', tp('activity.bell.labelWaiting.n0', waiting), inProgress)
     : inProgress > 0
       ? t('activity.bell.labelRunning', inProgress)
       : t('activity.bell.label');
   const label = outage
     ? t('notif.bell.labelOutage')
     : unread > 0
-      ? `${activityLabel} — ${t('notif.bell.labelUnread', unread)}`
+      ? `${activityLabel} — ${tp('notif.bell.labelUnread', unread)}`
       : activityLabel;
 
   const closePanel = () => {
@@ -195,7 +195,7 @@ export function ActivityBell({ onOpenLink, locationKey, onActionSettled, handler
       <span className="activity-bell-live" role="status" aria-live="polite" data-testid="activity-bell-live">
         {outage
           ? t('notif.bell.labelOutage')
-          : [waiting > 0 ? t('activity.bell.labelWaiting', waiting, inProgress) : '', unread > 0 ? t('notif.bell.labelUnread', unread) : '']
+          : [waiting > 0 ? t('activity.bell.labelWaiting', tp('activity.bell.labelWaiting.n0', waiting), inProgress) : '', unread > 0 ? tp('notif.bell.labelUnread', unread) : '']
             .filter(Boolean).join(' — ')}
       </span>
     </div>

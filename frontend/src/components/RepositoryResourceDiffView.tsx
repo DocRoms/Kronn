@@ -35,13 +35,13 @@ function DiffView({ diff, mode }: { diff: string; mode: DiffMode }) {
 /** The text diff of every differing file, unified or side by side: the one
  *  component behind the Compare sheet and the "Diff" mode of a resource's sheet. */
 export function DiffFiles({ diffs }: { diffs: Array<{ path: string; diff: string }> }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [mode, setMode] = useState<DiffMode>('unified');
   if (diffs.length === 0) return null;
   return (
     <>
       <div className="rr-diff-toolbar">
-        <span>{t('projects.repositoryResources.compare.files', diffs.length)}</span>
+        <span>{tp('projects.repositoryResources.compare.files', diffs.length)}</span>
         <div role="group" aria-label={t('projects.repositoryResources.compare.view')}>
           {(['unified', 'side'] as const).map(option => (
             <button

@@ -103,7 +103,7 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
  * each execution.
  */
 function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparison; merge: ShadowMergeReport; t: Translate }) {
-  const { locale } = useT();
+  const { locale, tp } = useT();
   const { main, shadows, step_name: step } = comparison;
   const mainLabel = t('wf.shadow.compare.main');
   const name = (token: string) => mergeExecutionLabel(token, comparison, mainLabel, t);
@@ -124,7 +124,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
       {merge.note && <p className="wf-shadow-cmp-note" role="note" data-testid={`wf-shadow-merge-note-${step}`}>{merge.note}</p>}
       {merge.missing.length > 0 && (
         <div data-testid={`wf-shadow-merge-missing-${step}`}>
-          <p className="wf-shadow-cmp-note">{t('wf.shadow.merge.run.missing', merge.missing.length)}</p>
+          <p className="wf-shadow-cmp-note">{tp('wf.shadow.merge.run.missing', merge.missing.length)}</p>
           <ul className="wf-shadow-merge-list">
             {merge.missing.map(missing => (
               <li key={missing.shadow_id} data-testid={`wf-shadow-merge-missing-${step}-${missing.shadow_id}`}>
@@ -137,9 +137,9 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
       {tally.rows.length > 0 && (
         <>
           <p className="wf-shadow-cmp-note" data-testid={`wf-shadow-merge-tally-${step}`}>
-            <strong>{t(published ? 'wf.shadow.merge.tally.result' : 'wf.shadow.merge.tally.proposal', tally.result)}</strong>
-            {' '}{t('wf.shadow.merge.tally.alone', tally.alone)}
-            {' '}{t('wf.shadow.merge.tally.dropped', tally.dropped)}
+            <strong>{tp(published ? 'wf.shadow.merge.tally.result' : 'wf.shadow.merge.tally.proposal', tally.result)}</strong>
+            {' '}{tp('wf.shadow.merge.tally.alone', tally.alone)}
+            {' '}{tp('wf.shadow.merge.tally.dropped', tally.dropped)}
           </p>
           <table className="wf-shadow-merge-table" data-testid={`wf-shadow-merge-contrib-${step}`}>
             <thead>
@@ -219,6 +219,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
 function StepComparison({ comparison, names, t, artifacts }: {
   comparison: StepShadowComparison; names: IdentityNames; t: Translate; artifacts?: StepArtifactContext;
 }) {
+  const { tp } = useT();
   const { main, shadows, step_name: step } = comparison;
   const executions = useMemo(() => [main, ...shadows], [main, shadows]);
   const mainLabel = t('wf.shadow.compare.main');
@@ -280,8 +281,8 @@ function StepComparison({ comparison, names, t, artifacts }: {
       {twins && (
         <p className="wf-shadow-determinism" data-testid={`wf-shadow-determinism-${step}`} data-distinct={twins.distinct}>
           <FlaskConical size={12} aria-hidden />{' '}
-          {t('wf.shadow.compare.determinism', twins.distinct, twins.total)}
-          {twins.missing > 0 && <span className="text-muted"> · {t('wf.shadow.compare.determinismMissing', twins.missing)}</span>}
+          {tp('wf.shadow.compare.determinism', twins.distinct, twins.total)}
+          {twins.missing > 0 && <span className="text-muted"> · {tp('wf.shadow.compare.determinismMissing', twins.missing)}</span>}
         </p>
       )}
 

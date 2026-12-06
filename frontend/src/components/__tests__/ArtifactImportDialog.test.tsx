@@ -18,6 +18,7 @@ vi.mock('../../lib/api', () => ({
 }));
 vi.mock('../../hooks/useWebSocket', () => ({ useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })) }));
 vi.mock('../../lib/I18nContext', () => ({ useT: () => ({
+  locale: 'en',
   t: (key: string, ...args: unknown[]) => args.length ? `${key}:${args.join(',')}` : key,
   tp: (key: string, count: number) => `${key}:${count}`,
 }) }));
@@ -384,15 +385,15 @@ describe('ArtifactImportDialog', () => {
     it('names the plugin, its id and the steps of each workflow that use it', async () => {
       const block = await open([github, atlassian]);
       expect(within(block).getByText('imp.connections.title')).toBeInTheDocument();
-      expect(within(block).getByText('imp.connections.count:1,2')).toBeInTheDocument();
+      expect(within(block).getByText('imp.connections.count.one:1,2')).toBeInTheDocument();
       const item = row('d37e78d6-github');
       expect(within(item).getByText('GitHub')).toBeInTheDocument();
       expect(within(item).getByText('d37e78d6-github').tagName).toBe('CODE');
-      const steps = within(item).getByText('imp.connections.stepsMany:2,Reviews');
+      const steps = within(item).getByText('imp.connections.steps.other:2,Reviews');
       expect(steps.tagName).toBe('SUMMARY');
       expect(within(item).getByText('List PRs')).toBeInTheDocument();
       expect(within(item).getByText('Comment')).toBeInTheDocument();
-      expect(within(row('e5bfefc5-jira')).getByText('imp.connections.steps:1,Reviews')).toBeInTheDocument();
+      expect(within(row('e5bfefc5-jira')).getByText('imp.connections.steps.one:1,Reviews')).toBeInTheDocument();
       expect(screen.queryByText(/pages\.import\.warning\.plugin_connection/)).toBeNull();
     });
 
@@ -411,7 +412,7 @@ describe('ArtifactImportDialog', () => {
     it('leaves the steps on the file id when the row says configure later', async () => {
       await open([github]);
       fireEvent.change(within(row('d37e78d6-github')).getByRole('combobox'), { target: { value: '__later' } });
-      expect(screen.getByText('imp.connections.countNone:0,1')).toBeInTheDocument();
+      expect(screen.getByText('imp.connections.count.other:0,1')).toBeInTheDocument();
       expect(row('d37e78d6-github')).not.toHaveTextContent('imp.connections.only');
       // A connection choice is checked on commit: no new preview needed.
       fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
@@ -469,7 +470,7 @@ describe('ArtifactImportDialog', () => {
       }]);
       const item = row('d37e78d6-github');
       // The summary counts the trigger the list shows with the step.
-      expect(within(item).getByText('imp.connections.stepsAndTrigger:1,Reviews')).toBeInTheDocument();
+      expect(within(item).getByText('imp.connections.stepsAndTrigger.one:1,Reviews')).toBeInTheDocument();
       // One in the first workflow's step list, one on its own for the second.
       const triggers = within(item).getAllByText('imp.connections.trigger:Reviews');
       expect(triggers.map(node => node.tagName)).toEqual(['LI', 'SMALL']);

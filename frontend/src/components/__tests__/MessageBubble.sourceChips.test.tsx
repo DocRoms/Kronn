@@ -54,7 +54,7 @@ const baseProps = {
   discussionId: 'disc-test',
   projectId: null,
   onNavigate: () => {},
-  t: (key: string) => key,
+  t: (key: string, ...args: (string | number)[]) => [key, ...args].join(' '),
 };
 
 const renderMessage = (content: string, lint: LintReport | null = null) => render(

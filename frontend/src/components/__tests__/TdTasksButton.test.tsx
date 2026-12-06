@@ -8,7 +8,7 @@ import { buildApiMock } from '../../test/apiMock';
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../hooks/useMediaQuery', () => ({ useIsMobile: () => false }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length ? `${key} ${args.map(String).join(' ')}` : key,
   }),
@@ -58,7 +58,7 @@ describe('TdTasksButton', () => {
     expect(convert()).toHaveBeenCalledWith('p-td');
 
     release(OUTCOME);
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('audit.tdTasks.done 2 1 1', 'success'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('audit.tdTasks.done audit.tdTasks.done.n0 2 audit.tdTasks.done.n1 1 audit.tdTasks.done.n2 1', 'success'));
   });
 
   it('reports a re-click that created nothing as info', async () => {
@@ -66,7 +66,7 @@ describe('TdTasksButton', () => {
     const toast = vi.fn();
     render(<TdTasksButton project={PROJECT} auditActive={false} toast={toast} />);
     fireEvent.click(screen.getByTestId('project-td-tasks'));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('audit.tdTasks.done 0 3 1', 'info'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('audit.tdTasks.done audit.tdTasks.done.n0 0 audit.tdTasks.done.n1 3 audit.tdTasks.done.n2 1', 'info'));
   });
 
   it('surfaces a failure', async () => {

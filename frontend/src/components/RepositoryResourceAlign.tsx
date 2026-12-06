@@ -26,7 +26,7 @@ const SECTIONS: AlignDirection[] = ['to_kronn', 'to_repository'];
 export function RepositoryResourceAlign({
   lines, graph, excludedCount, canWrite, kronnExists, busy, onConfirm, onCancel,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const usable = (line: AlignLine) => line.direction === 'to_kronn' || canWrite;
   const [checked, setChecked] = useState(
     () => new Set(lines.filter(usable).map(line => line.row.key)),
@@ -39,7 +39,7 @@ export function RepositoryResourceAlign({
   const toggle = (key: string) => {
     const result = toggleLinked(graph, checked, key, dep => alignable.has(dep));
     setChecked(result.checked);
-    setNote(linkedToggleNote(t, graph, key, result));
+    setNote(linkedToggleNote(t, tp, graph, key, result));
   };
   const repositoryRows = chosen.filter(line => line.direction === 'to_repository').map(line => line.row);
 
@@ -48,7 +48,7 @@ export function RepositoryResourceAlign({
       size="dialog"
       testId="repository-align"
       title={t('projects.repositoryResources.align.title')}
-      subtitle={excludedCount > 0 ? t('projects.repositoryResources.align.excluded', excludedCount) : undefined}
+      subtitle={excludedCount > 0 ? tp('projects.repositoryResources.align.excluded', excludedCount) : undefined}
       onClose={onCancel}
       footer={<>
         <button type="button" className="rr-button" onClick={onCancel}>{t('common.cancel')}</button>
@@ -79,7 +79,7 @@ export function RepositoryResourceAlign({
                 ? t('projects.repositoryResources.align.effectKronn')
                 : disabled
                   ? t('projects.repositoryResources.banner.writeDisabled.title')
-                  : t('projects.repositoryResources.align.effectRepository', writtenPaths(repositoryRows).length)}
+                  : tp('projects.repositoryResources.align.effectRepository', writtenPaths(repositoryRows).length)}
               {direction === 'to_repository' && !kronnExists && !disabled && ` ${t('projects.repositoryResources.effect.createsFolder')}`}
             </p>
             <ul className="rr-align-list">

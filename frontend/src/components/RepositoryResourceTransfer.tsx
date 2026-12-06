@@ -44,7 +44,7 @@ function LinkedItems({ name, links, side, include, onInclude }: {
   include: boolean;
   onInclude: (include: boolean) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { pending, settled, missing } = links;
   if (pending.length + settled.length + missing.length === 0) return null;
   return (
@@ -54,8 +54,8 @@ function LinkedItems({ name, links, side, include, onInclude }: {
         <>
           <p>
             {side === 'repository'
-              ? t('projects.repositoryResources.links.transfer.introRepository', name, pending.length)
-              : t('projects.repositoryResources.links.transfer.introKronn', name, pending.length)}
+              ? tp('projects.repositoryResources.links.transfer.introRepository', pending.length, name)
+              : tp('projects.repositoryResources.links.transfer.introKronn', pending.length, name)}
           </p>
           <ul className="rr-path-list">
             {pending.map(item => (
@@ -66,7 +66,7 @@ function LinkedItems({ name, links, side, include, onInclude }: {
           </ul>
           <label className="rr-linked-include">
             <input type="checkbox" checked={include} onChange={event => onInclude(event.target.checked)} />
-            {t('projects.repositoryResources.links.transfer.include', pending.length)}
+            {tp('projects.repositoryResources.links.transfer.include', pending.length)}
           </label>
           {!include && (
             <p className="rr-linked-warning" role="alert">
@@ -76,11 +76,11 @@ function LinkedItems({ name, links, side, include, onInclude }: {
         </>
       )}
       {settled.length > 0 && (
-        <p className="rr-muted">{t('projects.repositoryResources.links.transfer.settled', settled.length)}</p>
+        <p className="rr-muted">{tp('projects.repositoryResources.links.transfer.settled', settled.length)}</p>
       )}
       {missing.length > 0 && (
         <p className="rr-linked-warning">
-          {t('projects.repositoryResources.links.transfer.missing', missing.length, missing.map(link => link.name).join(', '))}
+          {tp('projects.repositoryResources.links.transfer.missing', missing.length, missing.map(link => link.name).join(', '))}
         </p>
       )}
     </section>
@@ -89,6 +89,7 @@ function LinkedItems({ name, links, side, include, onInclude }: {
 
 /** The effect of a transfer, in plain sentences, before anything moves. */
 export function RepositoryResourceTransfer({ plan, links, kronnExists, busy, onConfirm, onCancel }: Props) {
+  const { tp } = useT();
   const { t, locale } = useT();
   const [row] = plan.rows;
   const nativeChoice = plan.kind === 'use_native' || plan.kind === 'copy_native';
@@ -112,7 +113,7 @@ export function RepositoryResourceTransfer({ plan, links, kronnExists, busy, onC
       size="dialog"
       testId="repository-transfer"
       title={label}
-      subtitle={plan.kind === 'publish_selected' ? t('projects.repositoryResources.transfer.selection', plan.rows.length) : row.name}
+      subtitle={plan.kind === 'publish_selected' ? tp('projects.repositoryResources.transfer.selection', plan.rows.length) : row.name}
       onClose={onCancel}
       footer={<>
         <button type="button" className="rr-button" onClick={onCancel}>{t('common.cancel')}</button>
@@ -149,7 +150,7 @@ export function RepositoryResourceTransfer({ plan, links, kronnExists, busy, onC
           return (
             <li key={`${effect.tone}:${effect.key}`} data-tone={effect.tone}>
               <Icon size={14} aria-hidden="true" />
-              <span>{t(effect.key, ...effect.args)}</span>
+              <span>{effect.count === undefined ? t(effect.key, ...effect.args) : tp(effect.key, effect.count, ...effect.args.slice(1))}</span>
             </li>
           );
         })}

@@ -39,7 +39,7 @@ const phaseLabel = (issue: UnsafeExecStep, t: (key: string, ...args: (string | n
 };
 
 export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPanelProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [issues, setIssues] = useState<UnsafeExecStep[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
@@ -153,19 +153,13 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
   const manualIssues = issues.filter(
     issue => !issue.suggested_args && issue.reason !== 'unmodelled_program',
   );
-  const agentPrompt = manualIssues.length === 0 ? '' : t(
-    'wf.unsafeAgentPrompt',
-    workflow.name,
-    workflow.id,
-    String(manualIssues.length),
-    manualIssues
+  const agentPrompt = manualIssues.length === 0 ? '' : tp('wf.unsafeAgentPrompt', manualIssues.length, workflow.name, workflow.id, manualIssues
       .map(issue => {
         const what = issue.placeholder || issue.reason;
         const why = issue.manual_fix ? ` — ${issue.manual_fix}` : '';
         return `- ${issue.step_name}${phaseLabel(issue, t)} : ${what}${why}`;
       })
-      .join('\n'),
-  );
+      .join('\n'));
 
   const copyPrompt = async () => {
     try {
@@ -274,7 +268,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
           <ul className="wf-unsafe-list">
             {[...elsewhere.entries()].map(([id, entry]) => (
               <li key={id} className="wf-unsafe-item">
-                {t('wf.readinessChildItem', entry.name, entry.total, entry.human)}
+                {tp('wf.readinessChildItem', entry.total, entry.name, entry.human)}
               </li>
             ))}
           </ul>

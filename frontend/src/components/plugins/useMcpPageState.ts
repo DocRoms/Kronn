@@ -74,7 +74,7 @@ export type McpPageState =
   };
 
 export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded = true, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, installedAgentTypes, configLanguage }: McpPageProps): McpPageState {
-  const { t } = useT();
+  const { t, tp } = useT();
   const isMobile = useIsMobile();
   const { toast, ToastContainer } = useToast();
 
@@ -300,15 +300,13 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
           // plugin and see the unchanged env_keys).
           if (orphanKeys.length > 0) {
             const proceed = confirm(
-              t('mcp.custom.orphanEnvWarning', String(orphanKeys.length), orphanKeys.join(', ')),
+              tp('mcp.custom.orphanEnvWarning', orphanKeys.length, orphanKeys.join(', ')),
             );
             if (proceed) {
               try {
                 const cleanup = await mcpsApi.cleanupOrphanEnv(editingCustomServerId, orphanKeys);
                 toast(
-                  t('mcp.custom.orphanEnvCleaned',
-                    String(cleanup.total_keys_removed),
-                    String(cleanup.configs_updated)),
+                  t('mcp.custom.orphanEnvCleaned', tp('mcp.custom.orphanEnvCleaned.n0', cleanup.total_keys_removed), tp('mcp.custom.orphanEnvCleaned.n1', cleanup.configs_updated)),
                   'success',
                 );
               } catch (cleanupErr) {

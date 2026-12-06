@@ -8,7 +8,7 @@ import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string) => key }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string) => key }),
 }));
 vi.mock('../../hooks/useMediaQuery', () => ({
   useIsMobile: () => false,

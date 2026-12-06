@@ -209,7 +209,7 @@ describe('DiscussionAssetsPanel', () => {
     );
 
     expect(screen.getAllByTestId('discussion-asset-card')).toHaveLength(40);
-    const loadMore = screen.getByRole('button', { name: 'disc.assets.loadMore:5' });
+    const loadMore = screen.getByRole('button', { name: 'disc.assets.loadMore.other:5' });
     fireEvent.click(loadMore);
     expect(screen.getAllByTestId('discussion-asset-card')).toHaveLength(45);
     expect(screen.queryByRole('button', { name: /disc\.assets\.loadMore/ })).toBeNull();

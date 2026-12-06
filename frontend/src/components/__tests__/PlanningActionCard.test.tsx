@@ -11,7 +11,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join('/')}` : key,
   }),
@@ -109,17 +109,17 @@ describe('PlanningActionCard', () => {
     const props = { discussionId: 'disc-1', sourceMessageId: 'message-1', fenceIndex: 0,
       proposal: { action: 'create' as const, title: 'Upgrade PHP', priority: 'high' as const, is_primary: true } };
     const { unmount } = render(<PlanningActionCard {...props} />);
-    const card = screen.getByRole('region', { name: 'planning.proposalCreateOne' });
+    const card = screen.getByRole('region', { name: 'planning.proposalCreate:1' });
     await waitFor(() => expect(card).toHaveAttribute('data-state', 'pending'));
     expect(card).toHaveTextContent('planning.proposalState.pending');
     unmount();
 
     mocks.proposal.mockResolvedValue({ ...base, aggregate_state: 'applied', items: [item('accepted')] });
     render(<PlanningActionCard {...props} />);
-    const applied = screen.getByRole('region', { name: 'planning.proposalCreateOne' });
+    const applied = screen.getByRole('region', { name: 'planning.proposalCreate:1' });
     await waitFor(() => expect(applied).toHaveAttribute('data-state', 'resolved'));
     expect(applied).toHaveAttribute('data-detail', 'applied');
-    expect(screen.getByTestId('thread-card-disclosure')).toHaveTextContent('planning.proposalDecided:1/0');
+    expect(screen.getByTestId('thread-card-disclosure')).toHaveTextContent('planning.proposalDecided:planning.proposalDecided.n0:1/planning.proposalDecided.n1:0');
     expect(screen.getByTestId('thread-card-disclosure')).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -141,7 +141,7 @@ describe('PlanningActionCard', () => {
         proposal={{ action: 'create', title: 'Upgrade PHP' }} />,
     );
 
-    expect(screen.getByRole('heading', { name: 'planning.proposalCreateOne' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'planning.proposalCreate:1' })).toBeInTheDocument();
     expect(await screen.findAllByText('Upgrade PHP')).toHaveLength(1);
     const accept = screen.getByRole('button', { name: 'planning.acceptProposal' });
     const reject = screen.getByRole('button', { name: 'planning.rejectProposal' });
@@ -207,7 +207,7 @@ describe('PlanningActionCard', () => {
       />,
     );
 
-    expect(screen.getByText('planning.proposalCreateMany:3')).toBeInTheDocument();
+    expect(screen.getByText('planning.proposalCreate:3')).toBeInTheDocument();
     expect(await screen.findByText('Serve stable')).toBeInTheDocument();
     expect(screen.getByText('Persist agent jobs')).toBeInTheDocument();
     expect(screen.getByText('Make edit and resend atomic')).toBeInTheDocument();

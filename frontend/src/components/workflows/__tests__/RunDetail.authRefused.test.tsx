@@ -14,7 +14,7 @@ const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
 
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({ t }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t }),
 }));
 
 const SENTENCE = 'Connection "GitHub Acme" (GitHub) refused the token (HTTP 401): Bad credentials — update the token in Settings → APIs. (15 of 22 sources)';
