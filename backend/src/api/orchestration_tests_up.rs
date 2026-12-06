@@ -21582,6 +21582,170 @@ async fn a_transient_runtime_unavailable_retries_then_stops_after_the_bound() {
     );
 }
 
+/// KT-2261 — an ordinary turn (no task worker), claimed and ready to be deferred.
+async fn plain_turn_dispatch(db: &Database, room: &str) -> String {
+    let (room, dispatch) = (room.to_string(), format!("{room}-job"));
+    let job = dispatch.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO discussions (id, title, created_at, updated_at, awaiting_agent)
+             VALUES (?1, 'plain turn', datetime('now'), datetime('now'), 1)",
+            [&room],
+        )?;
+        let trigger_id = format!("{room}-trigger");
+        let mut trigger =
+            crate::api::orchestration::orchestrator_message(trigger_id.clone(), "question".into());
+        trigger.role = crate::models::MessageRole::User;
+        crate::db::discussions::insert_message(conn, &room, &trigger)?;
+        crate::db::agent_dispatch::enqueue(
+            conn,
+            crate::db::agent_dispatch::NewAgentDispatchJob {
+                id: &job,
+                discussion_id: &room,
+                trigger_message_id: &trigger_id,
+                trigger_sort_order: 0,
+                dedupe_key: &job,
+                agent_override: Some(&AgentType::Codex),
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    dispatch
+}
+
+/// Messages of `room` linked to `dispatch`: the turn's visible end.
+async fn turn_end_messages(db: &Database, room: &str, dispatch: &str) -> Vec<String> {
+    let (room, dispatch) = (room.to_string(), dispatch.to_string());
+    db.with_read_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT content FROM messages WHERE discussion_id = ?1 AND agent_dispatch_job_id = ?2",
+        )?;
+        let rows = statement
+            .query_map([&room, &dispatch], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2261 — live: two Codex discussions were deferred every 30 s for 5 h 30
+/// (570 tries), silent. An ordinary turn is now retried with a growing delay,
+/// says so once, and after the bound ends with its reason, whatever the wording
+/// of each try.
+#[tokio::test]
+async fn an_ordinary_turn_whose_runtime_stays_unavailable_ends_with_its_reason() {
+    use crate::api::discussions::runtime::{
+        defer_or_stop_runtime_unavailable, runtime_unavailable_retry_delay_seconds,
+        runtime_wait_notice_id, RUNTIME_UNAVAILABLE_MAX_DEFERRALS,
+    };
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-outage";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let bound = RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
+    let mut delays = Vec::new();
+
+    for attempt in 1..=bound {
+        let job = claim_when_due(&db, &dispatch).await;
+        // A pid in the reason must not restart the count.
+        let reason = format!("agent runtime busy (pid {attempt})");
+        let before = chrono::Utc::now();
+        assert!(defer_or_stop_runtime_unavailable(&state, &job, &reason).await);
+        let after = dispatch_of(&db, dispatch.clone()).await;
+        assert_eq!(
+            after.status,
+            crate::db::agent_dispatch::DispatchStatus::Pending,
+            "try {attempt}: still retried"
+        );
+        assert_eq!(after.attempts, 0, "no attempt is spent");
+        let waited = (after.available_at - before).num_seconds();
+        let expected = runtime_unavailable_retry_delay_seconds(attempt);
+        assert!(
+            (expected..=expected + 2).contains(&waited),
+            "try {attempt}: waits {waited} s, expected {expected} s"
+        );
+        delays.push(waited);
+        let notice = room_message(&db, room.into(), runtime_wait_notice_id(&dispatch))
+            .await
+            .expect("the discussion says the turn is being retried");
+        assert!(notice.contains("agent runtime busy (pid 1)"), "{notice}");
+        assert!(notice.contains(&bound.to_string()), "{notice}");
+    }
+    assert!(
+        delays.windows(2).all(|pair| pair[0] <= pair[1]) && delays[0] < delays[delays.len() - 1],
+        "the delay grows: {delays:?}"
+    );
+    assert!(turn_end_messages(&db, room, &dispatch).await.is_empty());
+
+    let job = claim_when_due(&db, &dispatch).await;
+    assert!(defer_or_stop_runtime_unavailable(&state, &job, "agent runtime busy (pid 11)").await);
+    let ended = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        ended.status,
+        crate::db::agent_dispatch::DispatchStatus::Failed,
+        "the bound ends the turn"
+    );
+    let error = ended.last_error.unwrap_or_default();
+    assert!(error.contains("agent runtime busy (pid 11)"), "{error}");
+    assert!(
+        error.contains(&format!("{} times in a row", bound + 1)),
+        "{error}"
+    );
+    let end = turn_end_messages(&db, room, &dispatch).await;
+    assert_eq!(end.len(), 1, "{end:?}");
+    assert!(end[0].contains("agent runtime busy (pid 11)"), "{}", end[0]);
+}
+
+/// KT-2261 — a binary that is not on the host is not installed by waiting: the
+/// ordinary turn ends at once with the reason, nothing is retried.
+#[tokio::test]
+async fn an_ordinary_turn_whose_binary_is_missing_ends_at_once() {
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-missing-binary";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let job = claim_when_due(&db, &dispatch).await;
+
+    assert!(
+        crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(
+            &state,
+            &job,
+            "Binary 'codex' not found",
+        )
+        .await
+    );
+
+    let ended = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        ended.status,
+        crate::db::agent_dispatch::DispatchStatus::Failed
+    );
+    assert_eq!(
+        ended.last_error.as_deref(),
+        Some("Binary 'codex' not found")
+    );
+    let end = turn_end_messages(&db, room, &dispatch).await;
+    assert_eq!(end.len(), 1, "{end:?}");
+    assert!(end[0].contains("Binary 'codex' not found"), "{}", end[0]);
+    assert!(
+        room_message(
+            &db,
+            room.into(),
+            crate::api::discussions::runtime::runtime_wait_notice_id(&dispatch)
+        )
+        .await
+        .is_none(),
+        "nothing is retried, so nothing says it is"
+    );
+}
+
 /// KT-1758 — "fallback" is about the CURRENT worker. The chain's memory of
 /// where the worker started is never cleared by the quota return, and a
 /// person's reassignment used to leave it too: a transient `Binary not found`

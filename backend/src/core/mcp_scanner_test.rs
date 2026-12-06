@@ -507,6 +507,40 @@ mod tests {
         cleanup(&tmp);
     }
 
+    // KT-2261 — a launch retried every 30 s rewrote every agent config each
+    // time: a sync with nothing new must leave the files as they are.
+    #[cfg(unix)] // the inode tells a rewrite from an untouched file
+    #[test]
+    fn a_sync_with_nothing_new_rewrites_no_config_file() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = setup_tmp("json-owned-unchanged");
+        let path = tmp.to_string_lossy();
+        let data = make_test_data();
+        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap();
+        let config = tmp.join(".kiro/settings/mcp.json");
+        let state = tmp.join(".kronn/mcp-managed.json");
+        let inode = |file: &std::path::Path| std::fs::metadata(file).unwrap().ino();
+        let (config_before, state_before) = (inode(&config), inode(&state));
+        let bytes_before = std::fs::read(&config).unwrap();
+
+        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap();
+
+        assert_eq!(std::fs::read(&config).unwrap(), bytes_before);
+        assert_eq!(inode(&config), config_before, "the config was rewritten");
+        assert_eq!(
+            inode(&state),
+            state_before,
+            "the ownership state was rewritten"
+        );
+
+        // A real change is still written.
+        let mut changed = make_test_data();
+        changed.mcp_servers.remove("context7");
+        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &changed).unwrap();
+        assert_ne!(std::fs::read(&config).unwrap(), bytes_before);
+        cleanup(&tmp);
+    }
+
     #[test]
     fn invalid_ownership_state_blocks_config_mutation() {
         let tmp = setup_tmp("ownership-invalid-refuse");

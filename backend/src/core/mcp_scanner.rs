@@ -482,11 +482,14 @@ fn backup_before_refusal(project_path: &str, file: &Path) -> Result<(), String> 
     if backup.exists() {
         // A backup taken before Kronn kept these values encrypted holds them.
         if crate::core::mcp_secret_refs::enabled() {
-            if let Some(redacted) = std::fs::read_to_string(&backup)
-                .ok()
-                .and_then(|content| redact_mcp_env_values(&content))
+            let current = std::fs::read_to_string(&backup).ok();
+            if let Some(redacted) = current
+                .as_deref()
+                .and_then(redact_mcp_env_values)
+                .map(|redacted| format!("{redacted}\n"))
+                .filter(|redacted| current.as_deref() != Some(redacted.as_str()))
             {
-                std::fs::write(&backup, format!("{redacted}\n"))
+                std::fs::write(&backup, redacted)
                     .map_err(|e| format!("Failed to redact backup {}: {e}", backup.display()))?;
             }
         }
@@ -609,10 +612,25 @@ fn save_mcp_ownership(project_path: &str, state: &McpOwnershipState) -> Result<(
             )
         })?;
     }
-    let content = serde_json::to_string_pretty(state)
-        .map_err(|e| format!("Failed to serialize MCP ownership state: {e}"))?;
-    atomic_write(&path, &format!("{content}\n"))?;
+    let content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(state)
+            .map_err(|e| format!("Failed to serialize MCP ownership state: {e}"))?
+    );
+    if std::fs::read(&path).is_ok_and(|current| current == content.as_bytes()) {
+        return secure_file_0600(&path);
+    }
+    atomic_write(&path, &content)?;
     secure_file_0600(&path)
+}
+
+/// KT-2261 — a merge that produced the bytes already on disk writes nothing: a
+/// launch retried every few seconds must not rewrite every agent's config.
+fn write_merged_config(file: &Path, content: &str, observed: Option<&[u8]>) -> Result<(), String> {
+    if observed == Some(content.as_bytes()) {
+        return Ok(());
+    }
+    atomic_write_if_unchanged(file, content, observed)
 }
 
 fn merge_mcp_json_file(
@@ -722,7 +740,7 @@ fn merge_mcp_json_file(
     }
     let content = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| format!("JSON serialize error for {}: {e}", file.display()))?;
-    atomic_write_if_unchanged(file, &format!("{content}\n"), observed_content.as_deref())?;
+    write_merged_config(file, &format!("{content}\n"), observed_content.as_deref())?;
     secure_file_0600(file)?;
     Ok(now_owned)
 }
@@ -1784,7 +1802,7 @@ pub fn merge_vibe_config(
     })?;
     let header =
         "# MCP section managed by Kronn; unrelated settings and manual MCPs are preserved.\n\n";
-    atomic_write_if_unchanged(
+    write_merged_config(
         file,
         &format!("{header}{content}"),
         observed_content.as_deref(),

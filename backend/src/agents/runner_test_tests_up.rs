@@ -15172,6 +15172,65 @@ fn only_a_confined_codex_room_turn_takes_the_room_profile() {
     }
 }
 
+// KT-2261 — a Codex room Kronn cannot confine was deferred every 30 s for
+// hours: the launch now types it as a refusal, which the dispatch settles at
+// once, while an outage keeps its retryable kind.
+#[tokio::test]
+async fn a_confinement_kronn_cannot_build_is_typed_as_a_refusal() {
+    use crate::core::access::Confinement;
+    let level = (
+        crate::models::TrustLevel::Standard,
+        crate::core::access::AccessSource {
+            scope: crate::models::TrustScope::Instance,
+            id: None,
+            agent_exception: false,
+            migrated: false,
+        },
+        crate::models::TrustLevel::Standard,
+    );
+    let mut access =
+        crate::core::access_launch::discussion_access(&AgentType::Codex, level, true, &[]);
+    access.confinement = Confinement::KronnCodexProfile;
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    // A shared directory is never opened as a room's repository.
+    let shared = std::env::temp_dir().canonicalize().unwrap();
+    let shared = shared.to_str().unwrap();
+    let failure = match start_agent_classified(AgentStartConfig {
+        work_dir: Some(shared),
+        access: Some(&access),
+        mcp_context_override: Some(""),
+        ..AgentStartConfig::new(
+            &AgentType::Codex,
+            shared,
+            "prompt",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
+    })
+    .await
+    {
+        Ok(_) => panic!("a shared directory must not be opened as a Codex room"),
+        Err(failure) => failure,
+    };
+    assert_eq!(
+        failure.kind,
+        StartFailureKind::Refused,
+        "{}",
+        failure.message
+    );
+    assert!(
+        failure.message.contains("shared directory"),
+        "{}",
+        failure.message
+    );
+}
+
 // Argon A Y-6 — Claude Code on a host with no OS sandbox (Restricted) keeps the
 // CLI's own rules: the project's settings are not loaded and the own repository's
 // secrets, hooks and agent settings are denied to the file tools.

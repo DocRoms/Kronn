@@ -271,6 +271,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Agents: a launch refused for a reason that waiting cannot change (a Codex
+  room Kronn cannot confine, a missing CLI binary, a refused configuration) now
+  ends the turn at once with that reason, instead of being retried every 30 s
+  with no end and nothing shown. A runtime that is only unavailable is retried
+  with a growing delay (15 s up to 2 min, 10 tries), the discussion says so
+  once, then the turn ends with the reason. A retry no longer rewrites the
+  agents' MCP config files when nothing in them changed (KT-2261).
 - Discussions: a question waiting for your answer is drawn in the attention
   colour (the card, the pinned banner and the list's decision badge), no longer
   in red. Red stays for failures: a refused question fence is the one red card

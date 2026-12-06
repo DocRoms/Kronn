@@ -5005,7 +5005,7 @@ pub(super) async fn make_agent_stream_inner(
             .as_ref()
             .map(crate::api::delivery_publication::ServedModelRecorder::capture)
             .unwrap_or_default();
-        match runner::start_agent_with_config(runner::AgentStartConfig {
+        match runner::start_agent_classified(runner::AgentStartConfig {
             provenance: Some(provenance_capture.clone()),
             project_id: disc_project_id.as_deref(),
             work_dir: workspace_path.as_deref(),
@@ -6776,7 +6776,10 @@ pub(super) async fn make_agent_stream_inner(
                 let done = serde_json::json!({ "message_id": agent_msg.id, "success": success, "tokens_used": tokens_used });
                 let _ = tx.send(AgentStreamEvent::Done { data: done }).await;
             }
-            Err(e) => {
+            Err(failure) => {
+                // KT-2261 — typed at the source: a refusal the next try meets again.
+                let refused_for_good = failure.kind == runner::StartFailureKind::Refused;
+                let e = failure.message;
                 // The caller token can now win while the initial HTTP request
                 // is still waiting for headers, before an AgentProcess exists.
                 // That is an intentional stop, not a provider/preflight
@@ -6808,7 +6811,8 @@ pub(super) async fn make_agent_stream_inner(
                 let start_timeout = crate::agents::acp_start::AcpStartFailure::from_error(&e);
                 // Both are settled now, in the user's language: deferring them
                 // would only repeat the same refusal or wait.
-                let settled_now = refused_full_access || start_timeout.is_some();
+                let settled_now =
+                    refused_full_access || start_timeout.is_some() || refused_for_good;
                 let e = if refused_full_access {
                     runner::native_full_access_refusal_in(&agent_type, &disc.language)
                 } else if let Some(timeout) = start_timeout.as_ref() {
