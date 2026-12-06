@@ -29,8 +29,9 @@ import {
   Settings, RefreshCw, AlertTriangle, FlaskConical,
   Layers, GitBranch, MessageSquare, Plug, Send,
   Download, Square, Hand, Terminal, Braces, Sparkles, Zap, Search, Compass,
-  Eye, Pencil, FileText, Database, Shuffle, Clock, ShieldCheck,
+  Eye, Pencil, FileText, Database, Shuffle, Clock, ShieldCheck, Network,
 } from 'lucide-react';
+import { stepCallsModel } from './stepCallsModel';
 import { filterRuns, foldNoOpRuns, groupRunsByParent, isNoOpRun, RUN_PAGE_SIZE, type RunStatusFilter } from '../../lib/runFilters';
 import { formatDurationCompact } from '../../lib/kronnToolParser';
 import { computeGotoEdges } from '../../lib/stepGraph';
@@ -1363,9 +1364,8 @@ export function LiveFinishedBanner({
 
 /** Compact per-step descriptor for the collapsed pipeline view. The `kind`
  *  drives the chip color (mirrors the full StepCard badge vocabulary) and
- *  `usesTokens` splits steps into "agent" (LLM, costs tokens) vs the
- *  mechanical/deterministic ones (0 token) — the headline distinction Kronn
- *  sells. Agent + BatchQuickPrompt both run an LLM. */
+ *  `usesTokens` splits steps that call a model (costs tokens) from the
+ *  deterministic ones (0 token); `stepCallsModel` holds the list. */
 /** 0.8.11 — per-step model tier for display. Surface only a non-default choice
  *  (economy/reasoning) — `default` is the norm, showing it would be noise. The
  *  emote mirrors the wizard selector so a step's model class is scannable. */
@@ -1484,22 +1484,27 @@ function compactStepMeta(step: WorkflowStep): {
   usesTokens: boolean;
   labelKey: string;
 } {
+  return { ...compactStepPresentation(step), usesTokens: stepCallsModel(step) };
+}
+
+function compactStepPresentation(step: WorkflowStep): { kind: string; Icon: typeof Plug; labelKey: string } {
   switch (step.step_type?.type) {
-    case 'ApiCall': return { kind: 'api', Icon: Plug, usesTokens: false, labelKey: 'wiz.stepTypeApiCall' };
-    case 'BatchApiCall': return { kind: 'batch-api', Icon: Layers, usesTokens: false, labelKey: 'wiz.stepTypeBatchApi' };
-    case 'Notify': return { kind: 'notify', Icon: Send, usesTokens: false, labelKey: 'wiz.stepTypeNotify' };
-    case 'Gate': return { kind: 'gate', Icon: Hand, usesTokens: false, labelKey: 'wiz.stepTypeGate' };
-    case 'Exec': return { kind: 'exec', Icon: Terminal, usesTokens: false, labelKey: 'wiz.stepTypeExec' };
-    case 'JsonData': return { kind: 'json-data', Icon: Braces, usesTokens: false, labelKey: 'wiz.stepTypeJsonData' };
-    case 'CollectApiData': return { kind: 'collect-data', Icon: Database, usesTokens: false, labelKey: 'wiz.stepTypeCollectApiData' };
-    case 'TransformData': return { kind: 'transform-data', Icon: Shuffle, usesTokens: false, labelKey: 'wiz.stepTypeTransformData' };
-    case 'PublishPageData': return { kind: 'page-data', Icon: FileText, usesTokens: false, labelKey: 'wiz.stepTypePublishPage' };
-    case 'TaskBoard': return { kind: 'page-data', Icon: FileText, usesTokens: false, labelKey: 'wiz.stepTypeTaskBoard' };
-    case 'Decide': return { kind: 'gate', Icon: Compass, usesTokens: false, labelKey: 'wiz.stepTypeDecide' };
-    case 'SubWorkflow': return { kind: 'subworkflow', Icon: GitBranch, usesTokens: false, labelKey: 'wiz.stepTypeSubWorkflow' };
-    case 'TriggerWorkflow': return { kind: 'triggerworkflow', Icon: Play, usesTokens: false, labelKey: 'wiz.stepTypeTriggerWorkflow' };
-    case 'BatchQuickPrompt': return { kind: 'batch-qp', Icon: Layers, usesTokens: true, labelKey: 'wiz.stepTypeBatchQP' };
-    default: return { kind: 'agent', Icon: Sparkles, usesTokens: true, labelKey: 'wiz.stepTypeAgent' }; // Agent (or legacy undefined)
+    case 'ApiCall': return { kind: 'api', Icon: Plug, labelKey: 'wiz.stepTypeApiCall' };
+    case 'BatchApiCall': return { kind: 'batch-api', Icon: Layers, labelKey: 'wiz.stepTypeBatchApi' };
+    case 'Notify': return { kind: 'notify', Icon: Send, labelKey: 'wiz.stepTypeNotify' };
+    case 'Gate': return { kind: 'gate', Icon: Hand, labelKey: 'wiz.stepTypeGate' };
+    case 'Exec': return { kind: 'exec', Icon: Terminal, labelKey: 'wiz.stepTypeExec' };
+    case 'JsonData': return { kind: 'json-data', Icon: Braces, labelKey: 'wiz.stepTypeJsonData' };
+    case 'CollectApiData': return { kind: 'collect-data', Icon: Database, labelKey: 'wiz.stepTypeCollectApiData' };
+    case 'TransformData': return { kind: 'transform-data', Icon: Shuffle, labelKey: 'wiz.stepTypeTransformData' };
+    case 'PublishPageData': return { kind: 'page-data', Icon: FileText, labelKey: 'wiz.stepTypePublishPage' };
+    case 'TaskBoard': return { kind: 'page-data', Icon: FileText, labelKey: 'wiz.stepTypeTaskBoard' };
+    case 'Decide': return { kind: 'gate', Icon: Compass, labelKey: 'wiz.stepTypeDecide' };
+    case 'SubWorkflow': return { kind: 'subworkflow', Icon: GitBranch, labelKey: 'wiz.stepTypeSubWorkflow' };
+    case 'TriggerWorkflow': return { kind: 'triggerworkflow', Icon: Play, labelKey: 'wiz.stepTypeTriggerWorkflow' };
+    case 'DelegateSubtasks': return { kind: 'delegate', Icon: Network, labelKey: 'wiz.stepTypeDelegateSubtasks' };
+    case 'BatchQuickPrompt': return { kind: 'batch-qp', Icon: Layers, labelKey: 'wiz.stepTypeBatchQP' };
+    default: return { kind: 'agent', Icon: Sparkles, labelKey: 'wiz.stepTypeAgent' }; // Agent (or legacy undefined)
   }
 }
 
@@ -2093,10 +2098,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 {t('wf.stepsTitle', workflow.steps.length)}
               </h3>
               <span className="wf-steps-count" data-kind="agent" title={t('wf.stepsAgentHint')}>
-                <Sparkles size={11} /> {t('wf.stepsAgentCount', agentCount)}
+                <Sparkles size={11} /> {tp('wf.stepsAgentCount', agentCount)}
               </span>
               <span className="wf-steps-count" data-kind="determ" title={t('wf.stepsDetermHint')}>
-                <Zap size={11} /> {t('wf.stepsDetermCount', determCount)}
+                <Zap size={11} /> {tp('wf.stepsDetermCount', determCount)}
               </span>
               <button
                 type="button"
