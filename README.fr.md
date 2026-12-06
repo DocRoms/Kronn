@@ -25,16 +25,17 @@
 - **Du code là où le code suffit :** les workflows exécutent les étapes mécaniques sans token et donnent à chaque agent un petit prompt borné. Voir [l'approche Kronn](docs/guides/the-kronn-way.md).
 - **Ta machine, tes règles :** les agents tournent dans un bac à sable de l'OS qui leur cache le coffre de Kronn, au niveau de confiance que tu choisis ; avec Ollama, rien ne quitte ton ordinateur.
 
-> **Statut : 0.15.3 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
+> **Statut : 0.15.4 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
 > **Licence : AGPL-3.0.** Utiliser Kronn localement pour développer *ton propre* produit ne déclenche pas le copyleft ; il ne s'applique que si tu redistribues une version modifiée à d'autres. Voir [Notes sur la licence](#notes-sur-la-licence-agpl-30).
 
-## Nouveautés de la 0.15.3
+## Nouveautés de la 0.15.4
 
-- **Des workflows qui décident et comparent :** une étape Decide avec son propre modèle de décision, des shadows par étape avec un résultat fusionné optionnel, et une chaîne « Modèles et replis » par mode sur chaque carte d'agent.
-- **Des workers adaptés à votre projet :** les lanes suivent les outils du projet (Cargo, Node, Composer, Xcode, Make), un worker arrêté par la limite de temps garde son travail, et une intégration ne touche jamais à votre checkout.
-- **Plus sûr par défaut, plus simple à partager :** git sur le worktree d'un worker n'exécute rien de ce que le worker a écrit, un secret possible dans un document est signalé, et un export dit ce qu'il nomme sans le contenir.
+- **Des workers qui avancent sans vous :** une seule compilation préparée par branche d'intégration, un worker mis en attente puis relancé quand son fournisseur ne répond plus, une courte limite de débit attendue sur le même agent, et une intégration retenue, pas forcée, tant qu'un processus du worker peut encore tourner.
+- **Une base qui ne grossit plus :** les sorties d'exécution stockées sont bornées, les sauvegardes restent dans un budget disque, et les Réglages vous montrent ce qui prend la place.
+- **Une interface plus claire, un seul réglage d’accès :** un niveau d’accès (Standard, Confiance ou Accès complet) choisi une fois et ajustable par room et par workflow, des Réglages en cinq pages avec une recherche, six listes qui se cherchent, se filtrent et se sélectionnent de la même façon, un seul sélecteur d'agent avec des modèles exacts, les rendus HTML d'une étape ouverts côte à côte comme Artifacts, une interface qui vous vouvoie partout, et l'accès des agents renforcé sur tous les chemins.
+- **Voir ce que cache un plugin ou un skill :** une analyse de sécurité des serveurs MCP et des skills par des règles fixes, sans modèle, une liste d'outils épinglée qui signale un serveur qui change après coup, et ce qui a été trouvé affiché sur chaque plugin, chaque skill et dans chaque sélecteur de skills. Aucun état ne dit « sûr », et rien n'est bloqué pour l'instant. Voir [État de sécurité des serveurs MCP et des skills](#état-de-sécurité-des-serveurs-mcp-et-des-skills).
 
-La liste complète des changements est dans le [CHANGELOG](CHANGELOG.md#0153---2026-11-19).
+La liste complète des changements est dans le [CHANGELOG](CHANGELOG.md#0154---2026-12-04).
 
 ## Un workflow, n'importe quel moteur
 
@@ -51,7 +52,7 @@ Importe un couloir : [cloud](docs/examples/design-system-first-visual.cloud.json
 
 ## Sommaire
 
-- [Nouveautés de la 0.15.3](#nouveautés-de-la-0153)
+- [Nouveautés de la 0.15.4](#nouveautés-de-la-0154)
 - [Un workflow, n'importe quel moteur](#un-workflow-nimporte-quel-moteur)
 - [Capacités clés](#capacités-clés)
 - [L'approche Kronn](#lapproche-kronn--de-lingénierie-pas-de-lincantation)
@@ -135,7 +136,7 @@ Télécharge l'installeur de ton OS depuis les [Releases](https://github.com/Doc
 ### Docker : images publiées
 
 ```bash
-git clone --branch 0.15.3 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
+git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
 cd Kronn
 ./kronn start        # installation guidée et lancement (Docker) → http://localhost:3140
 ```
@@ -174,6 +175,8 @@ Un serveur MCP ou un skill, c'est du texte et des réglages de démarrage écrit
 - **Les quatre états.** *Signal critique trouvé* (caractères d'étiquette ou forçages du sens : rien de légitime n'en a besoin), *Signaux trouvés* (à lire et à juger), *Aucun signal trouvé — pas une garantie*, et *Pas analysé en entier* (trop gros, illisible, ou liste d'outils jamais lue).
 - **Pourquoi il n'y a pas de badge « sûr ».** Des règles fixes ne reconnaissent que ce pour quoi elles ont été écrites. Une instruction rédigée en mots simples et visibles les traverse. Un badge vert en dirait plus que ce que l'analyse sait ; le meilleur état dit donc exactement ce qui s'est passé : aucun signal n'a été trouvé.
 - **Lecture seule pour l'instant.** L'analyse informe ; elle ne bloque rien dans cette version. Détails et limites : [analyse des MCP et des skills](docs/architecture/mcp-skill-security-scan.md).
+
+<p align="center"><img src="site/screenshots/kronn-analyse-securite.png" alt="Analyse de sécurité d'un plugin MCP : un signal critique (caractères invisibles qui cachent une consigne de lire une clé SSH), un contenu base64 décodé en téléchargement envoyé dans un shell, et un paquet non figé sur une version ; la liste des plugins montre l'état d'analyse de chacun" /></p>
 
 ---
 

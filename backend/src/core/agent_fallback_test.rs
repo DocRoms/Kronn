@@ -127,6 +127,30 @@ fn the_reset_the_provider_announces_is_read() {
     assert_eq!(announced_reset("HTTP 429 Too Many Requests", now), None);
 }
 
+/// KT-2218 — the tests' quota refusal stays a fallback at any time of day: its
+/// reset is past both the rate-limit reading and the longest Workers wait.
+#[test]
+fn the_test_quota_refusal_resets_hours_ahead_whatever_the_clock() {
+    let floor = Duration::minutes(
+        SHORT_RESET_MIN.max(i64::from(crate::models::MAX_RATE_LIMIT_WAIT_MIN_LIMIT)),
+    );
+    for now in [
+        "2026-12-02T23:40:00Z",
+        "2026-12-03T00:05:00Z",
+        "2026-12-03T06:30:30Z",
+        "2026-12-03T11:59:59Z",
+        "2026-12-03T18:00:00Z",
+    ] {
+        let now = DateTime::parse_from_rfc3339(now)
+            .unwrap()
+            .with_timezone(&Utc);
+        let refusal = claude_limit_from(now);
+        let reset = announced_reset(&refusal, now).unwrap_or_else(|| panic!("{refusal}"));
+        assert!(reset - now > floor, "{now}: {refusal} resets at {reset}");
+        assert!(reset - now <= Duration::hours(6), "{now}: {reset}");
+    }
+}
+
 // ─── The chain ───────────────────────────────────────────────────────────
 
 fn agents_of(chain: &[AgentFallback]) -> Vec<AgentType> {
