@@ -10,7 +10,7 @@ It also requested a substantive first reply before reading the shared plan.
 This is an instruction-order defect, not proof that a particular CLI host
 caused a reported stop or imposed a specific timeout.
 [src: file: backend/scripts/disc-introspection-mcp.py:7659-7667#call_disc_wait_for_peer]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13123-13142#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13213-13232#test_default_wait_is_unbounded_and_does_not_return_on_inner_quiet_polls]
 [src: file: backend/src/api/disc_invite.rs:7739-7748#join_protocol_reads_plan_before_substantive_first_reply]
 
 The join protocol now orders introduction, plan read, addressed initial turns,
@@ -23,7 +23,7 @@ routing, cancellation and durable-cursor functions are unchanged.
 [src: file: backend/src/api/disc_invite.rs:731-737#max_total_secs]
 [src: file: backend/src/api/disc_invite.rs:746-751#disc_wait_for_peer]
 [src: file: backend/src/api/disc_invite.rs:7750-7759#join_protocol_does_not_put_unbounded_wait_before_ready_work]
-[src: file: backend/scripts/disc-introspection-mcp.py:10174-10210#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:10216-10252#ROOM_WORK_PROTOCOL]
 
 Each bounded step has a room announcement and an evidence/limits update.
 Delegated milestones belong in the parent room too. An exact CLI target in
@@ -40,18 +40,18 @@ Neither condition is a command to leave. Kronn does not guarantee that every
 host will follow instructions or hide all background notifications.
 [src: file: backend/src/api/disc_invite.rs:753-758#CAVEAT]
 [src: file: backend/scripts/disc-introspection-mcp.py:7659-7667#call_disc_wait_for_peer]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13144-13151#test_wait_description_prevents_stacked_host_background_tasks]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13234-13241#test_wait_description_prevents_stacked_host_background_tasks]
 
 The Python catalogue distinguishes active work from idle listening too. One
 shared `ROOM_WORK_PROTOCOL` supplies both join/wait manuals and the initialize
 orientation, including plan-first ordering, parent-room milestones and exact
 CLI routing. It no longer promises that cursor reads can never be replayed or
 that quiet returns cost nothing. The bridge's runtime functions did not change.
-[src: file: backend/scripts/disc-introspection-mcp.py:10174-10210#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:10540-10541#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:10949-10953#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:12365#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:12898-12948#JoinedRoomWorkProtocolTests]
+[src: file: backend/scripts/disc-introspection-mcp.py:10216-10252#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:10588-10589#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:11005-11009#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:12421#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:12988-13038#JoinedRoomWorkProtocolTests]
 
 ## Deaf windows in the bridge wait (KT-703)
 
@@ -65,7 +65,7 @@ the session as dormant but present. The bridge now chains polls without a pause,
 with a 1-second floor if the server answers early. The server's pacing values
 and the `next_poll_at` presence projection are unchanged.
 [src: file: backend/scripts/disc-introspection-mcp.py:7741-7762#_WAIT_MIN_QUIET_POLL_SECS]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13269-13283#test_quiet_polls_are_chained_without_a_listening_gap]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13359-13373#test_quiet_polls_are_chained_without_a_listening_gap]
 [src: file: backend/src/api/disc_introspection.rs:175-185]
 
 The `session_budget` block on a wake said "rotate this session" to any long
@@ -78,7 +78,7 @@ These fixes do not cover host behaviour. A host can still move a long wait to
 the background. Any other Kronn call ends the wait (`wait_preempted`), and an
 interactive turn that ends while the wait runs in the background is outside
 Kronn's control. A real Claude Code run is still needed to check that case.
-[src: file: backend/scripts/disc-introspection-mcp.py:12522-12530#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:12550-12558#_with_wait_preempted]
 
 ## Qualification scope
 
@@ -91,7 +91,7 @@ at 05:53:21 UTC: KT-629 owns instruction text and its contract regressions;
 KT-619 owns credential/grant publication and preserves the isolated test-loader
 harness. These results do not qualify KT-619's authority changes.
 [src: file: backend/src/api/disc_invite.rs:7739-7782#join_protocol_reads_plan_before_substantive_first_reply]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13031-13159#WaitOutsideLlmLoopTests]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13121-13249#WaitOutsideLlmLoopTests]
 
 The unfiltered offline backend suite completed successfully (run 35315,
 exit 0). Its final captured output was truncated, so this checkpoint does not
@@ -109,7 +109,7 @@ results; library time was 386.62 seconds and cold API time 153.79 seconds.
 Strict all-target Clippy passed in 1.69 seconds. Backend tree:
 `6040c89897a4913b9fb91a6a90bc62cba0df706f`; frontend tree remains
 `f8a2df947aa4ba9d8899caf8e121c1ee49e106bc`, with no new frontend qualification.
-[src: file: backend/scripts/test_disc_introspection_mcp.py:12898-12948#JoinedRoomWorkProtocolTests]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:12988-13038#JoinedRoomWorkProtocolTests]
 
 The MCP catalogue remains at 110 tools and shrinks to 86,824 bytes; its ceiling
 is ratcheted down from 86,900, without a waiver. Repository context remains

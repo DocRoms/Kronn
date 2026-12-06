@@ -9,8 +9,8 @@ An override absent from the saved catalogue stays in the list as a disabled
 replaced.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:188-194#selectAgent]
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:258-275#AgentSwitchPicker]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:406-412#selectReassignAgent]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1192-1207#AgentSwitchPicker]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:436-442#selectReassignAgent]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1199-1214#AgentSwitchPicker]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:24-32#configured]
 
 The launch dialog must let picker-owned Escape handling finish first: the model

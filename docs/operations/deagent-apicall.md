@@ -63,7 +63,7 @@ unique name, never a header Kronn owns (`Authorization`, `Host`,
 `${ENV.KEY}` declared as a field, and no literal value for a name that looks
 like a credential, so a plugin export never carries a secret. Agents only see
 the header names in their API context, never the values.
-[src: file: backend/src/api/mcps.rs:1096-1101#validate_custom_payload]
+[src: file: backend/src/api/mcps.rs:1231-1236#validate_custom_payload]
 [src: file: backend/src/api/mcps.rs:1192-1256#validate_default_headers]
 [src: file: backend/src/core/mcp_scanner.rs:4024-4035#default_headers]
 
@@ -287,8 +287,8 @@ The workflow wizard flags references already missing from the saved catalogue,
 including old deletions or imported workflows. It waits for a successful
 catalogue read and clears the warning when the reference is replaced or removed.
 The warning identifies the step and missing id and remains visible across wizard
-stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1503-1516#missingQuickApis]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1503-1514#missingQuickApis]
+stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1510-1523#missingQuickApis]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1510-1521#missingQuickApis]
 
 ## Run-anchored time templates
 
