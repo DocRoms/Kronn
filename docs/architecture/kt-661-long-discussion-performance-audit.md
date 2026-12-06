@@ -68,7 +68,7 @@ alone does not establish a user-visible duration.
 4. A `MessageBubble` passes normal text through `MessageBody`, which splits
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
-   [src: file: frontend/src/components/MessageBubble.tsx:2356-2404#MessageBody]
+   [src: file: frontend/src/components/MessageBubble.tsx:2352-2400#MessageBody]
    [src: file: frontend/src/components/MessageBubble.tsx:2303-2316#ReactMarkdown]
    Each message first renders as plain text and upgrades to Markdown once it is
    near the viewport or the browser is idle, so every message is still parsed.

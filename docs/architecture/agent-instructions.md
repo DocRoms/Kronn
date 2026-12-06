@@ -35,9 +35,9 @@ tools are unchanged.
 [src: file: frontend/src/components/AgentInstructionSheets.tsx:257-257#DirectiveSheet]
 [src: file: frontend/src/lib/agentInstructions.ts:20-20#instructionsPath]
 [src: file: frontend/src/lib/agentInstructions.ts:33-33#INSTRUCTION_FAVORITES_STORAGE_KEYS]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2014-2014#toggleSkillAttached]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2022-2022#setProjectDefaultProfile]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1968-1968#handleSaveProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2017#toggleSkillAttached]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2025#setProjectDefaultProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1970-1971#handleSaveProfile]
 [src: file: frontend/src/lib/automationFilters.ts:100-100#UNSCOPED_AUTOMATION_KINDS]
 
 ## What links there
@@ -71,4 +71,4 @@ offered skills with `offeredIds`, shown unfolded. A picked skill is never
 flagged before a catalog has arrived. A `securityOf` hook can render a state in a
 skill chip; nothing fills it yet.
 
-[src: file: frontend/src/components/ContextPicker.tsx:84-84#ContextPicker]
+[src: file: frontend/src/components/ContextPicker.tsx:86#ContextPicker]

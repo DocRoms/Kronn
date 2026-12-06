@@ -176,7 +176,7 @@ capabilities and reasoning modes.
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:182-211#createManual]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:212-229#deleteManual]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:327-337#capability]
-[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:366-375#refresh]
+[src: file: frontend/src/components/settings/ModelCatalogSection.tsx:373-382#refresh]
 
 ## Reasoning-effort presets and transmission (KT-646)
 
@@ -277,9 +277,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:277-322#saveTierPreference]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1010-1036#renderEffortSelect]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1000-1006#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:296-341#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1029-1055#renderEffortSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1019-1025#renderTierEfforts]
 
 ## Migration and test invariants
 

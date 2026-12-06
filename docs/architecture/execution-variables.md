@@ -23,7 +23,7 @@ the recommended form; it never receives or displays their values.
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
 [src: file: backend/src/api/quick_prompts.rs:1067-1079#declarations_with_template_environment_variables]
 [src: file: backend/src/api/mcps.rs:253-274#project_environment_names]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:162-166#insertEnvironmentVariable]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:159-163#insertEnvironmentVariable]
 
 ## Launch contract
 
